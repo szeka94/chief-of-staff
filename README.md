@@ -8,7 +8,7 @@ git clone <your-fork> ~/chief-of-staff && cd ~/chief-of-staff
 git remote add upstream git@github.com:szeka94/chief-of-staff.git
 
 ./bin/manager            # first run: sets you up; puts `manager` on your PATH
-manager                  # from then on, from anywhere: your manager
+manager                  # from then on, from anywhere: the Herdr window on your manager
 
 DEBUG=1 ./bin/manager    # rehearse the setup in a standalone sandbox (starts over each time)
 python3 core/tests/e2e.py  # end-to-end test of setup + manager (real Claude runs, a few $)
