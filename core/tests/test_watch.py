@@ -14,7 +14,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "core" / "lib"))
 
-from watch import (IMPORTANT, INFO, URGENT, Signal, Source, Watch, load_sources,  # noqa: E402
+from watch import (IMPORTANT, INFO, URGENT, Signal, Source, Watch, drop, load_sources,  # noqa: E402
                    render)
 
 
@@ -155,6 +155,27 @@ class WatchTest(unittest.TestCase):
         self.assertEqual(sorted(a.flush()), ["URGENT one: 1", "URGENT two: 2"])
         self.assertEqual(b.flush(), [])            # a's flush is seen by b: nothing repeats
 
+    def test_a_dropped_signal_is_taken_on_the_next_poll(self) -> None:
+        w = self.watch()
+        path = drop(self.state, Signal("owner_command", "ran `x`: exit 0", "check it", within=0))
+        self.assertTrue(path.exists())
+        self.assertEqual([r["source"] for r in w.poll()], ["inbox"])
+        self.assertFalse(path.exists())            # taken once, never twice
+        self.assertTrue(w.due())                   # within=0: wakes the watch at once
+        self.assertEqual(w.flush(), ["IMPORTANT owner_command: ran `x`: exit 0 → check it"])
+        self.assertEqual(w.poll(), [])
+
+    def test_a_bad_drop_becomes_a_line_and_is_kept(self) -> None:
+        inbox = self.state / "inbox"
+        inbox.mkdir(parents=True)
+        (inbox / "1.json").write_text("{not json")
+        (inbox / "2.json").write_text('{"kind": "Bad Kind", "text": "x"}')
+        (inbox / ".3.tmp").write_text("half written")   # not yet renamed: left alone
+        w = self.watch()
+        self.assertEqual([r["kind"] for r in w.poll()], ["inbox_bad", "inbox_bad"])
+        self.assertEqual(sorted(p.name for p in inbox.iterdir()), [".3.tmp", "1.json.bad", "2.json.bad"])
+        self.assertEqual(w.poll(), [])
+
 
 class LoaderAndCliTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -217,6 +238,13 @@ class LoaderAndCliTest(unittest.TestCase):
         finally:
             first.kill()
             first.communicate()
+
+    def test_wait_wakes_on_a_drop_without_any_source(self) -> None:
+        (self.home / "sources" / "pinger.py").unlink()
+        drop(self.home / ".signals", Signal("owner_command", "ran `x`: exit 0", within=0))
+        r = self.cli("--wait")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(r.stdout.strip(), "IMPORTANT owner_command: ran `x`: exit 0")
 
     def test_list(self) -> None:
         self.assertIn("pinger", self.cli("--list").stdout)

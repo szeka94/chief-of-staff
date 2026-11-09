@@ -14,6 +14,9 @@ How it works
   is flushed with it, urgent first: one wake carries every waiting line.
 - A source that raises (or returns something that isn't a list of Signals) three polls in a row
   produces one `source_down` line; the first good poll after that produces `source_up`.
+- **A local tool can drop a signal** without being a source: `drop(state_dir, Signal(...))` leaves
+  it in `.signals/inbox/`, and every poll takes what's there into the queue. `core/bin/for-owner.py`
+  reports the owner's command this way; the running watch sees it within a minute.
 
 The line the manager reads:   LEVEL [tag] kind: what happened → what to do
 
@@ -38,6 +41,7 @@ LEVEL_ORDER = (URGENT, IMPORTANT, INFO)
 DEFAULT_WAIT = {URGENT: 0, IMPORTANT: 600, INFO: 3600}  # seconds a signal may wait, by level
 DOWN_AFTER = 3          # failed polls in a row before a source_down line
 TEXT_LIMIT = 300        # characters; a signal is one line
+INBOX = "inbox"         # <state_dir>/inbox/*.json: signals dropped by local tools, taken on every poll
 
 
 class Signal:
@@ -95,6 +99,18 @@ class Source:
 def one_line(text: str) -> str:
     text = re.sub(r"\s+", " ", str(text or "")).strip()
     return text if len(text) <= TEXT_LIMIT else text[: TEXT_LIMIT - 1] + "…"
+
+
+def drop(state_dir: Path, signal: Signal) -> Path:
+    """Leave one signal in the watch's inbox; the next poll (a running --wait, or a --flush) takes it."""
+    inbox = state_dir / INBOX
+    inbox.mkdir(parents=True, exist_ok=True)
+    name = f"{time.time():.6f}-{os.getpid()}"
+    tmp = inbox / f".{name}.tmp"  # written whole, then renamed: a poll never reads half a file
+    tmp.write_text(json.dumps({k: getattr(signal, k) for k in Signal.__slots__}), encoding="utf-8")
+    path = inbox / f"{name}.json"
+    os.replace(tmp, path)
+    return path
 
 
 def render(record: dict) -> str:
@@ -194,10 +210,34 @@ class Watch:
                                       level=INFO)] + signals
                 entry["failures"], entry["down"] = 0, False
             for signal in signals:
-                record = signal.record(now, source.name)
-                self.data["pending"].append(record)
-                new.append(record)
-                self._append_log(record)
+                new.append(self._queue(signal.record(now, source.name)))
+        new += self._take_inbox(now)
+        return new
+
+    def _queue(self, record: dict) -> dict:
+        self.data["pending"].append(record)
+        self._append_log(record)
+        return record
+
+    def _take_inbox(self, now: float) -> List[dict]:
+        """Queue every signal dropped in the inbox; a file that isn't one becomes an inbox_bad line."""
+        new, taken = [], []
+        for path in sorted((self.state_dir / INBOX).glob("*.json")):
+            try:
+                signal = Signal(**json.loads(path.read_text(encoding="utf-8")))
+            except Exception as exc:  # noqa: BLE001 - a bad drop must never stop the watch
+                self.log(f"[signals] inbox {path.name}: {exc!r}")
+                bad = path.with_name(path.name + ".bad")
+                os.replace(path, bad)
+                signal = Signal("inbox_bad", f"unreadable signal in the inbox: {exc!r}",
+                                f"read {bad}; whoever dropped it may be waiting on you")
+            else:
+                taken.append(path)
+            new.append(self._queue(signal.record(now, INBOX)))
+        if taken:
+            self.save()  # queued before the files go: a crash here repeats a line, never loses one
+            for path in taken:
+                path.unlink()
         return new
 
     # --- waking and flushing --------------------------------------------------------------------
