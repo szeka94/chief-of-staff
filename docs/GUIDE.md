@@ -44,12 +44,31 @@ links itself as `~/.local/bin/manager` (never over another command of that name)
 `claude /install`. Every later run starts the manager. Extra arguments go to `claude`
 (`manager -c` continues the last conversation).
 
-**Rehearsing the setup:** `DEBUG=1 ./bin/manager` copies this checkout (uncommitted changes
-included, the fork's own files left out) into a sandbox in `~/.cache/chief-of-staff-debug/`, with
-a demo project beside it, and runs the setup there. Each run starts over. In debug mode the setup
-changes nothing outside the sandbox: it shows the commands for Herdr, the schedule and the PATH
-link instead of running them. Afterwards, `DEBUG=1 ~/.cache/chief-of-staff-debug/repo/bin/manager`
-starts the sandbox's manager.
+**Rehearsing the setup:** `DEBUG=1 ./bin/manager` builds a standalone sandbox in
+`$TMPDIR` or `/tmp` (`chief-of-staff-debug-<uid>/`) and runs the setup there. It sits outside your
+HOME on purpose: Claude Code also reads `CLAUDE.md` files from every folder above the working one,
+so a sandbox under your HOME would see your `~/.claude/CLAUDE.md`. `bin/manager` refuses a sandbox
+folder with a `CLAUDE.md` above it. Each run from a real checkout starts
+over. The sandbox holds:
+- `repo/`: a copy of this checkout, uncommitted changes included, the fork's own files left out;
+- `acme-shop/`: a demo project to give the setup;
+- `home/`: a separate HOME. None of your `~/.claude` (CLAUDE.md, settings, hooks, skills, memory),
+  `~/.claude.json`, claude.ai connectors, git config or `~/.local/bin` tools take part; PATH holds
+  only system tools plus `claude` and `python3`. Your Claude Code login is copied in (on macOS,
+  where it lives in the Keychain, run `/login` once in the sandbox).
+
+In debug mode the setup changes nothing outside the sandbox: it shows the commands for Herdr, the
+schedule and the PATH link instead of running them. Afterwards,
+`DEBUG=1 /tmp/chief-of-staff-debug-<uid>/repo/bin/manager` starts the sandbox's manager (the setup
+prints the exact path).
+
+**The end-to-end test:** `python3 core/tests/e2e.py` does the same without you: it answers the
+setup turn by turn as a new owner would, then talks to the manager (who it works for, filing a
+todo, journalling and committing it, whether it sees anything of your own setup), runs the
+archive, and checks every result. It measures time, cost, turns and permission denials per Claude
+run, what each session loaded (MCP servers, skills, memory folder), and a fingerprint of your real
+HOME before and after. The report lands in `/tmp/chief-of-staff-e2e-<uid>/e2e-report.md`. It drives
+real Claude sessions, so it costs a few dollars and takes several minutes.
 
 ## 4. The mission
 

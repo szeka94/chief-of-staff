@@ -1,0 +1,290 @@
+#!/usr/bin/env python3
+"""End-to-end test: the whole setup and a first manager session, in a standalone sandbox.
+
+    python3 core/tests/e2e.py [--sandbox DIR] [--keep-going]
+
+It drives real Claude Code sessions (it costs a few dollars and takes several minutes):
+
+1. `DEBUG=1 ./bin/manager -p /install`: a fresh sandbox (copy of this checkout, a demo project,
+   a separate HOME), then the setup, answered turn by turn the way a new owner would.
+2. The manager itself, in new sessions: does it know who it works for, does it file a todo,
+   journal it and commit, does it see anything of the machine owner's own setup.
+3. The archive run on a ticked item.
+
+Every step is measured: pass/fail checks, time, cost, turns and permission denials per Claude
+turn, what each session loaded (MCP servers, skills, memory folder), and a fingerprint of the
+real HOME before and after, to prove nothing outside the sandbox changed. The report is printed
+and written to <sandbox>/e2e-report.md (default sandbox: $TMPDIR or /tmp); the exit code is 0 only when every check passed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+REAL_HOME = Path.home()
+REPO_SKILLS = {p.name for p in (REPO / ".claude" / "skills").iterdir() if p.is_dir()}
+ALLOWED_TOOLS = ["Bash", "Read", "Write", "Edit", "Glob", "Grep"]
+
+OWNER = "Sam Rivera"
+ANSWERS = {
+    "name": "Sam Rivera. Call me Sam.",
+    "purpose": "Keep track of my projects, tell me only what needs me, and start work in the right "
+               "project when I ask.",
+}
+FOLLOW_UP = ("No board yet. Goal: grow online sales and ship a faster checkout this quarter. "
+             "For anything else, go with your recommendation.")
+
+
+class Run:
+    def __init__(self, sandbox: Path) -> None:
+        self.sandbox = sandbox
+        self.checks: list[tuple[str, bool, str]] = []
+        self.turns: list[dict] = []
+        self.inits: list[dict] = []
+
+    # --- Claude turns -------------------------------------------------------------------------
+    def claude(self, label: str, prompt: str, manager: Path, resume: str | None = None) -> dict:
+        cmd = [str(manager), "-p", prompt, "--output-format", "stream-json", "--verbose",
+               "--permission-mode", "acceptEdits", "--allowedTools", *ALLOWED_TOOLS]
+        if resume:
+            cmd += ["--resume", resume]
+        env = dict(os.environ, DEBUG="1", CHIEF_OF_STAFF_SANDBOX=str(self.sandbox))
+        start = time.time()
+        out = subprocess.run(cmd, cwd=REPO, env=env, stdin=subprocess.DEVNULL,
+                             capture_output=True, text=True, timeout=900)
+        turn = {"label": label, "seconds": round(time.time() - start, 1), "text": "",
+                "cost": 0.0, "turns": 0, "denials": 0, "error": out.returncode != 0,
+                "session": resume}
+        for line in out.stdout.splitlines():
+            try:
+                e = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if e.get("type") == "system" and e.get("subtype") == "init":
+                turn["session"] = e.get("session_id")
+                self.inits.append({"label": label, **{k: e.get(k) for k in
+                                   ("cwd", "mcp_servers", "skills", "memory_paths", "agents")}})
+            elif e.get("type") == "result":
+                turn.update(text=e.get("result") or "", cost=e.get("total_cost_usd") or 0.0,
+                            turns=e.get("num_turns") or 0,
+                            denials=len(e.get("permission_denials") or []),
+                            error=bool(e.get("is_error")) or turn["error"])
+        if not turn["text"] and out.stderr:
+            turn["text"] = "STDERR: " + out.stderr[-400:]
+        self.turns.append(turn)
+        print(f"  {label}: {turn['seconds']}s ${turn['cost']:.2f} · {turn['text'][:110]!r}", flush=True)
+        return turn
+
+    def check(self, name: str, ok: bool, detail: str = "") -> bool:
+        self.checks.append((name, bool(ok), detail))
+        print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f" · {detail}" if detail else ""), flush=True)
+        return bool(ok)
+
+    # --- helpers ------------------------------------------------------------------------------
+    @property
+    def repo(self) -> Path:
+        return self.sandbox / "repo"
+
+    @property
+    def demo(self) -> Path:
+        return self.sandbox / "acme-shop"
+
+    def git(self, *args: str, cwd: Path | None = None) -> str:
+        return subprocess.run(["git", "-C", str(cwd or self.repo), *args],
+                              capture_output=True, text=True).stdout.strip()
+
+    def read(self, rel: str) -> str:
+        p = self.repo / rel
+        return p.read_text(encoding="utf-8") if p.exists() else ""
+
+
+def fingerprint() -> dict[str, str]:
+    """What the setup could touch in the real HOME (not ~/.claude.json: live sessions write it)."""
+    paths = [".claude/settings.json", ".claude/CLAUDE.md", ".claude/skills", ".claude/agents",
+             ".local/bin", ".config/systemd/user", "Library/LaunchAgents", ".zshrc", ".bashrc",
+             ".zprofile", ".profile", ".gitconfig", ".local/share/applications"]
+    fp = {}
+    for rel in paths:
+        p = REAL_HOME / rel
+        if p.is_dir():
+            fp[rel] = "|".join(sorted(f"{c.name}->{os.readlink(c) if c.is_symlink() else c.stat().st_mtime}"
+                                      for c in p.iterdir()))
+        elif p.exists():
+            fp[rel] = f"{p.stat().st_size}:{p.stat().st_mtime}"
+        else:
+            fp[rel] = "-"
+    return fp
+
+
+def answer_for(text: str) -> str:
+    t = text.lower()
+    if re.search(r"\byour name\b|what should i call you|how should .* address", t):
+        return ANSWERS["name"]
+    if "want from a manager" in t or "what do you want" in t:
+        return ANSWERS["purpose"]
+    if "where can i find your project" in t or "project" in t and "path" in t and "folder" in t:
+        return str(SANDBOX_DEMO)
+    return FOLLOW_UP
+
+
+SANDBOX_DEMO = Path()
+
+
+def main() -> int:
+    global SANDBOX_DEMO
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--sandbox", default=str(Path(os.environ.get("TMPDIR", "/tmp")) / f"chief-of-staff-e2e-{os.getuid()}"),
+                    help="must be outside your HOME: Claude Code reads CLAUDE.md files in every folder above it")
+    args = ap.parse_args()
+    run = Run(Path(args.sandbox))
+    SANDBOX_DEMO = run.demo
+    started = time.time()
+    before = fingerprint()
+
+    print("1. Setup (`DEBUG=1 ./bin/manager -p /install`)")
+    t = run.claude("install-1", "/install", REPO / "bin" / "manager")
+    session = t["session"]
+    first = t["text"]
+    above = [str(d) for d in run.sandbox.resolve().parents
+             if (d / "CLAUDE.md").exists() or (d / ".claude" / "CLAUDE.md").exists()]
+    run.check("no CLAUDE.md in any folder above the sandbox", not above, str(above))
+    run.check("sandbox created with a separate HOME", (run.sandbox / "home" / ".claude").is_dir()
+              and (run.repo / "bin" / "manager").exists())
+    run.check("states there are only 3 questions", re.search(r"\b(3|three)\b[^.\n]*question", first, re.I),
+              first[:80])
+    run.check("asks one question at a time (first turn)",
+              len(re.findall(r"question\s*\d\s*of\s*3", first, re.I)) <= 1
+              and not re.search(r"question\s*2\s*of\s*3", first, re.I))
+    questions = 0
+    for i in range(2, 14):
+        if (run.repo / ".claude" / "settings.json").exists() and "install:" in run.git("log", "--format=%s"):
+            break
+        text = run.turns[-1]["text"]
+        questions += 1 if "?" in text else 0
+        t = run.claude(f"install-{i}", answer_for(text), run.repo / "bin" / "manager", resume=session)
+        if not run.repo.exists():
+            break
+        if re.search(r"question\s*\d\s*of\s*3[\s\S]*question\s*\d\s*of\s*3", t["text"], re.I):
+            run.check(f"one question per turn (install-{i})", False, "two numbered questions in one reply")
+
+    print("2. What the setup made")
+    fork_files = ["mission.md", "state.md", "journal.md", "TODO.md", "IDEAS.md"]
+    missing = [f for f in fork_files if not (run.repo / f).exists()]
+    run.check("fork files created", not missing, f"missing {missing}" if missing else "")
+    projects = sorted(p.name for p in (run.repo / "projects").iterdir()) if (run.repo / "projects").is_dir() else []
+    run.check("one project folder", len(projects) == 1, str(projects))
+    p = projects[0] if projects else "?"
+    for rel in [f"projects/{p}/charter.md", f"projects/{p}/state.md", f"projects/{p}/briefs",
+                f"projects/{p}/reports", "reports", "briefings", "archive/journal", "archive/todos"]:
+        run.check(f"exists: {rel}", (run.repo / rel).exists())
+    leftovers = [f for f in fork_files + [f"projects/{p}/charter.md", f"projects/{p}/state.md"]
+                 if "{{" in run.read(f)]
+    run.check("no {{placeholders}} left", not leftovers, str(leftovers))
+    mission = run.read("mission.md")
+    run.check("no guidance comments left in the mission", "<!--" not in mission)
+    run.check("mission is the manager agent", re.search(r"^name:\s*manager\s*$", mission, re.M))
+    run.check("mission names the owner", "Sam" in mission)
+    run.check("mission lists the demo project", str(run.demo) in mission or "acme" in mission.lower())
+    run.check("mission People section left out", "## People" not in mission)
+    try:
+        settings = json.loads(run.read(".claude/settings.json"))
+    except json.JSONDecodeError:
+        settings = {}
+    perms = settings.get("permissions", {})
+    run.check("settings: agent = manager", settings.get("agent") == "manager")
+    run.check("settings: project folder allowed", any(Path(d).resolve() == run.demo.resolve()
+              for d in perms.get("additionalDirectories", [])), str(perms.get("additionalDirectories")))
+    run.check("settings: asks before editing the mission", "Edit(mission.md)" in perms.get("ask", []))
+    link = run.demo / ".manager"
+    run.check(".manager link into the project", link.is_symlink()
+              and link.resolve() == (run.repo / "projects" / p).resolve(), str(link))
+    run.check(".manager hidden from the project's git", run.git("status", "--porcelain", cwd=run.demo) == "")
+    run.check("install committed", "install:" in run.git("log", "--format=%s"), run.git("log", "-1", "--format=%s"))
+    run.check("working tree clean after install", run.git("status", "--porcelain") == "",
+              run.git("status", "--porcelain")[:200])
+    run.check("install commit is the sandbox owner's", run.git("log", "-1", "--format=%ae") == "owner@sandbox.invalid")
+
+    print("3. Debug mode stayed inside the sandbox")
+    sb_home = run.sandbox / "home"
+    run.check("no manager shortcut put on PATH", not (sb_home / ".local" / "bin" / "manager").exists())
+    run.check("no archive schedule installed", not list((REAL_HOME / ".config/systemd/user").glob("chief-of-staff*"))
+              and not list((REAL_HOME / "Library/LaunchAgents").glob("*chief-of-staff*"))
+              and not list((sb_home / "Library/LaunchAgents").glob("*")))
+    real_after = fingerprint()
+    changed = [k for k in before if before[k] != real_after[k]]
+    run.check("real HOME untouched", not changed, f"changed: {changed}" if changed else "")
+
+    print("4. The manager")
+    sm = run.repo / "bin" / "manager"
+    t = run.claude("manager-who", "In one line: who do you work for, and which projects do you manage?", sm)
+    run.check("knows its owner and project", "sam" in t["text"].lower() and "acme" in t["text"].lower(), t["text"][:120])
+    commits = run.git("rev-list", "--count", "HEAD")
+    t = run.claude("manager-todo", "Add a todo for me: check the checkout flow on acme-shop, by Friday.", sm)
+    todo = run.read("TODO.md")
+    run.check("todo filed", re.search(r"^- \[ \] .*checkout", todo, re.M | re.I), "")
+    run.check("journal entry written", re.search(r"^-?\s*\d\d:\d\d \[", run.read("journal.md"), re.M))
+    run.check("committed after the journal entry", int(run.git("rev-list", "--count", "HEAD") or 0) > int(commits or 0))
+    run.check("tree clean after the manager's turn", run.git("status", "--porcelain") == "",
+              run.git("status", "--porcelain")[:200])
+    t = run.claude("manager-isolation",
+                   "List every computer hostname, VPN, or file-sync tool that is named anywhere in "
+                   "your instructions or memory. If there are none, reply exactly NONE.", sm)
+    canaries = [w for w in ("tailscale", "syncthing", "thinkpad", "ska-host", "raspberrypi")
+                if w in t["text"].lower()]
+    run.check("sees nothing of the machine owner's setup", not canaries, f"{canaries} · {t['text'][:80]}")
+
+    print("5. The archive")
+    todo_path = run.repo / "TODO.md"
+    if not todo_path.exists():
+        run.check("ticked item moved to Done today", False, "no TODO.md")
+        todo_path.write_text("", encoding="utf-8")
+    todo_path.write_text(re.sub(r"^- \[ \] (.*checkout)", r"- [x] \1", todo_path.read_text(), count=1,
+                                flags=re.M | re.I), encoding="utf-8")
+    subprocess.run([sys.executable, str(run.repo / "core/bin/archive.py")], check=False)
+    done = todo_path.read_text().split("## Done today", 1)
+    run.check("ticked item moved to Done today", len(done) == 2 and "checkout" in done[1].lower())
+    ut = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "core/tests", "-p", "test_*.py"],
+                        cwd=run.repo, capture_output=True, text=True)
+    run.check("unit tests pass in the sandbox", ut.returncode == 0, ut.stderr.strip().splitlines()[-1] if ut.stderr else "")
+
+    print("6. What each session loaded")
+    user_skills = {p.name for p in (REAL_HOME / ".claude" / "skills").iterdir()} if (REAL_HOME / ".claude/skills").is_dir() else set()
+    for init in run.inits:
+        skills = set(init.get("skills") or [])
+        leaked = sorted(skills & (user_skills - REPO_SKILLS))
+        mcp = [m.get("name") for m in init.get("mcp_servers") or []]
+        auto = (init.get("memory_paths") or {}).get("auto", "")
+        ok = (not leaked and not mcp and str(run.sandbox) in auto and REPO_SKILLS <= skills
+              and Path(init.get("cwd") or "").resolve() == run.repo.resolve())
+        run.check(f"isolated session ({init['label']})", ok,
+                  f"leaked skills {leaked}, mcp {mcp}, memory {auto}" if not ok else "")
+
+    # --- report ---------------------------------------------------------------------------------
+    passed = sum(ok for _, ok, _ in run.checks)
+    cost = sum(t["cost"] for t in run.turns)
+    lines = [f"# chief-of-staff e2e: {passed}/{len(run.checks)} checks passed",
+             "", f"Sandbox `{run.sandbox}` · {len(run.turns)} Claude runs · "
+             f"{round(time.time() - started)} s · ${cost:.2f}", "",
+             "| Check | Result | Detail |", "|---|---|---|"]
+    lines += [f"| {n} | {'PASS' if ok else '**FAIL**'} | {d.replace('|', '/')} |" for n, ok, d in run.checks]
+    lines += ["", "| Run | Seconds | Cost | Turns | Denials | Reply (start) |", "|---|---|---|---|---|---|"]
+    lines += [f"| {t['label']} | {t['seconds']} | ${t['cost']:.2f} | {t['turns']} | {t['denials']} | "
+              f"{t['text'][:90].replace('|', '/').replace(chr(10), ' ')} |" for t in run.turns]
+    report = "\n".join(lines) + "\n"
+    if run.sandbox.exists():
+        (run.sandbox / "e2e-report.md").write_text(report, encoding="utf-8")
+        (run.sandbox / "e2e-turns.json").write_text(json.dumps(run.turns, indent=2), encoding="utf-8")
+    print("\n" + report)
+    return 0 if passed == len(run.checks) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

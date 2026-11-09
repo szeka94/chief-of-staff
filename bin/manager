@@ -1,14 +1,20 @@
 #!/usr/bin/env bash
 # manager: the one entry point.
 #
-#   ./bin/manager            first run: checks the basics and sets you up (`claude /install`).
-#                            After that: starts your manager. `/install` also puts `manager` on
-#                            your PATH, so it works from anywhere. Extra arguments go to claude
-#                            (e.g. `manager -c` continues the last conversation).
-#   DEBUG=1 ./bin/manager    try the setup in a throwaway sandbox: a fresh copy of this checkout
-#                            (uncommitted changes included) plus a demo project. Every run starts
-#                            over. In the sandbox, /install changes nothing outside it (no Herdr
-#                            install, no background schedule, no PATH shortcut).
+#   ./bin/manager            first run: checks the basics, puts `manager` on your PATH and sets you
+#                            up (`claude /install`). After that: starts your manager, from anywhere.
+#                            Arguments go to claude (`manager -c` continues the last conversation).
+#   DEBUG=1 ./bin/manager    rehearse the setup in a throwaway sandbox, standalone from your own
+#                            setup: a fresh copy of this checkout (uncommitted changes included, the
+#                            fork's own files left out), a demo project, and a separate HOME, so none
+#                            of your ~/.claude (CLAUDE.md, settings, hooks, skills, memory),
+#                            ~/.claude.json, claude.ai connectors, git config or ~/.local/bin tools
+#                            take part. Each run from
+#                            a real checkout starts over. Inside the sandbox, the setup changes nothing
+#                            outside it. After the setup: DEBUG=1 <sandbox>/repo/bin/manager.
+#                            The sandbox lives outside your HOME (default $TMPDIR or /tmp), since
+#                            Claude Code also reads CLAUDE.md files from every folder above it.
+#                            CHIEF_OF_STAFF_SANDBOX picks another folder.
 set -euo pipefail
 
 self="$0"
@@ -17,57 +23,92 @@ while [ -L "$self" ]; do                      # follow a ~/.local/bin link back 
     case "$link" in /*) self="$link" ;; *) self="$(dirname "$self")/$link" ;; esac
 done
 HOME_DIR="$(cd "$(dirname "$self")/.." && pwd)"
-SANDBOX="${XDG_CACHE_HOME:-$HOME/.cache}/chief-of-staff-debug"
+MARKER=".chief-of-staff-sandbox"              # in a sandbox's root, beside repo/
 
-# The fork's own files: never copied into the sandbox, so its setup starts from nothing.
+# The fork's own files: never copied into a sandbox, so its setup starts from nothing.
 FORK_LOCAL='^(mission\.md|state\.md|journal\.md|TODO\.md|IDEAS\.md|\.claude/settings\.json|(projects|reports|archive|briefings)/)'
 
-new_sandbox() {
-    rm -rf "$SANDBOX"
-    mkdir -p "$SANDBOX/repo"
+realpath_of() { python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"; }
+
+new_sandbox() {  # $1: the sandbox folder
+    local sb="$1" demo="$1/acme-shop"
+    case "$sb" in ""|/|"$HOME") echo "manager: refusing sandbox folder '$sb'" >&2; exit 1 ;; esac
+    # Claude Code reads CLAUDE.md and .claude/CLAUDE.md in every folder above the working one: a
+    # sandbox below any of them would see their instructions (your ~/.claude/CLAUDE.md, under HOME).
+    local up
+    up="$(dirname "$sb")"
+    while :; do
+        if [ -f "$up/CLAUDE.md" ] || [ -f "$up/.claude/CLAUDE.md" ]; then
+            echo "manager: refusing sandbox '$sb': $up has a CLAUDE.md the sandbox would read." >&2
+            echo "         Pick a folder outside it with CHIEF_OF_STAFF_SANDBOX (default: \$TMPDIR or /tmp)." >&2
+            exit 1
+        fi
+        [ "$up" = / ] && break
+        up="$(dirname "$up")"
+    done
+    rm -rf "$sb"
+    mkdir -p "$sb/repo" "$demo"
+    : >"$sb/$MARKER"
     git -C "$HOME_DIR" ls-files --cached --others --exclude-standard \
         | grep -Ev "$FORK_LOCAL" \
-        | (cd "$HOME_DIR" && tar -cf - -T -) | (cd "$SANDBOX/repo" && tar -xf -)
-    git -C "$SANDBOX/repo" init -q -b main
-    git -C "$SANDBOX/repo" add -A
-    git -C "$SANDBOX/repo" -c user.name=sandbox -c user.email=sandbox@example.invalid \
-        commit -q -m "sandbox: copy of $HOME_DIR"
-
-    local demo="$SANDBOX/acme-shop"
-    mkdir -p "$demo"
+        | (cd "$HOME_DIR" && tar -cf - -T -) | (cd "$sb/repo" && tar -xf -)
     printf '# Acme shop\n\nA small online shop: catalogue, cart and checkout.\n' >"$demo/README.md"
     printf '# Acme shop\n\nOnline shop for a made-up client. Run it with `npm run dev`.\n' >"$demo/CLAUDE.md"
-    git -C "$demo" init -q -b main
-    git -C "$demo" add README.md CLAUDE.md
-    git -C "$demo" -c user.name=sandbox -c user.email=sandbox@example.invalid commit -q -m init
-
-    echo "DEBUG: sandbox at $SANDBOX/repo"
-    echo "DEBUG: demo project for the setup: $demo"
-    echo "DEBUG: after setup, start the sandbox's manager with: DEBUG=1 $SANDBOX/repo/bin/manager"
+    local g=(-c user.name=Sandbox -c user.email=owner@sandbox.invalid)
+    git -C "$sb/repo" init -q -b main && git -C "$sb/repo" add -A
+    git -C "$sb/repo" "${g[@]}" commit -q -m "sandbox: copy of $HOME_DIR"
+    git -C "$demo" init -q -b main && git -C "$demo" add README.md CLAUDE.md
+    git -C "$demo" "${g[@]}" commit -q -m init
+    echo "DEBUG: sandbox $sb/repo · demo project $demo · separate HOME $sb/home" >&2
 }
 
-if [ "${DEBUG:-}" = 1 ]; then
-    export CHIEF_OF_STAFF_DEBUG=1
-    if [ "$HOME_DIR" != "$SANDBOX/repo" ]; then  # from a real checkout: a fresh sandbox, then its setup
-        new_sandbox
-        exec "$SANDBOX/repo/bin/manager" "$@"
+# A separate HOME for everything run from here on. Your Claude Code login is copied in (Linux keeps
+# it in ~/.claude/.credentials.json; on macOS it is in the Keychain: run /login once in the sandbox).
+sandbox_env() {  # $1: the sandbox folder
+    local sb="$1" h="$1/home" real_claude py
+    real_claude="$(realpath_of "$(command -v claude)")"
+    py="$(python3 -c 'import sys; print(sys.executable)')"
+    mkdir -p "$h/.claude" "$h/.local/bin"
+    if [ -f "$HOME/.claude/.credentials.json" ] && [ "$HOME" != "$h" ]; then
+        install -m 600 "$HOME/.claude/.credentials.json" "$h/.claude/.credentials.json"
+    fi
+    [ -f "$h/.claude.json" ] || printf '{"hasCompletedOnboarding": true, "theme": "dark", "projects": {"%s": {"hasTrustDialogAccepted": true}}}\n' \
+        "$sb/repo" >"$h/.claude.json"
+    [ -f "$h/.gitconfig" ] || printf '[user]\n\tname = Sandbox Owner\n\temail = owner@sandbox.invalid\n[init]\n\tdefaultBranch = main\n' >"$h/.gitconfig"
+    ln -sfn "$real_claude" "$h/.local/bin/claude"
+    ln -sfn "$py" "$h/.local/bin/python3"
+    export HOME="$h" PATH="$h/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+    # No claude.ai connectors either: they come with your account, not your files.
+    export DISABLE_AUTOUPDATER=1 ENABLE_CLAUDEAI_MCP_SERVERS=false
+    export CHIEF_OF_STAFF_DEBUG=1 CHIEF_OF_STAFF_SANDBOX="$sb"
+    unset CLAUDE_CONFIG_DIR GIT_CONFIG_GLOBAL XDG_CONFIG_HOME XDG_CACHE_HOME XDG_STATE_HOME XDG_DATA_HOME
+}
+
+if [ "${DEBUG:-}" = 1 ] || [ "${CHIEF_OF_STAFF_DEBUG:-}" = 1 ]; then
+    if [ -f "$HOME_DIR/../$MARKER" ]; then         # this checkout is a sandbox: run it standalone
+        sandbox_env "$(cd "$HOME_DIR/.." && pwd)"
+    else                                            # a real checkout: a fresh sandbox, then its manager
+        sb="${CHIEF_OF_STAFF_SANDBOX:-${TMPDIR:-/tmp}}"
+        [ -n "${CHIEF_OF_STAFF_SANDBOX:-}" ] || sb="${sb%/}/chief-of-staff-debug-$(id -u)"
+        new_sandbox "$sb"
+        DEBUG=1 exec "$sb/repo/bin/manager" "$@"
     fi
 fi
 
 # Put `manager` on PATH (a link in ~/.local/bin), so next time it's just `manager`. Every run
 # checks it, so a moved clone heals itself. Never in debug mode, and never over another `manager`.
 link_shortcut() {
-    local bin="$HOME/.local/bin" target="$HOME_DIR/bin/manager"
+    local bin="$HOME/.local/bin" target="$HOME_DIR/bin/manager" current
     [ "${CHIEF_OF_STAFF_DEBUG:-}" = 1 ] && return 0
-    [ "$(readlink "$bin/manager" 2>/dev/null)" = "$target" ] && return 0
+    current="$(readlink "$bin/manager" 2>/dev/null || true)"
+    [ "$current" = "$target" ] && return 0
+    if [ -n "$current" ] && [ ! -e "$bin/manager" ] && [ "$(basename "$(dirname "$(dirname "$current")")")" = "$(basename "$HOME_DIR")" ]; then
+        ln -sfn "$target" "$bin/manager"           # a dangling link to a moved clone: repoint it
+        echo "manager: relinked $bin/manager -> $target"
+        return 0
+    fi
     if [ -e "$bin/manager" ] || [ -L "$bin/manager" ]; then
-        if [ -L "$bin/manager" ] && [ "$(basename "$(dirname "$(dirname "$(readlink "$bin/manager")")")")" = "$(basename "$HOME_DIR")" ] \
-           && [ ! -e "$bin/manager" ]; then
-            ln -sfn "$target" "$bin/manager"     # a dangling link to an old clone: repoint it
-            echo "manager: relinked $bin/manager -> $target"
-        else
-            echo "manager: $bin/manager is something else; left it alone (the setup offers another name)" >&2
-        fi
+        echo "manager: $bin/manager is something else; left it alone (the setup offers another name)" >&2
         return 0
     fi
     mkdir -p "$bin"
@@ -78,7 +119,7 @@ link_shortcut() {
 
 cd "$HOME_DIR"
 link_shortcut
-if [ ! -f .claude/settings.json ]; then           # not set up yet
+if [ ! -f .claude/settings.json ] && [ $# -eq 0 ]; then   # not set up yet
     missing=""
     for c in claude git python3; do command -v "$c" >/dev/null || missing="$missing $c"; done
     if [ -n "$missing" ]; then
