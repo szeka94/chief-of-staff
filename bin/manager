@@ -7,6 +7,8 @@
 #                            there if it isn't running).
 #   manager <claude args>    runs the manager here in this terminal instead (`manager -c` continues
 #                            the last conversation; `manager -p "…"` for one answer).
+#   manager <cmd> [args]     your fork's own command: runs bin/manager-<cmd> when it exists
+#                            (e.g. bin/manager-status). Upstream never ships a bin/manager-* file.
 #   DEBUG=1 ./bin/manager    rehearse the setup in a throwaway sandbox, standalone from your own
 #                            setup: a fresh copy of this checkout (uncommitted changes included, the
 #                            fork's own files left out), a demo initiative, and a separate HOME, so none
@@ -128,6 +130,8 @@ link_shortcut() {
     [ "${CHIEF_OF_STAFF_DEBUG:-}" = 1 ] && return 0
     current="$(readlink "$bin/manager" 2>/dev/null || true)"
     [ "$current" = "$target" ] && return 0
+    # The same file reached another way (a symlinked folder on the path) is ours too.
+    [ -n "$current" ] && [ -e "$bin/manager" ] && [ "$(realpath_of "$bin/manager")" = "$(realpath_of "$target")" ] && return 0
     if [ -n "$current" ] && [ ! -e "$bin/manager" ] && [ "$(basename "$(dirname "$(dirname "$current")")")" = "$(basename "$HOME_DIR")" ]; then
         ln -sfn "$target" "$bin/manager"           # a dangling link to a moved clone: repoint it
         echo "manager: relinked $bin/manager -> $target"
@@ -196,6 +200,10 @@ gui() {
 
 cd "$HOME_DIR"
 link_shortcut
+case "${1:-}" in
+    ""|-*) ;;
+    *) if [ -x "$HOME_DIR/bin/manager-$1" ]; then cmd="$HOME_DIR/bin/manager-$1"; shift; exec "$cmd" "$@"; fi ;;
+esac
 case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac  # launchers start with a bare PATH
 if [ ! -f .claude/settings.json ] && [ $# -eq 0 ]; then   # not set up yet
     missing=""
