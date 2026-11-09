@@ -1,0 +1,13 @@
+# OS and editor cruft
+.DS_Store
+*.swp
+.idea/
+.vscode/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Claude Code: per-machine settings stay local (the manager's settings.json is committed in a fork)
+.claude/settings.local.json

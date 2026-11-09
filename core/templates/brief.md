@@ -1,0 +1,19 @@
+# Brief: {{what}} ({{date}})
+
+## {{owner}}'s ask
+Their words, quoted.
+
+## Context
+What the agent needs that it can't find in the project: facts, links, earlier decisions.
+
+## Scope
+What's in; what's explicitly out.
+
+## How it ships
+A branch off `{{base}}` and a pull request into it; or, for an investigation, a report from
+`core/templates/report.md` written to `.manager/reports/YYYY-MM-DD-<topic>.md`.
+
+## Limits
+The charter's hard limits that apply, and anything {{owner}} said.
+
+Write for {{owner}}: plain words, outcomes first. Blockers and milestones go to the manager.
