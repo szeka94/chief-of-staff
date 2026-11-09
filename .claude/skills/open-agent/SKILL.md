@@ -63,3 +63,7 @@ herdr-app do space.new '{"name": "<initiative>", "folder": "<where>", "tab": "<t
 - Answer it or nudge it: `hc send <t> "<one line>"` (types the line and presses Enter).
 - When its report or pull request has landed: link it from the TODO, tell the owner, and close
   the tab (`herdr-app do tab.close '{"id": "<tab id>", "confirmed": true}'`). No stale tabs.
+
+## Your fork's own rules
+If `overrides/open-agent.md` exists in this repo, read it now: it holds this fork's additions to this
+skill, and where the two differ, it wins.

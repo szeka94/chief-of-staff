@@ -80,3 +80,7 @@ shop's orders"), that's a source:
    so it loads the new source.
 
 `python3 core/bin/signals.py --list` shows every source, its interval and its health.
+
+## Your fork's own rules
+If `overrides/signals.md` exists in this repo, read it now: it holds this fork's additions to this
+skill, and where the two differ, it wins.

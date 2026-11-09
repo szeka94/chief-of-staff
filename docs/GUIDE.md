@@ -241,14 +241,17 @@ Add a hook only for a failure you've seen, and journal why.
 |---|---|
 | Change how the manager behaves | Ask it: it proposes a diff to `mission.md` |
 | Add a rule for one initiative | That initiative's `charter.md` (hard limits, who decides) |
+| Change how a core skill works for you | `overrides/<skill>.md`: read last, and it wins |
 | Add a workflow of your own | A skill: `.claude/skills/<your-name>/SKILL.md` |
 | Add an initiative | Ask the manager *(the add-initiative skill comes in step 5)* |
 | Watch a new kind of event | A signal source: ask the manager, or copy `core/templates/source.py` to `sources/` |
 | Mirror your files to Notion, Obsidian or anything else | A sync exporter *(step 4)* |
 | Brand your PDFs | A brand pack *(step 4)* |
 
-Don't edit upstream's files (section 11). If a core skill doesn't fit, write your own skill
-under another name, or improve the core one upstream.
+Don't edit upstream's files (section 11). To change how a core skill works for you, write
+`overrides/<skill>.md`: every core skill reads its override last, and the override wins where they
+differ (your own rules on top of `memory-routing`, say). For a whole new workflow, write your own
+skill under another name. To improve a core skill for everyone, send it upstream.
 
 ## 11. Upstream and forks
 
@@ -258,7 +261,7 @@ Two kinds of files live in a fork, and they never overlap, so pulling improvemen
 |---|---|
 | `README.md`, `docs/`, `bin/manager` | `mission.md`, `state.md`, `journal.md`, `TODO.md`, `IDEAS.md` |
 | `core/` (templates, scripts, scheduling examples, tests) | `initiatives/`, `reports/`, `archive/`, `briefings/` |
-| `.claude/skills/` (the core skills) | `.claude/settings.json` |
+| `.claude/skills/` (the core skills) | `.claude/settings.json`, `overrides/` (your rules for core skills) |
 | `.claude/agents/manager.md` (a link to `mission.md`) | your own skills: `.claude/skills/<any other name>/` |
 
 - **Get improvements:** `git pull upstream main`. It only touches upstream's files. The `upstream`
