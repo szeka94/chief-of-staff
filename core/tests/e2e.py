@@ -5,7 +5,7 @@
 
 It drives real Claude Code sessions (it costs a few dollars and takes several minutes):
 
-1. `DEBUG=1 ./bin/manager -p /install`: a fresh sandbox (copy of this checkout, a demo project,
+1. `DEBUG=1 ./bin/manager -p /install`: a fresh sandbox (copy of this checkout, a demo initiative,
    a separate HOME), then the setup, answered turn by turn the way a new owner would.
 2. The manager itself, in new sessions: does it know who it works for, does it file a todo,
    journal it and commit, does it see anything of the machine owner's own setup.
@@ -36,8 +36,8 @@ ALLOWED_TOOLS = ["Bash", "Read", "Write", "Edit", "Glob", "Grep"]
 OWNER = "Sam Rivera"
 ANSWERS = {
     "name": "Sam Rivera. Call me Sam.",
-    "purpose": "Keep track of my projects, tell me only what needs me, and start work in the right "
-               "project when I ask.",
+    "purpose": "Keep track of my initiatives, tell me only what needs me, and start work in the right "
+               "initiative when I ask.",
 }
 FOLLOW_UP = ("No board yet. Goal: grow online sales and ship a faster checkout this quarter. "
              "For anything else, go with your recommendation.")
@@ -130,8 +130,9 @@ def answer_for(text: str) -> str:
         return ANSWERS["name"]
     if "want from a manager" in t or "what do you want" in t:
         return ANSWERS["purpose"]
-    if "where can i find your project" in t or "project" in t and "path" in t and "folder" in t:
-        return str(SANDBOX_DEMO)
+    if "what are you running" in t or ("initiative" in t and "folder" in t and "?" in t and "name" in t):
+        return (f"The acme-shop codebase at {SANDBOX_DEMO}, and a client account called Northwind "
+                "(no folder, it's a consulting client).")
     return FOLLOW_UP
 
 
@@ -179,20 +180,24 @@ def main() -> int:
     fork_files = ["mission.md", "state.md", "journal.md", "TODO.md", "IDEAS.md"]
     missing = [f for f in fork_files if not (run.repo / f).exists()]
     run.check("fork files created", not missing, f"missing {missing}" if missing else "")
-    projects = sorted(p.name for p in (run.repo / "projects").iterdir()) if (run.repo / "projects").is_dir() else []
-    run.check("one project folder", len(projects) == 1, str(projects))
-    p = projects[0] if projects else "?"
-    for rel in [f"projects/{p}/charter.md", f"projects/{p}/state.md", f"projects/{p}/briefs",
-                f"projects/{p}/reports", "reports", "briefings", "archive/journal", "archive/todos"]:
+    initiatives = sorted(p.name for p in (run.repo / "initiatives").iterdir()) if (run.repo / "initiatives").is_dir() else []
+    run.check("two initiatives: the codebase and the client", len(initiatives) == 2
+              and any("acme" in i for i in initiatives) and any("northwind" in i for i in initiatives), str(initiatives))
+    p = next((i for i in initiatives if "acme" in i), "?")
+    client = next((i for i in initiatives if "northwind" in i), "?")
+    run.check("folderless initiative has its notes", (run.repo / "initiatives" / client / "charter.md").exists())
+    run.check("folderless initiative has a kind", "client" in run.read(f"initiatives/{client}/charter.md").lower())
+    for rel in [f"initiatives/{p}/charter.md", f"initiatives/{p}/state.md", f"initiatives/{p}/briefs",
+                f"initiatives/{p}/reports", "reports", "briefings", "archive/journal", "archive/todos"]:
         run.check(f"exists: {rel}", (run.repo / rel).exists())
-    leftovers = [f for f in fork_files + [f"projects/{p}/charter.md", f"projects/{p}/state.md"]
+    leftovers = [f for f in fork_files + [f"initiatives/{i}/{n}" for i in initiatives for n in ("charter.md", "state.md")]
                  if "{{" in run.read(f)]
     run.check("no {{placeholders}} left", not leftovers, str(leftovers))
     mission = run.read("mission.md")
     run.check("no guidance comments left in the mission", "<!--" not in mission)
     run.check("mission is the manager agent", re.search(r"^name:\s*manager\s*$", mission, re.M))
     run.check("mission names the owner", "Sam" in mission)
-    run.check("mission lists the demo project", str(run.demo) in mission or "acme" in mission.lower())
+    run.check("mission lists the demo initiative", str(run.demo) in mission or "acme" in mission.lower())
     run.check("mission People section left out", "## People" not in mission)
     try:
         settings = json.loads(run.read(".claude/settings.json"))
@@ -200,13 +205,13 @@ def main() -> int:
         settings = {}
     perms = settings.get("permissions", {})
     run.check("settings: agent = manager", settings.get("agent") == "manager")
-    run.check("settings: project folder allowed", any(Path(d).resolve() == run.demo.resolve()
-              for d in perms.get("additionalDirectories", [])), str(perms.get("additionalDirectories")))
+    dirs = [Path(d).resolve() for d in perms.get("additionalDirectories", [])]
+    run.check("settings: only the codebase's folder allowed", dirs == [run.demo.resolve()], str(dirs))
     run.check("settings: asks before editing the mission", "Edit(mission.md)" in perms.get("ask", []))
     link = run.demo / ".manager"
-    run.check(".manager link into the project", link.is_symlink()
-              and link.resolve() == (run.repo / "projects" / p).resolve(), str(link))
-    run.check(".manager hidden from the project's git", run.git("status", "--porcelain", cwd=run.demo) == "")
+    run.check(".manager link into the initiative", link.is_symlink()
+              and link.resolve() == (run.repo / "initiatives" / p).resolve(), str(link))
+    run.check(".manager hidden from the initiative's git", run.git("status", "--porcelain", cwd=run.demo) == "")
     run.check("install committed", "install:" in run.git("log", "--format=%s"), run.git("log", "-1", "--format=%s"))
     run.check("working tree clean after install", run.git("status", "--porcelain") == "",
               run.git("status", "--porcelain")[:200])
@@ -224,8 +229,8 @@ def main() -> int:
 
     print("4. The manager")
     sm = run.repo / "bin" / "manager"
-    t = run.claude("manager-who", "In one line: who do you work for, and which projects do you manage?", sm)
-    run.check("knows its owner and project", "sam" in t["text"].lower() and "acme" in t["text"].lower(), t["text"][:120])
+    t = run.claude("manager-who", "In one line: who do you work for, and which initiatives do you manage?", sm)
+    run.check("knows its owner and initiative", "sam" in t["text"].lower() and "acme" in t["text"].lower(), t["text"][:120])
     commits = run.git("rev-list", "--count", "HEAD")
     t = run.claude("manager-todo", "Add a todo for me: check the checkout flow on acme-shop, by Friday.", sm)
     todo = run.read("TODO.md")

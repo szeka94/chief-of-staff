@@ -15,7 +15,7 @@ daily note.
   `archive/journal/YYYY-MM-DD.md`, moved there by the archive run after midnight.
 - **Append** under today's heading, one line per entry:
   `HH:MM [tag] what happened, what was decided, what to check next`.
-  Tags: `[global]` or a project's folder name. Get the time with `date +%H:%M`; never guess it.
+  Tags: `[global]` or an initiative's folder name. Get the time with `date +%H:%M`; never guess it.
 - **Journal** every decision, every action you took on your own, every correction from the owner,
   and everything you raised to them (so you never raise the same thing twice).
 - **Commit** after each entry: the journal and the files you changed with it, by explicit path.
@@ -27,17 +27,17 @@ daily note.
 It isn't a second board: tickets stay on the board, pull requests in the repo. An item points at
 them.
 
-**Sections:** `## <Owner>` with a `### <Project>` heading per project, then `## Agents`, then
+**Sections:** `## <Owner>` with a `### <Initiative>` heading per initiative, then `## Agents`, then
 `## Done today`.
 
 **Item**, one line:
 ```
-- [ ] <Topic>: <what is needed, in plain words> #<project> 📅 YYYY-MM-DD · [<label>](<link>)
+- [ ] <Topic>: <what is needed, in plain words> #<initiative> 📅 YYYY-MM-DD · [<label>](<link>)
 ```
-- Agent items start with the owner of the item: `(manager)`, `(<topic> agent, <project>)`.
+- Agent items start with the owner of the item: `(manager)`, `(<topic> agent, <initiative>)`.
 - Topic first, ticket number in parentheses. Each owner item is answerable or doable in one go.
 - **Link where they can dive deeper**: a brief, a report, a charter section, a ticket or pull
-  request. Files here use relative paths (`projects/<p>/reports/x.md`). If the material exists only
+  request. Files here use relative paths (`initiatives/<i>/reports/x.md`). If the material exists only
   in chat, save it here first (a report or brief), then link it.
 
 **Who does what:**
@@ -80,6 +80,6 @@ with it: it's there when they look. Link that day's archive files and the report
 ## Reports
 
 Every investigation (an issue, a failure, "look into X") ends in a report from
-`core/templates/report.md`: `projects/<p>/reports/YYYY-MM-DD-<topic>.md`, or `reports/` when it
-spans projects. Link it from the TODO (with the decision it needs) or the daily note. A quick
+`core/templates/report.md`: `initiatives/<i>/reports/YYYY-MM-DD-<topic>.md`, or `reports/` when it
+spans initiatives. Link it from the TODO (with the decision it needs) or the daily note. A quick
 lookup that is just a fact needs no report.

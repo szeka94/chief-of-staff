@@ -13,7 +13,7 @@ The one thing that matters most today, and why.
 At most three.
 
 ## Since yesterday
-By project: what changed, what landed, what is stuck.
+By initiative: what changed, what landed, what is stuck.
 
 ## Links
 Yesterday's archive (`archive/journal/`, `archive/todos/`), today's reports, the TODO.

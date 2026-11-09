@@ -1,12 +1,12 @@
 ---
 name: memory-routing
-description: Decide where a fact, preference, gotcha, correction or commitment is saved, and in which section of which file. Covers the mission, the portfolio state, a project's charter or state, IDEAS, the journal, a project's own memory, and the manager's own memory. Use before saving anything durable, when setting up a new project's files, and for the weekly hygiene pass.
+description: Decide where a fact, preference, gotcha, correction or commitment is saved, and in which section of which file. Covers the mission, the portfolio state, an initiative's charter or state, IDEAS, the journal, an initiative's own memory, and the manager's own memory. Use before saving anything durable, when setting up a new initiative's files, and for the weekly hygiene pass.
 ---
 
 # Memory routing
 
-Every fact has exactly one owner. This skill names no project: a project is any row of the
-mission's Projects table, and `<p>` is its folder under `projects/`.
+Every fact has exactly one owner. This skill names no initiative: an initiative is any row of the
+mission's Initiatives table, and `<i>` is its folder under `initiatives/`.
 
 ## 1. Which file
 
@@ -19,34 +19,34 @@ Ask these in order and stop at the first yes:
    - Until they say yes: the journal, plus your own auto-memory so the next session knows.
 2. **True of the owner in every Claude session, on any machine** (how they like to work)?
    → Suggest they add it to their own global `~/.claude/CLAUDE.md`. Show the line; don't write it.
-3. **A codebase or dev gotcha in one project** (a command, a trap, a convention)? → That project's
+3. **A codebase or dev gotcha in one initiative** (a command, a trap, a convention)? → That initiative's
    own memory or `CLAUDE.md`, written by an agent working there (through a pull request if the
    team should see it). Not here.
 4. **A gotcha in the manager's own tooling?** → Your auto-memory.
-5. **A stable fact about one project** (what it is, who decides, a hard limit, a person, where
-   something lives)? → `projects/<p>/charter.md`.
-6. **A live fact about one project** (what is happening, open, decided, at risk)?
-   → `projects/<p>/state.md`.
-7. **A live fact that spans projects, or belongs to none** (time, deadlines, commitments across
-   projects)? → `state.md`.
-8. **A future idea**, no commitment or date? → `IDEAS.md`, under its project.
+5. **A stable fact about one initiative** (what it is, who decides, a hard limit, a person, where
+   something lives)? → `initiatives/<i>/charter.md`.
+6. **A live fact about one initiative** (what is happening, open, decided, at risk)?
+   → `initiatives/<i>/state.md`.
+7. **A live fact that spans initiatives, or belongs to none** (time, deadlines, commitments across
+   initiatives)? → `state.md`.
+8. **A future idea**, no commitment or date? → `IDEAS.md`, under its initiative.
 9. **Something to do?** → `TODO.md` (rules in the `records` skill).
 10. **Something that happened, and why** (a decision, an action, a correction received)?
-    → `journal.md`, tagged `[<p>]` or `[global]`. It is also where a fact's history lives once the
+    → `journal.md`, tagged `[<i>]` or `[global]`. It is also where a fact's history lives once the
     state files have moved on.
 
 **Borderline rules:**
-- **A commitment** the owner made goes to the state of the project it serves; one that spans
-  projects, or serves none, goes to `state.md`.
-- **People** go in the charter of the project they belong to. Someone across projects is described
-  once, in their main project's charter, and the others point at it. The mission's People section
+- **A commitment** the owner made goes to the state of the initiative it serves; one that spans
+  initiatives, or serves none, goes to `state.md`.
+- **People** go in the charter of the initiative they belong to. Someone across initiatives is described
+  once, in their main initiative's charter, and the others point at it. The mission's People section
   holds only what the owner chose to put there.
 - **What live sources already show** (open pull requests, running agents, board counts) is not
   stored. Write it only as a dated observation that supports a decision or a trend.
 
 ## 2. File shapes
 
-The templates in `core/templates/` are the shapes: `state.md`, `charter.md`, `project-state.md`.
+The templates in `core/templates/` are the shapes: `state.md`, `charter.md`, `initiative-state.md`.
 Keep their sections and order. Leave a section out when it has nothing, rather than writing
 "none". Each file stays at about one screen.
 
@@ -56,7 +56,7 @@ Keep their sections and order. Leave a section out when it has nothing, rather t
 - **Rewrite in place.** Replace a superseded fact; never stack "older" snapshots below it. The
   journal and git keep the history.
 - **One fact, one place.** Before writing, search the other files
-  (`grep -rni <key term> *.md projects/`). If the fact is already elsewhere, move it to its owner
+  (`grep -rni <key term> *.md initiatives/`). If the fact is already elsewhere, move it to its owner
   and delete the copy.
 - **Verify before relying on it.** A saved fact that names a file, a flag, an id or a person's
   status is checked before you act on it. Fix it when it's stale.

@@ -1,22 +1,24 @@
-# {{Project}}
+# {{Initiative}}
 
 <!-- Stable facts; changes rarely. What is happening now goes in state.md. -->
 
 ## What and why
-What it is, who it is for, and {{owner}}'s role in it. Goals: see the mission.
+What it is, who it is for, and {{owner}}'s role in it. Kind: {{kind}} (codebase, client, marketing,
+or anything else). Goals: see the mission.
 
 ## Where things are
-- Path: `{{path}}` · repo `{{owner/repo}}` → `{{base}}`
-- Board: {{board}} · ticket format: {{where the project's ticket conventions live}}
-- Launcher (how an agent starts here): `{{launcher}}` · envs: {{local / staging / production}}
-- Project CLI, if any: `{{cli}}`
-- Project memory: {{the project's own CLAUDE.md and agent memory}}
+<!-- Keep the lines that apply; a client account or a marketing push may have none of the code ones. -->
+- Its own folder: `{{path}}` (sees these notes as `.manager/`), or none: agents work in this folder
+- Repo: `{{owner/repo}}` → `{{base}}` · board: {{board}} · ticket format: {{where its conventions live}}
+- How an agent starts here: `{{launcher}}` · envs: {{local / staging / production}}
+- Its CLI, if any: `{{cli}}` · its own memory: {{its CLAUDE.md and agent memory}}
+- Documents, drives, accounts: {{where the rest lives}}
 
 ## Who decides
 Who merges, who releases, what the manager may do alone here.
 
 ## Hard limits
-Project rules that beat any global principle, each with its reason.
+Initiative rules that beat any global principle, each with its reason.
 
 ## People
-Who is who on this project, and anything to be careful about.
+Who is who on this initiative, and anything to be careful about.

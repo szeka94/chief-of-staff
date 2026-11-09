@@ -6,7 +6,7 @@
 #                            Arguments go to claude (`manager -c` continues the last conversation).
 #   DEBUG=1 ./bin/manager    rehearse the setup in a throwaway sandbox, standalone from your own
 #                            setup: a fresh copy of this checkout (uncommitted changes included, the
-#                            fork's own files left out), a demo project, and a separate HOME, so none
+#                            fork's own files left out), a demo initiative, and a separate HOME, so none
 #                            of your ~/.claude (CLAUDE.md, settings, hooks, skills, memory),
 #                            ~/.claude.json, claude.ai connectors, git config or ~/.local/bin tools
 #                            take part. Each run from
@@ -26,7 +26,7 @@ HOME_DIR="$(cd "$(dirname "$self")/.." && pwd)"
 MARKER=".chief-of-staff-sandbox"              # in a sandbox's root, beside repo/
 
 # The fork's own files: never copied into a sandbox, so its setup starts from nothing.
-FORK_LOCAL='^(mission\.md|state\.md|journal\.md|TODO\.md|IDEAS\.md|\.claude/settings\.json|(projects|reports|archive|briefings)/)'
+FORK_LOCAL='^(mission\.md|state\.md|journal\.md|TODO\.md|IDEAS\.md|\.claude/settings\.json|(initiatives|reports|archive|briefings)/)'
 
 realpath_of() { python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"; }
 
@@ -59,7 +59,7 @@ new_sandbox() {  # $1: the sandbox folder
     git -C "$sb/repo" "${g[@]}" commit -q -m "sandbox: copy of $HOME_DIR"
     git -C "$demo" init -q -b main && git -C "$demo" add README.md CLAUDE.md
     git -C "$demo" "${g[@]}" commit -q -m init
-    echo "DEBUG: sandbox $sb/repo · demo project $demo · separate HOME $sb/home" >&2
+    echo "DEBUG: sandbox $sb/repo · demo initiative $demo · separate HOME $sb/home" >&2
 }
 
 # A separate HOME for everything run from here on. Your Claude Code login is copied in (Linux keeps

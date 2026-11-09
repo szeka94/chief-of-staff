@@ -4,7 +4,7 @@
 Their words, quoted.
 
 ## Context
-What the agent needs that it can't find in the project: facts, links, earlier decisions.
+What the agent needs that it can't find in the initiative: facts, links, earlier decisions.
 
 ## Scope
 What's in; what's explicitly out.

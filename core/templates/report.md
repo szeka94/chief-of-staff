@@ -1,6 +1,6 @@
 # {{Topic}}: {{the question, in one line}} ({{date}})
 
-**Project:** {{project}} · **Asked by:** {{owner}}, "{{their words}}" · **Written by:** {{agent}}
+**Initiative:** {{initiative}} · **Asked by:** {{owner}}, "{{their words}}" · **Written by:** {{agent}}
 
 ## Answer
 Two or three sentences: what's going on and what to do about it. Someone who reads only this

@@ -6,21 +6,22 @@ This is the long explanation. The README has the short one and the setup steps.
 
 ## 1. The idea
 
-You run several projects. Each has its own repo, its own agents and its own board, and each wants
+You run several initiatives: a codebase, a client account, a marketing push, anything with a goal.
+Each has its own tools, agents and people, and each wants
 your attention. The manager is the one session you talk to about all of them:
 
-- it **holds the picture** across the projects, in files it keeps current;
-- it **routes work**: a question goes to a subagent that reads the project, a task goes to an
-  agent it opens in the project's own space, a ticket goes to the project's board;
+- it **holds the picture** across the initiatives, in files it keeps current;
+- it **routes work**: a question goes to a subagent that reads the initiative, a task goes to an
+  agent it opens in the initiative's own space, a ticket goes to the initiative's board;
 - it **keeps the machinery running**, and handles the chores itself;
 - it **stays quiet** until something needs you, then asks in one line, with a recommendation.
 
-You can look away from any project and trust that nothing falls through. When you look back, one
+You can look away from any initiative and trust that nothing falls through. When you look back, one
 message tells you where things stand.
 
 ## 2. The layout *(coming in step 3)*
 
-The [Herdr](https://herdr.dev) GUI: a 👑 manager space, one space per project, one tab per agent.
+The [Herdr](https://herdr.dev) GUI: a 👑 manager space, one space per initiative, one tab per agent.
 Herdr is required; `/install` installs it with Herdr's official installer (macOS on Apple silicon,
 or Linux), which also brings `hc`, the core the manager drives.
 
@@ -33,7 +34,7 @@ The manager is a Claude Code **agent**, and this folder is its home:
   and system prompt.
 
 So any `claude` started in this folder *is* the manager, and there is only ever one. Agents the
-manager opens for work start in the project's folder instead, where they load that project's own
+manager opens for work start in the initiative's folder instead, where they load that initiative's own
 `CLAUDE.md`, memory and tools. They are never managers.
 
 Before `/install`, the folder has no settings, so `claude` here starts as a normal session. That
@@ -51,7 +52,7 @@ so a sandbox under your HOME would see your `~/.claude/CLAUDE.md`. `bin/manager`
 folder with a `CLAUDE.md` above it. Each run from a real checkout starts
 over. The sandbox holds:
 - `repo/`: a copy of this checkout, uncommitted changes included, the fork's own files left out;
-- `acme-shop/`: a demo project to give the setup;
+- `acme-shop/`: a demo initiative to give the setup;
 - `home/`: a separate HOME. None of your `~/.claude` (CLAUDE.md, settings, hooks, skills, memory),
   `~/.claude.json`, claude.ai connectors, git config or `~/.local/bin` tools take part; PATH holds
   only system tools plus `claude` and `python3`. Your Claude Code login is copied in (on macOS,
@@ -77,12 +78,12 @@ real Claude sessions, so it costs a few dollars and takes several minutes.
 | Section | What it holds |
 |---|---|
 | Purpose | What the manager is for, in the owner's words |
-| Goals | Per project, two or three lines of direction. This week's issues live elsewhere |
-| Projects | One row per project: folder, path, repo, board, how an agent starts there |
+| Goals | Per initiative, two or three lines of direction. This week's issues live elsewhere |
+| Initiatives | One row per initiative: kind, notes folder, its own folder if any, repo, board, how an agent starts |
 | People | Who the manager should know about. Empty at install; added when the owner tells it |
 | Principles | How it behaves, each with the reason behind it |
 | Authority | What it may do alone, when it must ask, and the hard limits nothing overrides |
-| Focus | How it works on one project without drowning in it |
+| Focus | How it works on one initiative without drowning in it |
 | Talking to the owner | The briefing and proposal shapes |
 | Memory and files | Which file owns which kind of fact |
 | Starting a session | What it reads first |
@@ -96,21 +97,23 @@ hard limit in the mission itself, and the settings ask before any edit to `missi
 
 | File | What it is | Shape |
 |---|---|---|
-| `state.md` | Facts that span projects: time, deadlines, commitments | Dated, rewritten in place |
-| `projects/<p>/charter.md` | A project's **stable** facts: what, where, who decides, hard limits, people | Changes rarely |
-| `projects/<p>/state.md` | What is **happening** in a project now | Dated, rewritten in place |
+| `state.md` | Facts that span initiatives: time, deadlines, commitments | Dated, rewritten in place |
+| `initiatives/<i>/charter.md` | An initiative's **stable** facts: what, where, who decides, hard limits, people | Changes rarely |
+| `initiatives/<i>/state.md` | What is **happening** in an initiative now | Dated, rewritten in place |
 | `journal.md` | What happened today, and why | Append-only, `HH:MM [tag] …` |
 | `TODO.md` | One list: the owner's items, and the agents' | One line per item, ticked when done |
 | `IDEAS.md` | Things we might do one day | No dates, no commitment |
-| `projects/<p>/briefs/` | What an agent is asked to do | From `core/templates/brief.md` |
-| `projects/<p>/reports/`, `reports/` | What comes back from an investigation | From `core/templates/report.md` |
+| `initiatives/<i>/briefs/` | What an agent is asked to do | From `core/templates/brief.md` |
+| `initiatives/<i>/reports/`, `reports/` | What comes back from an investigation | From `core/templates/report.md` |
 
 **Charter vs state:** if it will still be true in a month, it goes in the charter. If it is about
 this week, it goes in state. History lives in the journal and in git, never in stacked "older"
 sections.
 
-**The `.manager` link.** Each project's folder here is linked into the project as `.manager/`
-(kept out of the project's git). An agent working in the project reads its brief at
+**Initiatives with and without a folder.** A codebase (or anything else with a folder of its own) gets
+its notes folder linked into it as `.manager/`, kept out of its git. An initiative without one (a
+client account, a marketing push) lives in its notes folder here, and its agents start there.
+**The `.manager` link:** An agent working in the initiative reads its brief at
 `.manager/briefs/<topic>.md` and writes its report to `.manager/reports/`, and the manager sees
 both in its own tree.
 
@@ -119,7 +122,7 @@ journal entry. A restart or a compaction loses nothing.
 
 **Two skills keep the files honest:**
 - `memory-routing` decides where a fact goes: ten questions in order, stop at the first yes
-  (behaviour → the mission, with the owner's word; a stable project fact → its charter; a live one
+  (behaviour → the mission, with the owner's word; a stable initiative fact → its charter; a live one
   → its state; a future idea → IDEAS; what happened → the journal…). One fact, one place, dated,
   rewritten in place, and a weekly hygiene pass to move what drifted.
 - `records` holds the rules for the journal, the TODO, IDEAS, the daily note and reports: the line
@@ -155,7 +158,7 @@ journal entry. A restart or a compaction loses nothing.
 
 ## 7. Opening agents *(coming in step 3)*
 
-Brief → a tab in the project's space → a report back.
+Brief → a tab in the initiative's space → a report back.
 
 ## 8. Signals *(coming in step 4)*
 
@@ -171,9 +174,9 @@ The skeleton ships no hooks: the mission's rules are enough until one of them fa
 | You want to… | Put it in |
 |---|---|
 | Change how the manager behaves | Ask it: it proposes a diff to `mission.md` |
-| Add a rule for one project | That project's `charter.md` (hard limits, who decides) |
+| Add a rule for one initiative | That initiative's `charter.md` (hard limits, who decides) |
 | Add a workflow of your own | A skill: `.claude/skills/<your-name>/SKILL.md` |
-| Add a project | Ask the manager *(the add-project skill comes in step 5)* |
+| Add an initiative | Ask the manager *(the add-initiative skill comes in step 5)* |
 | Watch a new kind of event | A signal source *(step 4)* |
 | Mirror your files to Notion, Obsidian or anything else | A sync exporter *(step 4)* |
 | Brand your PDFs | A brand pack *(step 4)* |
@@ -188,7 +191,7 @@ Two kinds of files live in a fork, and they never overlap, so pulling improvemen
 | Owned by upstream (don't edit in your fork) | Owned by your fork (upstream never ships these) |
 |---|---|
 | `README.md`, `docs/`, `bin/manager` | `mission.md`, `state.md`, `journal.md`, `TODO.md`, `IDEAS.md` |
-| `core/` (templates, scripts, scheduling examples, tests) | `projects/`, `reports/`, `archive/`, `briefings/` |
+| `core/` (templates, scripts, scheduling examples, tests) | `initiatives/`, `reports/`, `archive/`, `briefings/` |
 | `.claude/skills/` (the core skills) | `.claude/settings.json` |
 | `.claude/agents/manager.md` (a link to `mission.md`) | your own skills: `.claude/skills/<any other name>/` |
 

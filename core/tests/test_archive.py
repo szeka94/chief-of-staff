@@ -20,7 +20,7 @@ TODO = f"""# TODO
 
 ## Owner
 
-### Project A
+### Initiative A
 - [ ] Open item #a
 - [x] Ticked today, no date #a
 - [x] Done yesterday #a ✅ {YESTERDAY}

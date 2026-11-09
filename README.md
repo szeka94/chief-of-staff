@@ -1,6 +1,6 @@
 # chief-of-staff
 
-One manager for all your projects, in Claude Code. How it works: [docs/GUIDE.md](docs/GUIDE.md).
+One manager for all your initiatives, in Claude Code. How it works: [docs/GUIDE.md](docs/GUIDE.md).
 
 ```bash
 # fork this repo (private), then:

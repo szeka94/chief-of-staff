@@ -1,6 +1,6 @@
 ---
 name: install
-description: Turn a fresh clone of chief-of-staff into the owner's working manager (started by `./bin/manager` on its first run). Interviews the owner (name, what they want from a manager, where their projects are), creates the manager's files from core/templates, links each project to its folder, and writes .claude/settings.json last, after which `claude` in this folder starts as the manager. Use on "/install", "set this up", or when the repo has no .claude/settings.json yet.
+description: Turn a fresh clone of chief-of-staff into the owner's working manager (started by `./bin/manager` on its first run). Interviews the owner (name, what they want from a manager, where their initiatives are), creates the manager's files from core/templates, links each initiative to its folder, and writes .claude/settings.json last, after which `claude` in this folder starts as the manager. Use on "/install", "set this up", or when the repo has no .claude/settings.json yet.
 ---
 
 # Install
@@ -13,9 +13,9 @@ short messages: the owner may not be technical. Ask only what you can't find out
 
 **Debug mode.** If `echo "${CHIEF_OF_STAFF_DEBUG:-}"` prints `1`, this is a throwaway sandbox
 (`DEBUG=1 ./bin/manager`). Say so in your first line, then run every section as usual inside this
-repo and in projects under the sandbox folder, but **change nothing outside it**: don't install
+repo and in initiatives under the sandbox folder, but **change nothing outside it**: don't install
 Herdr, don't schedule the archive, don't put `manager` on PATH, don't edit shell profiles, don't
-link into a project outside the sandbox. For each of those, show the command you would have run.
+link into an initiative outside the sandbox. For each of those, show the command you would have run.
 
 ## 0. Check where you are
 
@@ -23,7 +23,7 @@ link into a project outside the sandbox. For each of those, show the command you
 - If `.claude/settings.json` already exists, this fork is installed. Say so and stop, unless the
   owner asks to redo a section; then do only that section.
 - If any fork file already exists (`mission.md`, `state.md`, `journal.md`, `TODO.md`, `IDEAS.md`,
-  `projects/`), never overwrite it. Show the owner what exists and ask.
+  `initiatives/`), never overwrite it. Show the owner what exists and ask.
 - Note the OS (`uname -s`), and check `git` and `python3` are present. If something is missing,
   tell the owner the one command that installs it (macOS: Homebrew) and wait.
 - **macOS:** if the repo sits under `~/Documents`, `~/Desktop` or `~/Downloads`, warn the owner
@@ -55,7 +55,7 @@ The manager and the agents it opens run in the Herdr GUI: the `herdr-app` window
 
 ## 1. Interview
 
-**One question at a time.** Start with one line: "Just 3 questions, then I'll look your projects
+**One question at a time.** Start with one line: "Just 3 questions, then I'll look your initiatives
 up myself." Then ask Q1, wait for the answer, ask Q2, and so on. Each with your recommended answer
 where you have one:
 
@@ -68,23 +68,27 @@ where you have one:
 1. **Your name**, and how the manager should address you.
 2. **What do you want from a manager?** Two or three lines, in their own words. It goes into the
    mission's Purpose.
-3. **Where can I find your projects?** Folder paths, one per project (at least one recommended).
-   None is fine too: projects can be added later by asking the manager. In debug mode, recommend
-   the demo project `../acme-shop` beside this repo.
+3. **What are you running?** Your initiatives: a codebase, a client account, a marketing push,
+   anything with a goal. For each, a folder if it has one, or just a name (at least one
+   recommended). None is fine too: initiatives can be added later by asking the manager. In debug
+   mode, recommend the demo initiative `../acme-shop` beside this repo.
 
-### Look each project up
-Facts are your job, never the owner's. For each path:
+### Look each initiative up
+Facts are your job, never the owner's. Give each initiative a short lowercase name (from its
+folder, repo or what they called it) and a kind (codebase, client, marketing, or their own word).
+For each one with a folder:
 - is it a git repo; its remote (`git -C <path> remote get-url origin`) and default branch;
 - its `CLAUDE.md` and README: one line on what it is;
-- a launcher (`command -v claude-<name>`) or project CLI (`command -v <name>`), if any; otherwise
+- a launcher (`command -v claude-<name>`) or initiative CLI (`command -v <name>`), if any; otherwise
   an agent starts there with plain `claude` in the folder;
-- a short lowercase folder name for it (from the folder or repo name).
+
+An initiative without a folder has its notes here only; its agents start in `initiatives/<i>/`.
 
 ### Only what's missing
-Show what you found per project in a line or two. Then ask only what you couldn't find, still one
+Show what you found per initiative in a line or two. Then ask only what you couldn't find, still one
 question at a time, saying how many there are ("2 more, for acme-shop"): typically the board (if
-any) and two or three lines on where the project is going (its goals). Recommend an answer each
-time. A project with nothing missing gets no questions.
+any) and two or three lines on where the initiative is going (its goals). Recommend an answer each
+time. An initiative with nothing missing gets no questions.
 
 ## 2. Create the files
 
@@ -97,43 +101,43 @@ Copy each template from `core/templates/` to its place, then fill it:
 | `journal.md` | `journal.md` |
 | `TODO.md` | `TODO.md` |
 | `IDEAS.md` | `IDEAS.md` |
-| `charter.md` | `projects/<p>/charter.md`, one per project |
-| `project-state.md` | `projects/<p>/state.md`, one per project |
+| `charter.md` | `initiatives/<i>/charter.md`, one per initiative |
+| `initiative-state.md` | `initiatives/<i>/state.md`, one per initiative |
 
-Also create `projects/<p>/briefs/`, `projects/<p>/reports/`, `reports/`, `briefings/`,
+Also create `initiatives/<i>/briefs/`, `initiatives/<i>/reports/`, `reports/`, `briefings/`,
 `archive/journal/` and `archive/todos/`, each with a `.gitkeep`. The brief, report and daily-note
 templates stay in `core/templates/`; the manager reads them from there.
 
 **Filling:**
 - Replace every `{{placeholder}}` with the owner's answers or the facts you found. `{{home}}` is
   this repo's absolute path; `{{today}}` is today's date, `YYYY-MM-DD`.
-- Repeat the blocks that are per project (the Goals bullet, the Projects table row, the TODO and
-  IDEAS `### <Project>` / `## <Project>` headings), once per project.
+- Repeat the blocks that are per initiative (the Goals bullet, the Initiatives table row, the TODO and
+  IDEAS `### <Initiative>` / `## <Initiative>` headings), once per initiative.
 - Delete every `<!-- … -->` guidance comment once its section is filled.
 - Where you have nothing for a section, leave the section out rather than writing "none".
 - The mission's `People` section is left out at install: the owner adds people later by telling
   the manager who it should know about.
 - Keep the mission's principles as they are. They grow later, from the owner's corrections.
 
-**Check:** `grep -rn '{{' mission.md state.md journal.md TODO.md IDEAS.md projects/` prints
+**Check:** `grep -rn '{{' mission.md state.md journal.md TODO.md IDEAS.md initiatives/` prints
 nothing.
 
-## 3. Link each project to its folder
+## 3. Link each initiative to its folder
 
-For each project with a path:
+For each initiative with a folder of its own (skip the rest):
 
 ```bash
-ln -s "<this repo>/projects/<p>" "<project root>/.manager"
+ln -s "<this repo>/initiatives/<i>" "<its folder>/.manager"
 ```
 
 In a git repo, keep the link out of the team's history without touching their `.gitignore`:
 
 ```bash
-echo "/.manager" >> "$(git -C "<project root>" rev-parse --git-common-dir)/info/exclude"
-git -C "<project root>" status --short | grep -q '\.manager' && echo "still visible: check"
+echo "/.manager" >> "$(git -C "<its folder>" rev-parse --git-common-dir)/info/exclude"
+git -C "<its folder>" status --short | grep -q '\.manager' && echo "still visible: check"
 ```
 
-An agent working in the project now sees its briefs and reports as `.manager/briefs/` and
+An agent working in the initiative now sees its briefs and reports as `.manager/briefs/` and
 `.manager/reports/`.
 
 ## 4. The daily cycle
@@ -166,7 +170,7 @@ works from anywhere. Skip this section in debug mode.
 ## 6. Write the settings (last)
 
 Copy `core/templates/settings.json` to `.claude/settings.json` and fill it:
-- `permissions.additionalDirectories`: every project path, so the manager can read them.
+- `permissions.additionalDirectories`: every initiative's own folder, so the manager can read them.
 - `permissions.ask`: keep `Edit(mission.md)` as it is.
 
 Check it parses: `python3 -m json.tool .claude/settings.json`.
@@ -174,12 +178,12 @@ Check it parses: `python3 -m json.tool .claude/settings.json`.
 ## 7. Commit
 
 Stage the files you created **by explicit path** (never `git add -A` or `git add .`) and commit:
-`install: <owner>'s manager with <n> projects`. Don't push.
+`install: <owner>'s manager with <n> initiatives`. Don't push.
 
 ## 8. Hand over
 
 Tell the owner, in a few lines:
-- what was set up: the Herdr GUI, their projects, the files, the links, the `manager` shortcut, and
+- what was set up: the Herdr GUI, their initiatives, the files, the links, the `manager` shortcut, and
   whether the daily archive is scheduled (in debug mode: what would have been);
 - **next:** exit this session and run `manager` (from anywhere; `./bin/manager` in this folder
   works too). It now starts as their manager and briefs them. From then on, they talk to it.
