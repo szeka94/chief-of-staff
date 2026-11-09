@@ -1,0 +1,65 @@
+---
+name: open-agent
+description: Open an agent in one initiative's Herdr space to do work there - build, investigate, draft, research - with a brief it reads first, and follow it until it reports back. Use when the owner asks to start, open, build or look into something in an initiative, or when routing decides a task needs a session of its own. Never for work inside the manager's own tab.
+---
+
+# Open an agent in an initiative
+
+The agent works where the initiative lives and loads what's there (a codebase's own `CLAUDE.md`,
+memory, skills and tools). Your part: the brief, the tab, and one line to the owner.
+
+## 1. Read the charter
+
+`initiatives/<i>/charter.md`: its own folder (if any), how an agent starts there (its launcher, or
+plain `claude`), its envs and hard limits. Those go into the brief.
+
+## 2. Write the brief: `initiatives/<i>/briefs/<topic>.md`
+
+From `core/templates/brief.md`. `<topic>` is short and lowercase (`checkout`, `pricing-page`); it is
+also the tab's name. Write it for the owner too: plain words, outcomes first. When the agent is to
+look into something (an issue, a failure, a question), "How it ships" says: research first, then a
+report from `core/templates/report.md` in the initiative's `reports/`, and the Answer section sent
+back to you.
+
+## 3. Open the tab
+
+Where the agent starts:
+- **an initiative with its own folder:** that folder. The brief is at `.manager/briefs/<topic>.md`.
+- **one without:** its notes folder, `<this repo>/initiatives/<i>/`. The brief is at
+  `briefs/<topic>.md`.
+- **never this repo's root**: anything started there is a second manager.
+
+Its space is named after the initiative. Look for it, then make a tab in it, or a new space:
+
+```bash
+herdr-app ls        # JSON: spaces (id, name), their tabs and terminals
+herdr-app do tab.new   '{"space": "<space id>", "name": "<topic>", "folder": "<where>", "argv": ["claude"], "task": "Read <brief path> and follow it."}'
+herdr-app do space.new '{"name": "<initiative>", "folder": "<where>", "tab": "<topic>", "argv": ["claude"], "task": "Read <brief path> and follow it."}'
+```
+
+- `argv` is how an agent starts there (the charter): `["claude"]`, or its launcher and its
+  arguments, e.g. `["claude-shop", "--local"]`. When a launcher has envs (local, staging,
+  production), always name one; default to local.
+- `task` is its first message: one plain line, no newlines.
+- Build the JSON with `python3 -c 'import json; print(json.dumps({...}))'` when a value holds
+  quotes or spaces you aren't sure about.
+- The window isn't open (`herdr-app status` fails)? Run `manager` once; it opens it.
+
+## 4. Confirm, journal, tell
+
+- `hc ls --json`: a `claude-code` terminal whose `cwd` is where you started it, and whose `where` is
+  `<initiative> / <topic>`. Note its address (`t7`).
+- **Read its screen** after a few seconds (`hc read <t>`), and check its status in `hc ls`. Say it's
+  working only when it is. `blocked` means it waits on a person: Claude Code's "do you trust this
+  folder?" (the first time an agent runs in a folder), or a permission to edit or run something.
+  Both are the owner's call: tell them in one line which tab asks, and for what.
+- Journal `HH:MM [<i>] opened <topic> (t7): <one line>`.
+- Tell the owner in one line: which initiative, which tab, what it does, what it will come back
+  with.
+
+## Following it
+
+- Read its screen: `hc read <t>`; wait until it stops working: `hc wait <t>`.
+- Answer it or nudge it: `hc send <t> "<one line>"` (types the line and presses Enter).
+- When its report or pull request has landed: link it from the TODO, tell the owner, and close
+  the tab (`herdr-app do tab.close '{"id": "<tab id>", "confirmed": true}'`). No stale tabs.

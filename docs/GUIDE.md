@@ -19,12 +19,30 @@ your attention. The manager is the one session you talk to about all of them:
 You can look away from any initiative and trust that nothing falls through. When you look back, one
 message tells you where things stand.
 
-## 2. The layout *(coming in step 3)*
+## 2. The layout
 
-The [Herdr](https://herdr.dev) GUI: a 👑 manager space, one space per initiative, one tab per agent.
-Herdr is required; `/install` installs it with Herdr's official installer (macOS on Apple silicon,
-or Linux), which also brings `hc`, the core the manager drives.
+```
+┌ Herdr ──────────────────────────────────────────────────────────────┐
+│ 👑 manager    │  manager                                             │
+│ acme-shop     │  ┌───────────────────────────────────────────────┐  │
+│   · checkout  │  │ the manager: briefs you, you talk to it        │  │
+│   · readme    │  │                                                │  │
+│ northwind     │  └───────────────────────────────────────────────┘  │
+│   · proposal  │                                                      │
+└──────────────────────────────────────────────────────────────────────┘
+  spaces: the manager, then one per initiative · tabs: one per agent
+```
 
+The [Herdr](https://herdr.dev) GUI is required; `/install` installs it with Herdr's official
+installer (macOS on Apple silicon, or Linux).
+- **`manager`** (or the Manager launcher) opens the window on the 👑 manager space, starting the
+  manager there if it isn't running, and only brings it to the front if it is. `manager <claude
+  args>` runs it in the current terminal instead (`manager -c`, `manager -p "…"`).
+- **Two tools drive it:** `herdr-app do …` for the window (make a space or a tab, select, rename,
+  close) and `hc` for the terminals in it (list the agents and their state, read a screen, send a
+  line, wait).
+- **Terminals inherit the environment of the core that runs them**, so `bin/manager` starts the core
+  and the window without your shell's Claude Code and Herdr markers, the way the desktop would.
 ## 3. One manager
 
 The manager is a Claude Code **agent**, and this folder is its home:
@@ -156,9 +174,23 @@ journal entry. A restart or a compaction loses nothing.
 - **The daily note** is the briefing written to a file, so the day's picture is there whenever you
   look, without the manager interrupting you.
 
-## 7. Opening agents *(coming in step 3)*
+## 7. Opening agents
 
-Brief → a tab in the initiative's space → a report back.
+```
+ owner: "look into the checkout" ─▶ manager writes initiatives/acme-shop/briefs/checkout.md
+                                  ─▶ a "checkout" tab in the acme-shop space, its first message:
+                                     "Read .manager/briefs/checkout.md and follow it."
+                                  ─▶ the agent works in acme-shop's own folder, with its own
+                                     CLAUDE.md and tools, and writes .manager/reports/<date>-checkout.md
+                                  ─▶ the manager links the report, tells the owner, closes the tab
+```
+
+- The `open-agent` skill does it: brief, tab (`herdr-app do tab.new` or `space.new`), confirm with
+  `hc ls`, journal, one line to the owner.
+- An initiative without a folder of its own (a client account) gets its agents in its notes folder
+  here, `initiatives/<i>/`, never in the repo's root (anything started there is a manager).
+- A command only the owner can run (a login, sudo) goes in a pane beside the manager that shows it
+  and runs it when they press Enter: the `command-for-owner` skill.
 
 ## 8. Signals
 
@@ -229,7 +261,9 @@ Two kinds of files live in a fork, and they never overlap, so pulling improvemen
 | `.claude/skills/` (the core skills) | `.claude/settings.json` |
 | `.claude/agents/manager.md` (a link to `mission.md`) | your own skills: `.claude/skills/<any other name>/` |
 
-- **Get improvements:** `git pull upstream main`. It only touches upstream's files.
+- **Get improvements:** `git pull upstream main`. It only touches upstream's files. The `upstream`
+  remote is the repo you forked from; `/install` offers to add it
+  (`git remote add upstream <the repo you forked>`).
 - **Templates changed upstream?** Your `mission.md` was made from an older one and isn't updated
   automatically. Ask your manager to compare `core/templates/mission.md` with your mission and
   propose a diff.

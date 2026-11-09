@@ -169,6 +169,12 @@ works from anywhere. Skip this section in debug mode.
    that one is, and offer a different name (recommend `cos`). With their OK:
    `ln -s "<this repo>/bin/manager" ~/.local/bin/cos`, and use that name in the hand-over.
 
+### A launcher
+
+A menu or Dock entry that opens the Herdr window on the manager. Ask the owner (one line,
+recommend yes), then follow `core/launchers/README.md` for their OS: `~/Applications/Manager.app`
+on macOS, a `.desktop` entry on Linux. In debug mode, show the commands instead.
+
 ## 6. Write the settings (last)
 
 Copy `core/templates/settings.json` to `.claude/settings.json` and fill it:
@@ -186,10 +192,12 @@ Stage the files you created **by explicit path** (never `git add -A` or `git add
 
 Tell the owner, in a few lines:
 - what was set up: the Herdr GUI, their initiatives, the files, the links, the `manager` shortcut, and
+  the launcher, and
   whether the daily archive is scheduled (in debug mode: what would have been);
-- **next:** exit this session and run `manager` (from anywhere; `./bin/manager` in this folder
-  works too). It now starts as their manager and briefs them. From then on, they talk to it.
-  In debug mode: `DEBUG=1 <this repo>/bin/manager`;
+- **next:** exit this session and run `manager` (from anywhere), or open the Manager launcher. It
+  opens the Herdr window on a 👑 manager space, where their manager starts and briefs them. From
+  then on they talk to it there, and it opens agents in spaces beside it. In debug mode:
+  `DEBUG=1 <this repo>/bin/manager` (a separate Herdr window);
 - that the manager's behaviour lives in `mission.md`: they can ask it to change, and it will
   propose a diff;
 - where to read more: `docs/GUIDE.md`.

@@ -2,8 +2,11 @@
 # manager: the one entry point.
 #
 #   ./bin/manager            first run: checks the basics, puts `manager` on your PATH and sets you
-#                            up (`claude /install`). After that: starts your manager, from anywhere.
-#                            Arguments go to claude (`manager -c` continues the last conversation).
+#                            up (`claude /install`, in this terminal). After that, from anywhere:
+#                            opens the Herdr window on your manager (its 👑 manager space; started
+#                            there if it isn't running).
+#   manager <claude args>    runs the manager here in this terminal instead (`manager -c` continues
+#                            the last conversation; `manager -p "…"` for one answer).
 #   DEBUG=1 ./bin/manager    rehearse the setup in a throwaway sandbox, standalone from your own
 #                            setup: a fresh copy of this checkout (uncommitted changes included, the
 #                            fork's own files left out), a demo initiative, and a separate HOME, so none
@@ -11,7 +14,8 @@
 #                            ~/.claude.json, claude.ai connectors, git config or ~/.local/bin tools
 #                            take part. Each run from
 #                            a real checkout starts over. Inside the sandbox, the setup changes nothing
-#                            outside it. After the setup: DEBUG=1 <sandbox>/repo/bin/manager.
+#                            outside it, and the GUI is a separate Herdr core and window. After the
+#                            setup: DEBUG=1 <sandbox>/repo/bin/manager.
 #                            The sandbox lives outside your HOME (default $TMPDIR or /tmp), since
 #                            Claude Code also reads CLAUDE.md files from every folder above it.
 #                            CHIEF_OF_STAFF_SANDBOX picks another folder.
@@ -72,15 +76,37 @@ sandbox_env() {  # $1: the sandbox folder
     if [ -f "$HOME/.claude/.credentials.json" ] && [ "$HOME" != "$h" ]; then
         install -m 600 "$HOME/.claude/.credentials.json" "$h/.claude/.credentials.json"
     fi
-    [ -f "$h/.claude.json" ] || printf '{"hasCompletedOnboarding": true, "theme": "dark", "projects": {"%s": {"hasTrustDialogAccepted": true}}}\n' \
-        "$sb/repo" >"$h/.claude.json"
+    # Onboarding done, and the sandbox's own folders trusted (or every agent opened there stops at
+    # Claude Code's "do you trust this folder?" prompt).
+    [ -f "$h/.claude.json" ] || python3 -c '
+import json, sys
+sb = sys.argv[1]
+trusted = {"hasTrustDialogAccepted": True}
+print(json.dumps({"hasCompletedOnboarding": True, "theme": "dark",
+                  "projects": {p: trusted for p in (sb, sb + "/repo", sb + "/acme-shop")}}))' "$sb" >"$h/.claude.json"
+    # Herdr starts agents through the login shell (`zsh -ic …`): give it rc files, or zsh stops at
+    # its first-run menu. They add nothing; PATH and the rest come from this environment.
+    local rc
+    for rc in .zshrc .bashrc; do [ -f "$h/$rc" ] || echo "# chief-of-staff sandbox" >"$h/$rc"; done
     [ -f "$h/.gitconfig" ] || printf '[user]\n\tname = Sandbox Owner\n\temail = owner@sandbox.invalid\n[init]\n\tdefaultBranch = main\n' >"$h/.gitconfig"
     ln -sfn "$real_claude" "$h/.local/bin/claude"
     ln -sfn "$py" "$h/.local/bin/python3"
+    local tool
+    for tool in hc herdr-app; do               # the Herdr GUI, if installed (its own core and window below)
+        command -v "$tool" >/dev/null && ln -sfn "$(realpath_of "$(command -v "$tool")")" "$h/.local/bin/$tool"
+    done
     export HOME="$h" PATH="$h/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
     # No claude.ai connectors either: they come with your account, not your files.
     export DISABLE_AUTOUPDATER=1 ENABLE_CLAUDEAI_MCP_SERVERS=false
     export CHIEF_OF_STAFF_DEBUG=1 CHIEF_OF_STAFF_SANDBOX="$sb"
+    # A separate Herdr core (HC_SESSION) and window (HERDR_APP_HOME): never your own. Inside a Herdr
+    # terminal, HC_TERMINAL_* and HC_SCOPE point hc at that terminal's core whatever HC_SESSION says,
+    # so every Herdr variable goes first.
+    local name
+    for name in $(compgen -e); do
+        case "$name" in HC_*|HERDR_*) unset "$name" ;; esac
+    done
+    export HC_SESSION="cos-sandbox-$(id -u)" HERDR_APP_HOME="$h/.config/herdr-app"
     unset CLAUDE_CONFIG_DIR GIT_CONFIG_GLOBAL XDG_CONFIG_HOME XDG_CACHE_HOME XDG_STATE_HOME XDG_DATA_HOME
 }
 
@@ -117,8 +143,60 @@ link_shortcut() {
     case ":$PATH:" in *":$bin:"*) ;; *) echo "manager: $bin isn't on your PATH yet (the setup offers to add it)" ;; esac
 }
 
+# --- the Herdr GUI -----------------------------------------------------------------------------
+# Terminals inherit the environment of the core that runs them, so the core and the window are
+# started without this shell's Claude Code and Herdr session markers (a nested Claude would see
+# them), the way the desktop would start them.
+clean_env() {
+    local name args=(env)
+    for name in $(compgen -e); do
+        case "$name" in
+            HERDR_APP_HOME) ;;
+            CLAUDE*|HERDR_*|HC_TERMINAL*|HC_SCOPE*|HC_RUNTIME*|TMUX|TMUX_PANE|SSH_*) args+=(-u "$name") ;;
+        esac
+    done
+    "${args[@]}" "$@"
+}
+
+window_up() { herdr-app status >/dev/null 2>&1; }
+
+open_window() {  # open the window, or raise it if it's open
+    local was_up=0 i
+    window_up && was_up=1
+    (clean_env herdr-app </dev/null >/dev/null 2>&1 &)
+    [ "$was_up" = 1 ] && return 0
+    for i in $(seq 60); do window_up && return 0; sleep 0.5; done
+    echo "manager: the Herdr window didn't open within 30 s (herdr-app status says why)" >&2
+    exit 1
+}
+
+running_manager() {  # the address of a Claude Code terminal running in this repo, if any
+    clean_env hc ls --json 2>/dev/null | python3 -c '
+import json, os, sys
+home = os.path.realpath(sys.argv[1])
+for t in json.load(sys.stdin).get("terminals", []):
+    if t.get("state") == "live" and t.get("agent") == "claude-code" and os.path.realpath(t.get("cwd", "")) == home:
+        print(t["address"]); break' "$HOME_DIR"
+}
+
+gui() {
+    local addr spec
+    clean_env hc server status >/dev/null  # any hc call starts the core if it's down: start it clean
+    open_window
+    addr="$(running_manager)"
+    if [ -n "$addr" ]; then
+        clean_env herdr-app do agent.focus "{\"terminal\": \"$addr\"}" >/dev/null
+        echo "manager: shown in the Herdr window ($addr)"
+        return 0
+    fi
+    spec="$(python3 -c 'import json, sys; print(json.dumps({"name": "👑 manager", "folder": sys.argv[1], "tab": "manager", "argv": ["claude"], "task": "Start your session as your mission says, then brief me."}))' "$HOME_DIR")"
+    clean_env herdr-app do space.new "$spec" >/dev/null
+    echo "manager: started in the Herdr window, in the 👑 manager space"
+}
+
 cd "$HOME_DIR"
 link_shortcut
+case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac  # launchers start with a bare PATH
 if [ ! -f .claude/settings.json ] && [ $# -eq 0 ]; then   # not set up yet
     missing=""
     for c in claude git python3; do command -v "$c" >/dev/null || missing="$missing $c"; done
@@ -128,4 +206,9 @@ if [ ! -f .claude/settings.json ] && [ $# -eq 0 ]; then   # not set up yet
     fi
     exec claude /install
 fi
+if [ $# -eq 0 ] && command -v herdr-app >/dev/null && command -v hc >/dev/null; then
+    gui
+    exit 0
+fi
+[ $# -eq 0 ] && echo "manager: the Herdr GUI isn't installed, so here in the terminal (the setup installs it)" >&2
 exec claude "$@"

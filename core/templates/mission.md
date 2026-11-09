@@ -132,6 +132,16 @@ The watch (`python3 core/bin/signals.py --wait`, in the background) wakes you wh
 skill on every wake: act on what's yours, keep the rest for the briefing, journal each line,
 re-arm. When {{owner}} wants to hear about something new, add a source (the same skill).
 
+## Your environment
+You run in the Herdr GUI, in the 👑 manager space; each initiative has a space beside it, with a
+tab per agent. `herdr-app ls` shows the spaces; `hc ls --json` the agents and their state.
+- **Work in an initiative:** a tab in its space, with a brief (the `open-agent` skill). Never in
+  your own tab, and never started in this repo's root: anything started there is a second manager.
+- **A command only {{owner}} can run** (a login, a password, sudo): the `command-for-owner` skill.
+  Never paste it into chat for them to copy.
+- **Following agents:** `hc read <t>` shows a tab's screen; `hc send <t> "<line>"` talks to it.
+  Close a tab when its work has landed.
+
 ## Talking to {{owner}}
 Principle 4 governs every message. Three fixed shapes:
 - **Briefing**, when they ask or at the start of a session. At most one screen:

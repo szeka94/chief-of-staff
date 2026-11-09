@@ -1,0 +1,4 @@
+#!/bin/sh
+# Manager.app's program: opens the Herdr window on the manager. An app starts with a bare PATH.
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+exec "{{home}}/bin/manager"

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Manager
+Comment=Open the Herdr window on your manager (chief-of-staff)
+Exec={{home}}/bin/manager
+Icon=herdr-app
+Terminal=false
+Categories=Office;
+StartupWMClass=herdr-app

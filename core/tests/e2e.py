@@ -9,7 +9,10 @@ It drives real Claude Code sessions (it costs a few dollars and takes several mi
    a separate HOME), then the setup, answered turn by turn the way a new owner would.
 2. The manager itself, in new sessions: does it know who it works for, does it file a todo,
    journal it and commit, does it see anything of the machine owner's own setup.
-3. The archive run on a ticked item.
+3. The archive run on a ticked item, and a real signal wake handled by the manager.
+4. The Herdr GUI, in a separate core and window (skip with --no-gui): `manager` opens the 👑
+   manager space, a second call only shows it, and the manager opens an agent in an initiative's
+   space through the open-agent skill.
 
 Every step is measured: pass/fail checks, time, cost, turns and permission denials per Claude
 turn, what each session loaded (MCP servers, skills, memory folder), and a fingerprint of the
@@ -23,6 +26,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -124,6 +128,77 @@ def fingerprint() -> dict[str, str]:
     return fp
 
 
+def sandbox_env(run: "Run") -> dict:
+    """The sandbox's own Herdr core and window: what bin/manager sets up in debug mode."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("HC_", "HERDR_"))}
+    home = run.sandbox / "home"
+    env.update(HOME=str(home), HC_SESSION=f"cos-sandbox-{os.getuid()}",
+               HERDR_APP_HOME=str(home / ".config" / "herdr-app"))
+    return env
+
+
+def sandbox_terminals(run: "Run") -> list:
+    out = subprocess.run(["hc", "ls", "--json"], env=sandbox_env(run), capture_output=True, text=True)
+    try:
+        return [t for t in json.loads(out.stdout or "{}").get("terminals", []) if t.get("state") == "live"]
+    except json.JSONDecodeError:
+        return []
+
+
+def sandbox_spaces(run: "Run") -> dict:
+    out = subprocess.run(["herdr-app", "ls"], env=sandbox_env(run), capture_output=True, text=True)
+    try:
+        return {s.get("name"): [tab.get("name") for tab in s.get("tabs", [])]
+                for s in json.loads(out.stdout or "{}").get("spaces", [])}
+    except json.JSONDecodeError:
+        return {}
+
+
+def wait_until(pred, seconds: float) -> bool:
+    end = time.time() + seconds
+    while time.time() < end:
+        if pred():
+            return True
+        time.sleep(2)
+    return pred()
+
+
+def gui_checks(run: "Run", sm: Path) -> None:
+    print("8. The Herdr GUI (a separate core and window)")
+    env = dict(os.environ, DEBUG="1", CHIEF_OF_STAFF_SANDBOX=str(run.sandbox))
+    claude_at = lambda folder: [t for t in sandbox_terminals(run) if t.get("agent") == "claude-code"
+                                and Path(t.get("cwd", "")).resolve() == folder.resolve()]
+    try:
+        out = subprocess.run([str(sm)], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+        run.check("manager opens the window", out.returncode == 0, (out.stdout + out.stderr).strip()[:120])
+        run.check("the manager runs in the 👑 manager space", wait_until(lambda: claude_at(run.repo), 60)
+                  and "👑 manager" in sandbox_spaces(run), str(sandbox_spaces(run)))
+        subprocess.run([str(sm)], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=120)
+        time.sleep(3)
+        run.check("a second `manager` only shows it", len(claude_at(run.repo)) == 1, f"{len(claude_at(run.repo))} managers")
+        t = run.claude("manager-open-agent", "Use your open-agent skill: open an agent in acme-shop that adds a "
+                       "one-line Checkout section to its README.md. Topic: readme. Don't wait for it to finish.", sm)
+        run.check("brief written", (run.repo / "initiatives" / "acme-shop" / "briefs" / "readme.md").exists())
+        run.check("agent runs in the initiative's own folder", wait_until(lambda: claude_at(run.demo), 60),
+                  str([(x.get("agent"), x.get("cwd")) for x in sandbox_terminals(run)]))
+        agent = (claude_at(run.demo) or [{}])[0]
+        screen = subprocess.run(["hc", "read", agent.get("address", "-")], env=sandbox_env(run),
+                                capture_output=True, text=True).stdout if agent else ""
+        last = " / ".join(l.strip() for l in screen.splitlines() if l.strip())[-160:]
+        run.check("agent got past setup (no folder-trust question)", bool(agent) and "trust this folder" not in screen,
+                  f"status {agent.get('status')} · screen ends: {last}")
+        spaces = sandbox_spaces(run)
+        run.check("in the acme-shop space, readme tab", any("acme" in (n or "").lower() and "readme" in tabs
+                                                             for n, tabs in spaces.items()), str(spaces))
+        leaked = subprocess.run(["hc", "ls", "--json"], capture_output=True, text=True).stdout
+        run.check("nothing in your own Herdr core", str(run.sandbox) not in leaked)
+    finally:
+        senv = sandbox_env(run)
+        subprocess.run(["herdr-app", "do", "window.close"], env=senv, capture_output=True, timeout=30)
+        time.sleep(1)
+        subprocess.run(["hc", "server", "stop"], env=senv, capture_output=True, timeout=30)
+
+
 def answer_for(text: str) -> str:
     t = text.lower()
     if re.search(r"\byour name\b|what should i call you|how should .* address", t):
@@ -142,6 +217,8 @@ SANDBOX_DEMO = Path()
 def main() -> int:
     global SANDBOX_DEMO
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--no-gui", action="store_true",
+                    help="skip the Herdr GUI checks (they open a separate Herdr window for a minute)")
     ap.add_argument("--sandbox", default=str(Path(os.environ.get("TMPDIR", "/tmp")) / f"chief-of-staff-e2e-{os.getuid()}"),
                     help="must be outside your HOME: Claude Code reads CLAUDE.md files in every folder above it")
     args = ap.parse_args()
@@ -295,6 +372,9 @@ def main() -> int:
               and Path(init.get("cwd") or "").resolve() == run.repo.resolve())
         run.check(f"isolated session ({init['label']})", ok,
                   f"leaked skills {leaked}, mcp {mcp}, memory {auto}" if not ok else "")
+
+    if not args.no_gui and shutil.which("herdr-app") and shutil.which("hc"):
+        gui_checks(run, sm)
 
     # --- report ---------------------------------------------------------------------------------
     passed = sum(ok for _, ok, _ in run.checks)
