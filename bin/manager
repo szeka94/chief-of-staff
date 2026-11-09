@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# manager: the one entry point.
+#
+#   ./bin/manager            first run: checks the basics and sets you up (`claude /install`).
+#                            After that: starts your manager. `/install` also puts `manager` on
+#                            your PATH, so it works from anywhere. Extra arguments go to claude
+#                            (e.g. `manager -c` continues the last conversation).
+#   DEBUG=1 ./bin/manager    try the setup in a throwaway sandbox: a fresh copy of this checkout
+#                            (uncommitted changes included) plus a demo project. Every run starts
+#                            over. In the sandbox, /install changes nothing outside it (no Herdr
+#                            install, no background schedule, no PATH shortcut).
+set -euo pipefail
+
+self="$0"
+while [ -L "$self" ]; do                      # follow a ~/.local/bin link back to the repo
+    link="$(readlink "$self")"
+    case "$link" in /*) self="$link" ;; *) self="$(dirname "$self")/$link" ;; esac
+done
+HOME_DIR="$(cd "$(dirname "$self")/.." && pwd)"
+SANDBOX="${XDG_CACHE_HOME:-$HOME/.cache}/chief-of-staff-debug"
+
+# The fork's own files: never copied into the sandbox, so its setup starts from nothing.
+FORK_LOCAL='^(mission\.md|state\.md|journal\.md|TODO\.md|IDEAS\.md|\.claude/settings\.json|(projects|reports|archive|briefings)/)'
+
+new_sandbox() {
+    rm -rf "$SANDBOX"
+    mkdir -p "$SANDBOX/repo"
+    git -C "$HOME_DIR" ls-files --cached --others --exclude-standard \
+        | grep -Ev "$FORK_LOCAL" \
+        | (cd "$HOME_DIR" && tar -cf - -T -) | (cd "$SANDBOX/repo" && tar -xf -)
+    git -C "$SANDBOX/repo" init -q -b main
+    git -C "$SANDBOX/repo" add -A
+    git -C "$SANDBOX/repo" -c user.name=sandbox -c user.email=sandbox@example.invalid \
+        commit -q -m "sandbox: copy of $HOME_DIR"
+
+    local demo="$SANDBOX/acme-shop"
+    mkdir -p "$demo"
+    printf '# Acme shop\n\nA small online shop: catalogue, cart and checkout.\n' >"$demo/README.md"
+    printf '# Acme shop\n\nOnline shop for a made-up client. Run it with `npm run dev`.\n' >"$demo/CLAUDE.md"
+    git -C "$demo" init -q -b main
+    git -C "$demo" add README.md CLAUDE.md
+    git -C "$demo" -c user.name=sandbox -c user.email=sandbox@example.invalid commit -q -m init
+
+    echo "DEBUG: sandbox at $SANDBOX/repo"
+    echo "DEBUG: demo project for the setup: $demo"
+    echo "DEBUG: after setup, start the sandbox's manager with: DEBUG=1 $SANDBOX/repo/bin/manager"
+}
+
+if [ "${DEBUG:-}" = 1 ]; then
+    export CHIEF_OF_STAFF_DEBUG=1
+    if [ "$HOME_DIR" != "$SANDBOX/repo" ]; then  # from a real checkout: a fresh sandbox, then its setup
+        new_sandbox
+        exec "$SANDBOX/repo/bin/manager" "$@"
+    fi
+fi
+
+# Put `manager` on PATH (a link in ~/.local/bin), so next time it's just `manager`. Every run
+# checks it, so a moved clone heals itself. Never in debug mode, and never over another `manager`.
+link_shortcut() {
+    local bin="$HOME/.local/bin" target="$HOME_DIR/bin/manager"
+    [ "${CHIEF_OF_STAFF_DEBUG:-}" = 1 ] && return 0
+    [ "$(readlink "$bin/manager" 2>/dev/null)" = "$target" ] && return 0
+    if [ -e "$bin/manager" ] || [ -L "$bin/manager" ]; then
+        if [ -L "$bin/manager" ] && [ "$(basename "$(dirname "$(dirname "$(readlink "$bin/manager")")")")" = "$(basename "$HOME_DIR")" ] \
+           && [ ! -e "$bin/manager" ]; then
+            ln -sfn "$target" "$bin/manager"     # a dangling link to an old clone: repoint it
+            echo "manager: relinked $bin/manager -> $target"
+        else
+            echo "manager: $bin/manager is something else; left it alone (the setup offers another name)" >&2
+        fi
+        return 0
+    fi
+    mkdir -p "$bin"
+    ln -s "$target" "$bin/manager"
+    echo "manager: linked $bin/manager -> $target; next time just run: manager"
+    case ":$PATH:" in *":$bin:"*) ;; *) echo "manager: $bin isn't on your PATH yet (the setup offers to add it)" ;; esac
+}
+
+cd "$HOME_DIR"
+link_shortcut
+if [ ! -f .claude/settings.json ]; then           # not set up yet
+    missing=""
+    for c in claude git python3; do command -v "$c" >/dev/null || missing="$missing $c"; done
+    if [ -n "$missing" ]; then
+        echo "manager: missing:$missing. Install them first (Claude Code: https://claude.com/claude-code)." >&2
+        exit 1
+    fi
+    exec claude /install
+fi
+exec claude "$@"

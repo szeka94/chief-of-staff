@@ -1,6 +1,6 @@
 ---
 name: install
-description: Turn a fresh clone of chief-of-staff into the owner's working manager. Interviews the owner (name, what they want from a manager, where their projects are), creates the manager's files from core/templates, links each project to its folder, and writes .claude/settings.json last, after which `claude` in this folder starts as the manager. Use on "/install", "set this up", or when the repo has no .claude/settings.json yet.
+description: Turn a fresh clone of chief-of-staff into the owner's working manager (started by `./bin/manager` on its first run). Interviews the owner (name, what they want from a manager, where their projects are), creates the manager's files from core/templates, links each project to its folder, and writes .claude/settings.json last, after which `claude` in this folder starts as the manager. Use on "/install", "set this up", or when the repo has no .claude/settings.json yet.
 ---
 
 # Install
@@ -10,6 +10,12 @@ manager yet: that starts once this skill writes `.claude/settings.json`, in its 
 
 Work through the sections in order and tick each off in your reply as it is done. Plain words,
 short messages: the owner may not be technical. Ask only what you can't find out yourself.
+
+**Debug mode.** If `echo "${CHIEF_OF_STAFF_DEBUG:-}"` prints `1`, this is a throwaway sandbox
+(`DEBUG=1 ./bin/manager`). Say so in your first line, then run every section as usual inside this
+repo and in projects under the sandbox folder, but **change nothing outside it**: don't install
+Herdr, don't schedule the archive, don't put `manager` on PATH, don't edit shell profiles, don't
+link into a project outside the sandbox. For each of those, show the command you would have run.
 
 ## 0. Check where you are
 
@@ -49,22 +55,22 @@ The manager and the agents it opens run in the Herdr GUI: the `herdr-app` window
 
 ## 1. Interview
 
-Short and friendly: three questions, then only what you couldn't find yourself. Ask each round
-as numbered questions, with your recommended answer where you have one:
+**One question at a time.** Start with one line: "Just 3 questions, then I'll look your projects
+up myself." Then ask Q1, wait for the answer, ask Q2, and so on. Each with your recommended answer
+where you have one:
 
 ```
-**Q1 · <short title>**: <the question>
+**Question 1 of 3 · <short title>**: <the question>
 ➡️ <your recommended answer>
 ```
 
-### Round 1: three questions
+### The three questions
 1. **Your name**, and how the manager should address you.
 2. **What do you want from a manager?** Two or three lines, in their own words. It goes into the
    mission's Purpose.
 3. **Where can I find your projects?** Folder paths, one per project (at least one recommended).
-   None is fine too: projects can be added later by asking the manager.
-
-Then wait for the answers.
+   None is fine too: projects can be added later by asking the manager. In debug mode, recommend
+   the demo project `../acme-shop` beside this repo.
 
 ### Look each project up
 Facts are your job, never the owner's. For each path:
@@ -74,10 +80,11 @@ Facts are your job, never the owner's. For each path:
   an agent starts there with plain `claude` in the folder;
 - a short lowercase folder name for it (from the folder or repo name).
 
-### Round 2: only what's missing
-Show what you found per project in a line or two, then ask only what you couldn't find, each with
-a recommendation: typically the board (if any) and two or three lines on where the project is going
-(its goals). Keep it to one short round.
+### Only what's missing
+Show what you found per project in a line or two. Then ask only what you couldn't find, still one
+question at a time, saying how many there are ("2 more, for acme-shop"): typically the board (if
+any) and two or three lines on where the project is going (its goals). Recommend an answer each
+time. A project with nothing missing gets no questions.
 
 ## 2. Create the files
 
@@ -145,7 +152,18 @@ It runs on every TODO.md change and daily at 00:05.
 4. On no, or another OS: tell them the archive can be run by hand, and that the manager will
    run it when it notices earlier days left over (the `records` skill).
 
-## 5. Write the settings (last)
+## 5. The `manager` shortcut
+
+`bin/manager` links itself as `~/.local/bin/manager` on its first run, so from then on `manager`
+works from anywhere. Skip this section in debug mode.
+
+1. Check: `readlink ~/.local/bin/manager` points at this repo's `bin/manager`, and
+   `command -v manager` finds it (`~/.local/bin` is on PATH since the Herdr section).
+2. If `bin/manager` left it alone because another `manager` was already there: tell the owner what
+   that one is, and offer a different name (recommend `cos`). With their OK:
+   `ln -s "<this repo>/bin/manager" ~/.local/bin/cos`, and use that name in the hand-over.
+
+## 6. Write the settings (last)
 
 Copy `core/templates/settings.json` to `.claude/settings.json` and fill it:
 - `permissions.additionalDirectories`: every project path, so the manager can read them.
@@ -153,18 +171,19 @@ Copy `core/templates/settings.json` to `.claude/settings.json` and fill it:
 
 Check it parses: `python3 -m json.tool .claude/settings.json`.
 
-## 6. Commit
+## 7. Commit
 
 Stage the files you created **by explicit path** (never `git add -A` or `git add .`) and commit:
 `install: <owner>'s manager with <n> projects`. Don't push.
 
-## 7. Hand over
+## 8. Hand over
 
 Tell the owner, in a few lines:
-- what was set up: the Herdr GUI, their projects, the files, the links, and whether the daily
-  archive is scheduled;
-- **next:** exit this session and run `claude` in this folder again. It now starts as their
-  manager and briefs them. From then on, they talk to it;
+- what was set up: the Herdr GUI, their projects, the files, the links, the `manager` shortcut, and
+  whether the daily archive is scheduled (in debug mode: what would have been);
+- **next:** exit this session and run `manager` (from anywhere; `./bin/manager` in this folder
+  works too). It now starts as their manager and briefs them. From then on, they talk to it.
+  In debug mode: `DEBUG=1 <this repo>/bin/manager`;
 - that the manager's behaviour lives in `mission.md`: they can ask it to change, and it will
   propose a diff;
 - where to read more: `docs/GUIDE.md`.

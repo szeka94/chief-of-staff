@@ -39,6 +39,18 @@ manager opens for work start in the project's folder instead, where they load th
 Before `/install`, the folder has no settings, so `claude` here starts as a normal session. That
 is what lets `/install` run first and switch the manager on as its last step.
 
+**`bin/manager` is the one entry point.** Its first run checks for `claude`, `git` and `python3`,
+links itself as `~/.local/bin/manager` (never over another command of that name), and starts
+`claude /install`. Every later run starts the manager. Extra arguments go to `claude`
+(`manager -c` continues the last conversation).
+
+**Rehearsing the setup:** `DEBUG=1 ./bin/manager` copies this checkout (uncommitted changes
+included, the fork's own files left out) into a sandbox in `~/.cache/chief-of-staff-debug/`, with
+a demo project beside it, and runs the setup there. Each run starts over. In debug mode the setup
+changes nothing outside the sandbox: it shows the commands for Herdr, the schedule and the PATH
+link instead of running them. Afterwards, `DEBUG=1 ~/.cache/chief-of-staff-debug/repo/bin/manager`
+starts the sandbox's manager.
+
 ## 4. The mission
 
 `mission.md` is the manager's system prompt. Its sections:
@@ -156,7 +168,7 @@ Two kinds of files live in a fork, and they never overlap, so pulling improvemen
 
 | Owned by upstream (don't edit in your fork) | Owned by your fork (upstream never ships these) |
 |---|---|
-| `README.md`, `docs/` | `mission.md`, `state.md`, `journal.md`, `TODO.md`, `IDEAS.md` |
+| `README.md`, `docs/`, `bin/manager` | `mission.md`, `state.md`, `journal.md`, `TODO.md`, `IDEAS.md` |
 | `core/` (templates, scripts, scheduling examples, tests) | `projects/`, `reports/`, `archive/`, `briefings/` |
 | `.claude/skills/` (the core skills) | `.claude/settings.json` |
 | `.claude/agents/manager.md` (a link to `mission.md`) | your own skills: `.claude/skills/<any other name>/` |
