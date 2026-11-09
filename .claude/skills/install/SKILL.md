@@ -1,6 +1,6 @@
 ---
 name: install
-description: Turn a fresh clone of chief-of-staff into the owner's working manager. Interviews the owner (name, what they want from a manager, their projects, the people it should know), creates the manager's files from core/templates, links each project to its folder, and writes .claude/settings.json last, after which `claude` in this folder starts as the manager. Use on "/install", "set this up", or when the repo has no .claude/settings.json yet.
+description: Turn a fresh clone of chief-of-staff into the owner's working manager. Interviews the owner (name, what they want from a manager, where their projects are), creates the manager's files from core/templates, links each project to its folder, and writes .claude/settings.json last, after which `claude` in this folder starts as the manager. Use on "/install", "set this up", or when the repo has no .claude/settings.json yet.
 ---
 
 # Install
@@ -49,36 +49,35 @@ The manager and the agents it opens run in the Herdr GUI: the `herdr-app` window
 
 ## 1. Interview
 
-### Look first
-Before asking about a project, look it up. For each path the owner gives you:
-- is it a git repo; its remote (`git -C <path> remote get-url origin`) and default branch;
-- its `CLAUDE.md` and README: one line on what it is;
-- a launcher (`command -v claude-<name>`) or project CLI (`command -v <name>`), if any.
-
-Facts are your job, never the owner's.
-
-### Ask in one round
-Numbered questions, each with your recommended answer, worded so that "yes" accepts it:
+Short and friendly: three questions, then only what you couldn't find yourself. Ask each round
+as numbered questions, with your recommended answer where you have one:
 
 ```
-**Q1 · <short title>**: <the question, and the fact behind it>
+**Q1 · <short title>**: <the question>
 ➡️ <your recommended answer>
 ```
 
-Cover:
-1. **Their name**, and how the manager should address them.
-2. **What they want from a manager**, in two or three lines in their own words. It goes into the
+### Round 1: three questions
+1. **Your name**, and how the manager should address you.
+2. **What do you want from a manager?** Two or three lines, in their own words. It goes into the
    mission's Purpose.
-3. **Their projects.** For each: a short lowercase folder name, one line on what it is, the path,
-   repo and base branch, the board (if any), how an agent starts there (a launcher, or plain
-   `claude` in the folder), and two or three lines on where it is going (the goals).
-4. **People.** Who the manager should know about, and at what level of detail. This is the
-   owner's call entirely: offer an empty section as the default, and write only what they say.
-5. **Outward channels.** Which tools can send things outside on their behalf (an email or chat
-   connector). Each gets an `ask` rule in the settings, so nothing is sent without them.
-6. **Extra hard limits**, if any: things the manager must never do on its own.
+3. **Where can I find your projects?** Folder paths, one per project (at least one recommended).
+   None is fine too: projects can be added later by asking the manager.
 
-Then wait for the answers. A follow-up round is fine for what is still unclear; keep it short.
+Then wait for the answers.
+
+### Look each project up
+Facts are your job, never the owner's. For each path:
+- is it a git repo; its remote (`git -C <path> remote get-url origin`) and default branch;
+- its `CLAUDE.md` and README: one line on what it is;
+- a launcher (`command -v claude-<name>`) or project CLI (`command -v <name>`), if any; otherwise
+  an agent starts there with plain `claude` in the folder;
+- a short lowercase folder name for it (from the folder or repo name).
+
+### Round 2: only what's missing
+Show what you found per project in a line or two, then ask only what you couldn't find, each with
+a recommendation: typically the board (if any) and two or three lines on where the project is going
+(its goals). Keep it to one short round.
 
 ## 2. Create the files
 
@@ -105,7 +104,8 @@ templates stay in `core/templates/`; the manager reads them from there.
   IDEAS `### <Project>` / `## <Project>` headings), once per project.
 - Delete every `<!-- … -->` guidance comment once its section is filled.
 - Where you have nothing for a section, leave the section out rather than writing "none".
-- `People`: exactly what the owner said, or delete the section's placeholder line.
+- The mission's `People` section is left out at install: the owner adds people later by telling
+  the manager who it should know about.
 - Keep the mission's principles as they are. They grow later, from the owner's corrections.
 
 **Check:** `grep -rn '{{' mission.md state.md journal.md TODO.md IDEAS.md projects/` prints
@@ -149,8 +149,7 @@ It runs on every TODO.md change and daily at 00:05.
 
 Copy `core/templates/settings.json` to `.claude/settings.json` and fill it:
 - `permissions.additionalDirectories`: every project path, so the manager can read them.
-- `permissions.ask`: keep `Edit(mission.md)`; add one rule per outward tool from Q5, e.g.
-  `mcp__<server>__<send_tool>`.
+- `permissions.ask`: keep `Edit(mission.md)` as it is.
 
 Check it parses: `python3 -m json.tool .claude/settings.json`.
 

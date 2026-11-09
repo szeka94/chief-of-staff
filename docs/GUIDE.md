@@ -48,7 +48,7 @@ is what lets `/install` run first and switch the manager on as its last step.
 | Purpose | What the manager is for, in the owner's words |
 | Goals | Per project, two or three lines of direction. This week's issues live elsewhere |
 | Projects | One row per project: folder, path, repo, board, how an agent starts there |
-| People | Who the manager should know about, at the level the owner chooses |
+| People | Who the manager should know about. Empty at install; added when the owner tells it |
 | Principles | How it behaves, each with the reason behind it |
 | Authority | What it may do alone, when it must ask, and the hard limits nothing overrides |
 | Focus | How it works on one project without drowning in it |
