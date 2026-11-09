@@ -147,11 +147,24 @@ The skeleton ships no hooks: the mission's rules are enough until one of them fa
 | Mirror your files to Notion, Obsidian or anything else | A sync exporter *(step 4)* |
 | Brand your PDFs | A brand pack *(step 4)* |
 
-Don't edit upstream's files (see the README). If a core skill doesn't fit, write your own skill
+Don't edit upstream's files (section 11). If a core skill doesn't fit, write your own skill
 under another name, or improve the core one upstream.
 
 ## 11. Upstream and forks
 
-See the README's table: upstream owns `README.md`, `docs/`, `core/`, the core skills and the agent
-link; your fork owns everything `/install` and the manager create. `git pull upstream main` brings
-improvements without touching your files.
+Two kinds of files live in a fork, and they never overlap, so pulling improvements stays clean.
+
+| Owned by upstream (don't edit in your fork) | Owned by your fork (upstream never ships these) |
+|---|---|
+| `README.md`, `docs/` | `mission.md`, `state.md`, `journal.md`, `TODO.md`, `IDEAS.md` |
+| `core/` (templates, scripts, scheduling examples, tests) | `projects/`, `reports/`, `archive/`, `briefings/` |
+| `.claude/skills/` (the core skills) | `.claude/settings.json` |
+| `.claude/agents/manager.md` (a link to `mission.md`) | your own skills: `.claude/skills/<any other name>/` |
+
+- **Get improvements:** `git pull upstream main`. It only touches upstream's files.
+- **Templates changed upstream?** Your `mission.md` was made from an older one and isn't updated
+  automatically. Ask your manager to compare `core/templates/mission.md` with your mission and
+  propose a diff.
+- **Improved a core file?** Send it upstream as a pull request instead of keeping it in your fork.
+- **macOS:** keep your clone out of `~/Documents`, `~/Desktop` and `~/Downloads`; background jobs
+  can't read those folders.
