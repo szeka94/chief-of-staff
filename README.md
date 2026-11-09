@@ -1,18 +1,50 @@
 # chief-of-staff
 
-One manager for all your initiatives, in Claude Code. How it works: [docs/GUIDE.md](docs/GUIDE.md).
+## TL;DR
+One AI manager you talk to about everything you run, so your attention goes only where it's needed.
+
+## What it is
+A chief of staff that runs on AI agents in the Herdr GUI. It knows your goals and priorities, works
+across everything you run, and brings you only what needs you. You talk to one manager: it keeps
+the picture, starts the work, follows it, and tells you where things stand in one message.
+
+## What it understands
+Plain files it keeps up to date:
+- **The business:** your goals, your priorities, and what to say no to.
+- **People:** who owns what, how each person works best, open threads, what they promised and by
+  when. Your own notes, written from what you tell it and from your meetings.
+- **Commitments:** every promise made in a meeting, an email or a chat, by you or to you, tracked
+  until it's done.
+- **Rhythm:** a daily briefing, weekly priorities, meeting prep, a short brief before each 1:1.
+
+## Initiatives
+Everything you run is an initiative: a codebase with its own skills and agents, a marketing push
+with research and drafting agents, a client account with its notes and next steps. Say what you
+want started; the manager sets up its space, opens the right agent and follows the work.
+
+## It shapes itself
+You don't configure it. Tell it how you want things done ("brief me at 8", "never email clients
+without me", "track hiring as its own initiative"), and it works out where that belongs: its
+mission, an initiative's notes, a skill, or a signal. Then it changes itself and tells you what
+changed.
+
+## Herdr GUI
+The manager has its own space. Every initiative is a space beside it, with a tab per agent. You see
+the work happening in parallel, and you can step into any tab.
+
+## What makes it work
+1. **It acts on signals** (calendar, email, boards, CI, whatever you plug in) instead of waiting to
+   be asked. Silence is the default; it interrupts only for what matters.
+2. **Memory you own:** markdown files in git, on your machine. Readable, auditable, portable.
+3. **A clear trust model:** what it may do alone, hard limits, and nothing goes out (email,
+   messages, payments) until you say so.
+4. **It closes loops:** it hands real work to agents and follows it to the end.
+
+## Start
+Fork this repo (keep your fork private), then:
 
 ```bash
-# fork this repo (private), then:
-git clone <your-fork> ~/chief-of-staff && cd ~/chief-of-staff
-git remote add upstream git@github.com:szeka94/chief-of-staff.git
-
-./bin/manager            # first run: sets you up; puts `manager` on your PATH
-manager                  # from then on, from anywhere: the Herdr window on your manager
-
-DEBUG=1 ./bin/manager    # rehearse the setup in a standalone sandbox (starts over each time)
-python3 core/tests/e2e.py  # end-to-end test of setup + manager (real Claude runs, a few $)
-git pull upstream main   # get improvements
+git clone <your-fork> ~/chief-of-staff && cd ~/chief-of-staff && ./bin/manager
 ```
 
-Needs Claude Code, git and Python 3. The setup installs the [Herdr](https://herdr.dev) GUI.
+It asks three questions and sets itself up. Everything else: [docs/GUIDE.md](docs/GUIDE.md).
