@@ -1,0 +1,7 @@
+# Linux: the archive run. Fill {{python3}} and {{home}}; see core/scheduling/README.md.
+[Unit]
+Description=chief-of-staff: move earlier days of TODO.md and journal.md to archive/
+
+[Service]
+Type=oneshot
+ExecStart={{python3}} {{home}}/core/bin/archive.py --settle 2

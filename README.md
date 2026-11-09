@@ -13,14 +13,20 @@ state, a journal and a todo list, all markdown, all in git. How it works and how
 1. **Fork** this repo (keep it private: your fork will hold your projects and notes).
 2. **Clone** your fork, and add this repo as `upstream`:
    ```bash
-   git clone <your fork> chief-of-staff && cd chief-of-staff
+   git clone <your fork> ~/chief-of-staff && cd ~/chief-of-staff
    git remote add upstream <this repo>
    ```
+   On macOS, keep it out of `~/Documents`, `~/Desktop` and `~/Downloads`: background jobs can't
+   read those folders.
 3. **Run** `claude` in the folder and type `/install`. It asks about you and your projects, then
    creates your files.
 4. **Restart** `claude` in the folder. It now starts as your manager and briefs you.
 
-Requirements: [Claude Code](https://claude.com/claude-code), git, Python 3.11+.
+Requirements:
+- [Claude Code](https://claude.com/claude-code), git, Python 3.9+ (the one that ships with macOS
+  is fine);
+- the [Herdr](https://herdr.dev) GUI, where the manager and its agents run (macOS on Apple
+  silicon, or Linux). `/install` installs it if it's missing.
 
 ## After install
 
@@ -38,7 +44,7 @@ Two kinds of files live here, and they never overlap, so pulling improvements st
 | Owned by upstream (don't edit in your fork) | Owned by your fork (upstream never ships these) |
 |---|---|
 | `README.md`, `docs/` | `mission.md`, `state.md`, `journal.md`, `TODO.md`, `IDEAS.md` |
-| `core/` (templates, scripts) | `projects/`, `reports/`, `archive/`, `briefings/` |
+| `core/` (templates, scripts, scheduling examples, tests) | `projects/`, `reports/`, `archive/`, `briefings/` |
 | `.claude/skills/` (the core skills) | `.claude/settings.json` |
 | `.claude/agents/manager.md` (a link to `mission.md`) | your own skills: `.claude/skills/<any other name>/` |
 
@@ -50,6 +56,7 @@ Two kinds of files live here, and they never overlap, so pulling improvements st
 
 ## Status
 
-Built in steps. Done: **1. the base** (templates, install interview, agent wiring).
-Next: 2. memory and the daily cycle · 3. Herdr GUI and opening agents · 4. signals, sync and PDF ·
-5. the remaining skills and an end-to-end test.
+Built in steps. Done: **1. the base** (templates, install interview, agent wiring) ·
+**2. memory and the daily cycle** (memory-routing and records skills, the midnight archive, the
+daily note). Next: 3. Herdr GUI and opening agents · 4. signals, sync and PDF · 5. the remaining
+skills and an end-to-end test.

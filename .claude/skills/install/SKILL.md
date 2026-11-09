@@ -18,10 +18,34 @@ short messages: the owner may not be technical. Ask only what you can't find out
   owner asks to redo a section; then do only that section.
 - If any fork file already exists (`mission.md`, `state.md`, `journal.md`, `TODO.md`, `IDEAS.md`,
   `projects/`), never overwrite it. Show the owner what exists and ask.
-- Note the OS (`uname -s`), and check `git` and `python3` (3.11 or newer) are present. If something
-  is missing, tell the owner the one command that installs it (macOS: Homebrew) and wait.
+- Note the OS (`uname -s`), and check `git` and `python3` are present. If something is missing,
+  tell the owner the one command that installs it (macOS: Homebrew) and wait.
+- **macOS:** if the repo sits under `~/Documents`, `~/Desktop` or `~/Downloads`, warn the owner
+  before going on: those folders are privacy-protected, and the background archive job can't read
+  them. Recommend moving the clone to `~/chief-of-staff` first.
 - `git remote -v`: if there is no `upstream` remote, offer to add it (the repo this was forked
   from), so later improvements can be pulled. Don't push anything anywhere.
+
+### The Herdr GUI (required)
+
+The manager and the agents it opens run in the Herdr GUI: the `herdr-app` window, and its core
+`hc`, which the manager drives.
+
+- Check: `command -v herdr-app hc` (look in `~/.local/bin` too: it may not be on PATH yet) and
+  `hc --version`.
+- Missing: it runs on macOS (Apple silicon) and Linux (x86_64, arm64). Tell the owner what it is
+  and that you'll run Herdr's official installer, then, with their OK:
+  ```bash
+  curl -fsSL https://releases.herdr.dev/app/install.sh | sh
+  ```
+  It puts the app in `~/Applications` (macOS) or `~/.local/share/herdr-app` (Linux), and
+  `herdr-app` and `hc` in `~/.local/bin`. Running it again updates the app.
+- If `~/.local/bin` isn't on PATH, show the line that adds it to their shell profile
+  (`export PATH="$HOME/.local/bin:$PATH"` in `~/.zshrc` on macOS) and add it with their OK.
+- Verify: `hc --version` prints a version, and `hc server status` answers (start it with
+  `hc server start` if not). Ask them to open the app once (`herdr-app`, or Herdr in
+  Applications) so macOS clears it on first launch.
+- Another OS or architecture: stop and tell the owner it isn't supported yet.
 
 ## 1. Interview
 
@@ -70,8 +94,9 @@ Copy each template from `core/templates/` to its place, then fill it:
 | `charter.md` | `projects/<p>/charter.md`, one per project |
 | `project-state.md` | `projects/<p>/state.md`, one per project |
 
-Also create `projects/<p>/briefs/`, `projects/<p>/reports/` and `reports/`, each with a `.gitkeep`.
-The brief and report templates stay in `core/templates/`; the manager reads them from there.
+Also create `projects/<p>/briefs/`, `projects/<p>/reports/`, `reports/`, `briefings/`,
+`archive/journal/` and `archive/todos/`, each with a `.gitkeep`. The brief, report and daily-note
+templates stay in `core/templates/`; the manager reads them from there.
 
 **Filling:**
 - Replace every `{{placeholder}}` with the owner's answers or the facts you found. `{{home}}` is
@@ -104,7 +129,23 @@ git -C "<project root>" status --short | grep -q '\.manager' && echo "still visi
 An agent working in the project now sees its briefs and reports as `.manager/briefs/` and
 `.manager/reports/`.
 
-## 4. Write the settings (last)
+## 4. The daily cycle
+
+The journal and the TODO keep only today; `core/bin/archive.py` moves earlier days to `archive/`.
+It runs on every TODO.md change and daily at 00:05.
+
+1. Run it once by hand: `python3 core/bin/archive.py`, then
+   `python3 -m unittest discover -s core/tests` (all pass).
+2. Ask the owner (one line, recommend yes): "Schedule the daily archive in the background?"
+3. On yes, follow `core/scheduling/README.md` for their OS: **launchd** on macOS (one plist in
+   `~/Library/LaunchAgents/`), **systemd** user units on Linux. Fill `{{home}}` with this repo's
+   absolute path and `{{python3}}` with Python's real path,
+   `python3 -c 'import sys; print(sys.executable)'` (not a pyenv or asdf shim). Run its "check" commands and show the
+   result.
+4. On no, or another OS: tell them the archive can be run by hand, and that the manager will
+   run it when it notices earlier days left over (the `records` skill).
+
+## 5. Write the settings (last)
 
 Copy `core/templates/settings.json` to `.claude/settings.json` and fill it:
 - `permissions.additionalDirectories`: every project path, so the manager can read them.
@@ -113,15 +154,16 @@ Copy `core/templates/settings.json` to `.claude/settings.json` and fill it:
 
 Check it parses: `python3 -m json.tool .claude/settings.json`.
 
-## 5. Commit
+## 6. Commit
 
 Stage the files you created **by explicit path** (never `git add -A` or `git add .`) and commit:
 `install: <owner>'s manager with <n> projects`. Don't push.
 
-## 6. Hand over
+## 7. Hand over
 
 Tell the owner, in a few lines:
-- what was set up: their projects, the files, the links;
+- what was set up: the Herdr GUI, their projects, the files, the links, and whether the daily
+  archive is scheduled;
 - **next:** exit this session and run `claude` in this folder again. It now starts as their
   manager and briefs them. From then on, they talk to it;
 - that the manager's behaviour lives in `mission.md`: they can ask it to change, and it will

@@ -20,7 +20,9 @@ message tells you where things stand.
 
 ## 2. The layout *(coming in step 3)*
 
-The Herdr GUI: a 👑 manager space, one space per project, one tab per agent.
+The [Herdr](https://herdr.dev) GUI: a 👑 manager space, one space per project, one tab per agent.
+Herdr is required; `/install` installs it with Herdr's official installer (macOS on Apple silicon,
+or Linux), which also brings `hc`, the core the manager drives.
 
 ## 3. One manager
 
@@ -84,11 +86,41 @@ both in its own tree.
 **Everything is in git.** The manager commits the files it changed, by explicit path, after each
 journal entry. A restart or a compaction loses nothing.
 
-More on how facts are routed: *(coming in step 2: the memory-routing skill)*.
+**Two skills keep the files honest:**
+- `memory-routing` decides where a fact goes: ten questions in order, stop at the first yes
+  (behaviour → the mission, with the owner's word; a stable project fact → its charter; a live one
+  → its state; a future idea → IDEAS; what happened → the journal…). One fact, one place, dated,
+  rewritten in place, and a weekly hygiene pass to move what drifted.
+- `records` holds the rules for the journal, the TODO, IDEAS, the daily note and reports: the line
+  formats, who ticks what (the owner's items are theirs; the manager ticks one the moment the owner
+  resolves it in chat), linking to where you can dive deeper, and dropping with a reason.
 
-## 6. The day *(coming in step 2)*
+## 6. The day
 
-Journal and TODO archived after midnight; the daily note on the first wake.
+```
+ any time     the manager works → journal entry → commit (by explicit path)
+              an item is ticked in TODO.md → archive.py moves it to "Done today" (seconds later)
+
+ 00:05        archive.py: yesterday's journal → archive/journal/<day>.md
+                          yesterday's done items → archive/todos/<day>.md
+                          journal.md opens today's heading
+
+ after 06:00  first session (or wake): the daily note, briefings/<today>.md
+              the briefing when the owner says hello
+```
+
+- **`core/bin/archive.py`** does the midnight move. It is plain Python (3.9 or newer, so the
+  Python that ships with macOS works), safe to run any number of times, and writes only when
+  something moved. Its tests: `python3 -m unittest discover -s core/tests`.
+- **Scheduling** is the OS's job: a launchd agent on macOS, systemd user units on Linux. Both
+  watch `TODO.md` and fire daily at 00:05, and both catch up after the machine slept.
+  `core/scheduling/README.md` has the files and the commands; `/install` sets it up with your OK.
+- **On macOS, keep the repo out of `~/Documents`, `~/Desktop` and `~/Downloads`**: background jobs
+  can't read those privacy-protected folders without Full Disk Access.
+- **If the schedule isn't running**, nothing breaks: the manager notices earlier days left in
+  `TODO.md` when it prunes, runs the archive itself, and tells you.
+- **The daily note** is the briefing written to a file, so the day's picture is there whenever you
+  look, without the manager interrupting you.
 
 ## 7. Opening agents *(coming in step 3)*
 

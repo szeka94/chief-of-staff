@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- macOS: runs core/bin/archive.py whenever TODO.md changes, and daily at 00:05.
+     Fill {{python3}} and {{home}}, save as ~/Library/LaunchAgents/com.chief-of-staff.archive.plist,
+     then load it (see core/scheduling/README.md). -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.chief-of-staff.archive</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{{python3}}</string>
+    <string>{{home}}/core/bin/archive.py</string>
+    <string>--settle</string>
+    <string>2</string>
+  </array>
+  <key>WatchPaths</key>
+  <array>
+    <string>{{home}}/TODO.md</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>0</integer>
+    <key>Minute</key>
+    <integer>5</integer>
+  </dict>
+  <key>StandardErrorPath</key>
+  <string>/tmp/chief-of-staff-archive.log</string>
+</dict>
+</plist>

@@ -1,0 +1,10 @@
+# Linux: run the archive whenever TODO.md changes.
+[Unit]
+Description=chief-of-staff: watch TODO.md
+
+[Path]
+PathChanged={{home}}/TODO.md
+Unit=chief-of-staff-archive.service
+
+[Install]
+WantedBy=default.target

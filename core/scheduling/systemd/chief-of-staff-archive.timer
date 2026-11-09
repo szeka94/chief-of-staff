@@ -1,0 +1,11 @@
+# Linux: run the archive daily at 00:05; Persistent catches up after sleep.
+[Unit]
+Description=chief-of-staff: daily archive just after midnight
+
+[Timer]
+OnCalendar=*-*-* 00:05
+Persistent=true
+Unit=chief-of-staff-archive.service
+
+[Install]
+WantedBy=timers.target

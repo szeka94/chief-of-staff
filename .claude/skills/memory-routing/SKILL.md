@@ -1,0 +1,75 @@
+---
+name: memory-routing
+description: Decide where a fact, preference, gotcha, correction or commitment is saved, and in which section of which file. Covers the mission, the portfolio state, a project's charter or state, IDEAS, the journal, a project's own memory, and the manager's own memory. Use before saving anything durable, when setting up a new project's files, and for the weekly hygiene pass.
+---
+
+# Memory routing
+
+Every fact has exactly one owner. This skill names no project: a project is any row of the
+mission's Projects table, and `<p>` is its folder under `projects/`.
+
+## 1. Which file
+
+Ask these in order and stop at the first yes:
+
+1. **About how the manager should behave?** → `mission.md`, but only with the owner's word: it is
+   the manager's system prompt.
+   - Propose a dated example under the principle it illustrates, or a sharpened principle. Show the
+     diff and wait for a yes. Never a new standalone rule.
+   - Until they say yes: the journal, plus your own auto-memory so the next session knows.
+2. **True of the owner in every Claude session, on any machine** (how they like to work)?
+   → Suggest they add it to their own global `~/.claude/CLAUDE.md`. Show the line; don't write it.
+3. **A codebase or dev gotcha in one project** (a command, a trap, a convention)? → That project's
+   own memory or `CLAUDE.md`, written by an agent working there (through a pull request if the
+   team should see it). Not here.
+4. **A gotcha in the manager's own tooling?** → Your auto-memory.
+5. **A stable fact about one project** (what it is, who decides, a hard limit, a person, where
+   something lives)? → `projects/<p>/charter.md`.
+6. **A live fact about one project** (what is happening, open, decided, at risk)?
+   → `projects/<p>/state.md`.
+7. **A live fact that spans projects, or belongs to none** (time, deadlines, commitments across
+   projects)? → `state.md`.
+8. **A future idea**, no commitment or date? → `IDEAS.md`, under its project.
+9. **Something to do?** → `TODO.md` (rules in the `records` skill).
+10. **Something that happened, and why** (a decision, an action, a correction received)?
+    → `journal.md`, tagged `[<p>]` or `[global]`. It is also where a fact's history lives once the
+    state files have moved on.
+
+**Borderline rules:**
+- **A commitment** the owner made goes to the state of the project it serves; one that spans
+  projects, or serves none, goes to `state.md`.
+- **People** go in the charter of the project they belong to. Someone across projects is described
+  once, in their main project's charter, and the others point at it. The mission's People section
+  holds only what the owner chose to put there.
+- **What live sources already show** (open pull requests, running agents, board counts) is not
+  stored. Write it only as a dated observation that supports a decision or a trend.
+
+## 2. File shapes
+
+The templates in `core/templates/` are the shapes: `state.md`, `charter.md`, `project-state.md`.
+Keep their sections and order. Leave a section out when it has nothing, rather than writing
+"none". Each file stays at about one screen.
+
+## 3. How to write
+
+- **Date every fact** with the day it was last checked, `(MM-DD)`.
+- **Rewrite in place.** Replace a superseded fact; never stack "older" snapshots below it. The
+  journal and git keep the history.
+- **One fact, one place.** Before writing, search the other files
+  (`grep -rni <key term> *.md projects/`). If the fact is already elsewhere, move it to its owner
+  and delete the copy.
+- **Verify before relying on it.** A saved fact that names a file, a flag, an id or a person's
+  status is checked before you act on it. Fix it when it's stale.
+- **Commit after writing:** stage the changed files by explicit path and commit.
+
+## 4. Hygiene pass
+
+When a file grows past one screen, when the owner corrects something stale, and otherwise about
+once a week:
+- duplicates across files: keep the owner's copy;
+- dated facts older than about two weeks in a state file: re-check or remove;
+- facts in the wrong file, judged by §1: move them;
+- charter facts that turned out live, or live facts that became stable: move them;
+- your auto-memory: delete any entry a file here now owns.
+
+Journal what moved, in one line.
