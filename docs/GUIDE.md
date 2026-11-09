@@ -242,6 +242,7 @@ Add a hook only for a failure you've seen, and journal why.
 | Change how the manager behaves | Ask it: it proposes a diff to `mission.md` |
 | Add a rule for one initiative | That initiative's `charter.md` (hard limits, who decides) |
 | Add a workflow of your own | A skill: `.claude/skills/<your-name>/SKILL.md` |
+| Add a command of your own | `bin/manager-<cmd>` (executable): `manager <cmd>` runs it |
 | Add an initiative | Ask the manager *(the add-initiative skill comes in step 5)* |
 | Watch a new kind of event | A signal source: ask the manager, or copy `core/templates/source.py` to `sources/` |
 | Mirror your files to Notion, Obsidian or anything else | A sync exporter *(step 4)* |
