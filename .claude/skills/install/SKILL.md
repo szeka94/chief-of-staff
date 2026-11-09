@@ -105,7 +105,9 @@ Copy each template from `core/templates/` to its place, then fill it:
 | `initiative-state.md` | `initiatives/<i>/state.md`, one per initiative |
 
 Also create `initiatives/<i>/briefs/`, `initiatives/<i>/reports/`, `reports/`, `briefings/`,
-`archive/journal/` and `archive/todos/`, each with a `.gitkeep`. The brief, report and daily-note
+`archive/journal/` and `archive/todos/`, each with a `.gitkeep`, and `sources/` with
+`core/templates/PLAYBOOK.md` copied to `sources/PLAYBOOK.md` (no sources yet: the owner adds them
+later by asking the manager to watch something). The brief, report and daily-note
 templates stay in `core/templates/`; the manager reads them from there.
 
 **Filling:**
@@ -119,7 +121,7 @@ templates stay in `core/templates/`; the manager reads them from there.
   the manager who it should know about.
 - Keep the mission's principles as they are. They grow later, from the owner's corrections.
 
-**Check:** `grep -rn '{{' mission.md state.md journal.md TODO.md IDEAS.md initiatives/` prints
+**Check:** `grep -rn '{{' mission.md state.md journal.md TODO.md IDEAS.md initiatives/ sources/` prints
 nothing.
 
 ## 3. Link each initiative to its folder

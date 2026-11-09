@@ -1,0 +1,234 @@
+"""The signal watch: sources keep the state current; the manager is woken only when it matters.
+
+How it works
+------------
+- **Sources** (one Python file each in the fork's `sources/`) are polled on their own schedule.
+  Each poll returns only what is *new*, as `Signal`s. A source remembers what it has seen in its
+  own `memory` dict, which the watch saves between polls and restarts.
+- **Every signal says how long it may wait** before the manager must see it: its `level` gives
+  the default (urgent: now · important: 10 min · info: 1 h), and `within=<seconds>` overrides it
+  (an email can wait an hour; production down cannot wait at all).
+- **New signals wait in the pending queue** (`.signals/state.json`), so nothing is lost when no
+  manager is listening.
+- **The watch wakes the manager when the first pending signal is due.** Then *everything* pending
+  is flushed with it, urgent first: one wake carries every waiting line.
+- A source that raises (or returns something that isn't a list of Signals) three polls in a row
+  produces one `source_down` line; the first good poll after that produces `source_up`.
+
+The line the manager reads:   LEVEL [tag] kind: what happened → what to do
+
+Written for Python 3.9+ (the Python that ships with macOS); standard library only.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import importlib.util
+import json
+import os
+import re
+import sys
+import time
+from pathlib import Path
+from typing import Callable, Dict, List, Optional
+
+URGENT, IMPORTANT, INFO = "urgent", "important", "info"
+LEVEL_ORDER = (URGENT, IMPORTANT, INFO)
+DEFAULT_WAIT = {URGENT: 0, IMPORTANT: 600, INFO: 3600}  # seconds a signal may wait, by level
+DOWN_AFTER = 3          # failed polls in a row before a source_down line
+TEXT_LIMIT = 300        # characters; a signal is one line
+
+
+class Signal:
+    """One event the manager should know about.
+
+    kind    short snake_case name of what happened (`outage`, `new_email`, `ci_red`); the
+            playbook (`sources/PLAYBOOK.md`) has a section per kind.
+    text    what happened, in one line, with the identifiers the manager needs.
+    action  what the manager should do about it (optional; the playbook has the rest).
+    tag     the initiative it belongs to (its folder name under initiatives/), or "" for global.
+    level   urgent | important | info: how much it matters, and the default wait.
+    within  seconds it may wait before it must wake the manager; overrides the level's default.
+    """
+
+    __slots__ = ("kind", "text", "action", "tag", "level", "within")
+
+    def __init__(self, kind: str, text: str, action: str = "", tag: str = "",
+                 level: str = IMPORTANT, within: Optional[float] = None) -> None:
+        if level not in DEFAULT_WAIT:
+            raise ValueError(f"level must be one of {LEVEL_ORDER}, not {level!r}")
+        if not re.fullmatch(r"[a-z][a-z0-9_]*", kind or ""):
+            raise ValueError(f"kind must be snake_case, not {kind!r}")
+        if within is not None and within < 0:
+            raise ValueError("within must be 0 or more seconds")
+        self.kind, self.text, self.action, self.tag = kind, one_line(text), one_line(action), tag
+        self.level, self.within = level, within
+
+    @property
+    def wait(self) -> float:
+        return DEFAULT_WAIT[self.level] if self.within is None else float(self.within)
+
+    def __repr__(self) -> str:
+        return f"Signal({render(self.record(0, ''))!r})"
+
+    def record(self, now: float, source: str) -> dict:
+        return {"ts": now, "due": now + self.wait, "level": self.level, "kind": self.kind,
+                "text": self.text, "action": self.action, "tag": self.tag, "source": source}
+
+
+class Source:
+    """Subclass this in `sources/<name>.py`; see core/templates/source.py for the full contract.
+
+    name    unique id, also the key of its memory (default: the file's name)
+    every   seconds between polls
+    poll    poll(memory) -> list of Signals; only what is new since the last poll
+    """
+
+    name: str = ""
+    every: float = 300
+
+    def poll(self, memory: dict) -> List[Signal]:
+        raise NotImplementedError
+
+
+def one_line(text: str) -> str:
+    text = re.sub(r"\s+", " ", str(text or "")).strip()
+    return text if len(text) <= TEXT_LIMIT else text[: TEXT_LIMIT - 1] + "…"
+
+
+def render(record: dict) -> str:
+    """`LEVEL [tag] kind: text → action`; no tag for global lines, no arrow without an action."""
+    tag = f" [{record['tag']}]" if record.get("tag") else ""
+    action = f" → {record['action']}" if record.get("action") else ""
+    return f"{record['level'].upper()}{tag} {record['kind']}: {record['text']}{action}"
+
+
+def load_sources(folder: Path) -> List[Source]:
+    """One instance of every Source subclass defined in folder/*.py (files starting with _ skipped)."""
+    lib = str(Path(__file__).resolve().parent)
+    if lib not in sys.path:
+        sys.path.insert(0, lib)  # so a source's `from watch import Signal, Source` finds this module
+    sources: List[Source] = []
+    for path in sorted(folder.glob("*.py")):
+        if path.name.startswith("_"):
+            continue
+        spec = importlib.util.spec_from_file_location(f"cos_source_{path.stem}", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        for value in vars(module).values():
+            if (isinstance(value, type) and issubclass(value, Source) and value is not Source
+                    and value.__module__ == module.__name__):
+                source = value()
+                source.name = source.name or path.stem
+                sources.append(source)
+    names = [s.name for s in sources]
+    dupes = sorted({n for n in names if names.count(n) > 1})
+    if dupes:
+        raise ValueError(f"two sources share a name: {dupes}")
+    return sources
+
+
+class Watch:
+    """Polls due sources, keeps the pending queue, decides when to wake, flushes everything."""
+
+    def __init__(self, sources: List[Source], state_dir: Path,
+                 clock: Callable[[], float] = time.time, log: Callable[[str], None] = None) -> None:
+        self.sources = sources
+        self.state_dir = state_dir
+        self.clock = clock
+        self.log = log or (lambda line: print(line, file=sys.stderr))
+        self.path = state_dir / "state.json"
+        self.data: dict = {}
+        self._load()
+
+    def _load(self) -> None:
+        self.data = json.loads(self.path.read_text(encoding="utf-8")) if self.path.exists() else {}
+        self.data.setdefault("sources", {})
+        self.data.setdefault("pending", [])
+
+    @contextlib.contextmanager
+    def _transaction(self):
+        """Reload, change, save, under a file lock: a `--flush` and a running `--wait` never clash."""
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        with open(self.state_dir / "state.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            self._load()
+            yield
+            self.save()
+
+    # --- polling --------------------------------------------------------------------------------
+    def poll(self, force: bool = False) -> List[dict]:
+        """Poll every source that is due (all of them with force); the new records."""
+        with self._transaction():
+            return self._poll(force)
+
+    def _poll(self, force: bool) -> List[dict]:
+        now = self.clock()
+        new: List[dict] = []
+        for source in self.sources:
+            entry = self.data["sources"].setdefault(source.name, {"memory": {}, "last_poll": 0,
+                                                                  "failures": 0, "down": False})
+            if not force and now - entry["last_poll"] < source.every:
+                continue
+            entry["last_poll"] = now  # stamped first: a failing poll also waits its full interval
+            try:
+                signals = source.poll(entry["memory"])
+                if signals is None:
+                    signals = []
+                if not isinstance(signals, list) or not all(isinstance(s, Signal) for s in signals):
+                    raise TypeError("poll() must return a list of Signal")
+                json.dumps(entry["memory"])  # memory must stay JSON
+            except Exception as exc:  # noqa: BLE001 - one source must never stop the others
+                entry["failures"] += 1
+                self.log(f"[signals] {source.name}: {exc!r}")
+                if entry["failures"] == DOWN_AFTER and not entry["down"]:
+                    entry["down"] = True
+                    signals = [Signal("source_down", f"signal source {source.name} failing: {exc!r}",
+                                      "fix the source or tell the owner; its stderr has the error")]
+                else:
+                    continue
+            else:
+                if entry["down"]:
+                    signals = [Signal("source_up", f"signal source {source.name} works again",
+                                      level=INFO)] + signals
+                entry["failures"], entry["down"] = 0, False
+            for signal in signals:
+                record = signal.record(now, source.name)
+                self.data["pending"].append(record)
+                new.append(record)
+                self._append_log(record)
+        return new
+
+    # --- waking and flushing --------------------------------------------------------------------
+    def due(self) -> bool:
+        self._load()
+        now = self.clock()
+        return any(record["due"] <= now for record in self.data["pending"])
+
+    def flush(self) -> List[str]:
+        """Every pending line, urgent first then oldest first; the queue is emptied."""
+        with self._transaction():
+            pending = sorted(self.data["pending"], key=lambda r: (LEVEL_ORDER.index(r["level"]), r["ts"]))
+            self.data["pending"] = []
+            self.data["last_flush"] = self.clock()
+        return [render(r) for r in pending]
+
+    def next_event(self) -> float:
+        """When something may next need doing: a source's next poll, or a pending signal's deadline."""
+        self._load()
+        times = [self.data["sources"].get(s.name, {}).get("last_poll", 0) + s.every for s in self.sources]
+        times += [r["due"] for r in self.data["pending"]]
+        return min(times) if times else self.clock() + 60
+
+    # --- files ----------------------------------------------------------------------------------
+    def save(self) -> None:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.data, indent=1, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, self.path)
+
+    def _append_log(self, record: dict) -> None:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        with open(self.state_dir / "log.jsonl", "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record, ensure_ascii=False) + "\n")

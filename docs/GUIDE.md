@@ -160,14 +160,48 @@ journal entry. A restart or a compaction loses nothing.
 
 Brief → a tab in the initiative's space → a report back.
 
-## 8. Signals *(coming in step 4)*
+## 8. Signals
 
-A background watch that costs nothing while quiet and wakes the manager when something happens.
+```
+ sources/*.py ── poll on their own schedule ──▶ only what's new, each with "may wait N s"
+                                                        │
+                                       .signals/state.json (pending queue, never lost)
+                                                        │
+                 the first pending line is due ─────────┤  urgent: now · important: 10 min
+                                                        │  info: 1 h · or the source's own wait
+                                                        ▼
+            core/bin/signals.py --wait exits, printing EVERY pending line, urgent first
+                                                        │
+                       the manager: act · keep for the briefing · journal · re-arm
+```
+
+- **The watch** (`core/bin/signals.py`, engine `core/lib/watch.py`) runs in the background and
+  prints nothing while quiet, so it costs nothing. The manager arms it at session start and after
+  every wake.
+- **A source** is one Python file in `sources/`: a class with `every` (seconds between polls) and
+  `poll(memory)`, returning only what's new. The watch saves `memory` for it.
+- **The wait is the interface.** A source never decides when the manager wakes; it says how long
+  each event may wait (`level`, or `within=<seconds>`). Production down: now. An email: an hour.
+  The first due line wakes the manager and flushes everything, so one wake carries the whole
+  picture.
+- **The line:** `LEVEL [initiative] kind: what happened → what to do`. The fork's
+  `sources/PLAYBOOK.md` has a section per kind; the `signals` skill reads it on every wake.
+- **Failures are signals too:** a source that fails three polls in a row sends `source_down`, and
+  `source_up` when it recovers. A second `--wait` exits 3 instead of running twice; `--flush`
+  empties the queue at a briefing; `--try <name>` tests a source without saving anything.
 
 ## 9. When to add a hook
 
 The skeleton ships no hooks: the mission's rules are enough until one of them fails in practice.
-*(Worked example coming in step 4.)*
+When one does (say the manager keeps forgetting to re-arm the watch), a hook makes the rule
+automatic. For that case, a Stop hook in your fork's `.claude/settings.json` that reminds it:
+
+```json
+"hooks": { "Stop": [ { "hooks": [ { "type": "command",
+  "command": "pgrep -f 'core/bin/signals.py --wait' >/dev/null || echo '{\"decision\": \"block\", \"reason\": \"The signal watch is not armed: arm it (signals skill) before stopping.\"}'" } ] } ] }
+```
+
+Add a hook only for a failure you've seen, and journal why.
 
 ## 10. Extending it
 
@@ -177,7 +211,7 @@ The skeleton ships no hooks: the mission's rules are enough until one of them fa
 | Add a rule for one initiative | That initiative's `charter.md` (hard limits, who decides) |
 | Add a workflow of your own | A skill: `.claude/skills/<your-name>/SKILL.md` |
 | Add an initiative | Ask the manager *(the add-initiative skill comes in step 5)* |
-| Watch a new kind of event | A signal source *(step 4)* |
+| Watch a new kind of event | A signal source: ask the manager, or copy `core/templates/source.py` to `sources/` |
 | Mirror your files to Notion, Obsidian or anything else | A sync exporter *(step 4)* |
 | Brand your PDFs | A brand pack *(step 4)* |
 

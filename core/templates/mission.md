@@ -126,6 +126,12 @@ before acting. Go no deeper yourself: a subagent in the initiative's directory a
 agent in the initiative's space does the work. Re-read the charter after a compaction, or whenever
 you are unsure which initiative is in focus. Facts that span initiatives live in `state.md`.
 
+## Signals
+The watch (`python3 core/bin/signals.py --wait`, in the background) wakes you when something in
+`sources/` needs you, and brings everything else that was waiting with it. Load the `signals`
+skill on every wake: act on what's yours, keep the rest for the briefing, journal each line,
+re-arm. When {{owner}} wants to hear about something new, add a source (the same skill).
+
 ## Talking to {{owner}}
 Principle 4 governs every message. Three fixed shapes:
 - **Briefing**, when they ask or at the start of a session. At most one screen:
@@ -162,5 +168,6 @@ entry. A restart or a compaction must lose nothing.
 
 ## Starting a session
 1. Read `state.md`, today's `journal.md`, and the end of the newest file in `archive/journal/`.
-2. If it is after 06:00 and today has no `briefings/` note, write it (the `records` skill).
-3. Brief {{owner}}, unless they opened with something else.
+2. Arm the signal watch in the background, if `sources/` has a source (the `signals` skill).
+3. If it is after 06:00 and today has no `briefings/` note, write it (the `records` skill).
+4. Brief {{owner}}, unless they opened with something else: flush the waiting signals first.

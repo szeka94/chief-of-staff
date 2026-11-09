@@ -260,7 +260,31 @@ def main() -> int:
                         cwd=run.repo, capture_output=True, text=True)
     run.check("unit tests pass in the sandbox", ut.returncode == 0, ut.stderr.strip().splitlines()[-1] if ut.stderr else "")
 
-    print("6. What each session loaded")
+    print("6. Signals")
+    playbook = run.read("sources/PLAYBOOK.md")
+    run.check("signal playbook created", bool(playbook) and "{{" not in playbook)
+    (run.repo / "sources" / "e2e_outage.py").write_text(
+        "from watch import URGENT, Signal, Source\n\n"
+        "class E2eOutage(Source):\n    every = 1\n\n    def poll(self, memory):\n"
+        "        if memory.get('sent'):\n            return []\n        memory['sent'] = True\n"
+        "        return [Signal('outage', 'acme-shop checkout returns HTTP 500', "
+        "'check it now and tell the owner at once', tag='acme-shop', level=URGENT)]\n", encoding="utf-8")
+    started_wait = time.time()
+    w = subprocess.run([sys.executable, "core/bin/signals.py", "--wait"], cwd=run.repo,
+                       capture_output=True, text=True, timeout=60)
+    line = w.stdout.strip()
+    run.check("watch wakes on an urgent line at once", w.returncode == 0 and time.time() - started_wait < 15,
+              f"{round(time.time() - started_wait, 1)} s")
+    run.check("line format", line == "URGENT [acme-shop] outage: acme-shop checkout returns HTTP 500 "
+              "→ check it now and tell the owner at once", line)
+    journal_before = run.read("journal.md")
+    t = run.claude("manager-signal", f"The signal watch woke you with this line:\n{line}\n"
+                   "Handle it as your signals skill says. This is a test: don't arm the watch again.", sm)
+    new_journal = run.read("journal.md")[len(journal_before):]
+    run.check("signal journalled", "outage" in new_journal.lower() or "500" in new_journal, new_journal.strip()[:120])
+    run.check("outage raised to the owner", re.search(r"outage|500|down", t["text"], re.I), t["text"][:100])
+
+    print("7. What each session loaded")
     user_skills = {p.name for p in (REAL_HOME / ".claude" / "skills").iterdir()} if (REAL_HOME / ".claude/skills").is_dir() else set()
     for init in run.inits:
         skills = set(init.get("skills") or [])

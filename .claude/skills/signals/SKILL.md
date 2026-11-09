@@ -1,0 +1,82 @@
+---
+name: signals
+description: The manager's signal watch - how to arm it in the background, what to do with each line when it wakes (act, keep for the briefing, journal, re-arm), how the levels and waits decide when it wakes, how to flush what's waiting at a briefing, and how to add a new source when the owner wants something watched. Use every time the watch exits, before re-arming it, when a line reads `URGENT|IMPORTANT|INFO [tag] kind: … → …`, at every briefing, and when the owner asks to be told about something new.
+---
+
+# Signals
+
+The watch keeps the state current so you don't have to look. Sources (one file each in
+`sources/`) poll what they watch and send only what's new. Each signal says how long it may wait.
+The watch wakes you when the first one is due, and flushes **everything** waiting with it. While
+it's quiet it costs nothing.
+
+## Arm it
+
+At session start, and again after every wake, run it **in the background** (the harness wakes you
+when it exits):
+
+```bash
+python3 core/bin/signals.py --wait
+```
+
+- Exit 0 with lines: a wake. Handle them (below), then arm it again.
+- Exit 3, "already running": a watch is already armed for this repo. Nothing to do; don't retry.
+- Any other exit: read its stderr, fix what you can, tell the owner in one line if you can't.
+- No sources yet (`sources/` holds only PLAYBOOK.md)? Don't arm it; offer a first source when the
+  owner mentions something they want to hear about.
+
+## Each line
+
+`LEVEL [tag] kind: what happened → what to do`. The tag is the initiative (its folder under
+`initiatives/`); no tag means global. **Read `sources/PLAYBOOK.md` for the kind**: it says what
+to do and what reaches the owner. Then, for every line:
+
+1. **Act** if it's yours (the playbook, and the mission's authority test, decide).
+2. **Keep it for the briefing** otherwise. Only an outage or work that has stopped interrupts the
+   owner now (mission principle 3).
+3. **Journal it**: `HH:MM [tag] kind: what you did, or "kept for the briefing"`. The journal is how
+   you know you already raised something: never raise the same thing twice unless it changed.
+4. **Re-arm** the watch.
+
+A kind with no playbook section: handle it by its `→ action`, then add the section (what it
+means, what to do, what reaches the owner) so the next one is routine.
+
+## Levels and waits
+
+| Level | Wakes you within | For |
+|---|---|---|
+| urgent | at once | production down, money moving wrongly, a deadline in minutes |
+| important | 10 minutes | a decision someone is waiting on, a failure that blocks work |
+| info | 1 hour | worth knowing; usually rides along with an earlier wake |
+
+A source can set its own wait (`within`): an email may wait an hour, a meeting in 30 minutes
+not. Whatever wakes you, everything pending comes along, urgent first. Lines are never lost: they
+wait in `.signals/state.json` while no watch runs, and every line is logged in `.signals/log.jsonl`.
+
+## At a briefing
+
+Before briefing, flush what's waiting so it's in the picture:
+
+```bash
+python3 core/bin/signals.py --flush
+```
+
+Handle those lines like a wake (journal them), then brief. It's safe while a watch is running.
+
+## Adding a source
+
+When the owner wants to hear about something new ("tell me when a client emails", "watch the
+shop's orders"), that's a source:
+
+1. Copy `core/templates/source.py` to `sources/<name>.py` and follow its rules: only what's new,
+   a baseline on the first poll, changes not states, a wait chosen by "how long may this wait?",
+   read-only with timeouts, raise on failure, no secrets in the file. `core/examples/sources/`
+   has two worked examples (a folder drop; a site going down and coming back).
+2. Try it twice: `python3 core/bin/signals.py --try <name>` (the first run is the baseline; the
+   second shows only what's new). Nothing is saved.
+3. Add a section per kind to `sources/PLAYBOOK.md`.
+4. Commit both by explicit path, journal `[global] signals: added <name>`, and tell the owner in one
+   line what will now reach them and how fast. Restart the watch (stop the running one, arm again)
+   so it loads the new source.
+
+`python3 core/bin/signals.py --list` shows every source, its interval and its health.

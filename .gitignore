@@ -11,3 +11,6 @@ __pycache__/
 
 # Claude Code: per-machine settings stay local (the manager's settings.json is committed in a fork)
 .claude/settings.local.json
+
+# The signal watch's state and log (per machine)
+.signals/

@@ -1,0 +1,21 @@
+# Signal playbook
+
+<!-- The fork's own: one section per signal kind its sources send. The `signals` skill reads it on
+every wake. Add a section whenever you add a source. -->
+
+Each line the watch prints is `LEVEL [tag] kind: what happened → what to do`. For each kind below:
+what it means, what the manager does, and what (if anything) reaches {{owner}}.
+
+## source_down (important) · source_up (info)
+Sent by the watch itself: a source failed three polls in a row, or works again.
+- **Do:** read the error (`python3 core/bin/signals.py --try <name>` shows it), fix the source if
+  it's a code or path problem, or tell {{owner}} in one line if it needs them (a login, a key).
+- **Reaches {{owner}}:** only when they must act. `source_up` goes in the briefing.
+
+<!-- Copy this block for each kind:
+
+## <kind> (<level>)
+Sent by `sources/<file>.py` when <what happened>.
+- **Do:** <what the manager does, step by step; what it may do alone>.
+- **Reaches {{owner}}:** <never / in the briefing / at once, and in what words>.
+-->
