@@ -73,3 +73,7 @@ once a week:
 - your auto-memory: delete any entry a file here now owns.
 
 Journal what moved, in one line.
+
+## Your fork's own rules
+If `overrides/memory-routing.md` exists in this repo, read it now: it holds this fork's additions to this
+skill, and where the two differ, it wins.

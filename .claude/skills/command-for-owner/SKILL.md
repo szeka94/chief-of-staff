@@ -27,3 +27,7 @@ print(json.dumps({"direction": "down", "argv": ["bash", "-c", script, "for-owner
   (`herdr-app do pane.close '{"pane": "<pane id>"}'`, or `hc kill <t>`).
 - Never put a secret's value in the command or in chat. Commands read secrets themselves: a
   prompt, a password manager, a file.
+
+## Your fork's own rules
+If `overrides/command-for-owner.md` exists in this repo, read it now: it holds this fork's additions to this
+skill, and where the two differ, it wins.

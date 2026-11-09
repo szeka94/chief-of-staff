@@ -83,3 +83,7 @@ Every investigation (an issue, a failure, "look into X") ends in a report from
 `core/templates/report.md`: `initiatives/<i>/reports/YYYY-MM-DD-<topic>.md`, or `reports/` when it
 spans initiatives. Link it from the TODO (with the decision it needs) or the daily note. A quick
 lookup that is just a fact needs no report.
+
+## Your fork's own rules
+If `overrides/records.md` exists in this repo, read it now: it holds this fork's additions to this
+skill, and where the two differ, it wins.
