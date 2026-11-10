@@ -22,8 +22,9 @@ python3 core/bin/signals.py --wait
 - Exit 0 with lines: a wake. Handle them (below), then arm it again.
 - Exit 3, "already running": a watch is already armed for this repo. Nothing to do; don't retry.
 - Any other exit: read its stderr, fix what you can, tell the owner in one line if you can't.
-- No sources yet (`sources/` holds only PLAYBOOK.md)? Don't arm it; offer a first source when the
-  owner mentions something they want to hear about.
+- No sources yet (`sources/` holds only PLAYBOOK.md)? Don't arm it, unless a command is waiting
+  on the owner (the `command-for-owner` skill): its result comes back through the watch. Offer a
+  first source when the owner mentions something they want to hear about.
 
 ## Each line
 
@@ -52,6 +53,10 @@ means, what to do, what reaches the owner) so the next one is routine.
 A source can set its own wait (`within`): an email may wait an hour, a meeting in 30 minutes
 not. Whatever wakes you, everything pending comes along, urgent first. Lines are never lost: they
 wait in `.signals/state.json` while no watch runs, and every line is logged in `.signals/log.jsonl`.
+
+Not every line comes from a source: a local tool can drop one in `.signals/inbox/` (`drop()` in
+`core/lib/watch.py`), and the watch takes it within a minute. `core/bin/for-owner.py` reports the
+owner's command this way (`owner_command`).
 
 ## At a briefing
 

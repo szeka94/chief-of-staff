@@ -190,7 +190,8 @@ journal entry. A restart or a compaction loses nothing.
 - An initiative without a folder of its own (a client account) gets its agents in its notes folder
   here, `initiatives/<i>/`, never in the repo's root (anything started there is a manager).
 - A command only the owner can run (a login, sudo) goes in a pane beside the manager that shows it
-  and runs it when they press Enter: the `command-for-owner` skill.
+  and runs it when they press Enter: the `command-for-owner` skill. How it went comes back to
+  the manager as an `owner_command` signal.
 
 ## 8. Signals
 
@@ -221,6 +222,10 @@ journal entry. A restart or a compaction loses nothing.
 - **Failures are signals too:** a source that fails three polls in a row sends `source_down`, and
   `source_up` when it recovers. A second `--wait` exits 3 instead of running twice; `--flush`
   empties the queue at a briefing; `--try <name>` tests a source without saving anything.
+- **The inbox:** a local tool can drop a line in `.signals/inbox/` without being a source, and
+  the watch takes it within a minute. The owner's command pane (`core/bin/for-owner.py`) reports
+  its outcome this way (`owner_command`), so the manager hears when it ran, failed or was
+  cancelled, without asking.
 
 ## 9. When to add a hook
 
