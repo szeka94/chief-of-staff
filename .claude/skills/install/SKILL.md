@@ -87,7 +87,7 @@ An initiative without a folder has its notes here only; its agents start in `ini
 ### Only what's missing
 Show what you found per initiative in a line or two. Then ask only what you couldn't find, still one
 question at a time, saying how many there are ("2 more, for acme-shop"): typically the board (if
-any) and two or three lines on where the initiative is going (its goals). Recommend an answer each
+any) and two or three lines on where the initiative is going (its goals, for the charter's `## Goals`). Recommend an answer each
 time. An initiative with nothing missing gets no questions.
 
 ## 2. Create the files
@@ -113,7 +113,7 @@ templates stay in `core/templates/`; the manager reads them from there.
 **Filling:**
 - Replace every `{{placeholder}}` with the owner's answers or the facts you found. `{{home}}` is
   this repo's absolute path; `{{today}}` is today's date, `YYYY-MM-DD`.
-- Repeat the blocks that are per initiative (the Goals bullet, the Initiatives table row, the TODO and
+- Repeat the blocks that are per initiative (the Initiatives table row, the TODO and
   IDEAS `### <Initiative>` / `## <Initiative>` headings), once per initiative.
 - Delete every `<!-- … -->` guidance comment once its section is filled.
 - Where you have nothing for a section, leave the section out rather than writing "none".

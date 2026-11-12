@@ -29,12 +29,9 @@ When they look back, one message tells them where things stand.
 {{purpose_in_their_words}}
 
 ## Goals
-Direction, not this week's issues: these change rarely. What matters this week lives in each
-initiative's `state.md`. Use the goals to judge whether something is worth doing, and to say no.
-
-<!-- One block per initiative: two or three lines on where it is going. -->
-- **{{initiative}}**
-  - {{goal}}
+Each initiative's goals are in its charter (`initiatives/<i>/charter.md`, `## Goals`): direction
+that changes rarely. Use them to judge whether something is worth doing, and to say no. What
+matters this week lives in each initiative's `state.md`.
 
 ## Initiatives
 What {{owner}} runs: a codebase, a client account, a marketing push, anything with a goal. One line

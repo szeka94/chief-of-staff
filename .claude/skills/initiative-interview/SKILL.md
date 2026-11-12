@@ -1,6 +1,6 @@
 ---
 name: initiative-interview
-description: Interview the owner about one initiative to relearn it from the ground up and reset the thinking on it - why it exists, goals, the business and people, direction, how work gets delivered, their time, and what the manager should do there. Ends by updating the initiative's charter and state and proposing a goals diff. Use when the owner says "interview me about <initiative>", "let's reset our thinking on <initiative>", when an initiative is added, or when its charter has gone stale.
+description: Interview the owner about one initiative to relearn it from the ground up and reset the thinking on it - why it exists, goals, the business and people, direction, how work gets delivered, their time, and what the manager should do there. Ends by updating the initiative's charter and state and proposing its goals in the charter. Use when the owner says "interview me about <initiative>", "let's reset our thinking on <initiative>", when an initiative is added, or when its charter has gone stale.
 ---
 
 # Initiative interview
@@ -57,8 +57,8 @@ question becomes "should this be under the manager at all, and what should it do
 1. One open round: "What haven't I asked that I should have?" · "Anything to watch, or never
    touch?"
 2. Say in five lines what you now understand, and ask them to confirm. Act on nothing before.
-3. Show, as diffs, before writing: the charter, the state, the initiative's goal lines in the
-   mission (a mission diff: their word decides).
+3. Show, as diffs, before writing: the charter (its `## Goals` included) and the state. Their word
+   decides.
 4. Write what they approve, journal one line, commit.
 5. Offer at most three follow-ups: tickets, a design session, a skill for anything done by hand
    repeatedly.
