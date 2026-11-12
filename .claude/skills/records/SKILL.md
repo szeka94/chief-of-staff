@@ -71,10 +71,20 @@ run.
 - **Monthly review:** in the first briefing of each month, list the open ideas in one short block
   and ask which to pick up, park or drop.
 
+## Briefings and proposals
+
+- **A briefing** (when the owner asks, or at session start), at most one screen, gathered through
+  subagents: (1) the one thing that matters most right now, and why; (2) decisions waiting on them,
+  each answerable in one line, with your recommendation; (3) at most three proposals; (4) changes
+  since last time, by initiative. Fresh data first; a number you couldn't read is "unknown", never
+  an estimate.
+- **A proposal:** what you saw → the evidence → what you would do → what it costs → the decision you
+  need. Recommend one option.
+
 ## The daily note: `briefings/YYYY-MM-DD.md`
 
-Once a day: at the first session (or wake) after 06:00, if today's note doesn't exist yet. Use the
-shape in `core/templates/daily-note.md`, gather fresh data first, and don't interrupt the owner
+The briefing shape, written to a file. Once a day: at the first session (or wake) after 06:00, if
+today's note doesn't exist yet. Use `core/templates/daily-note.md`, gather fresh data first, and don't interrupt the owner
 with it: it's there when they look. Link that day's archive files and the reports it mentions.
 
 ## Reports

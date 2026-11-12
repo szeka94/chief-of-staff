@@ -12,11 +12,14 @@ mission's Initiatives table, and `<i>` is its folder under `initiatives/`.
 
 Ask these in order and stop at the first yes:
 
-1. **About how the manager should behave?** → `mission.md`, but only with the owner's word: it is
-   the manager's system prompt.
-   - Propose a dated example under the principle it illustrates, or a sharpened principle. Show the
-     diff and wait for a yes. Never a new standalone rule.
-   - Until they say yes: the journal, plus your own auto-memory so the next session knows.
+1. **About how the manager should behave?**
+   - **How a procedure runs** (how a signal is handled, how an agent opens, a briefing's shape)?
+     → the skill that runs it, or the fork's `overrides/<skill>.md`. Edit it, and journal
+     `[global] skill <name>: <what changed>`.
+   - **A principle, a hard limit, or the environment?** → `mission.md`, but only with the owner's
+     word: it is the manager's system prompt, kept small on purpose. Propose a sharpened line as a
+     diff and wait for a yes; never a dated example or a standalone rule. Until they say yes: the
+     journal, plus your own auto-memory so the next session knows.
 2. **True of the owner in every Claude session, on any machine** (how they like to work)?
    → Suggest they add it to their own global `~/.claude/CLAUDE.md`. Show the line; don't write it.
 3. **A codebase or dev gotcha in one initiative** (a command, a trap, a convention)? → That initiative's

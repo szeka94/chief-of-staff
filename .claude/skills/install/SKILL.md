@@ -119,7 +119,8 @@ templates stay in `core/templates/`; the manager reads them from there.
 - Where you have nothing for a section, leave the section out rather than writing "none".
 - The mission's `People` section is left out at install: the owner adds people later by telling
   the manager who it should know about.
-- Keep the mission's principles as they are. They grow later, from the owner's corrections.
+- Keep the mission's principles as they are. The mission stays small: the owner's later corrections
+  go into the skills that run each procedure, and only principles and hard limits into the mission.
 
 **Check:** `grep -rn '{{' mission.md state.md journal.md TODO.md IDEAS.md initiatives/ sources/` prints
 nothing.

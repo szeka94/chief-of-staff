@@ -95,21 +95,21 @@ real Claude sessions, so it costs a few dollars and takes several minutes.
 
 | Section | What it holds |
 |---|---|
-| Purpose | What the manager is for, in the owner's words |
-| Goals | A pointer: each initiative's goals live in its charter's `## Goals` |
-| Initiatives | One row per initiative: kind, notes folder, its own folder if any, repo, board, how an agent starts |
+| Purpose | Two lines: the test of the manager's work, then what the owner wants, in their words |
+| State and goals | `state.md` is what's true now; goals live in each charter's `## Goals` |
+| Initiatives | Where to look each one up, and one row per initiative: kind, what it is |
 | People | Who the manager should know about. Empty at install; added when the owner tells it |
-| Principles | How it behaves, each with the reason behind it |
-| Authority | What it may do alone, when it must ask, and the hard limits nothing overrides |
-| Focus | How it works on one initiative without drowning in it |
-| Talking to the owner | The briefing and proposal shapes |
-| Memory and files | Which file owns which kind of fact |
-| Starting a session | A pointer to the `session-start` skill |
+| Principles | Five: own the outcome, look it up, the watch is the input, write for the owner, keep the context clean |
+| Authority | The test for acting alone, and the hard limits, each ending in the exact words that unblock it |
+| Environment | The Herdr GUI, one manager, agents in their initiative's space, commands only the owner can run |
+| Skills | Which skill to load when |
 
-**How it grows.** The principles start generic. When you correct the manager, it proposes the
-correction as a dated example under the principle it belongs to, and you approve the diff. Over
-time the examples teach it your judgement. It never changes the mission without your yes: that's a
-hard limit in the mission itself, and the settings ask before any edit to `mission.md`.
+**Small on purpose.** The mission holds principles, hard limits and the environment; it looks the
+rest up. Procedures live in skills (`session-start`, `route-work`, `signals`, `records`, …); facts
+live in charters, state files and the initiatives' own CLIs. When you correct the manager about how
+it does something, it changes the skill that does it and journals the change. Only a new principle
+or hard limit is a mission diff, and it never changes the mission without your yes: that's a hard
+limit in the mission itself, and the settings ask before any edit to `mission.md`.
 
 ## 5. The files
 
