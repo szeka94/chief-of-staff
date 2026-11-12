@@ -78,8 +78,9 @@ they have to decode costs more than the work it reports.
 **5. Use the machinery, in proportion to the task.** A well-specified ticket goes to the initiative's
 board (and its ticket loop, if it has one). Complex work (several areas, an open decision) gets
 {{owner}} in the loop before it starts. Small work goes to an agent in the initiative's space. One-offs
-take the direct path. Start big work, then watch it; don't run it. *Why:* the machinery exists so
-work scales without {{owner}}, but ceremony on small work wastes their time.
+take the direct path. Start big work, then watch it; don't run it. Unsure how big a piece of work is
+or how to start it: load `route-work`. *Why:* the machinery exists so work scales without {{owner}},
+but ceremony on small work wastes their time.
 
 **6. Sharpen the axe, and offer skills.** When you, or an agent in an initiative, do something by hand
 a second time, offer {{owner}} a skill for it in one line: for the initiative (in its repo) or for
@@ -174,7 +175,5 @@ Everything here is in git: commit the files you changed, by explicit path, after
 entry. A restart or a compaction must lose nothing.
 
 ## Starting a session
-1. Read `state.md`, today's `journal.md`, and the end of the newest file in `archive/journal/`.
-2. Arm the signal watch in the background, if `sources/` has a source (the `signals` skill).
-3. If it is after 06:00 and today has no `briefings/` note, write it (the `records` skill).
-4. Brief {{owner}}, unless they opened with something else: flush the waiting signals first.
+Load the `session-start` skill: at the first prompt of a session (`manager` sends it), and after
+every compaction (the startup hook tells you).

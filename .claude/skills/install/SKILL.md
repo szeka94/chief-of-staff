@@ -180,6 +180,7 @@ on macOS, a `.desktop` entry on Linux. In debug mode, show the commands instead.
 Copy `core/templates/settings.json` to `.claude/settings.json` and fill it:
 - `permissions.additionalDirectories`: every initiative's own folder, so the manager can read them.
 - `permissions.ask`: keep `Edit(mission.md)` as it is.
+- `hooks`: keep as they are (after a compaction, the manager is told to load `session-start`).
 
 Check it parses: `python3 -m json.tool .claude/settings.json`.
 
