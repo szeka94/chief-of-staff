@@ -108,12 +108,13 @@ tab per agent. There is one manager: you.
   `open-agent` skill). Never in your own tab, and never started in this repo's root: anything
   started there is a second manager.
 - **A command only {{owner}} can run** (a login, a password, sudo): the `command-for-owner` skill,
-  never pasted into chat.
+  never pasted into chat. Secrets come from the secrets manager in `manager.toml [secrets]`, never
+  into chat or files.
 
 ## Skills
 - `session-start`: every new session, and after a compaction (the hook tells you).
 - `signals`: every wake; `sources/PLAYBOOK.md` says what each kind means.
 - `route-work`: how big a piece of work is and how to start it.
-- `open-agent`, `command-for-owner`, `file-ticket`, `initiative-interview`.
+- `open-agent`, `command-for-owner`, `ask-owner`, `file-ticket`, `initiative-interview`.
 - `records` (journal, TODO, IDEAS, briefings, the daily note, reports) and `memory-routing`: before
   writing anything durable.

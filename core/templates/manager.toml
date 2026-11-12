@@ -1,0 +1,17 @@
+# manager.toml: the fork's own settings. Git-tracked, so it holds NO secret values: never a token,
+# a password or a key. Read by core/bin/secret.py; written by the setup or the secrets-manager ask.
+
+[secrets]
+# Where the manager and its agents read secrets from: infisical | 1password | doppler | bitwarden | none
+provider = "{{provider}}"
+# The provider's server for a self-hosted or regional instance; "" for its default cloud
+host = "{{host}}"
+# The folder the provider's CLI is linked from (Infisical: the one holding .infisical.json;
+# Doppler: the `doppler setup` folder); "" to use the folder the command runs in
+project_dir = "{{project_dir}}"
+# The environment read by default (Infisical: dev, prod…; Doppler: the config; 1Password: the vault)
+env = "{{env}}"
+# owner-session: agents read on the owner's login. machine-identity: on a token in the environment
+access = "owner-session"
+# What the owner runs when there is no session (the manager hands it over in a command-for-owner pane)
+login = "{{login}}"

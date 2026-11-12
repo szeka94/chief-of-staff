@@ -23,7 +23,7 @@ link into an initiative outside the sandbox. For each of those, show the command
 - If `.claude/settings.json` already exists, this fork is installed. Say so and stop, unless the
   owner asks to redo a section; then do only that section.
 - If any fork file already exists (`mission.md`, `state.md`, `journal.md`, `TODO.md`, `IDEAS.md`,
-  `initiatives/`), never overwrite it. Show the owner what exists and ask.
+  `manager.toml`, `initiatives/`, `asks/`), never overwrite it. Show the owner what exists and ask.
 - Note the OS (`uname -s`), and check `git` and `python3` are present. If something is missing,
   tell the owner the one command that installs it (macOS: Homebrew) and wait.
 - **macOS:** if the repo sits under `~/Documents`, `~/Desktop` or `~/Downloads`, warn the owner
@@ -90,6 +90,32 @@ question at a time, saying how many there are ("2 more, for acme-shop"): typical
 any) and two or three lines on where the initiative is going (its goals, for the charter's `## Goals`). Recommend an answer each
 time. An initiative with nothing missing gets no questions.
 
+### Secrets (one question)
+Agents sometimes need a password or an API key. Detect the owner's secrets manager first:
+`command -v infisical op doppler bw`, and look for `.infisical.json` or `.infisical.yaml` in each
+initiative's folder. Then confirm it in one question, the detected one as the default:
+
+```
+**One more · Secrets**: Which secrets manager do you use (Infisical, 1Password, Doppler, Bitwarden, or none)? I found <what you found>.
+➡️ <the detected one, or "None for now">
+```
+
+- **An answer** (`none` included) fills `manager.toml` in section 2. Find the details yourself:
+  `project_dir` is the folder holding `.infisical.json` (or the `doppler setup` folder); `host`
+  is a self-hosted or regional server, from `INFISICAL_DOMAIN` or the `domain` in `.infisical.json`
+  (empty for the provider's cloud); `env` is the environment its config names, else empty;
+  `access = "owner-session"`; `login` is the provider's login (`infisical login`, adding
+  `--domain <host>` when there is one; `op signin`; `doppler login`; `bw login`). Ask only what
+  you can't find, one question at a time.
+- **Skipped** ("skip", "later", "I don't know"): no `manager.toml`. The default
+  `secrets-manager` ask stays open instead (section 2 seeds it), and the manager asks again later.
+- Never run a command that reads a secret's value. `python3 core/bin/secret.py session` (it only
+  checks the login) is fine once `manager.toml` exists.
+
+### What was skipped becomes an ask
+Every question the owner skipped (a board, an initiative's goals, the secrets manager) is kept,
+not lost: section 2 turns each into an ask, which the manager brings back in a later briefing.
+
 ## 2. Create the files
 
 Copy each template from `core/templates/` to its place, then fill it:
@@ -103,6 +129,7 @@ Copy each template from `core/templates/` to its place, then fill it:
 | `IDEAS.md` | `IDEAS.md` |
 | `charter.md` | `initiatives/<i>/charter.md`, one per initiative |
 | `initiative-state.md` | `initiatives/<i>/state.md`, one per initiative |
+| `manager.toml` | `manager.toml`, only when the owner answered the secrets question |
 
 Also create `initiatives/<i>/briefs/`, `initiatives/<i>/reports/`, `reports/`, `briefings/`,
 `archive/journal/` and `archive/todos/`, each with a `.gitkeep`, and `sources/` with
@@ -123,7 +150,19 @@ templates stay in `core/templates/`; the manager reads them from there.
   go into the skills that run each procedure, and only principles and hard limits into the mission.
 
 **Check:** `grep -rn '{{' mission.md state.md journal.md TODO.md IDEAS.md initiatives/ sources/` prints
-nothing.
+nothing (add `manager.toml` when it exists). With a `manager.toml`,
+`python3 core/bin/secret.py provider` prints the provider.
+
+**Asks.** For each question the owner skipped (other than the secrets one), keep it as an ask:
+
+```bash
+python3 core/bin/ask.py add --origin install --question "<the question>" --recommended "<your answer>" \
+  --record-to "<file and section>" --why "<why the manager needs it>" [--done-when '<check>']
+```
+
+Then `python3 core/bin/ask.py seed` adds core's default asks (`core/asks/`), leaving out any
+already answered: with a `manager.toml` provider, the secrets-manager ask is not added. The
+`ask-owner` skill has the rest.
 
 ## 3. Link each initiative to its folder
 
@@ -187,7 +226,8 @@ Check it parses: `python3 -m json.tool .claude/settings.json`.
 
 ## 7. Commit
 
-Stage the files you created **by explicit path** (never `git add -A` or `git add .`) and commit:
+Stage the files you created **by explicit path** (never `git add -A` or `git add .`), `manager.toml`
+and `asks/` included, and commit:
 `install: <owner>'s manager with <n> initiatives`. Don't push.
 
 ## 8. Hand over
@@ -196,6 +236,8 @@ Tell the owner, in a few lines:
 - what was set up: the Herdr GUI, their initiatives, the files, the links, the `manager` shortcut, and
   the launcher, and
   whether the daily archive is scheduled (in debug mode: what would have been);
+- the secrets manager recorded in `manager.toml`, or that the manager will ask again later, and
+  any other question kept for later as an ask;
 - **next:** exit this session and run `manager` (from anywhere), or open the Manager launcher. It
   opens the Herdr window on a 👑 manager space, where their manager starts and briefs them. From
   then on they talk to it there, and it opens agents in spaces beside it. In debug mode:

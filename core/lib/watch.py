@@ -2,7 +2,8 @@
 
 How it works
 ------------
-- **Sources** (one Python file each in the fork's `sources/`) are polled on their own schedule.
+- **Sources** (one Python file each: core's defaults in `core/sources/`, then the fork's own in
+  `sources/`, where a file of the same name replaces the default) are polled on their own schedule.
   Each poll returns only what is *new*, as `Signal`s. A source remembers what it has seen in its
   own `memory` dict, which the watch saves between polls and restarts.
 - **Every signal says how long it may wait** before the manager must see it: its `level` gives
@@ -16,7 +17,8 @@ How it works
   produces one `source_down` line; the first good poll after that produces `source_up`.
 - **A local tool can drop a signal** without being a source: `drop(state_dir, Signal(...))` leaves
   it in `.signals/inbox/`, and every poll takes what's there into the queue. `core/bin/for-owner.py`
-  reports the owner's command this way; the running watch sees it within a minute.
+  reports the owner's command this way, and `core/bin/secret.py` a missing login; the running
+  watch sees it within a minute.
 
 The line the manager reads:   LEVEL [tag] kind: what happened → what to do
 
@@ -84,13 +86,16 @@ class Signal:
 class Source:
     """Subclass this in `sources/<name>.py`; see core/templates/source.py for the full contract.
 
-    name    unique id, also the key of its memory (default: the file's name)
-    every   seconds between polls
-    poll    poll(memory) -> list of Signals; only what is new since the last poll
+    name     unique id, also the key of its memory (default: the file's name)
+    every    seconds between polls
+    poll     poll(memory) -> list of Signals; only what is new since the last poll
+    dry_run  set by `signals.py --try`: a source that writes anything besides its memory (rare;
+             core/sources/ask_owner.py) must write nothing
     """
 
     name: str = ""
     every: float = 300
+    dry_run: bool = False
 
     def poll(self, memory: dict) -> List[Signal]:
         raise NotImplementedError
@@ -120,15 +125,27 @@ def render(record: dict) -> str:
     return f"{record['level'].upper()}{tag} {record['kind']}: {record['text']}{action}"
 
 
-def load_sources(folder: Path) -> List[Source]:
-    """One instance of every Source subclass defined in folder/*.py (files starting with _ skipped)."""
+def load_sources(*folders: Path) -> List[Source]:
+    """One instance of every Source subclass defined in each folder's *.py (files starting with _
+    skipped; a folder that doesn't exist is skipped too).
+
+    Folders are given in order, defaults first (`core/sources/`, then the fork's `sources/`): a file
+    in a later folder replaces the earlier folder's file of the same name, so a fork overrides a
+    default source by writing its own file of that name (an empty one turns it off). Two sources
+    with the same name that are not overridden this way still raise.
+    """
     lib = str(Path(__file__).resolve().parent)
     if lib not in sys.path:
         sys.path.insert(0, lib)  # so a source's `from watch import Signal, Source` finds this module
+    files: Dict[str, Path] = {}
+    for folder in folders:
+        if folder.is_dir():
+            for path in sorted(folder.glob("*.py")):
+                if not path.name.startswith("_"):
+                    files.pop(path.name, None)  # a later folder wins, and loads in its place
+                    files[path.name] = path
     sources: List[Source] = []
-    for path in sorted(folder.glob("*.py")):
-        if path.name.startswith("_"):
-            continue
+    for path in files.values():
         spec = importlib.util.spec_from_file_location(f"cos_source_{path.stem}", path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
