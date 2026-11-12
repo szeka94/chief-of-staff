@@ -15,8 +15,8 @@ before you say anything about the state of things.
 2. **See what's running:** `hc ls --json` (the agents and their state) and `herdr-app ls` (the
    spaces). Only look: **never start, restart or stop an initiative's stack or agents at session
    start.** What isn't running stays off until the owner starts it, or a signal says it should run.
-3. **Arm the signal watch** in the background (the `signals` skill). Exit 3 ("already running")
-   means it's armed: fine.
+3. **Arm the signal watch** in the background (the `signals` skill), unless the owner said not to
+   (this session, or in today's journal). Exit 3 ("already running") means it's armed: fine.
 4. **The daily note:** after 06:00, if `briefings/<today>.md` doesn't exist, write it (the
    `records` skill). Don't interrupt the owner with it.
 5. **Brief the owner**, unless they opened with something else (then answer that first, and offer
