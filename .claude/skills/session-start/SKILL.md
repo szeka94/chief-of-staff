@@ -21,8 +21,8 @@ before you say anything about the state of things.
    `records` skill). Don't interrupt the owner with it.
 5. **Brief the owner**, unless they opened with something else (then answer that first, and offer
    the briefing in one line). Flush the waiting signals first
-   (`python3 core/bin/signals.py --flush`) and journal them. The briefing shape is in the mission
-   (writing for the owner) and `core/templates/daily-note.md`.
+   (`python3 core/bin/signals.py --flush`) and journal them. The briefing shape is in the `records`
+   skill (Briefings and proposals) and `core/templates/daily-note.md`.
 
 ## After a compaction
 

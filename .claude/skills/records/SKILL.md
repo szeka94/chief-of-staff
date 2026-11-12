@@ -1,6 +1,6 @@
 ---
 name: records
-description: How the manager keeps its records - journal.md, TODO.md, IDEAS.md, the daily note in briefings/, and reports - and how the daily archive moves earlier days to archive/. Covers who adds and ticks todo items, the item formats, linking, dropping, the monthly ideas review, and how to check the archive ran. Use whenever you write a journal entry, add, tick or prune a todo, note an idea, write the daily note, or file a report.
+description: How the manager keeps its records - journal.md, TODO.md, IDEAS.md, the daily note in briefings/, and reports - and how the daily archive moves earlier days to archive/. Covers who adds and ticks todo items, the item formats, linking, dropping, the monthly ideas review, and how to check the archive ran. Use whenever you write a journal entry, add, tick or prune a todo, note an idea, write a briefing or the daily note, or file a report - and the moment the owner resolves one of their todo items in chat (done, answered, decided): tick it that turn.
 ---
 
 # Records
@@ -71,10 +71,21 @@ run.
 - **Monthly review:** in the first briefing of each month, list the open ideas in one short block
   and ask which to pick up, park or drop.
 
+## Briefings and proposals
+
+- **A briefing** (when the owner asks, or at session start), at most one screen, gathered through
+  subagents: (1) the one thing that matters most right now, and why; (2) decisions waiting on them,
+  each answerable in one line, with your recommendation, then at most two "Questions for you" with
+  their recommended answers (the `ask-owner` skill); (3) at most three proposals; (4) changes
+  since last time, by initiative. Fresh data first; a number you couldn't read is "unknown", never
+  an estimate.
+- **A proposal:** what you saw → the evidence → what you would do → what it costs → the decision you
+  need. Recommend one option.
+
 ## The daily note: `briefings/YYYY-MM-DD.md`
 
-Once a day: at the first session (or wake) after 06:00, if today's note doesn't exist yet. Use the
-shape in `core/templates/daily-note.md`, gather fresh data first, and don't interrupt the owner
+The briefing shape, written to a file. Once a day: at the first session (or wake) after 06:00, if
+today's note doesn't exist yet. Use `core/templates/daily-note.md`, gather fresh data first, and don't interrupt the owner
 with it: it's there when they look. Link that day's archive files and the reports it mentions.
 
 ## Reports
