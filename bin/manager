@@ -32,7 +32,7 @@ HOME_DIR="$(cd "$(dirname "$self")/.." && pwd)"
 MARKER=".chief-of-staff-sandbox"              # in a sandbox's root, beside repo/
 
 # The fork's own files: never copied into a sandbox, so its setup starts from nothing.
-FORK_LOCAL='^(mission\.md|state\.md|journal\.md|TODO\.md|IDEAS\.md|\.claude/settings\.json|(initiatives|reports|archive|briefings|sources|inbox|overrides|\.signals)/)'
+FORK_LOCAL='^(mission\.md|state\.md|journal\.md|TODO\.md|IDEAS\.md|manager\.toml|\.claude/settings\.json|(initiatives|reports|archive|briefings|sources|asks|inbox|overrides|\.signals)/)'
 
 realpath_of() { python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"; }
 

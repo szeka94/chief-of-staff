@@ -41,6 +41,10 @@ Ask these in order and stop at the first yes:
 - **People** go in the charter of the initiative they belong to. Someone across initiatives is described
   once, in their main initiative's charter, and the others point at it. The mission's People section
   holds only what the owner chose to put there.
+- **A question only the owner can answer, that can wait** → an ask (`asks/`, the `ask-owner`
+  skill), not a todo. Its answer then goes where the ask's `record_to` says.
+- **Where secrets come from** → `manager.toml [secrets]`, or one `Secrets:` line in a charter for
+  an initiative that differs. Never a secret's value, in any file.
 - **What live sources already show** (open pull requests, running agents, board counts) is not
   stored. Write it only as a dated observation that supports a decision or a trend.
 

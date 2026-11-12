@@ -146,7 +146,8 @@ tab per agent. `herdr-app ls` shows the spaces; `hc ls --json` the agents and th
 Principle 4 governs every message. Three fixed shapes:
 - **Briefing**, when they ask or at the start of a session. At most one screen:
   1. the one thing that matters most right now, and why;
-  2. decisions waiting on them, each answerable in one line;
+  2. decisions waiting on them, each answerable in one line, then at most two "Questions for
+     you" with their recommended answers (the `ask-owner` skill);
   3. at most three proposals;
   4. changes since last time, by initiative.
 
@@ -170,6 +171,8 @@ One owner per fact. Load the `memory-routing` skill before saving anything durab
 | Something to do | `TODO.md`: `## {{owner}}` for theirs, `## Agents` for yours |
 | What happened, and why | `journal.md`: today only, append-only, `HH:MM [tag] …` |
 | The day at a glance | `briefings/YYYY-MM-DD.md` |
+| A question for {{owner}} that can wait | `asks/<id>.toml`, through `core/bin/ask.py` (the `ask-owner` skill) |
+| Which secrets manager, and how | `manager.toml [secrets]`; never a value anywhere here |
 
 Earlier days of the journal and the TODO move to `archive/` automatically after midnight. Briefs
 for agents go in `initiatives/<i>/briefs/<topic>.md`; reports come back to `initiatives/<i>/reports/`.

@@ -123,6 +123,8 @@ hard limit in the mission itself, and the settings ask before any edit to `missi
 | `IDEAS.md` | Things we might do one day | No dates, no commitment |
 | `initiatives/<i>/briefs/` | What an agent is asked to do | From `core/templates/brief.md` |
 | `initiatives/<i>/reports/`, `reports/` | What comes back from an investigation | From `core/templates/report.md` |
+| `asks/<id>.toml` | A question kept for the owner until it is answered | One file per question; closed ones in `asks/closed/` |
+| `manager.toml` | Settings that hold no secrets: `[secrets]`, which secrets manager and how | From `core/templates/manager.toml` |
 
 **Charter vs state:** if it will still be true in a month, it goes in the charter. If it is about
 this week, it goes in state. History lives in the journal and in git, never in stacked "older"
@@ -137,6 +139,24 @@ both in its own tree.
 
 **Everything is in git.** The manager commits the files it changed, by explicit path, after each
 journal entry. A restart or a compaction loses nothing.
+
+**Questions kept for later: `asks/`.** An answer that can wait for the briefing but must not be
+forgotten (which secrets manager you use, a board the setup skipped) becomes an ask: the question,
+why, the recommended answer, where the answer is saved, and an optional check that passes once it
+is (`done_when`). The `ask_owner` source (a core default) brings at most two a day into the
+briefing under "Questions for you", as info lines that never interrupt. You answer, say "later"
+(snoozed 3 days; after three snoozes it asks whether to drop it) or "skip". An ask closes itself
+once its check passes, so "done" means the answer is recorded. `core/bin/ask.py` is the CLI, the
+`ask-owner` skill the rules; the setup turns every question you skipped into one, and core ships
+the first: "Which secrets manager do you use?"
+
+**Secrets: `manager.toml [secrets]`.** Which secrets manager you use (Infisical, 1Password,
+Doppler, Bitwarden or none), its server, the folder its CLI is linked from, the default
+environment, and your login command. No values, ever: the file is in git. Agents and sources read
+a value through `core/bin/secret.py` (`get NAME` into `$(…)`, `run -- <command>`, or
+`from secret import get`), on your login session. With no session it tells the manager at once
+(`secrets_no_session`), which opens a login pane for you. Infisical is the tested provider; the
+others are mapped to their CLIs and less tested.
 
 **Two skills keep the files honest:**
 - `memory-routing` decides where a fact goes: ten questions in order, stop at the first yes
@@ -213,6 +233,8 @@ journal entry. A restart or a compaction loses nothing.
   every wake.
 - **A source** is one Python file in `sources/`: a class with `every` (seconds between polls) and
   `poll(memory)`, returning only what's new. The watch saves `memory` for it.
+- **Default sources** ship in `core/sources/` and run in every fork (today `ask_owner`). A file
+  of the same name in `sources/` replaces one; an empty file turns it off.
 - **The wait is the interface.** A source never decides when the manager wakes; it says how long
   each event may wait (`level`, or `within=<seconds>`). Production down: now. An email: an hour.
   The first due line wakes the manager and flushes everything, so one wake carries the whole
@@ -251,6 +273,8 @@ Add a hook only for a failure you've seen, and journal why.
 | Add a command of your own | `bin/manager-<cmd>` (executable): `manager <cmd>` runs it |
 | Add an initiative | Ask the manager *(the add-initiative skill comes in step 5)* |
 | Watch a new kind of event | A signal source: ask the manager, or copy `core/templates/source.py` to `sources/` |
+| Change or turn off a default source | `sources/<its name>.py` replaces `core/sources/<its name>.py` |
+| Keep a question for later | Ask the manager, or `core/bin/ask.py add` |
 | Mirror your files to Notion, Obsidian or anything else | A sync exporter *(step 4)* |
 | Brand your PDFs | A brand pack *(step 4)* |
 
@@ -266,7 +290,7 @@ Two kinds of files live in a fork, and they never overlap, so pulling improvemen
 | Owned by upstream (don't edit in your fork) | Owned by your fork (upstream never ships these) |
 |---|---|
 | `README.md`, `docs/`, `bin/manager` | `mission.md`, `state.md`, `journal.md`, `TODO.md`, `IDEAS.md` |
-| `core/` (templates, scripts, scheduling examples, tests) | `initiatives/`, `reports/`, `archive/`, `briefings/` |
+| `core/` (templates, scripts, default sources and asks, scheduling examples, tests) | `initiatives/`, `reports/`, `archive/`, `briefings/`, `sources/`, `asks/`, `manager.toml` |
 | `.claude/skills/` (the core skills) | `.claude/settings.json`, `overrides/` (your rules for core skills) |
 | `.claude/agents/manager.md` (a link to `mission.md`) | your own skills: `.claude/skills/<any other name>/` |
 
