@@ -96,7 +96,7 @@ real Claude sessions, so it costs a few dollars and takes several minutes.
 | Section | What it holds |
 |---|---|
 | Purpose | What the manager is for, in the owner's words |
-| Goals | Per initiative, two or three lines of direction. This week's issues live elsewhere |
+| Goals | A pointer: each initiative's goals live in its charter's `## Goals` |
 | Initiatives | One row per initiative: kind, notes folder, its own folder if any, repo, board, how an agent starts |
 | People | Who the manager should know about. Empty at install; added when the owner tells it |
 | Principles | How it behaves, each with the reason behind it |

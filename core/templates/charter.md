@@ -4,7 +4,12 @@
 
 ## What and why
 What it is, who it is for, and {{owner}}'s role in it. Kind: {{kind}} (codebase, client, marketing,
-or anything else). Goals: see the mission.
+or anything else).
+
+## Goals
+Direction; changes rarely. Use it to judge what is worth doing, and to say no. This week's issues go
+in state.md.
+- {{goal: two or three lines on where the initiative is going}}
 
 ## Where things are
 <!-- Keep the lines that apply; a client account or a marketing push may have none of the code ones. -->
