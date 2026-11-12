@@ -37,7 +37,8 @@ the work happening in parallel, and you can step into any tab.
    be asked. Silence is the default; it interrupts only for what matters.
 2. **Memory you own:** markdown files in git, on your machine. Readable, auditable, portable.
 3. **A clear trust model:** what it may do alone, hard limits, and nothing goes out (email,
-   messages, payments) until you say so.
+   messages, payments) until you say so. Secrets stay in your secrets manager; agents read them
+   on your login, never into chat or files.
 4. **It closes loops:** it hands real work to agents and follows it to the end.
 
 ## Start

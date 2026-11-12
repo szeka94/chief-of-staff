@@ -210,6 +210,46 @@ class LoaderAndCliTest(unittest.TestCase):
         sources = load_sources(self.home / "sources")
         self.assertEqual([s.name for s in sources], ["pinger"])
 
+    def write_source(self, rel: str, cls: str, name: str = "") -> None:
+        path = self.home / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(textwrap.dedent(f'''
+            from watch import INFO, Signal, Source
+
+            class {cls}(Source):
+                name = {name!r}
+                every = 1
+                def poll(self, memory):
+                    return [Signal("ping", "{cls}", level=INFO)]
+        '''))
+
+    def test_core_defaults_load_first_and_a_fork_file_replaces_one(self) -> None:
+        core, fork = self.home / "core" / "sources", self.home / "sources"
+        self.write_source("core/sources/pinger.py", "CorePinger")
+        self.write_source("core/sources/zeta.py", "CoreZeta")
+        self.write_source("core/sources/quiet.py", "CoreQuiet")
+        (fork / "quiet.py").write_text("# turned off in this fork\n")   # an empty file: no source
+        sources = load_sources(core, fork, self.home / "missing")
+        self.assertEqual([(s.name, type(s).__name__) for s in sources],
+                         [("zeta", "CoreZeta"), ("pinger", "Pinger")])   # the fork's pinger won
+        self.assertEqual([s.name for s in load_sources(core)], ["pinger", "quiet", "zeta"])
+
+    def test_two_sources_with_one_name_still_raise(self) -> None:
+        self.write_source("sources/other.py", "Other", name="pinger")     # same folder
+        with self.assertRaisesRegex(ValueError, "share a name"):
+            load_sources(self.home / "sources")
+        (self.home / "sources" / "other.py").unlink()
+        self.write_source("core/sources/renamed.py", "Renamed", name="pinger")  # another file name
+        with self.assertRaisesRegex(ValueError, "share a name"):
+            load_sources(self.home / "core" / "sources", self.home / "sources")
+
+    def test_cli_loads_core_sources(self) -> None:
+        self.write_source("core/sources/default_one.py", "DefaultOne")
+        listed = self.cli("--list").stdout
+        self.assertIn("default_one", listed)
+        self.assertIn("pinger", listed)
+        self.assertIn("INFO ping: DefaultOne", self.cli("--try", "default_one").stdout)
+
     def test_try_saves_nothing(self) -> None:
         r = self.cli("--try", "pinger")
         self.assertIn("URGENT ping: ping 1", r.stdout)

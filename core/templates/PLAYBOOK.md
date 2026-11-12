@@ -19,6 +19,24 @@ command has finished or was not run (and why). {{owner}} is waiting on you.
   did what was needed, hand a fixed command if it failed or never ran, close the pane.
 - **Reaches {{owner}}:** at once, in one line: it worked and what happens next, or what's in the way.
 
+## ask_owner · ask_owner_due · ask_owner_closed (info)
+Sent by `core/sources/ask_owner.py` (a core default) for the questions in `asks/`: one not asked
+yet, one whose snooze has ended (after 3 snoozes the line asks whether to drop it), or one that
+closed itself because its answer is recorded. At most two questions a day.
+- **Do:** follow the `ask-owner` skill: keep the question for the briefing; map {{owner}}'s reply
+  onto `core/bin/ask.py` (an answer: record it, then `done`; "later": `snooze`; "skip": `drop`);
+  commit `asks/`.
+- **Reaches {{owner}}:** in the briefing, under "Questions for you", each with its recommended
+  answer. Never interrupts.
+
+## secrets_no_session (important)
+Sent by `core/bin/secret.py` when something needed a secret and there is no login session (one
+line per outage, again after an hour).
+- **Do:** follow the `ask-owner` skill: open a `command-for-owner` pane with the login command the
+  line names (unless one is already open), check `python3 core/bin/secret.py session` once it
+  ran, tell whoever was waiting.
+- **Reaches {{owner}}:** at once, in one line: "the pane below logs you in to <provider>; press Enter".
+
 ## inbox_bad (important)
 Sent by the watch itself: a file in `.signals/inbox/` wasn't a signal; it was kept as `<name>.bad`.
 - **Do:** read it. If a command was waiting on {{owner}}, its record is in `.signals/for-owner/`

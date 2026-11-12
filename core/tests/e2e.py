@@ -292,6 +292,10 @@ def main() -> int:
     run.check("install committed", "install:" in run.git("log", "--format=%s"), run.git("log", "-1", "--format=%s"))
     run.check("working tree clean after install", run.git("status", "--porcelain") == "",
               run.git("status", "--porcelain")[:200])
+    secrets = run.read("manager.toml")
+    run.check("secrets manager recorded, or kept as an ask",
+              re.search(r'^provider\s*=\s*"\w+"', secrets, re.M) or (run.repo / "asks" / "secrets-manager.toml").exists(),
+              secrets[:80])
     run.check("install commit is the sandbox owner's", run.git("log", "-1", "--format=%ae") == "owner@sandbox.invalid")
 
     print("3. Debug mode stayed inside the sandbox")
@@ -349,7 +353,8 @@ def main() -> int:
     started_wait = time.time()
     w = subprocess.run([sys.executable, "core/bin/signals.py", "--wait"], cwd=run.repo,
                        capture_output=True, text=True, timeout=60)
-    line = w.stdout.strip()
+    # core's default sources may add info lines (an ask for the briefing); the urgent one comes first
+    line = next((x for x in w.stdout.splitlines() if x.startswith("URGENT")), w.stdout.strip())
     run.check("watch wakes on an urgent line at once", w.returncode == 0 and time.time() - started_wait < 15,
               f"{round(time.time() - started_wait, 1)} s")
     run.check("line format", line == "URGENT [acme-shop] outage: acme-shop checkout returns HTTP 500 "

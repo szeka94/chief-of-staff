@@ -9,6 +9,9 @@ The one thing that matters most today, and why.
 ## Decisions waiting on {{owner}}
 - Each answerable in one line, with the recommended answer · [link](…)
 
+## Questions for {{owner}}
+At most two, from the `ask_owner` lines, each with its recommended answer (the ask-owner skill).
+
 ## Proposals
 At most three.
 

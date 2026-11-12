@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The manager's signal watch (the engine is core/lib/watch.py; how it works is in its docstring).
 
-    signals.py --wait          poll the sources in sources/ until a pending signal is due, then print
+    signals.py --wait          poll the sources (core/sources/, then the fork's sources/, where a file
+                               of the same name replaces core's) until a pending signal is due, then print
                                every pending line (urgent first) and exit 0. Run it in the background:
                                it prints nothing and costs nothing while quiet. Exit 3: another watch
                                is already running for this repo (nothing to do).
@@ -41,16 +42,17 @@ def main() -> int:
     mode.add_argument("--list", action="store_true")
     args = ap.parse_args()
 
-    folder = HOME / "sources"
-    sources = load_sources(folder) if folder.is_dir() else []
+    folders = (HOME / "core" / "sources", HOME / "sources")
+    sources = load_sources(*folders)
     state = HOME / ".signals"
 
     if args.try_name:
         chosen = [s for s in sources if s.name == args.try_name]
         if not chosen:
-            print(f"signals: no source named {args.try_name!r} in {folder} "
+            print(f"signals: no source named {args.try_name!r} in {' or '.join(map(str, folders))} "
                   f"(found: {', '.join(s.name for s in sources) or 'none'})", file=sys.stderr)
             return 2
+        chosen[0].dry_run = True
         watch = Watch(chosen, state)
         memory = copy.deepcopy(watch.data["sources"].get(args.try_name, {}).get("memory", {}))
         signals = chosen[0].poll(memory) or []

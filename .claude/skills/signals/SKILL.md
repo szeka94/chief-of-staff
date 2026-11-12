@@ -5,8 +5,9 @@ description: The manager's signal watch - how to arm it in the background, what 
 
 # Signals
 
-The watch keeps the state current so you don't have to look. Sources (one file each in
-`sources/`) poll what they watch and send only what's new. Each signal says how long it may wait.
+The watch keeps the state current so you don't have to look. Sources (one file each: core's
+defaults in `core/sources/`, the fork's own in `sources/`) poll what they watch and send only
+what's new. Each signal says how long it may wait.
 The watch wakes you when the first one is due, and flushes **everything** waiting with it. While
 it's quiet it costs nothing.
 
@@ -22,15 +23,18 @@ python3 core/bin/signals.py --wait
 - Exit 0 with lines: a wake. Handle them (below), then arm it again.
 - Exit 3, "already running": a watch is already armed for this repo. Nothing to do; don't retry.
 - Any other exit: read its stderr, fix what you can, tell the owner in one line if you can't.
-- No sources yet (`sources/` holds only PLAYBOOK.md)? Don't arm it, unless a command is waiting
-  on the owner (the `command-for-owner` skill): its result comes back through the watch. Offer a
-  first source when the owner mentions something they want to hear about.
+- Always arm it: core's default sources run in every fork (`ask_owner` brings the questions in
+  `asks/` to the briefing), and a command waiting on the owner (the `command-for-owner` skill)
+  reports back through it. Offer a first source of your own when the owner mentions something
+  they want to hear about.
 
 ## Each line
 
 `LEVEL [tag] kind: what happened → what to do`. The tag is the initiative (its folder under
 `initiatives/`); no tag means global. **Read `sources/PLAYBOOK.md` for the kind**: it says what
-to do and what reaches the owner. Then, for every line:
+to do and what reaches the owner. Core's own kinds have a skill: `owner_command` the
+`command-for-owner` skill; `ask_owner`, `ask_owner_due`, `ask_owner_closed` and
+`secrets_no_session` the `ask-owner` skill. Then, for every line:
 
 1. **Act** if it's yours (the playbook, and the mission's authority test, decide).
 2. **Keep it for the briefing** otherwise. Only an outage or work that has stopped interrupts the
@@ -56,7 +60,8 @@ wait in `.signals/state.json` while no watch runs, and every line is logged in `
 
 Not every line comes from a source: a local tool can drop one in `.signals/inbox/` (`drop()` in
 `core/lib/watch.py`), and the watch takes it within a minute. `core/bin/for-owner.py` reports the
-owner's command this way (`owner_command`).
+owner's command this way (`owner_command`), and `core/bin/secret.py` a missing login
+(`secrets_no_session`).
 
 ## At a briefing
 
@@ -83,6 +88,10 @@ shop's orders"), that's a source:
 4. Commit both by explicit path, journal `[global] signals: added <name>`, and tell the owner in one
    line what will now reach them and how fast. Restart the watch (stop the running one, arm again)
    so it loads the new source.
+
+**Changing a default source:** `core/sources/<name>.py` is upstream's. Write
+`sources/<name>.py` and it replaces the default (an empty file of that name turns it off). Two
+sources with the same name otherwise stop the watch with an error.
 
 `python3 core/bin/signals.py --list` shows every source, its interval and its health.
 
