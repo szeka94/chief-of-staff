@@ -1,6 +1,6 @@
 ---
 name: records
-description: How the manager keeps its records - journal.md, TODO.md, IDEAS.md, the daily note in briefings/, and reports - and how the daily archive moves earlier days to archive/. Covers who adds and ticks todo items, the item formats, linking, dropping, the monthly ideas review, and how to check the archive ran. Use whenever you write a journal entry, add, tick or prune a todo, note an idea, write the daily note, or file a report.
+description: How the manager keeps its records - journal.md, TODO.md, IDEAS.md, the daily note in briefings/, and reports - and how the daily archive moves earlier days to archive/. Covers who adds and ticks todo items, the item formats, linking, dropping, the monthly ideas review, and how to check the archive ran. Use whenever you write a journal entry, add, tick or prune a todo, note an idea, write a briefing or the daily note, or file a report - and the moment the owner resolves one of their todo items in chat (done, answered, decided): tick it that turn.
 ---
 
 # Records
