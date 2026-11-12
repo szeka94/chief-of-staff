@@ -5,5 +5,18 @@
     "ask": [
       "Edit(mission.md)"
     ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo 'The context was just compacted: load the session-start skill and follow its \"After a compaction\" part.'"
+          }
+        ]
+      }
+    ]
   }
 }

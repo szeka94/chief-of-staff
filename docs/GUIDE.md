@@ -104,7 +104,7 @@ real Claude sessions, so it costs a few dollars and takes several minutes.
 | Focus | How it works on one initiative without drowning in it |
 | Talking to the owner | The briefing and proposal shapes |
 | Memory and files | Which file owns which kind of fact |
-| Starting a session | What it reads first |
+| Starting a session | A pointer to the `session-start` skill |
 
 **How it grows.** The principles start generic. When you correct the manager, it proposes the
 correction as a dated example under the principle it belongs to, and you approve the diff. Over
@@ -146,6 +146,14 @@ journal entry. A restart or a compaction loses nothing.
 - `records` holds the rules for the journal, the TODO, IDEAS, the daily note and reports: the line
   formats, who ticks what (the owner's items are theirs; the manager ticks one the moment the owner
   resolves it in chat), linking to where you can dive deeper, and dropping with a reason.
+
+**Two skills hold the procedures the mission only points to:**
+- `session-start`: what a new session reads and does first (records, the watch, the daily note,
+  the briefing), and how it picks up after a compaction. `manager` sends "Load the session-start
+  skill" as the first prompt; a `SessionStart` hook on `compact` in `.claude/settings.json` says it
+  again after a compaction.
+- `route-work`: how big a piece of work is and how it starts (a subagent, directly, a ticket, an
+  agent in the initiative, `/design` then `/pm`), and the rules every path keeps.
 
 ## 6. The day
 
