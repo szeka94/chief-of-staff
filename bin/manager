@@ -193,7 +193,7 @@ gui() {
         echo "manager: shown in the Herdr window ($addr)"
         return 0
     fi
-    spec="$(python3 -c 'import json, sys; print(json.dumps({"name": "👑 manager", "folder": sys.argv[1], "tab": "manager", "argv": ["claude"], "task": "Start your session as your mission says, then brief me."}))' "$HOME_DIR")"
+    spec="$(python3 -c 'import json, sys; print(json.dumps({"name": "👑 manager", "folder": sys.argv[1], "tab": "manager", "argv": ["claude"], "task": "Load the session-start skill and follow it."}))' "$HOME_DIR")"
     clean_env herdr-app do space.new "$spec" >/dev/null
     echo "manager: started in the Herdr window, in the 👑 manager space"
 }
