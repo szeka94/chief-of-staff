@@ -184,7 +184,7 @@ class LoaderAndCliTest(unittest.TestCase):
         (self.home / "sources").mkdir()
         (self.home / "core" / "lib").mkdir(parents=True)
         (self.home / "core" / "bin").mkdir(parents=True)
-        for rel in ("core/lib/watch.py", "core/bin/signals.py"):
+        for rel in ("core/lib/watch.py", "core/lib/instance.py", "core/lib/flat_toml.py", "core/bin/signals.py"):
             (self.home / rel).write_text((ROOT / rel).read_text())
         (self.home / "sources" / "pinger.py").write_text(textwrap.dedent('''
             from watch import URGENT, Signal, Source

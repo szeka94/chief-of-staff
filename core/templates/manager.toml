@@ -1,5 +1,23 @@
 # manager.toml: the fork's own settings. Git-tracked, so it holds NO secret values: never a token,
-# a password or a key. Read by core/bin/secret.py; written by the setup or the secrets-manager ask.
+# a password or a key. Read by core/bin/secret.py and core/lib/instance.py; written by the setup,
+# the secrets-manager ask, or core/bin/new-pm.py (in a PM's home).
+
+[instance]
+# What this home runs: manager (the fork itself) | pm (an initiative PM, made by core/bin/new-pm.py)
+kind = "manager"
+# pm only: the one initiative it is scoped to (its folder name under the manager's initiatives/).
+# Its signal sources watch only that initiative; the watch drops lines tagged for any other.
+initiative = ""
+# pm only: the manager's home
+parent = ""
+# pm only: the initiative's own folder, the PM's second working folder
+repo = ""
+# manager only: seconds a PM may write nothing while its session is idle or gone, before pm_silent
+pm_silent_after = 7200
+
+[pms]
+# manager only: one line per initiative PM, <initiative> = "<the PM's home>" (new-pm.py prints it).
+# core/sources/pm_reports.py reads each one's outbox/; core/sources/pm_watchdog.py watches it.
 
 [secrets]
 # Where the manager and its agents read secrets from: infisical | 1password | doppler | bitwarden | none

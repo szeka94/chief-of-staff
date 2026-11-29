@@ -124,7 +124,7 @@ limit in the mission itself, and the settings ask before any edit to `mission.md
 | `initiatives/<i>/briefs/` | What an agent is asked to do | From `core/templates/brief.md` |
 | `initiatives/<i>/reports/`, `reports/` | What comes back from an investigation | From `core/templates/report.md` |
 | `asks/<id>.toml` | A question kept for the owner until it is answered | One file per question; closed ones in `asks/closed/` |
-| `manager.toml` | Settings that hold no secrets: `[secrets]`, which secrets manager and how | From `core/templates/manager.toml` |
+| `manager.toml` | Settings that hold no secrets: `[secrets]`, which secrets manager and how; `[instance]` and `[pms]` for initiative PMs (section 12) | From `core/templates/manager.toml` |
 
 **Charter vs state:** if it will still be true in a month, it goes in the charter. If it is about
 this week, it goes in state. History lives in the journal and in git, never in stacked "older"
@@ -241,8 +241,9 @@ others are mapped to their CLIs and less tested.
   every wake.
 - **A source** is one Python file in `sources/`: a class with `every` (seconds between polls) and
   `poll(memory)`, returning only what's new. The watch saves `memory` for it.
-- **Default sources** ship in `core/sources/` and run in every fork (today `ask_owner`). A file
-  of the same name in `sources/` replaces one; an empty file turns it off.
+- **Default sources** ship in `core/sources/` and run in every fork (`ask_owner`, and the
+  initiative-PM ones of section 12, which do nothing until a PM exists). A file of the same name in
+  `sources/` replaces one; an empty file turns it off.
 - **The wait is the interface.** A source never decides when the manager wakes; it says how long
   each event may wait (`level`, or `within=<seconds>`). Production down: now. An email: an hour.
   The first due line wakes the manager and flushes everything, so one wake carries the whole
@@ -311,3 +312,65 @@ Two kinds of files live in a fork, and they never overlap, so pulling improvemen
 - **Improved a core file?** Send it upstream as a pull request instead of keeping it in your fork.
 - **macOS:** keep your clone out of `~/Documents`, `~/Desktop` and `~/Downloads`; background jobs
   can't read those folders.
+
+## 12. Initiative PMs
+
+The manager holds every initiative at once, so none of them gets a whole day of attention. An
+**initiative PM** is a second instance of this core, scoped to one initiative: the same signal
+watch and records, with a PM mission instead of the manager's. It runs all day as tab 1 of its
+initiative's space, owns the feature work there end to end (`/design`, then the ticket loop), and
+keeps the initiative's `state.md` current. There is still one voice toward the owner: the PM talks
+to them only in its own tab, about its initiative, and never briefs them on the portfolio.
+
+```
+ manager (the fork)                              PM home (outside the fork and the initiative)
+ ├ manager.toml [pms] shop = "<PM home>"         ├ manager.toml [instance] kind = "pm", initiative = "shop"
+ ├ initiatives/shop/  ◀── keeps state.md ─────── ├ mission.md  (from core/templates/pm-mission.md)
+ │                                               ├ inbox/   ◀── task, ticket ──── the manager
+ │  pm_reports  ◀──── report, escalation, ───── ├ outbox/
+ │  pm_watchdog       decision                   ├ journal.md, TODO.md, sources/, overrides/
+ │                                               ├ core → the manager's core/
+ └ .claude/skills/ ◀─ signals, records, … ────── └ .claude/  agent pm, skills linked
+```
+
+**Making one:** `python3 core/bin/new-pm.py <initiative> --repo <its folder> --home <PM home>
+--owner "<name>"`, from the manager's home. It writes only the new home (the list is in its
+docstring), then prints the two steps left: the `[pms]` line for the manager's `manager.toml`, and
+the tab to start (`claude --add-dir <its folder>` in the PM's home).
+
+**Why `--add-dir`:** Claude Code loads `.claude/skills` and `.claude/agents` from a folder added
+with `--add-dir` (checked with Claude Code 2.1), so the initiative's own skills (`/design`, `/pm`,
+its ticket skill) load in the PM's session. `permissions.additionalDirectories` in settings.json
+grants file access only, and loads neither. The PM's `settings.json` lists the folder there too, so
+its permissions hold however the session was started.
+
+**The scope.** `manager.toml [instance]` says what a home runs: `kind` (manager | pm), and for a PM
+its `initiative`, the manager's home (`parent`) and the initiative's folder (`repo`). Sources read
+it with `instance.load()` (`core/lib/instance.py`) and watch only that initiative; the watch drops
+any line a PM's source tags for another initiative.
+
+**The mailboxes.** One Markdown file per message, never edited once it is there, named
+`YYYY-MM-DD-HHMM-<slug>.md`, with four frontmatter fields:
+
+```
+---
+kind: decision
+initiative: shop
+created: 2030-03-10T14:05
+title: Checkout redesign needs a pricing decision
+---
+What happened, the evidence, the recommendation, links.
+```
+
+- **Down, `inbox/`:** `task` or `ticket`, written by the manager. The PM's `pm_inbox` source wakes
+  it; the PM files the ticket on its board, or does the task.
+- **Up, `outbox/`:** `report`, `escalation` or `decision`, written by the PM. The manager's
+  `pm_reports` source turns each into a `pm_report` line (escalations and decisions important,
+  reports info). Nothing ever types into the manager's pane.
+
+**The watchdog.** `pm_watchdog` sends `pm_silent` when a listed PM has written nothing (no outbox
+entry, no journal line) for `[instance] pm_silent_after` seconds (default 2 h) and its session
+isn't working, and `pm_back` when it writes again. The session comes from `hc ls --json`, the way
+`bin/manager` finds the running manager: a live Claude Code terminal in the PM's home, and its
+status. Without Herdr, the file times alone decide. Until `pm_back`, the initiative's signals are
+the manager's again.

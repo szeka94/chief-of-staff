@@ -28,6 +28,11 @@ without me", "track hiring as its own initiative"), and it works out where that 
 mission, an initiative's notes, a skill, or a signal. Then it changes itself and tells you what
 changed.
 
+## Initiative PMs
+An initiative that needs a whole day of attention gets its own PM: a second instance scoped to that
+one initiative, owning its feature work end to end and reporting up to the manager through files.
+You still hear one voice for the whole portfolio.
+
 ## Herdr GUI
 The manager has its own space. Every initiative is a space beside it, with a tab per agent. You see
 the work happening in parallel, and you can step into any tab.

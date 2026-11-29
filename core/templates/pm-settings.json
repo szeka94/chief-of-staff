@@ -1,0 +1,28 @@
+{
+  "agent": "pm",
+  "env": {
+    "MANAGER_HOME": "{{home}}"
+  },
+  "permissions": {
+    "additionalDirectories": [
+      "{{repo}}",
+      "{{notes}}"
+    ],
+    "ask": [
+      "Edit(mission.md)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "compact",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "echo 'The context was just compacted: follow the Starting part of your mission (The day) to pick up again.'"
+          }
+        ]
+      }
+    ]
+  }
+}
