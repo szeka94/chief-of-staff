@@ -1,0 +1,390 @@
+"""Tests for scoped instances (initiative managers): core/lib/instance.py, the sources
+initiative_reports, initiative_watchdog and initiative_inbox, the watch's scope, and
+core/bin/new-initiative-manager.py. Run: python3 -m unittest discover -s core/tests"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
+import time
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "core" / "lib"))
+
+import instance  # noqa: E402
+import secret  # noqa: E402
+from watch import IMPORTANT, INFO, Signal, Source, Watch, load_sources  # noqa: E402
+
+SOURCES = {s.name: type(s) for s in load_sources(ROOT / "core" / "sources")}
+SCRIPT = "core/bin/new-initiative-manager.py"
+
+
+def entry(folder: Path, name: str, kind: str, initiative: str = "shop", title: str = "A title",
+          age: float = 60) -> Path:
+    """A mailbox file, `age` seconds old (old enough to be read)."""
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / name
+    path.write_text(f"---\nkind: {kind}\ninitiative: {initiative}\ncreated: 2030-03-10T14:05\n"
+                    f"title: {title}\n---\nThe body.\n", encoding="utf-8")
+    then = time.time() - age
+    os.utime(path, (then, then))
+    return path
+
+
+def toml(home: Path, text: str) -> None:
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "manager.toml").write_text(textwrap.dedent(text), encoding="utf-8")
+
+
+class Base(unittest.TestCase):
+    """A manager with initiatives shop (with an initiative manager) and plain (without)."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.manager = self.root / "manager"
+        self.shop = self.manager / "initiatives" / "shop"
+        (self.shop / "outbox").mkdir(parents=True)
+        (self.shop / "inbox").mkdir()
+        (self.manager / "initiatives" / "plain").mkdir()
+        (self.manager / "initiatives" / "plain" / "charter.md").write_text("# plain\n")
+        toml(self.manager, '[instance]\nkind = "manager"\ninitiative_silent_after = 3600\n')
+        toml(self.shop, f'[instance]\nkind = "initiative"\ninitiative = "shop"\nparent = "{self.manager}"\n'
+                        f'repo = "{self.root}/shop"\n')
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def source(self, name: str, home: Path) -> Source:
+        src = SOURCES[name]()
+        src.name, src.home = name, home
+        return src
+
+
+class InstanceTest(Base):
+    def test_no_toml_is_a_manager(self) -> None:
+        inst = instance.load(self.root / "nowhere")
+        self.assertEqual((inst.kind, inst.scope, inst.silent_after), ("manager", "", 7200))
+        self.assertTrue(inst.in_scope("anything"))
+
+    def test_a_secrets_only_toml_is_a_manager(self) -> None:
+        toml(self.root / "old", '[secrets]\nprovider = "none"\n')
+        self.assertEqual(instance.load(self.root / "old").kind, "manager")
+
+    def test_manager_and_initiative_manager(self) -> None:
+        self.assertEqual(instance.load(self.manager).silent_after, 3600)
+        self.assertEqual(instance.initiative_managers(self.manager), {"shop": self.shop})
+        shop = instance.load(self.shop)
+        self.assertEqual((shop.kind, shop.scope, shop.parent, shop.repo),
+                         ("initiative", "shop", self.manager, self.root / "shop"))
+        self.assertTrue(shop.in_scope("shop"))
+        self.assertTrue(shop.in_scope(""))
+        self.assertFalse(shop.in_scope("other"))
+
+    def test_a_folder_scoped_to_another_initiative_is_refused(self) -> None:
+        toml(self.manager / "initiatives" / "plain", f'[instance]\nkind = "initiative"\ninitiative = "shop"\n'
+                                                     f'parent = "{self.manager}"\n')
+        with self.assertRaisesRegex(ValueError, "but the folder is 'plain'"):
+            instance.initiative_managers(self.manager)
+
+    def test_the_template_reads_as_a_manager(self) -> None:
+        (self.root / "manager.toml").write_text((ROOT / "core" / "templates" / "manager.toml").read_text())
+        inst = instance.load(self.root)
+        self.assertEqual((inst.kind, inst.initiative), ("manager", ""))
+
+    def test_bad_configs_are_refused(self) -> None:
+        for bad in ('[instance]\nkind = "boss"\n',
+                    '[instance]\nkind = "initiative"\ninitiative = "shop"\n',      # no parent
+                    '[instance]\ninitiative_silent_after = 0\n',
+                    'instance = "flat"\n'):
+            toml(self.root / "bad", bad)
+            with self.assertRaises(ValueError, msg=bad):
+                instance.load(self.root / "bad")
+
+    def test_read_entry(self) -> None:
+        path = entry(self.shop / "outbox", "a.md", "decision", title='"Pick a price"')
+        self.assertEqual(instance.read_entry(path, "outbox"),
+                         {"kind": "decision", "initiative": "shop", "created": "2030-03-10T14:05",
+                          "title": "Pick a price"})
+        with self.assertRaisesRegex(ValueError, "kind must be one of task, ticket"):
+            instance.read_entry(path, "inbox")
+        for text, error in (("no frontmatter\n", "no frontmatter"), ("---\nkind: report\n", "closing"),
+                            ("---\nkind: report\n---\n", "missing initiative, created, title"),
+                            ("---\nkind: report\ninitiative: s\ncreated: today\ntitle: t\n---\n", "ISO 8601"),
+                            ("---\njust words\n---\n", "key: value")):
+            path.write_text(text)
+            with self.assertRaisesRegex(ValueError, error):
+                instance.read_entry(path, "outbox")
+
+    def test_unseen_passes_each_entry_on_once(self) -> None:
+        box = self.shop / "outbox"
+        entry(box, "old.md", "report", age=8 * 86400)
+        entry(box, "a.md", "report")
+        entry(box, "fresh.md", "report", age=0)        # may still be being written
+        (box / ".b.md.tmp").write_text("half")
+        (box / "notes.txt").write_text("not an entry")
+        memory: dict = {}
+        now = time.time()
+        self.assertEqual([p.name for p in instance.unseen(box, memory, now)], ["a.md"])  # old: taken as read
+        self.assertEqual(instance.unseen(box, memory, now), [])
+        self.assertEqual([p.name for p in instance.unseen(box, memory, now + 10)], ["fresh.md"])
+        (box / "a.md").unlink()
+        instance.unseen(box, memory, now + 10)
+        self.assertEqual(memory["seen"], ["fresh.md", "old.md"])     # never more than the folder holds
+        entry(box, "late.md", "report", age=8 * 86400)               # old, but not on a first read
+        self.assertEqual([p.name for p in instance.unseen(box, memory, now)], ["late.md"])
+        with self.assertRaises(FileNotFoundError):
+            instance.unseen(self.root / "missing", {}, now)
+
+
+class InitiativeReportsTest(Base):
+    def test_each_entry_once_with_its_level(self) -> None:
+        src = self.source("initiative_reports", self.manager)
+        box = self.shop / "outbox"
+        entry(box, "1.md", "report", title="Release ready")
+        entry(box, "2.md", "escalation", title="CI red for a day")
+        entry(box, "3.md", "decision", initiative="other", title="Pick one")
+        memory: dict = {}
+        signals = src.poll(memory)
+        self.assertEqual([(s.kind, s.tag, s.level) for s in signals],
+                         [("initiative_report", "shop", INFO), ("initiative_report", "shop", IMPORTANT),
+                          ("initiative_report", "shop", IMPORTANT)])
+        self.assertEqual(signals[0].text, f"report: Release ready · {box / '1.md'}")
+        self.assertIn("(says initiative other)", signals[2].text)
+        self.assertIn("briefing", signals[2].action)
+        self.assertEqual(src.poll(memory), [])
+        entry(box, "4.md", "nonsense")
+        bad = src.poll(memory)
+        self.assertEqual([(s.kind, s.level) for s in bad], [("initiative_report", IMPORTANT)])
+        self.assertIn("unreadable outbox entry", bad[0].text)
+
+    def test_nothing_in_an_initiative_manager_or_without_one(self) -> None:
+        entry(self.shop / "outbox", "1.md", "report")
+        self.assertEqual(self.source("initiative_reports", self.shop).poll({}), [])
+        toml(self.root / "plain", '[secrets]\nprovider = "none"\n')
+        self.assertEqual(self.source("initiative_reports", self.root / "plain").poll({}), [])
+
+    def test_a_missing_outbox_fails_loudly(self) -> None:
+        shutil.rmtree(self.shop / "outbox")
+        src = self.source("initiative_reports", self.manager)
+        src.every = 1
+        clock = [1000.0]
+        watch = Watch([src], self.root / ".signals", clock=lambda: clock[0], log=lambda _l: None)
+        kinds = []
+        for _ in range(3):
+            kinds += [r["kind"] for r in watch.poll()]
+            clock[0] += 1
+        self.assertEqual(kinds, ["source_down"])
+
+
+class InitiativeWatchdogTest(Base):
+    def watchdog(self, sessions):
+        src = self.source("initiative_watchdog", self.manager)
+        src.sessions = lambda: sessions
+        return src
+
+    def quiet_for(self, seconds: float) -> None:
+        then = time.time() - seconds
+        for path in [self.shop / "outbox", *(self.shop / "outbox").iterdir()]:
+            os.utime(path, (then, then))
+        journal = self.shop / "journal.md"
+        journal.write_text("# Journal\n")
+        os.utime(journal, (then, then))
+
+    def terminal(self, status: str) -> dict:
+        return {os.path.realpath(self.shop): {"address": "t4", "status": status}}
+
+    def test_quiet_and_idle_is_silent_once_then_back(self) -> None:
+        self.quiet_for(2 * 3600)
+        src = self.watchdog(self.terminal("idle"))
+        memory: dict = {}
+        signals = src.poll(memory)
+        self.assertEqual([(s.kind, s.tag, s.level) for s in signals], [("initiative_silent", "shop", IMPORTANT)])
+        self.assertIn("nothing written for 2 h 00 min; session idle (t4)", signals[0].text)
+        self.assertIn("hc read t4", signals[0].action)
+        self.assertEqual(src.poll(memory), [])                     # once per silent spell
+        entry(self.shop / "outbox", "day.md", "report", age=0)     # it writes again
+        self.assertEqual([(s.kind, s.level) for s in src.poll(memory)], [("initiative_back", INFO)])
+        self.assertEqual(src.poll(memory), [])
+
+    def test_working_or_recent_is_not_silent(self) -> None:
+        self.quiet_for(2 * 3600)
+        self.assertEqual(self.watchdog(self.terminal("working")).poll({}), [])
+        self.quiet_for(600)
+        self.assertEqual(self.watchdog(self.terminal("idle")).poll({}), [])
+        self.assertEqual(self.watchdog({}).poll({}), [])           # gone, but not quiet for long yet
+
+    def test_no_session_and_no_herdr(self) -> None:
+        self.quiet_for(5 * 3600)
+        gone = self.watchdog({}).poll({})
+        self.assertIn("no live session", gone[0].text)
+        self.assertIn("first tab of shop's space", gone[0].action)
+        unknown = self.watchdog(None).poll({})
+        self.assertIn("session unknown", unknown[0].text)
+        self.assertIn("nothing written for 5 h 00 min", unknown[0].text)
+
+    def test_one_that_never_wrote(self) -> None:
+        signals = self.watchdog({}).poll({})
+        self.assertIn("nothing written yet", signals[0].text)
+
+    def test_nothing_in_an_initiative_manager_and_a_missing_outbox_raises(self) -> None:
+        self.assertEqual(self.source("initiative_watchdog", self.shop).poll({}), [])
+        shutil.rmtree(self.shop / "outbox")
+        with self.assertRaises(FileNotFoundError):
+            self.watchdog({}).poll({})
+
+
+class InitiativeInboxTest(Base):
+    def test_new_inbox_files_wake_it(self) -> None:
+        src = self.source("initiative_inbox", self.shop)
+        memory: dict = {}
+        self.assertEqual(src.poll(memory), [])
+        entry(self.shop / "inbox", "2030-03-10-1405-faq.md", "ticket", title="FAQ page")
+        signals = src.poll(memory)
+        self.assertEqual([(s.kind, s.tag, s.level) for s in signals], [("initiative_inbox", "shop", IMPORTANT)])
+        self.assertEqual(signals[0].text, "ticket: FAQ page · inbox/2030-03-10-1405-faq.md")
+        self.assertIn("file it on the board", signals[0].action)
+        self.assertEqual(src.poll(memory), [])
+        entry(self.shop / "inbox", "bad.md", "report")
+        self.assertIn("unreadable inbox entry inbox/bad.md", src.poll(memory)[0].text)
+
+    def test_a_manager_inbox_is_left_alone(self) -> None:
+        entry(self.manager / "inbox", "x.md", "task")
+        self.assertEqual(self.source("initiative_inbox", self.manager).poll({}), [])
+
+    def test_a_missing_inbox_raises(self) -> None:
+        shutil.rmtree(self.shop / "inbox")
+        with self.assertRaises(FileNotFoundError):
+            self.source("initiative_inbox", self.shop).poll({})
+
+
+class ScopeTest(unittest.TestCase):
+    class Mixed(Source):
+        name, every = "mixed", 60
+
+        def poll(self, memory):
+            return [Signal("ci_red", "ours", tag="shop"), Signal("ci_red", "theirs", tag="other"),
+                    Signal("fyi", "global", level=INFO)]
+
+    def test_a_scoped_watch_drops_other_initiatives(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            logged = []
+            w = Watch([self.Mixed()], Path(d), log=logged.append, scope="shop")
+            self.assertEqual([r["text"] for r in w.poll()], ["ours", "global"])
+            self.assertIn("dropped a [other] ci_red line", logged[0])
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(len(Watch([self.Mixed()], Path(d), log=lambda _l: None).poll()), 3)
+
+
+class NewInitiativeManagerTest(unittest.TestCase):
+    """core/bin/new-initiative-manager.py, run in a copy of the manager's home, then its watch."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.manager, self.repo = root / "manager", root / "shop"
+        self.home = self.manager / "initiatives" / "shop"
+        shutil.copytree(ROOT / "core", self.manager / "core",
+                        ignore=shutil.ignore_patterns("__pycache__", "tests"))
+        self.home.mkdir(parents=True)
+        (self.home / "charter.md").write_text("# shop: the owner's charter\n")
+        (self.home / "state.md").write_text("# shop: state\n")
+        self.repo.mkdir()
+        (self.manager / "manager.toml").write_text(
+            '[secrets]\nprovider = "infisical"\nhost = "https://secrets.example.com"\nproject_dir = ""\n'
+            'env = "dev"\naccess = "owner-session"\nlogin = "infisical login"\n')
+        self.env = dict(os.environ, MANAGER_HOME=str(self.manager))
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def run_script(self, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run([sys.executable, str(self.manager / SCRIPT), *args],
+                              capture_output=True, text=True, timeout=60, env=self.env)
+
+    def make(self, initiative: str = "shop") -> subprocess.CompletedProcess:
+        return self.run_script(initiative, "--repo", str(self.repo), "--owner", "Sam")
+
+    def test_adds_its_files_to_the_initiative_folder(self) -> None:
+        r = self.make()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual((self.home / "charter.md").read_text(), "# shop: the owner's charter\n")
+        self.assertEqual((self.home / "state.md").read_text(), "# shop: state\n")
+        for rel in ("inbox/.gitkeep", "outbox/.gitkeep", "journal.md", "sources/PLAYBOOK.md"):
+            self.assertTrue((self.home / rel).exists(), rel)
+        self.assertFalse((self.home / "TODO.md").exists())          # the manager's TODO is the one list
+        mission = (self.home / "mission.md").read_text()
+        self.assertTrue(mission.startswith("---\nname: initiative-manager\n"))
+        self.assertNotIn("{{", mission)
+        self.assertNotIn("<!--", mission)
+        self.assertIn("You are Sam's initiative manager for shop", mission)
+        self.assertIn("Commit only paths inside this folder, each staged by\nname", mission)
+        self.assertEqual((self.home / ".claude/agents/initiative-manager.md").read_text(), mission)
+        settings = json.loads((self.home / ".claude/settings.json").read_text())
+        self.assertEqual(settings["agent"], "initiative-manager")
+        self.assertEqual(settings["env"]["MANAGER_HOME"], str(self.home))
+        self.assertEqual(settings["permissions"]["additionalDirectories"], [str(self.repo)])
+        self.assertEqual(os.readlink(self.home / "core"), "../../core")
+        inst = instance.load(self.home)
+        self.assertEqual((inst.kind, inst.initiative, inst.parent, inst.repo),
+                         ("initiative", "shop", self.manager, self.repo))
+        self.assertEqual(instance.initiative_managers(self.manager), {"shop": self.home})
+        cfg = secret.config(self.home)
+        self.assertEqual((cfg["provider"], cfg["host"], cfg["env"]), ("infisical", "https://secrets.example.com", "dev"))
+        for rel in ("journal.md", "sources/PLAYBOOK.md"):
+            self.assertNotIn("{{", (self.home / rel).read_text(), rel)
+        self.assertIn("add -- initiatives/shop/inbox/.gitkeep", r.stdout)
+        self.assertIn('"argv": ["claude", "--add-dir", "%s"]' % self.repo, r.stdout)
+        self.assertIn("first tab of shop's space", r.stdout)
+
+    def test_a_second_run_adds_only_what_is_missing(self) -> None:
+        self.assertEqual(self.make().returncode, 0)
+        (self.home / "mission.md").write_text("edited by the owner\n")
+        (self.home / "journal.md").unlink()
+        r = self.make()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("added: initiatives/shop/journal.md\n", r.stdout)
+        self.assertIn("kept as they were:", r.stdout)
+        self.assertEqual((self.home / "mission.md").read_text(), "edited by the owner\n")
+
+    def test_its_watch_runs_in_its_folder(self) -> None:
+        self.assertEqual(self.make().returncode, 0)
+        entry(self.home / "inbox", "2030-03-10-1405-faq.md", "task", title="Write the FAQ")
+        env = dict(self.env, MANAGER_HOME=str(self.home))
+        r = subprocess.run([sys.executable, "core/bin/signals.py", "--try", "initiative_inbox"], cwd=self.home,
+                           capture_output=True, text=True, timeout=30, env=env)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("IMPORTANT [shop] initiative_inbox: task: Write the FAQ", r.stdout)
+
+    def test_a_manager_without_secrets_gives_one_without_secrets(self) -> None:
+        (self.manager / "manager.toml").unlink()
+        self.assertEqual(self.make().returncode, 0)
+        self.assertNotIn("[secrets]", (self.home / "manager.toml").read_text())
+        self.assertEqual(instance.load(self.home).kind, "initiative")
+
+    def test_refusals_change_nothing(self) -> None:
+        r = self.make("nope")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("no " + str(self.manager / "initiatives" / "nope"), r.stderr)
+        (self.home / "manager.toml").write_text('[secrets]\nprovider = "none"\n')
+        r = self.make()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("isn't shop's initiative manager's", r.stderr)
+        (self.home / "manager.toml").unlink()
+        (self.home / ".claude").mkdir()
+        (self.home / ".claude" / "settings.json").write_text('{"agent": "someone-else"}')
+        r = self.make()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("doesn't start the initiative-manager agent", r.stderr)
+        self.assertEqual(sorted(p.name for p in self.home.iterdir()), [".claude", "charter.md", "state.md"])
+
+
+if __name__ == "__main__":
+    unittest.main()

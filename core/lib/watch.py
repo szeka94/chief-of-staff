@@ -19,6 +19,9 @@ How it works
   it in `.signals/inbox/`, and every poll takes what's there into the queue. `core/bin/for-owner.py`
   reports the owner's command this way, and `core/bin/secret.py` a missing login; the running
   watch sees it within a minute.
+- **A scoped instance** (an initiative manager: `[instance] kind = "initiative"` in its
+  manager.toml, see core/lib/instance.py) gets `scope=<its initiative>`: a source's line tagged for
+  any other initiative is dropped (and logged), so it never acts outside its initiative.
 
 The line the manager reads:   LEVEL [tag] kind: what happened → what to do
 
@@ -166,9 +169,11 @@ class Watch:
     """Polls due sources, keeps the pending queue, decides when to wake, flushes everything."""
 
     def __init__(self, sources: List[Source], state_dir: Path,
-                 clock: Callable[[], float] = time.time, log: Callable[[str], None] = None) -> None:
+                 clock: Callable[[], float] = time.time, log: Callable[[str], None] = None,
+                 scope: str = "") -> None:
         self.sources = sources
         self.state_dir = state_dir
+        self.scope = scope    # an initiative manager's initiative: lines tagged for another are dropped
         self.clock = clock
         self.log = log or (lambda line: print(line, file=sys.stderr))
         self.path = state_dir / "state.json"
@@ -227,6 +232,10 @@ class Watch:
                                       level=INFO)] + signals
                 entry["failures"], entry["down"] = 0, False
             for signal in signals:
+                if self.scope and signal.tag not in ("", self.scope):
+                    self.log(f"[signals] {source.name}: dropped a [{signal.tag}] {signal.kind} line: "
+                             f"this instance is scoped to {self.scope}")
+                    continue
                 new.append(self._queue(signal.record(now, source.name)))
         new += self._take_inbox(now)
         return new

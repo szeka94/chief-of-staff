@@ -13,6 +13,8 @@
     signals.py --list          the sources found, with their interval and health.
 
 The repo is found from this file's place (or $MANAGER_HOME). State: <repo>/.signals/ (git-ignored).
+In an initiative manager's home (manager.toml [instance] kind = "initiative"), only lines for its
+initiative, or untagged ones, are kept (core/lib/instance.py).
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ from pathlib import Path
 HOME = Path(os.environ.get("MANAGER_HOME") or Path(__file__).resolve().parents[2])
 sys.path.insert(0, str(HOME / "core" / "lib"))
 
+import instance  # noqa: E402
 from watch import Watch, load_sources, render  # noqa: E402
 
 MAX_SLEEP = 60
@@ -45,6 +48,7 @@ def main() -> int:
     folders = (HOME / "core" / "sources", HOME / "sources")
     sources = load_sources(*folders)
     state = HOME / ".signals"
+    scope = instance.load(HOME).scope
 
     if args.try_name:
         chosen = [s for s in sources if s.name == args.try_name]
@@ -53,16 +57,18 @@ def main() -> int:
                   f"(found: {', '.join(s.name for s in sources) or 'none'})", file=sys.stderr)
             return 2
         chosen[0].dry_run = True
-        watch = Watch(chosen, state)
+        watch = Watch(chosen, state, scope=scope)
         memory = copy.deepcopy(watch.data["sources"].get(args.try_name, {}).get("memory", {}))
         signals = chosen[0].poll(memory) or []
         for signal in signals:
-            print(f"{render(signal.record(0, args.try_name))}   (may wait {int(signal.wait)} s)")
+            dropped = scope and signal.tag not in ("", scope)
+            note = f"dropped: this instance is scoped to {scope}" if dropped else f"may wait {int(signal.wait)} s"
+            print(f"{render(signal.record(0, args.try_name))}   ({note})")
         print(f"signals: {len(signals)} signal(s); nothing saved", file=sys.stderr)
         return 0
 
     if args.list:
-        watch = Watch(sources, state)
+        watch = Watch(sources, state, scope=scope)
         for s in sources:
             e = watch.data["sources"].get(s.name, {})
             health = "down" if e.get("down") else f"{e.get('failures', 0)} failure(s)" if e.get("failures") else "ok"
@@ -70,7 +76,7 @@ def main() -> int:
         print(f"pending: {len(watch.data['pending'])}")
         return 0
 
-    watch = Watch(sources, state)
+    watch = Watch(sources, state, scope=scope)
     if args.flush:  # safe beside a running --wait: every state change is locked and reloaded
         watch.poll()
         for line in watch.flush():

@@ -27,6 +27,8 @@ THE RULES (each one is why the manager can trust the lines it gets)
   5. One line, enough to act on. `text`: what happened, with the identifiers (who, which, where,
      a link). `action`: what the manager should do. The playbook entry has the rest.
   6. Tag the initiative it belongs to (its folder under initiatives/), or "" when it is global.
+     In an initiative manager's home, watch only its initiative: `instance.load().scope`
+     (core/lib/instance.py) names it ("" in the manager). The watch drops lines tagged elsewhere.
   7. Read-only, quick, bounded. Never change anything you watch. Time out every network call
      (10–30 s). Cap what you read per poll. Never block the watch.
   8. Fail loudly. If you can't read what you watch, raise: the watch counts failures and tells
