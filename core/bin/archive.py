@@ -118,11 +118,11 @@ def roll_journal(home: Path, today: str) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--home", help="the manager's repo (default: $MANAGER_HOME, else this file's repo)")
+    ap.add_argument("--home", help="the manager's repo (default: $MANAGER_HOME, else the home this file was called through)")
     ap.add_argument("--settle", type=float, default=0.0,
                     help="seconds to wait first, so an editor finishes saving (the file watchers use 2)")
     args = ap.parse_args()
-    home = Path(args.home or os.environ.get("MANAGER_HOME") or Path(__file__).resolve().parents[2])
+    home = Path(args.home or os.environ.get("MANAGER_HOME") or Path(os.path.abspath(__file__)).parents[2])
     if args.settle:
         time.sleep(args.settle)
     today = date.today().isoformat()

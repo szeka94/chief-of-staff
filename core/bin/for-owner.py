@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run one command for the owner and tell the manager how it went (the command-for-owner skill's pane).
 
-    for-owner.py '<command>'
+    for-owner.py [--home <dir>] '<command>'
 
 Shows the command and waits for Enter on the terminal (Ctrl+C or Ctrl+D: it is not run). Runs it
 with bash in a pseudo-terminal, so prompts, passwords and colours work as usual. Then, whatever
@@ -13,7 +13,9 @@ happened (ran, failed, cancelled, the pane closed, this script broke):
   - drops an `owner_command` signal in the watch's inbox, so the manager wakes within a minute;
 and leaves the owner on an interactive shell.
 
-The repo is found from this file's place (or $MANAGER_HOME), like core/bin/signals.py.
+The result goes to the home that opened the pane: `--home <dir>` first (the skill always passes it,
+because a new pane does not inherit the session's environment), then $MANAGER_HOME, then the home
+this file was called through (an initiative manager's `core` link is not followed to the manager's).
 """
 
 from __future__ import annotations
@@ -32,7 +34,19 @@ import tty
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-HOME = Path(os.environ.get("MANAGER_HOME") or Path(__file__).resolve().parents[2])
+
+
+def split_home(argv: List[str]) -> Tuple[str, List[str]]:
+    """(`--home`'s value or "", argv without it). Only a leading `--home <dir>` or `--home=<dir>`."""
+    if len(argv) > 2 and argv[1] == "--home":
+        return argv[2], [argv[0], *argv[3:]]
+    if len(argv) > 1 and argv[1].startswith("--home="):
+        return argv[1][len("--home="):], [argv[0], *argv[2:]]
+    return "", list(argv)
+
+
+HOME = Path(split_home(sys.argv)[0] or os.environ.get("MANAGER_HOME")
+            or Path(os.path.abspath(__file__)).parents[2])
 sys.path.insert(0, str(HOME / "core" / "lib"))
 
 from watch import IMPORTANT, Signal, drop  # noqa: E402
@@ -181,8 +195,9 @@ def now() -> str:
 
 
 def main(argv: List[str]) -> int:
+    argv = split_home(argv)[1]
     if len(argv) != 2 or not argv[1].strip():
-        print("usage: for-owner.py '<command>'", file=sys.stderr)
+        print("usage: for-owner.py [--home <dir>] '<command>'", file=sys.stderr)
         return 2
     command = argv[1]
     state = HOME / ".signals"

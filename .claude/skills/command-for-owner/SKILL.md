@@ -13,9 +13,13 @@ watch. Then it stays open on a shell.
 export CMD='<the command>'
 herdr-app do pane.split "$(python3 -c '
 import json, os
-print(json.dumps({"direction": "down", "argv": ["python3", os.path.abspath("core/bin/for-owner.py"), os.environ["CMD"]]}))')"
+home = os.environ.get("MANAGER_HOME") or os.getcwd()
+print(json.dumps({"direction": "down", "argv": ["python3", os.path.join(home, "core/bin/for-owner.py"), "--home", home, os.environ["CMD"]]}))')"
 ```
 
+- `--home` is where the result returns: your `$MANAGER_HOME`, or this folder when it isn't set
+  (the manager, which runs in its home). Always pass it: the new pane does not inherit your
+  environment, and without it an initiative manager's result lands in the manager's watch.
 - The split goes beside the focused pane (usually the manager). It runs nothing until they press
   Enter.
 - One command per pane. For several steps, chain them with `&&` so one Enter does it.

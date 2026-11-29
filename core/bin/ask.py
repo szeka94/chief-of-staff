@@ -26,7 +26,7 @@ import re
 import sys
 from pathlib import Path
 
-HOME = Path(os.environ.get("MANAGER_HOME") or Path(__file__).resolve().parents[2])
+HOME = Path(os.environ.get("MANAGER_HOME") or Path(os.path.abspath(__file__)).parents[2])
 sys.path.insert(0, str(HOME / "core" / "lib"))
 
 import asks  # noqa: E402
