@@ -195,7 +195,7 @@ class InitiativeWatchdogTest(Base):
         for path in [self.shop / "outbox", *(self.shop / "outbox").iterdir()]:
             os.utime(path, (then, then))
         journal = self.shop / "journal.md"
-        journal.write_text("# Journal\n")
+        journal.write_text("# Journal\n\n## 2030-03-10\n14:05 [shop] started; read the charter\n")
         os.utime(journal, (then, then))
 
     def terminal(self, status: str) -> dict:
@@ -230,9 +230,48 @@ class InitiativeWatchdogTest(Base):
         self.assertIn("session unknown", unknown[0].text)
         self.assertIn("nothing written for 5 h 00 min", unknown[0].text)
 
-    def test_one_that_never_wrote(self) -> None:
-        signals = self.watchdog({}).poll({})
-        self.assertIn("nothing written yet", signals[0].text)
+    def created(self, age: float) -> None:
+        """The home as core/bin/new-initiative-manager.py leaves it, `age` seconds ago."""
+        journal = (ROOT / "core/templates/journal.md").read_text().replace("{{i}}", "shop")
+        (self.shop / "journal.md").write_text(journal.replace("{{today}}", "2030-03-10"))
+        (self.shop / "outbox" / ".gitkeep").touch()
+        then = time.time() - age
+        for path in (self.shop / "journal.md", self.shop / "outbox" / ".gitkeep", self.shop / "outbox"):
+            os.utime(path, (then, then))
+
+    def test_one_made_but_never_started_is_not_silent(self) -> None:
+        self.created(3 * 3600)
+        memory: dict = {}
+        for sessions in ({}, None):                                # no session; Herdr not answering
+            self.assertEqual(self.watchdog(sessions).poll(memory), [])
+        self.assertFalse(memory["shop"].get("started"))
+
+    def test_one_that_ran_once_and_died_is_silent(self) -> None:
+        self.created(3 * 3600)
+        memory: dict = {}
+        self.assertEqual(self.watchdog({}).poll(memory), [])
+        self.assertEqual(self.watchdog(self.terminal("working")).poll(memory), [])   # started: seen live
+        signals = self.watchdog({}).poll(memory)                   # gone again, nothing ever written
+        self.assertEqual([(s.kind, s.tag) for s in signals], [("initiative_silent", "shop")])
+        self.assertIn("nothing written for 3 h 00 min; no live session", signals[0].text)
+        self.assertIn("first tab of shop's space", signals[0].action)
+
+    def test_its_own_writing_shows_it_ran_whatever_the_watchdog_saw(self) -> None:
+        self.created(3 * 3600)
+        then = time.time() - 3 * 3600
+        with (self.shop / "journal.md").open("a") as fh:           # it journalled, then died unseen
+            fh.write("09:12 [shop] session started\n")
+        os.utime(self.shop / "journal.md", (then, then))
+        self.assertIn("no live session", self.watchdog({}).poll({})[0].text)
+        self.created(3 * 3600)                                     # a new day: the line is in the archive
+        (self.shop / "archive" / "journal").mkdir(parents=True)
+        (self.shop / "archive/journal/2030-03-09.md").write_text("## 2030-03-09\n- 09:12 [shop] started\n")
+        self.assertIn("session unknown", self.watchdog(None).poll({})[0].text)
+        shutil.rmtree(self.shop / "archive")
+        self.created(3 * 3600)
+        report = entry(self.shop / "outbox", "day.md", "report", age=3 * 3600)       # or an outbox entry
+        os.utime(self.shop / "outbox", (then, then))
+        self.assertEqual(len(self.watchdog({}).poll({})), 1, report)
 
     def test_its_session_is_the_terminal_that_names_its_home(self) -> None:
         """It runs in the initiative's own folder, like its workers: `--add-dir <home>` tells it."""

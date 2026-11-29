@@ -411,4 +411,5 @@ seconds (default 2 h) and its session isn't working, and `initiative_back` when 
 The session comes from Herdr: the live Claude Code terminal that names the home among its program's
 arguments (`--add-dir <home>`; `hc ls --json`, then `hc get <t> --json`), and its status. Its
 folder can't tell it from its workers, which run in the initiative's folder too. Without Herdr,
-the file times alone decide. Until `initiative_back`, the initiative's signals are the manager's again.
+the file times alone decide. One that was made but has not run yet (no live session ever seen, no
+outbox entry, no `HH:MM` line in its journal) is never silent. Until `initiative_back`, the initiative's signals are the manager's again.
