@@ -16,15 +16,20 @@ refuses (changing nothing) when a manager.toml or .claude/settings.json there sa
     inbox/, outbox/            the mailboxes (the format is in core/lib/instance.py)
     sources/PLAYBOOK.md        its signal playbook, from core/templates/PLAYBOOK.md
     .claude/settings.json      from core/templates/initiative-settings.json: agent
-                               initiative-manager, MANAGER_HOME, its own folder as a working folder
-    .claude/agents/initiative-manager.md   a link to mission.md: `claude` started here is it
+                               initiative-manager, MANAGER_HOME, the compaction hook
+    .claude/agents/initiative-manager.md   a link to mission.md, the agent's definition
+    .claude/skills/<skill>     a relative link to each core skill it needs (SKILLS below), in the
+                               manager's .claude/skills
     core                       a relative link to the manager's core/
 
-The manager's skills need no links: Claude Code loads .claude/skills and .claude/agents from the
-folders above the one it starts in, so the manager's load here, while only this folder's
-.claude/settings.json applies (checked with Claude Code 2.1). The initiative's own skills load
-because it is started with `claude --add-dir <its folder>`; `permissions.additionalDirectories` in
-settings.json alone grants access but loads no skills.
+It runs in the initiative's own folder, not in its home, so that folder's CLAUDE.md, skills, agents,
+MCP servers and permission rules load natively and nothing of the manager's is inherited:
+
+    cd <its folder> && claude --add-dir <home> --settings <home>/.claude/settings.json
+
+`--add-dir` loads the home's .claude/agents and .claude/skills (which is why its skills are linked
+there), and `--settings` its agent, MANAGER_HOME and hook (checked with Claude Code 2.1). The
+home's settings.json is not found by itself, because the session doesn't start there.
 
 The manager's sources find it by its manager.toml, so there is nothing to register. At the end the
 script prints the paths it added (to commit by name) and how to start it as the first tab of the
@@ -48,6 +53,7 @@ import flat_toml  # noqa: E402
 import instance  # noqa: E402
 
 AGENT = "initiative-manager"
+SKILLS = ("initiative-manager", "signals", "records", "open-agent", "command-for-owner", "ask-owner")
 SECRET_KEYS = ("provider", "host", "project_dir", "env", "access", "login")
 MAILBOXES = ("inbox", "outbox")
 
@@ -99,9 +105,9 @@ def scoped_toml(initiative: str, repo: Path) -> str:
     return text
 
 
-def settings(home: Path, repo: Path) -> str:
+def settings(home: Path) -> str:
     data = json.loads((HOME / "core" / "templates" / "initiative-settings.json").read_text(encoding="utf-8"))
-    values = {"home": str(home), "repo": str(repo)}
+    values = {"home": str(home)}
 
     def walk(node):
         if isinstance(node, dict):
@@ -139,6 +145,9 @@ def check(initiative: str, repo: Path, home: Path) -> None:
             agent = None
         if agent != AGENT:
             raise Refused(f"{path} is there and doesn't start the {AGENT} agent: nothing changed")
+    missing = [s for s in SKILLS if not (HOME / ".claude" / "skills" / s / "SKILL.md").is_file()]
+    if missing:
+        raise Refused(f"{HOME}/.claude/skills has no {', '.join(missing)}: update the manager's core skills first")
     core = home / "core"
     if (core.exists() or core.is_symlink()) and core.resolve() != (HOME / "core").resolve():
         raise Refused(f"{core} is there and isn't a link to the manager's core: nothing changed")
@@ -157,10 +166,13 @@ def make(initiative: str, repo: Path, owner: str):
         "manager.toml": lambda: scoped_toml(initiative, repo),
         "journal.md": lambda: fill((templates / "journal.md").read_text(encoding="utf-8"), values),
         "sources/PLAYBOOK.md": lambda: fill((templates / "PLAYBOOK.md").read_text(encoding="utf-8"), values),
-        ".claude/settings.json": lambda: settings(home, repo),
+        ".claude/settings.json": lambda: settings(home),
     }
     links = {"core": Path(os.path.relpath(HOME / "core", home)),
              f".claude/agents/{AGENT}.md": Path("../../mission.md")}
+    for skill in SKILLS:
+        links[f".claude/skills/{skill}"] = Path(os.path.relpath(HOME / ".claude" / "skills" / skill,
+                                                                home / ".claude" / "skills"))
     added, kept = [], []
     for box in MAILBOXES:
         folder = home / box
@@ -216,11 +228,12 @@ def main(argv=None) -> int:
         paths = " ".join(added)
         print(f"  1. Commit them by name: git -C {HOME} add -- {paths}")
         print(f"     git -C {HOME} commit -m '{args.initiative}: initiative manager' -- {paths}")
-    start = {"name": args.initiative, "folder": str(home), "tab": "initiative manager",
-             "argv": ["claude", "--add-dir", str(repo)], "task": "Follow the Starting part of your mission."}
-    print(f"  2. Start it as the first tab of {args.initiative}'s space (the open-agent skill's space.new):")
+    start = {"name": args.initiative, "folder": str(repo), "tab": "initiative manager",
+             "argv": ["claude", "--add-dir", str(home), "--settings", str(home / ".claude" / "settings.json")],
+             "task": "Load the initiative-manager skill and follow its Starting part."}
+    print(f"  2. Start it as the first tab of {args.initiative}'s space (the open-agent skill's space.new),")
+    print("     or have the initiative's launcher start it there with the same command:")
     print(f"     {json.dumps(start, ensure_ascii=False)}")
-    print("     Its first start stops at Claude Code's \"trust this folder?\": the owner's call.")
     return 0
 
 

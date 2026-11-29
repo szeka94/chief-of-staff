@@ -182,6 +182,22 @@ git -C "<its folder>" status --short | grep -q '\.manager' && echo "still visibl
 An agent working in the initiative now sees its briefs and reports as `.manager/briefs/` and
 `.manager/reports/`.
 
+### An initiative manager? (ask, once per initiative)
+
+This step runs whenever an initiative is put under the manager, at setup or later, once its
+folder, `charter.md` and `state.md` exist. Ask the owner one question: "Should <initiative> get its
+own initiative manager, an agent that holds it in depth all day (docs/GUIDE.md section 12)?"
+Recommend **yes** for one with ongoing development or operations to run, **no** for a small or
+dormant one. Never decide it yourself. One without a folder of its own gets none: don't ask.
+
+- **Yes:** `python3 core/bin/new-initiative-manager.py <i> --repo "<its folder>" --owner "<name>"`,
+  then commit the paths it prints, by name. The initiative's launcher must start the initiative
+  manager as the first tab of its space, with the command the script prints: say so, and who
+  changes the launcher. With no launcher yet, you start it yourself that way whenever you open the
+  initiative's space (the `open-agent` skill), until it has one.
+- **No:** write `- **Initiative manager:** none (<owner>, YYYY-MM-DD)` in the charter's
+  `## Who decides`, so it isn't asked again. You keep covering the initiative yourself.
+
 ## 4. The daily cycle
 
 The journal and the TODO keep only today; `core/bin/archive.py` moves earlier days to `archive/`.

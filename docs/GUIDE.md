@@ -280,7 +280,7 @@ Add a hook only for a failure you've seen, and journal why.
 | Change how a core skill works for you | `overrides/<skill>.md`: read last, and it wins |
 | Add a workflow of your own | A skill: `.claude/skills/<your-name>/SKILL.md` |
 | Add a command of your own | `bin/manager-<cmd>` (executable): `manager <cmd>` runs it |
-| Add an initiative | Ask the manager *(the add-initiative skill comes in step 5)* |
+| Add an initiative | Ask the manager *(the add-initiative skill comes in step 5)*; it asks whether the initiative gets an initiative manager (section 12) |
 | Watch a new kind of event | A signal source: ask the manager, or copy `core/templates/source.py` to `sources/` |
 | Change or turn off a default source | `sources/<its name>.py` replaces `core/sources/<its name>.py` |
 | Keep a question for later | Ask the manager, or `core/bin/ask.py add` |
@@ -322,6 +322,10 @@ feature work there end to end (`/design`, then the ticket loop), and keeps the i
 `state.md` current. There is still one voice toward the owner: it talks to them only in its own
 tab, about its initiative, and never briefs them on the portfolio.
 
+**The owner decides which initiatives get one.** When an initiative is put under the manager, the
+manager asks once (the `install` skill, section 3): yes for ongoing development or operations, no
+for a small or dormant one. A no is recorded in the charter, and the manager covers it itself.
+
 **The rule: starting an initiative starts its initiative manager as the first tab** of the
 initiative's space. Workers it opens come after it, started in the initiative's own folder.
 
@@ -339,21 +343,40 @@ without these files:
  ├ outbox/             ── report, escalation, decision ──▶ initiative_reports, initiative_watchdog
  ├ sources/            its signal sources and PLAYBOOK.md
  ├ core → ../../core
- └ .claude/            settings.json (agent initiative-manager), agents/initiative-manager.md
+ └ .claude/            settings.json (agent, MANAGER_HOME, hook), agents/initiative-manager.md → mission.md,
+                       skills/<skill> → the manager's .claude/skills/<skill>
 ```
 
 **Making one:** `python3 core/bin/new-initiative-manager.py <initiative> --repo <its folder>
 --owner "<name>"`, from the manager's home. It adds only what is missing in `initiatives/<i>/`
-(never overwriting a file), then prints the paths to commit and the first tab to start
-(`claude --add-dir <its folder>` in `initiatives/<i>/`). The manager's sources find it by its
-`manager.toml`; there is nothing to register.
+(never overwriting a file), then prints the paths to commit and the first tab to start. The
+manager's sources find it by its `manager.toml`; there is nothing to register.
 
-**Skills and agents.** Checked with Claude Code 2.1: a session started in `initiatives/<i>/`
-loads `.claude/skills` and `.claude/agents` from the folders above it too, so the manager's skills
-are there without links, while only the folder's own `.claude/settings.json` applies (its agent,
-env and hooks; the manager's settings don't). A folder added with `--add-dir` loads its skills and
-agents as well, which is how the initiative's own (`/design`, `/pm`, its ticket skill) load;
-`permissions.additionalDirectories` in settings.json grants file access only.
+**It runs in the initiative's own folder, not in its home:**
+
+```
+cd <its folder> && claude --add-dir <home> --settings <home>/.claude/settings.json \
+    "Load the initiative-manager skill and follow its Starting part."
+```
+
+Claude Code gives a session everything in the folders above the one it starts in. Started in
+`initiatives/<i>/`, an initiative manager would be offered the manager's own skills, instructions
+and MCP servers. Started in the initiative's folder, it gets that folder's `CLAUDE.md`, skills,
+agents, MCP servers and permission rules natively, and nothing of the manager's. Its own part
+comes from the home (checked with Claude Code 2.1): `--add-dir <home>` loads the home's
+`.claude/agents` (its mission, as the `initiative-manager` agent) and `.claude/skills`;
+`--settings` loads the home's settings.json, which names the agent, sets `MANAGER_HOME` to the
+home (so `python3 "$MANAGER_HOME/core/bin/signals.py"` and the other core scripts work on it) and
+holds the compaction hook. An initiative's launcher that starts it as the first tab runs this
+command.
+
+**Mission and skills.** The mission (`core/templates/initiative-mission.md`) is its system prompt
+and stays short: who it is, the scope, what it owns, how it reports, the hard limits. Every
+procedure is in the core skill `initiative-manager`, which it loads at the start of every session
+and after a compaction. Because nothing is inherited from the manager, the script links the core
+skills it needs into the home's `.claude/skills`: `initiative-manager`, `signals`, `records`,
+`open-agent`, `command-for-owner`, `ask-owner`. Those skills name paths in the home (`core/…`,
+`sources/…`); for an initiative manager they are under `$MANAGER_HOME`.
 
 **Git.** The folder is inside the manager's repo. The initiative manager commits only paths inside
 its own folder, each staged by name; the manager never commits its files for it.
@@ -385,6 +408,7 @@ What happened, the evidence, the recommendation, links.
 **The watchdog.** `initiative_watchdog` sends `initiative_silent` when an initiative manager has
 written nothing (no outbox entry, no journal line) for `[instance] initiative_silent_after`
 seconds (default 2 h) and its session isn't working, and `initiative_back` when it writes again.
-The session comes from `hc ls --json`, the way `bin/manager` finds the running manager: a live
-Claude Code terminal in the initiative's folder, and its status. Without Herdr, the file times
-alone decide. Until `initiative_back`, the initiative's signals are the manager's again.
+The session comes from Herdr: the live Claude Code terminal that names the home among its program's
+arguments (`--add-dir <home>`; `hc ls --json`, then `hc get <t> --json`), and its status. Its
+folder can't tell it from its workers, which run in the initiative's folder too. Without Herdr,
+the file times alone decide. Until `initiative_back`, the initiative's signals are the manager's again.

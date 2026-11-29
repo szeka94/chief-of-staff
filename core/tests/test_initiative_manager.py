@@ -234,6 +234,35 @@ class InitiativeWatchdogTest(Base):
         signals = self.watchdog({}).poll({})
         self.assertIn("nothing written yet", signals[0].text)
 
+    def test_its_session_is_the_terminal_that_names_its_home(self) -> None:
+        """It runs in the initiative's own folder, like its workers: `--add-dir <home>` tells it."""
+        repo = self.root / "shop"
+        repo.mkdir()
+        fake = self.root / "bin" / "hc"
+        fake.parent.mkdir()
+        terminals = [
+            {"address": "t1", "agent": "claude-code", "state": "live", "status": "working", "cwd": str(repo)},
+            {"address": "t2", "agent": "claude-code", "state": "live", "status": "idle", "cwd": str(repo)},
+            {"address": "t3", "agent": "zsh", "state": "live", "cwd": str(self.shop)},
+        ]
+        argv = {"t1": ["claude", "Read .manager/briefs/x.md and follow it."],
+                "t2": ["claude", "--add-dir", str(self.shop), "--settings", str(self.shop / "s.json")]}
+        fake.write_text("#!%s\nimport json, sys\n"
+                        "if sys.argv[1] == 'ls':\n    print(json.dumps({'terminals': %r}))\n"
+                        "else:\n    print(json.dumps({'foreground': {'argv': %r[sys.argv[2]]}}))\n"
+                        % (sys.executable, terminals, argv))
+        fake.chmod(0o755)
+        path = os.environ["PATH"]
+        os.environ["PATH"] = f"{fake.parent}{os.pathsep}{path}"
+        try:
+            sessions = self.source("initiative_watchdog", self.manager).sessions()
+        finally:
+            os.environ["PATH"] = path
+        self.assertEqual(sessions[os.path.realpath(self.shop)]["address"], "t2")
+        self.assertEqual(sessions[os.path.realpath(repo)]["address"], "t1")
+        self.quiet_for(2 * 3600)
+        self.assertIn("session idle (t2)", self.watchdog(sessions).poll({})[0].text)
+
     def test_nothing_in_an_initiative_manager_and_a_missing_outbox_raises(self) -> None:
         self.assertEqual(self.source("initiative_watchdog", self.shop).poll({}), [])
         shutil.rmtree(self.shop / "outbox")
@@ -293,6 +322,7 @@ class NewInitiativeManagerTest(unittest.TestCase):
         self.home = self.manager / "initiatives" / "shop"
         shutil.copytree(ROOT / "core", self.manager / "core",
                         ignore=shutil.ignore_patterns("__pycache__", "tests"))
+        shutil.copytree(ROOT / ".claude" / "skills", self.manager / ".claude" / "skills")
         self.home.mkdir(parents=True)
         (self.home / "charter.md").write_text("# shop: the owner's charter\n")
         (self.home / "state.md").write_text("# shop: state\n")
@@ -325,12 +355,20 @@ class NewInitiativeManagerTest(unittest.TestCase):
         self.assertNotIn("{{", mission)
         self.assertNotIn("<!--", mission)
         self.assertIn("You are Sam's initiative manager for shop", mission)
-        self.assertIn("Commit only paths inside this folder, each staged by\nname", mission)
+        self.assertIn("**`initiative-manager`: load it at the start of every session and after every "
+                      "compaction", mission)
+        body = mission.split("---\n", 2)[2].strip().splitlines()
+        self.assertLessEqual(len(body), 54, "the mission stays half its first length: procedures go in the skill")
         self.assertEqual((self.home / ".claude/agents/initiative-manager.md").read_text(), mission)
         settings = json.loads((self.home / ".claude/settings.json").read_text())
         self.assertEqual(settings["agent"], "initiative-manager")
         self.assertEqual(settings["env"]["MANAGER_HOME"], str(self.home))
-        self.assertEqual(settings["permissions"]["additionalDirectories"], [str(self.repo)])
+        self.assertEqual(settings["permissions"]["ask"], [f"Edit(/{self.home}/mission.md)"])
+        for skill in ("initiative-manager", "signals", "records", "open-agent", "command-for-owner", "ask-owner"):
+            link = self.home / ".claude" / "skills" / skill
+            self.assertEqual(os.readlink(link), f"../../../../.claude/skills/{skill}")
+            self.assertTrue((link / "SKILL.md").is_file(), skill)
+        self.assertFalse((self.home / ".claude" / "skills" / "session-start").exists())   # the manager's own
         self.assertEqual(os.readlink(self.home / "core"), "../../core")
         inst = instance.load(self.home)
         self.assertEqual((inst.kind, inst.initiative, inst.parent, inst.repo),
@@ -341,7 +379,9 @@ class NewInitiativeManagerTest(unittest.TestCase):
         for rel in ("journal.md", "sources/PLAYBOOK.md"):
             self.assertNotIn("{{", (self.home / rel).read_text(), rel)
         self.assertIn("add -- initiatives/shop/inbox/.gitkeep", r.stdout)
-        self.assertIn('"argv": ["claude", "--add-dir", "%s"]' % self.repo, r.stdout)
+        self.assertIn('"folder": "%s"' % self.repo, r.stdout)
+        self.assertIn('"argv": ["claude", "--add-dir", "%s", "--settings", "%s/.claude/settings.json"]'
+                      % (self.home, self.home), r.stdout)
         self.assertIn("first tab of shop's space", r.stdout)
 
     def test_a_second_run_adds_only_what_is_missing(self) -> None:
@@ -383,6 +423,12 @@ class NewInitiativeManagerTest(unittest.TestCase):
         r = self.make()
         self.assertEqual(r.returncode, 1)
         self.assertIn("doesn't start the initiative-manager agent", r.stderr)
+        self.assertEqual(sorted(p.name for p in self.home.iterdir()), [".claude", "charter.md", "state.md"])
+        (self.home / ".claude" / "settings.json").unlink()
+        shutil.rmtree(self.manager / ".claude" / "skills" / "records")
+        r = self.make()
+        self.assertEqual(r.returncode, 1)
+        self.assertIn(".claude/skills has no records", r.stderr)
         self.assertEqual(sorted(p.name for p in self.home.iterdir()), [".claude", "charter.md", "state.md"])
 
 

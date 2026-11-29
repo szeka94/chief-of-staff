@@ -4,11 +4,8 @@
     "MANAGER_HOME": "{{home}}"
   },
   "permissions": {
-    "additionalDirectories": [
-      "{{repo}}"
-    ],
     "ask": [
-      "Edit(mission.md)"
+      "Edit(/{{home}}/mission.md)"
     ]
   },
   "hooks": {
@@ -18,7 +15,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "echo 'The context was just compacted: follow the Starting part of your mission (The day) to pick up again.'"
+            "command": "echo 'The context was just compacted: load the initiative-manager skill and follow its Starting part to pick up again.'"
           }
         ]
       }
