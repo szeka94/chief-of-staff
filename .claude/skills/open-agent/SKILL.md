@@ -33,11 +33,12 @@ Where the agent starts:
   initiative's own folder.
 
 **Starting an initiative starts its initiative manager as the first tab.** When the initiative has
-one and its space doesn't exist yet, make the space with it first: `folder` its
-`initiatives/<i>/`, `argv` `["claude", "--add-dir", "<its own folder>"]`, `task` "Follow the
-Starting part of your mission." (`core/bin/new-initiative-manager.py` prints it). Other tabs come
-after it. Work for an initiative with an initiative manager goes to it as a file in its `inbox/`
-(docs/GUIDE.md section 12), not to an agent of your own.
+one and its space doesn't exist yet, make the space with it first (through the initiative's
+launcher when it starts one): `folder` the initiative's own folder, `argv` `["claude", "--add-dir",
+"<initiatives/<i>/>", "--settings", "<initiatives/<i>/>/.claude/settings.json"]`, `task` "Load the
+initiative-manager skill and follow its Starting part." (`core/bin/new-initiative-manager.py`
+prints it). Other tabs come after it. Work for an initiative with an initiative manager goes to it
+as a file in its `inbox/` (docs/GUIDE.md section 12), not to an agent of your own.
 
 Its space is named after the initiative. Look for it, then make a tab in it, or a new space:
 

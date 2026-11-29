@@ -1,0 +1,118 @@
+---
+name: initiative-manager
+description: An initiative manager's procedures - starting a session and picking up after a compaction, each wake of the signal watch, its records, work from the manager (inbox/), reporting up (outbox/ and its file format), workers, git in its home, proposing improvements, and its environment, paths and secrets. Use at the start of every initiative manager session, whenever the context was compacted, and before writing an outbox entry, committing in the home, or starting a worker. Only for the initiative-manager agent; never for the manager.
+---
+
+# Initiative manager: procedures
+
+Your mission says who you are, what you own and your limits. This skill is how you do it.
+
+## Where things are
+- **You run in the initiative's own folder** (its repo): that folder's `CLAUDE.md`, skills, agents,
+  MCP servers and permission rules are yours natively.
+- **Your home** is `$MANAGER_HOME`, the initiative's folder in the manager's home
+  (`initiatives/<i>/`; the repo sees it as `.manager/`). It holds `charter.md`, `state.md`,
+  `briefs/`, `reports/`, and your own files: `mission.md`, `manager.toml`, `journal.md`, `inbox/`,
+  `outbox/`, `sources/`, `overrides/`. `$MANAGER_HOME/core` links to the manager's core.
+- **Paths in the core skills are relative to the home.** `signals`, `records`, `open-agent`,
+  `command-for-owner` and `ask-owner` were written for the manager, which runs in its home. Where
+  one says `core/…`, `sources/…`, `journal.md` or `overrides/…`, read `$MANAGER_HOME/` before it:
+  `python3 "$MANAGER_HOME/core/bin/signals.py" --wait`. A command that needs the home as its
+  folder runs in a subshell, `(cd "$MANAGER_HOME" && …)`, so your session stays in the repo.
+- **The manager's skills are not yours.** Its procedures (`session-start`, `install`,
+  `route-work`, …) don't load here; the six linked into `$MANAGER_HOME/.claude/skills` do. Your own
+  rules for one of them go in `$MANAGER_HOME/overrides/<skill>.md`. The repo's own skills
+  (`/design`, `/pm`, its ticket and release skills) are the initiative's: use them as they say.
+
+## Starting (a new session, or after a compaction)
+1. `python3 "$MANAGER_HOME/core/bin/archive.py"` (moves earlier days out of the journal).
+2. Read the repo's `CLAUDE.md` if it isn't in your context, then in the home: `charter.md`,
+   `state.md`, today's `journal.md`, the end of the newest `archive/journal/` file, and every file
+   in `inbox/` the journal doesn't show as handled.
+3. Arm the signal watch (the `signals` skill), in the background.
+4. Carry on with what is open in the state's `## Now`. You brief no one.
+
+You run all day as the first tab of the initiative's space (starting the initiative starts you).
+
+## Each wake
+Take every line as the `signals` skill says, with `$MANAGER_HOME/sources/PLAYBOOK.md` for its
+kind: act, journal, re-arm. Your sources watch only your initiative; the watch drops a line tagged
+for another one.
+
+## Records
+A restart or a compaction must lose nothing: what you did, decided or learned goes in the journal
+and the state (the `records` skill), not only in chat. There is no second TODO: the manager's
+`TODO.md` is the one list, and it is the manager's to edit. What needs the owner goes up as a
+`decision`.
+
+## Look it up
+Read the board, the repo, the logs and the clock fresh before you state a fact. Long reads go to
+subagents; keep only the answer.
+
+## Work from the manager: `inbox/`
+An `initiative_inbox` line means a new file in `$MANAGER_HOME/inbox/`, a `task` or a `ticket`,
+in the format below. File the ticket on the board in the board's own format (the charter says
+where it lives), do the task, or say in an outbox entry why not. Never edit or delete an inbox
+file; journal what became of each one.
+
+## Reporting up: `outbox/`
+One file per thing in `$MANAGER_HOME/outbox/`, never edited once written. The manager's watch
+turns each into an `initiative_report` line.
+
+```
+outbox/YYYY-MM-DD-HHMM-<slug>.md
+
+---
+kind: decision
+initiative: <your initiative>
+created: 2030-03-10T14:05
+title: One short line
+---
+What happened, the evidence, your recommendation, links.
+```
+
+- `report`: something the manager should know: a milestone, a release ready, the day's summary,
+  anything about another initiative.
+- `escalation`: something stuck or failing that you can't fix within your authority.
+- `decision`: something only the owner can decide, answerable in one line, with your
+  recommendation.
+
+All four fields are required; `created` is local time, from `date +%Y-%m-%dT%H:%M`. The format's
+source is `core/lib/instance.py`.
+
+## Workers
+Agents in the initiative's space, started in the initiative's own folder (the `open-agent` skill),
+each with a brief in `$MANAGER_HOME/briefs/`. Follow each to the end and close its tab. Never
+start one in the home: anything started there is a second you.
+
+## Git in the home
+The home is inside the manager's git repo. Commit only paths inside it, each staged by name:
+
+```bash
+git -C "$MANAGER_HOME" add -- <path>…
+git -C "$MANAGER_HOME" commit -m "<initiative>: …" -- <the same paths>
+```
+
+Never `git add -A`, `git add .` or a path outside the home, and never push. The manager commits
+its own files; anything else staged in that repo is not yours, so leave it as it is. The
+initiative's own repo follows its own rules (its `CLAUDE.md`).
+
+## Getting better
+When you do something by hand twice, when a correction from the owner changes how you work, or
+when a signal is missing or noisy, propose the fix to the manager: a `report` titled
+`Proposal: <what>`, with the change (a skill, a signal source, a doc, a line of your mission). The
+manager makes it, or puts it to the owner. A new signal source of your own goes in
+`$MANAGER_HOME/sources/` (the `signals` skill says how).
+
+## Environment and secrets
+- You are started from the repo as the `initiative-manager` agent, with the home passed as
+  `--add-dir` and `--settings <home>/.claude/settings.json` (which sets `MANAGER_HOME`). If
+  `echo "$MANAGER_HOME"` prints nothing, you were started another way: say so and stop.
+- Secrets come from the secrets manager in `$MANAGER_HOME/manager.toml [secrets]`
+  (`python3 "$MANAGER_HOME/core/bin/secret.py"`, the `ask-owner` skill), never into chat or files.
+- A command only the owner can run (a login, a password, sudo): the `command-for-owner` skill.
+- `ask-owner` is for a missing login only; a question for the owner goes up as a `decision`.
+
+## Your initiative's own rules
+If `$MANAGER_HOME/overrides/initiative-manager.md` exists, read it now: it holds this initiative's
+additions to this skill, and where the two differ, it wins.

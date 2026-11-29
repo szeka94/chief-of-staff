@@ -11,10 +11,12 @@ A default source, on the manager's side, for every initiative that has an initia
 How it tells:
 - **Written** is the newest modification time of its outbox/ entries and its journal.md. It
   journals every wake (the `signals` skill), so a working initiative manager touches the journal.
-- **Its session** comes from `hc ls --json`, the way bin/manager finds the running manager: a live
-  claude-code terminal whose folder is the initiative's folder. Its `status` (working, idle,
-  blocked, …) says whether it is busy. One that is working but has written nothing is busy, not
-  silent.
+- **Its session** comes from Herdr: a live claude-code terminal (`hc ls --json`) that names the
+  initiative's folder in the manager's home. An initiative manager runs in the initiative's own
+  folder, beside its workers, so the terminal's folder doesn't tell them apart: what does is the
+  home among its program's arguments (`--add-dir <home>`; `hc get <t> --json`, `foreground.argv`).
+  A terminal whose folder is the home counts too. Its `status` (working, idle, blocked, …) says
+  whether it is busy. One that is working but has written nothing is busy, not silent.
 - Without Herdr (`hc` missing, or not answering), the session is unknown and the times alone
   decide: silent once nothing was written for initiative_silent_after.
 
@@ -48,16 +50,27 @@ def written(folder: Path) -> float:
     return max(times, default=0.0)
 
 
+def hc(*args: str) -> dict:
+    out = subprocess.run(["hc", *args, "--json"], capture_output=True, text=True,
+                         timeout=HC_TIMEOUT, check=True).stdout
+    return json.loads(out)
+
+
 def hc_sessions() -> Optional[Dict[str, dict]]:
-    """Live claude-code terminals by their real folder, or None when Herdr can't be asked."""
+    """Live claude-code terminals by every real folder they name (their own, and each folder among
+    their program's arguments), or None when Herdr can't be asked."""
+    found: Dict[str, dict] = {}
     try:
-        out = subprocess.run(["hc", "ls", "--json"], capture_output=True, text=True,
-                             timeout=HC_TIMEOUT, check=True).stdout
-        terminals = json.loads(out).get("terminals", [])
-    except (OSError, subprocess.SubprocessError, ValueError):
+        for t in hc("ls").get("terminals", []):
+            if t.get("state") != "live" or t.get("agent") != "claude-code":
+                continue
+            argv = (hc("get", t["address"]).get("foreground") or {}).get("argv") or []
+            for folder in [t.get("cwd", ""), *argv]:
+                if os.path.isabs(folder) and os.path.isdir(folder):
+                    found.setdefault(os.path.realpath(folder), t)
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
         return None
-    return {os.path.realpath(t.get("cwd", "")): t for t in terminals
-            if t.get("state") == "live" and t.get("agent") == "claude-code"}
+    return found
 
 
 def span(seconds: float) -> str:
