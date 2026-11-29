@@ -28,6 +28,16 @@ Where the agent starts:
 - **one without:** its notes folder, `<this repo>/initiatives/<i>/`. The brief is at
   `briefs/<topic>.md`.
 - **never this repo's root**: anything started there is a second manager.
+- **never an initiative folder with an initiative manager** (a `mission.md` and `manager.toml` in
+  `initiatives/<i>/`): anything started there is that initiative manager. Its workers start in the
+  initiative's own folder.
+
+**Starting an initiative starts its initiative manager as the first tab.** When the initiative has
+one and its space doesn't exist yet, make the space with it first: `folder` its
+`initiatives/<i>/`, `argv` `["claude", "--add-dir", "<its own folder>"]`, `task` "Follow the
+Starting part of your mission." (`core/bin/new-initiative-manager.py` prints it). Other tabs come
+after it. Work for an initiative with an initiative manager goes to it as a file in its `inbox/`
+(docs/GUIDE.md section 12), not to an agent of your own.
 
 Its space is named after the initiative. Look for it, then make a tab in it, or a new space:
 

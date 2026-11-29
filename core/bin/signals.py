@@ -13,8 +13,8 @@
     signals.py --list          the sources found, with their interval and health.
 
 The repo is found from this file's place (or $MANAGER_HOME). State: <repo>/.signals/ (git-ignored).
-In an initiative PM's home (manager.toml [instance] kind = "pm"), only lines for its initiative,
-or untagged ones, are kept (core/lib/instance.py).
+In an initiative manager's home (manager.toml [instance] kind = "initiative"), only lines for its
+initiative, or untagged ones, are kept (core/lib/instance.py).
 """
 
 from __future__ import annotations

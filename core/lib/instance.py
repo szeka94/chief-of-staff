@@ -1,28 +1,28 @@
-"""Which instance a home runs: the manager, or an initiative PM scoped to one initiative.
+"""Which instance a home runs: the manager, or an initiative manager scoped to one initiative.
 
-An instance is a home folder that runs chief-of-staff core: the fork itself (the manager), or a
-PM home made by core/bin/new-pm.py, whose `core/` links back to its manager's. The home's
-`manager.toml` says which, in `[instance]`; a manager lists its PMs in `[pms]`:
+An instance is a folder that runs chief-of-staff core. The manager's home is the fork itself. An
+initiative manager's home is its initiative's folder in the fork, `initiatives/<i>/` (the one that
+holds charter.md and state.md), set up by core/bin/new-initiative-manager.py; its `core` links to
+the fork's. The home's `manager.toml` says which, in `[instance]`:
 
     [instance]
-    kind = "pm"                          # manager | pm
-    initiative = "acme-shop"             # pm: the one initiative it is scoped to
-    parent = "/home/me/chief-of-staff"   # pm: the manager's home
-    repo = "/home/me/acme-shop"          # pm: the initiative's own folder (its second working folder)
-    pm_silent_after = 7200               # manager: seconds before pm_silent (core/sources/pm_watchdog.py)
+    kind = "initiative"                  # manager | initiative
+    initiative = "acme-shop"             # initiative: the one initiative it is scoped to
+    parent = "/home/me/chief-of-staff"   # initiative: the manager's home
+    repo = "/home/me/acme-shop"          # initiative: its own folder (the second working folder)
+    initiative_silent_after = 7200       # manager: seconds before initiative_silent
 
-    [pms]                                # manager: initiative = "<the PM's home>"
-    acme-shop = "/home/me/pms/acme-shop"
+No manager.toml, or no [instance], is a manager (every fork from before initiative managers).
+An initiative has an initiative manager when `initiatives/<i>/manager.toml` says
+kind = "initiative" (`initiative_managers()`); one without is the same folder without those files.
 
-No manager.toml, or no [instance], is a manager without PMs (every fork from before PMs).
+**The scope.** A source reads it with `load()`: in an initiative manager, it watches only
+`initiative` and tags its lines with it. The watch drops any line tagged for another initiative
+(`Watch(scope=…)`), so a source copied over from the manager can't make it act elsewhere.
 
-**The scope.** A source reads it with `load()`: in a PM, it watches only `initiative` and tags its
-lines with it. The watch drops any line tagged for another initiative (`Watch(scope=…)`), so a
-source copied over from the manager can't make a PM act outside its initiative.
-
-**The mailboxes.** A PM's home has `inbox/` (manager → PM) and `outbox/` (PM → manager): one
-Markdown file per message, never edited once it is there. Name it `YYYY-MM-DD-HHMM-<slug>.md`, and
-start it with this frontmatter (all four fields required):
+**The mailboxes.** An initiative manager's home has `inbox/` (manager → initiative manager) and
+`outbox/` (initiative manager → manager): one Markdown file per message, never edited once it is
+there. Name it `YYYY-MM-DD-HHMM-<slug>.md`, and start it with this frontmatter (all four required):
 
     ---
     kind: escalation
@@ -32,16 +32,16 @@ start it with this frontmatter (all four fields required):
     ---
     What happened, the evidence, the recommendation, links.
 
-    kind        outbox: report (worth knowing) | escalation (stuck, or beyond the PM's authority) |
-                decision (only the owner can decide; the PM's recommendation in the body)
+    kind        outbox: report (worth knowing) | escalation (stuck, or beyond its authority) |
+                decision (only the owner can decide; the recommendation in the body)
                 inbox: task (work to do) | ticket (a ticket to file on the board)
-    initiative  the PM's initiative
+    initiative  the initiative
     created     ISO 8601, local time
     title       one short line
 
-The readers (core/sources/pm_reports.py on the manager's side, pm_inbox.py on the PM's) pass every
-entry on once, and never change the folder. A file younger than SETTLE seconds waits for the next
-poll, in case it is still being written.
+The readers (core/sources/initiative_reports.py on the manager's side, initiative_inbox.py on the
+initiative manager's) pass every entry on once, and never change the folder. A file younger than
+SETTLE seconds waits for the next poll, in case it is still being written.
 
 Python 3.9+, standard library only.
 """
@@ -55,10 +55,10 @@ from typing import Dict, List, Optional
 
 from flat_toml import loads
 
-KINDS = ("manager", "pm")
+KINDS = ("manager", "initiative")
 ENTRY_KINDS = {"outbox": ("report", "escalation", "decision"), "inbox": ("task", "ticket")}
 ENTRY_FIELDS = ("kind", "initiative", "created", "title")
-SILENT_AFTER = 7200      # default pm_silent_after, seconds
+SILENT_AFTER = 7200      # default initiative_silent_after, seconds
 SETTLE = 5               # seconds a new mailbox file is left alone, in case it is half written
 STALE = 7 * 86400        # on a mailbox's first read, entries older than this count as already read
 
@@ -72,52 +72,56 @@ def _path(value: str) -> Optional[Path]:
 
 
 class Instance:
-    """What `[instance]` and `[pms]` say, with defaults filled."""
+    """What `[instance]` says, with defaults filled."""
 
     def __init__(self, home: Path, kind: str = "manager", initiative: str = "",
                  parent: Optional[Path] = None, repo: Optional[Path] = None,
-                 pms: Optional[Dict[str, Path]] = None, pm_silent_after: int = SILENT_AFTER) -> None:
+                 silent_after: int = SILENT_AFTER) -> None:
         self.home, self.kind, self.initiative = home, kind, initiative
-        self.parent, self.repo = parent, repo
-        self.pms = pms or {}
-        self.pm_silent_after = pm_silent_after
+        self.parent, self.repo, self.silent_after = parent, repo, silent_after
 
     @property
     def scope(self) -> str:
-        """The one initiative a PM may act on; "" for a manager (every initiative)."""
-        return self.initiative if self.kind == "pm" else ""
+        """The one initiative an initiative manager may act on; "" for the manager (every one)."""
+        return self.initiative if self.kind == "initiative" else ""
 
     def in_scope(self, tag: str) -> bool:
         return not self.scope or tag in ("", self.scope)
 
 
 def load(home: Optional[Path] = None) -> Instance:
-    """The instance `<home>/manager.toml` describes; raises ValueError on a bad [instance] or [pms]."""
+    """The instance `<home>/manager.toml` describes; raises ValueError on a bad [instance]."""
     home = home or default_home()
     path = home / "manager.toml"
-    data = loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    inst, pms = data.get("instance", {}), data.get("pms", {})
-    if not isinstance(inst, dict) or not isinstance(pms, dict):
-        raise ValueError(f"{path}: [instance] and [pms] must be sections")
+    inst = (loads(path.read_text(encoding="utf-8")) if path.exists() else {}).get("instance", {})
+    if not isinstance(inst, dict):
+        raise ValueError(f"{path}: [instance] must be a section")
     kind = str(inst.get("kind", "manager") or "manager")
     if kind not in KINDS:
         raise ValueError(f"{path}: [instance] kind must be one of {', '.join(KINDS)}, not {kind!r}")
     initiative = str(inst.get("initiative", "") or "").strip()
     parent = _path(str(inst.get("parent", "") or "").strip())
-    if kind == "pm" and not (initiative and parent):
-        raise ValueError(f"{path}: a pm needs [instance] initiative and parent")
-    if kind == "pm" and pms:
-        raise ValueError(f"{path}: [pms] is the manager's list; a pm has none")
-    silent_after = inst.get("pm_silent_after", SILENT_AFTER)
+    if kind == "initiative" and not (initiative and parent):
+        raise ValueError(f"{path}: an initiative manager needs [instance] initiative and parent")
+    silent_after = inst.get("initiative_silent_after", SILENT_AFTER)
     if isinstance(silent_after, bool) or not isinstance(silent_after, int) or silent_after <= 0:
-        raise ValueError(f"{path}: [instance] pm_silent_after must be a positive number of seconds")
-    homes = {}
-    for name, value in pms.items():
-        if not isinstance(value, str) or not value.strip():
-            raise ValueError(f"{path}: [pms] {name} must be the PM's home folder, as a string")
-        homes[name] = _path(value.strip())
+        raise ValueError(f"{path}: [instance] initiative_silent_after must be a positive number of seconds")
     return Instance(home, kind, initiative, parent, _path(str(inst.get("repo", "") or "").strip()),
-                    homes, silent_after)
+                    silent_after)
+
+
+def initiative_managers(home: Path) -> Dict[str, Path]:
+    """The manager's initiatives that have an initiative manager: name → its folder. A folder whose
+    manager.toml can't be read raises (fail loudly), as does one scoped to another initiative."""
+    found: Dict[str, Path] = {}
+    for toml in sorted((home / "initiatives").glob("*/manager.toml")):
+        inst = load(toml.parent)
+        if inst.kind != "initiative":
+            continue
+        if inst.initiative != toml.parent.name:
+            raise ValueError(f"{toml}: initiative = {inst.initiative!r}, but the folder is {toml.parent.name!r}")
+        found[inst.initiative] = toml.parent
+    return found
 
 
 def read_entry(path: Path, box: str) -> Dict[str, str]:

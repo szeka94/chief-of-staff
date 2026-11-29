@@ -19,9 +19,9 @@ How it works
   it in `.signals/inbox/`, and every poll takes what's there into the queue. `core/bin/for-owner.py`
   reports the owner's command this way, and `core/bin/secret.py` a missing login; the running
   watch sees it within a minute.
-- **A scoped instance** (an initiative PM: `[instance] kind = "pm"` in manager.toml, see
-  core/lib/instance.py) gets `scope=<its initiative>`: a source's line tagged for any other
-  initiative is dropped (and logged), so a PM never acts outside its initiative.
+- **A scoped instance** (an initiative manager: `[instance] kind = "initiative"` in its
+  manager.toml, see core/lib/instance.py) gets `scope=<its initiative>`: a source's line tagged for
+  any other initiative is dropped (and logged), so it never acts outside its initiative.
 
 The line the manager reads:   LEVEL [tag] kind: what happened → what to do
 
@@ -173,7 +173,7 @@ class Watch:
                  scope: str = "") -> None:
         self.sources = sources
         self.state_dir = state_dir
-        self.scope = scope    # a PM's initiative: lines tagged for another are dropped
+        self.scope = scope    # an initiative manager's initiative: lines tagged for another are dropped
         self.clock = clock
         self.log = log or (lambda line: print(line, file=sys.stderr))
         self.path = state_dir / "state.json"

@@ -43,32 +43,35 @@ Sent by the watch itself: a file in `.signals/inbox/` wasn't a signal; it was ke
   (newest file): handle that as an `owner_command`. Delete the `.bad` file once dealt with.
 - **Reaches {{owner}}:** only if they were waiting on it.
 
-## pm_report (important: escalation, decision · info: report)
-The manager's side of initiative PMs. Sent by `core/sources/pm_reports.py` (a core default) for
-each new entry in the `outbox/` of a PM listed in `manager.toml [pms]`. The line names the entry's
-kind, its title and its file; the tag is the PM's initiative.
+## initiative_report (important: escalation, decision · info: report)
+The manager's side of initiative managers. Sent by `core/sources/initiative_reports.py` (a core
+default) for each new entry in the `outbox/` of an initiative that has an initiative manager
+(`initiatives/<i>/manager.toml` with `kind = "initiative"`). The line names the entry's kind, its
+title and its file; the tag is the initiative.
 - **Do:** read the file. `escalation`: act within your authority, or bring it to {{owner}}.
-  `decision`: keep it for the briefing with the PM's recommendation; send the answer back as a
-  `task` in the PM's `inbox/`. `report`: fold it into the picture; the PM keeps the initiative's
-  `state.md`. An unreadable entry: read it as it is, and tell the PM how to fix its format.
+  `decision`: keep it for the briefing with the recommendation; send the answer back as a `task` in
+  the initiative's `inbox/`. `report`: fold it into the picture; the initiative manager keeps the
+  initiative's `state.md`. An unreadable entry: read it as it is, and say how to fix its format.
 - **Reaches {{owner}}:** escalations they must act on, at once; decisions in the briefing; reports
   only when they change {{owner}}'s plans.
 
-## pm_silent (important) · pm_back (info)
-The manager's side. Sent by `core/sources/pm_watchdog.py` (a core default) when a listed PM has
-written nothing (outbox, journal) for `[instance] pm_silent_after` seconds and its session isn't
-working (idle, waiting on a person, or gone), and again when it writes once more.
+## initiative_silent (important) · initiative_back (info)
+The manager's side. Sent by `core/sources/initiative_watchdog.py` (a core default) when an
+initiative manager has written nothing (outbox, journal) for `[instance] initiative_silent_after`
+seconds and its session isn't working (idle, waiting on a person, or gone), and again when it
+writes once more.
 - **Do:** read its screen (`hc read <address>`): a permission prompt or a question is {{owner}}'s
-  call; a dead session is started again the way the initiative's charter says. Until `pm_back`,
-  the initiative's signals are yours.
-- **Reaches {{owner}}:** only when they must act (a prompt in the PM's tab), in one line.
+  call; a dead session is started again as the first tab of the initiative's space. Until
+  `initiative_back`, the initiative's signals are yours.
+- **Reaches {{owner}}:** only when they must act (a prompt in its tab), in one line.
 
-## pm_inbox (important)
-The PM's side. Sent by `core/sources/pm_inbox.py` (a core default, only in a PM's home) for each new
-file the manager drops in the PM's `inbox/`: a `task` or a `ticket`.
+## initiative_inbox (important)
+The initiative manager's side. Sent by `core/sources/initiative_inbox.py` (a core default, only in
+an initiative manager's home) for each new file the manager drops in its `inbox/`: a `task` or a
+`ticket`.
 - **Do:** read it. A ticket: file it on the board in the board's own format. A task: do it, or say in
   the outbox why not. Journal what became of it.
-- **Reaches {{owner}}:** through the PM's outbox, when it needs them.
+- **Reaches {{owner}}:** through the outbox, when it needs them.
 
 <!-- Copy this block for each kind:
 

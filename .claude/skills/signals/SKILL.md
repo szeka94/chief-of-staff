@@ -34,8 +34,9 @@ python3 core/bin/signals.py --wait
 `initiatives/`); no tag means global. **Read `sources/PLAYBOOK.md` for the kind**: it says what
 to do and what reaches the owner. Core's own kinds have a skill: `owner_command` the
 `command-for-owner` skill; `ask_owner`, `ask_owner_due`, `ask_owner_closed` and
-`secrets_no_session` the `ask-owner` skill; `pm_report`, `pm_silent`, `pm_back` and `pm_inbox`
-(initiative PMs) are in `docs/GUIDE.md` section 12 and the playbook. Then, for every line:
+`secrets_no_session` the `ask-owner` skill; `initiative_report`, `initiative_silent`,
+`initiative_back` and `initiative_inbox` (initiative managers) are in `docs/GUIDE.md` section 12
+and the playbook. Then, for every line:
 
 1. **Act** if it's yours (the playbook, and the mission's authority test, decide).
 2. **Keep it for the briefing** otherwise. Only an outage or work that has stopped interrupts the

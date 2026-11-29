@@ -28,9 +28,10 @@ without me", "track hiring as its own initiative"), and it works out where that 
 mission, an initiative's notes, a skill, or a signal. Then it changes itself and tells you what
 changed.
 
-## Initiative PMs
-An initiative that needs a whole day of attention gets its own PM: a second instance scoped to that
-one initiative, owning its feature work end to end and reporting up to the manager through files.
+## Initiative managers
+An initiative that needs a whole day of attention gets its own initiative manager: a second
+instance scoped to that one initiative, living in its folder, owning its feature work end to end
+and reporting up to the manager through files. Starting the initiative starts it as the first tab.
 You still hear one voice for the whole portfolio.
 
 ## Herdr GUI

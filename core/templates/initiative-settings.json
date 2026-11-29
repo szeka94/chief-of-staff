@@ -1,12 +1,11 @@
 {
-  "agent": "pm",
+  "agent": "initiative-manager",
   "env": {
     "MANAGER_HOME": "{{home}}"
   },
   "permissions": {
     "additionalDirectories": [
-      "{{repo}}",
-      "{{notes}}"
+      "{{repo}}"
     ],
     "ask": [
       "Edit(mission.md)"
