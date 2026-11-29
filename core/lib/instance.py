@@ -64,7 +64,7 @@ STALE = 7 * 86400        # on a mailbox's first read, entries older than this co
 
 
 def default_home() -> Path:
-    return Path(os.environ.get("MANAGER_HOME") or Path(__file__).resolve().parents[2])
+    return Path(os.environ.get("MANAGER_HOME") or Path(os.path.abspath(__file__)).parents[2])
 
 
 def _path(value: str) -> Optional[Path]:

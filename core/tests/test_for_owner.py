@@ -7,7 +7,9 @@ import json
 import os
 import pty
 import select
+import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 import time
@@ -63,6 +65,37 @@ class PureTest(unittest.TestCase):
         self.assertLess(len(long.text), 120)
 
 
+def drive(argv: list, env: dict, *keys: bytes, hangup: bool = False) -> str:
+    """Run the runner in a pseudo-terminal with these arguments; MANAGER_HOME only if `env` has it."""
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.environ.pop("MANAGER_HOME", None)
+        os.environ.update(env, SHELL="true")  # the closing shell exits
+        os.execv(sys.executable, [sys.executable, *argv])
+    out, sent, deadline = b"", False, time.time() + 20
+    while time.time() < deadline:
+        ready, _, _ = select.select([fd], [], [], 0.2)
+        if ready:
+            try:
+                data = os.read(fd, 4096)
+            except OSError:
+                break
+            if not data:
+                break
+            out += data
+        if not sent and b"Press Enter" in out:
+            sent = True
+            time.sleep(0.2)
+            if hangup:
+                os.kill(pid, signal.SIGHUP)
+            for key in keys:
+                os.write(fd, key)
+                time.sleep(0.2)
+    os.close(fd)
+    os.waitpid(pid, 0)
+    return out.decode("utf-8", "replace")
+
+
 class PaneTest(unittest.TestCase):
     """Drives the runner in a pseudo-terminal, the way the owner does in the pane."""
 
@@ -76,32 +109,7 @@ class PaneTest(unittest.TestCase):
         self.tmp.cleanup()
 
     def pane(self, command: str, *keys: bytes, hangup: bool = False) -> str:
-        pid, fd = pty.fork()
-        if pid == 0:
-            os.environ.update(MANAGER_HOME=str(self.home), SHELL="true")  # the closing shell exits
-            os.execv(sys.executable, [sys.executable, str(RUNNER), command])
-        out, sent, deadline = b"", False, time.time() + 20
-        while time.time() < deadline:
-            ready, _, _ = select.select([fd], [], [], 0.2)
-            if ready:
-                try:
-                    data = os.read(fd, 4096)
-                except OSError:
-                    break
-                if not data:
-                    break
-                out += data
-            if not sent and b"Press Enter" in out:
-                sent = True
-                time.sleep(0.2)
-                if hangup:
-                    os.kill(pid, signal.SIGHUP)
-                for key in keys:
-                    os.write(fd, key)
-                    time.sleep(0.2)
-        os.close(fd)
-        os.waitpid(pid, 0)
-        return out.decode("utf-8", "replace")
+        return drive([str(RUNNER), command], {"MANAGER_HOME": str(self.home)}, *keys, hangup=hangup)
 
     def outcome(self) -> tuple:
         drops = list((self.home / ".signals" / "inbox").glob("*.json"))
@@ -165,6 +173,84 @@ class PaneTest(unittest.TestCase):
         self.assertFalse((self.home / "ran").exists())
         line, _ = self.outcome()
         self.assertIn("was not run", line["text"])
+
+
+class InitiativePaneTest(unittest.TestCase):
+    """An initiative manager's pane: its home is initiatives/<i>/ with a `core` link to the manager's
+    core, and the new pane has no MANAGER_HOME. The result must return to the home that asked."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name).resolve()
+        self.manager, self.repo = root / "manager", root / "shop"
+        self.home = self.manager / "initiatives" / "shop"
+        for rel in ("core/lib/watch.py", "core/bin/for-owner.py"):
+            (self.manager / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / rel, self.manager / rel)
+        self.home.mkdir(parents=True)
+        self.repo.mkdir()
+        os.symlink("../../core", self.home / "core")
+
+    def tearDown(self) -> None:
+        self.tmp.cleanup()
+
+    def landed(self, home: Path) -> tuple:
+        signals = home / ".signals"
+        return (len(list((signals / "inbox").glob("*.json"))), len(list((signals / "for-owner").glob("*.txt"))))
+
+    def assert_in_the_initiative_home(self) -> None:
+        self.assertEqual(self.landed(self.home), (1, 1))
+        self.assertEqual(self.landed(self.manager), (0, 0))
+        self.assertFalse((self.manager / ".signals").exists())
+
+    def test_home_in_the_argv_returns_the_result_to_the_initiative(self) -> None:
+        runner = self.manager / "core/bin/for-owner.py"   # the manager's file itself, not through the link
+        screen = drive([str(runner), "--home", str(self.home), "echo hello"], {}, b"\r")
+        self.assertIn("[for-owner] exit 0", screen)
+        self.assert_in_the_initiative_home()
+        record = next((self.home / ".signals/for-owner").glob("*.txt")).read_text()
+        self.assertIn("command: echo hello", record)
+
+    def test_home_in_the_argv_wins_over_the_environment(self) -> None:
+        runner = self.manager / "core/bin/for-owner.py"
+        drive([str(runner), f"--home={self.home}", "true"], {"MANAGER_HOME": str(self.manager)}, b"\r")
+        self.assert_in_the_initiative_home()
+
+    def test_called_through_the_core_link_with_no_environment(self) -> None:
+        drive([str(self.home / "core/bin/for-owner.py"), "true"], {}, b"\r")
+        self.assert_in_the_initiative_home()
+
+    def split_argv(self, cwd: Path, **env: str) -> list:
+        """What the skill's snippet hands herdr-app, run as written in SKILL.md."""
+        skill = (ROOT / ".claude/skills/command-for-owner/SKILL.md").read_text()
+        snippet = skill.split("```bash\n", 1)[1].split("```", 1)[0]
+        fake = Path(self.tmp.name) / "bin"
+        fake.mkdir(exist_ok=True)
+        (fake / "herdr-app").write_text('#!/bin/sh\nprintf %s "$3" > "$OUT"\n')
+        (fake / "herdr-app").chmod(0o755)
+        out = Path(self.tmp.name) / "split.json"
+        environ = {k: v for k, v in os.environ.items() if k != "MANAGER_HOME"}
+        environ.update(env, PATH=f"{fake}{os.pathsep}{environ['PATH']}", OUT=str(out))
+        r = subprocess.run(["bash", "-c", snippet.replace("<the command>", "gh auth login")], cwd=cwd,
+                           env=environ, capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        split = json.loads(out.read_text())
+        self.assertEqual(split["direction"], "down")
+        return split["argv"]
+
+    def test_the_skill_passes_the_initiative_managers_home(self) -> None:
+        argv = self.split_argv(self.repo, MANAGER_HOME=str(self.home))   # its session runs in the repo
+        self.assertEqual(argv, ["python3", str(self.home / "core/bin/for-owner.py"), "--home", str(self.home),
+                                "gh auth login"])
+        drive(argv[1:], {}, b"\x03")                                      # the pane: no MANAGER_HOME
+        self.assert_in_the_initiative_home()
+
+    def test_the_skill_passes_the_managers_folder_when_no_home_is_set(self) -> None:
+        argv = self.split_argv(self.manager)
+        self.assertEqual(argv, ["python3", str(self.manager / "core/bin/for-owner.py"), "--home",
+                                str(self.manager), "gh auth login"])
+        drive(argv[1:], {}, b"\x03")
+        self.assertEqual((self.landed(self.manager), self.landed(self.home)), ((1, 1), (0, 0)))
 
 
 if __name__ == "__main__":

@@ -403,6 +403,34 @@ class NewInitiativeManagerTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("IMPORTANT [shop] initiative_inbox: task: Write the FAQ", r.stdout)
 
+    def test_a_fresh_process_called_through_its_core_link_works_on_its_home(self) -> None:
+        """No MANAGER_HOME (a new pane, a scheduled job): the home is the one the script was called
+        through, never the manager's that the `core` link points into."""
+        self.assertEqual(self.make().returncode, 0)
+        entry(self.home / "inbox", "2030-03-10-1405-faq.md", "task", title="Write the FAQ")
+        (self.home / "journal.md").write_text("# Journal\n\n## 2020-01-01\n- 10:00 an old day\n")
+        text = (self.manager / "manager.toml").read_text()
+        (self.manager / "manager.toml").write_text(text.replace('"infisical"', '"doppler"'))
+        env = {k: v for k, v in os.environ.items() if k != "MANAGER_HOME"}
+
+        def run(script: str, *args: str) -> subprocess.CompletedProcess:
+            r = subprocess.run([sys.executable, str(self.home / "core/bin" / script), *args], cwd=self.repo,
+                               capture_output=True, text=True, timeout=30, env=env)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            return r
+
+        self.assertIn("IMPORTANT [shop] initiative_inbox: task: Write the FAQ",
+                      run("signals.py", "--try", "initiative_inbox").stdout)
+        run("ask.py", "add", "--question", "Which board?", "--recommended", "none yet",
+            "--record-to", "charter.md", "--id", "board")
+        self.assertTrue((self.home / "asks" / "board.toml").is_file())
+        self.assertFalse((self.manager / "asks").exists())
+        self.assertEqual(run("secret.py", "provider").stdout.strip(), "infisical")
+        run("archive.py")
+        self.assertTrue((self.home / "archive/journal/2020-01-01.md").is_file())
+        self.assertFalse((self.manager / "archive").exists())
+        self.assertFalse((self.manager / ".signals").exists())
+
     def test_a_manager_without_secrets_gives_one_without_secrets(self) -> None:
         (self.manager / "manager.toml").unlink()
         self.assertEqual(self.make().returncode, 0)
