@@ -174,3 +174,5 @@ charter line changed.
 2. **`cos stop <i>` with no words** stops the default profile. **Default: yes**; the alternative,
    every running part, closes more than was asked.
 3. **`cos new` opens the space** (one `term` tab in the folder), as the brief says. **Default: yes.**
+4. **`up` checks are port probes for now** (`ss … :8733` in the Aerton pilot). **Default: every
+   stack CLI gets an `--up [part]` that exits 0/1**, and the pilot switches to it.
