@@ -280,6 +280,7 @@ Add a hook only for a failure you've seen, and journal why.
 | Change how a core skill works for you | `overrides/<skill>.md`: read last, and it wins |
 | Add a workflow of your own | A skill: `.claude/skills/<your-name>/SKILL.md` |
 | Add a command of your own | `bin/manager-<cmd>` (executable): `manager <cmd>` runs it |
+| Start or stop an initiative | `cos run <i>`, `cos stop <i>`, `cos status` (section 13); its parts in `initiatives/<i>/initiative.toml` |
 | Add an initiative | Ask the manager *(the add-initiative skill comes in step 5)*; it asks whether the initiative gets an initiative manager (section 12) |
 | Watch a new kind of event | A signal source: ask the manager, or copy `core/templates/source.py` to `sources/` |
 | Change or turn off a default source | `sources/<its name>.py` replaces `core/sources/<its name>.py` |
@@ -413,3 +414,26 @@ arguments (`--add-dir <home>`; `hc ls --json`, then `hc get <t> --json`), and it
 folder can't tell it from its workers, which run in the initiative's folder too. Without Herdr,
 the file times alone decide. One that was made but has not run yet (no live session ever seen, no
 outbox entry, no `HH:MM` line in its journal) is never silent. Until `initiative_back`, the initiative's signals are the manager's again.
+
+## 13. Starting and stopping an initiative: `cos`
+
+One verb for every initiative, whatever its stack and launchers. `bin/manager` links it as
+`~/.local/bin/cos` (`core/bin/cos.py`).
+
+```
+cos run aerton                 # the default profile; only what isn't running, needs first
+cos run aerton agent           # one part (and what it needs)
+cos run aerton full            # a profile: a named list of parts
+cos stop aerton apps           # the same words in reverse
+cos status [aerton]            # what runs
+cos new <i> [--folder F]       # initiatives/<i>/: charter, state, initiative.toml, and its space
+cos check [<i>]                # validate initiative.toml
+```
+
+Each initiative says what the words mean in `initiatives/<i>/initiative.toml`: its **parts** (a
+command part calls the initiative's own stack CLI; an agent part opens a tab with an agent through
+the initiative's launcher, never a bare `claude`; `manager` is the initiative manager, always tab 1)
+and its **profiles** (`default` and any others). The manager edits the file directly and runs
+`cos check` after. The schema and the reasons are in [design/cos-cli.md](design/cos-cli.md).
+`cos stop` touches only the parts it names: never a tab no part names, and an agent that is
+working only with `--force`.

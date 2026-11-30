@@ -1,0 +1,90 @@
+"""The Herdr calls `cos` makes: read the window's spaces and tabs, open and close tabs.
+
+Two tools, as everywhere in this core: `herdr-app` for the window (`ls`, `do space.new | tab.new |
+tab.move | tab.close`) and `hc` for the terminals (`hc ls --json`: which ones are live). Every
+call runs without the caller's Claude Code and Herdr markers, like bin/manager's clean_env, so
+an agent opened from inside another one never thinks it is nested.
+
+Python 3.9+, standard library only.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+from typing import Dict, List, Optional
+
+_DROP = re.compile(r"^(CLAUDE.*|HERDR_.*|HC_TERMINAL.*|HC_SCOPE.*|HC_RUNTIME.*|TMUX|TMUX_PANE|SSH_.*)$")
+
+
+def clean_env(extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
+    """This environment without session markers (HERDR_APP_HOME stays), ~/.local/bin on PATH."""
+    env = {k: v for k, v in os.environ.items() if k == "HERDR_APP_HOME" or not _DROP.match(k)}
+    local = os.path.expanduser("~/.local/bin")
+    if local not in env.get("PATH", "").split(os.pathsep):
+        env["PATH"] = local + os.pathsep + env.get("PATH", "")
+    env.update(extra or {})
+    return env
+
+
+class HerdrError(Exception):
+    pass
+
+
+class Snapshot:
+    """The window's spaces and the live terminals, read once."""
+
+    def __init__(self, spaces: List[dict], live: Dict[str, dict]) -> None:
+        self.spaces, self.live = spaces, live
+
+    def space(self, name: str) -> Optional[dict]:
+        return next((s for s in self.spaces if s.get("name") == name), None)
+
+    def tab(self, space: str, tab: str) -> Optional[dict]:
+        s = self.space(space)
+        return next((t for t in s.get("tabs", []) if t.get("name") == tab), None) if s else None
+
+    def live_terminals(self, tab: Optional[dict]) -> List[dict]:
+        """The tab's terminals that are still running, with Herdr's status for each."""
+        if not tab:
+            return []
+        return [t for t in tab.get("terminals", []) if t.get("terminal") in self.live]
+
+    def is_live(self, tab: Optional[dict]) -> bool:
+        return bool(self.live_terminals(tab))
+
+    def working(self, tab: Optional[dict]) -> bool:
+        return any(t.get("status") == "working" for t in self.live_terminals(tab))
+
+
+class Herdr:
+    """The real thing. Tests pass a stand-in with the same four methods."""
+
+    def available(self) -> bool:
+        return bool(shutil.which("herdr-app") and shutil.which("hc"))
+
+    def _call(self, *args: str) -> dict:
+        try:
+            proc = subprocess.run(list(args), capture_output=True, text=True, timeout=30, env=clean_env())
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise HerdrError(f"{' '.join(args[:3])}: {exc}") from None
+        try:
+            out = json.loads(proc.stdout or "{}")
+        except ValueError:
+            out = {}
+        if proc.returncode != 0 or (isinstance(out, dict) and out.get("error")):
+            why = (out.get("error") if isinstance(out, dict) else "") or proc.stderr.strip() or proc.stdout.strip()
+            raise HerdrError(f"{' '.join(args[:3])}: {why}")
+        return out if isinstance(out, dict) else {}
+
+    def snapshot(self) -> Snapshot:
+        spaces = self._call("herdr-app", "ls").get("spaces", [])
+        live = {t["address"]: t for t in self._call("hc", "ls", "--json").get("terminals", [])
+                if t.get("state", "live") == "live" and t.get("address")}
+        return Snapshot(spaces, live)
+
+    def do(self, command: str, args: dict) -> dict:
+        return self._call("herdr-app", "do", command, json.dumps(args, ensure_ascii=False))

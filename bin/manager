@@ -147,6 +147,26 @@ link_shortcut() {
     case ":$PATH:" in *":$bin:"*) ;; *) echo "manager: $bin isn't on your PATH yet (the setup offers to add it)" ;; esac
 }
 
+# Put `cos` (start and stop initiatives: core/bin/cos.py) on PATH the same way: never in debug mode,
+# never over another `cos`; a dangling link to a moved clone's cos.py is repointed.
+link_cos() {
+    local bin="$HOME/.local/bin" target="$HOME_DIR/core/bin/cos.py" current
+    [ "${CHIEF_OF_STAFF_DEBUG:-}" = 1 ] && return 0
+    [ -f "$target" ] || return 0
+    current="$(readlink "$bin/cos" 2>/dev/null || true)"
+    [ "$current" = "$target" ] && return 0
+    [ -n "$current" ] && [ -e "$bin/cos" ] && [ "$(realpath_of "$bin/cos")" = "$(realpath_of "$target")" ] && return 0
+    if [ -e "$bin/cos" ]; then
+        return 0                                   # another command of that name: left alone
+    fi
+    if [ -L "$bin/cos" ]; then
+        case "$current" in */core/bin/cos.py) ;; *) return 0 ;; esac
+    fi
+    mkdir -p "$bin"
+    ln -sfn "$target" "$bin/cos"
+    echo "manager: linked $bin/cos -> $target (cos run|stop|status|new|check <initiative>)"
+}
+
 # --- the Herdr GUI -----------------------------------------------------------------------------
 # Terminals inherit the environment of the core that runs them, so the core and the window are
 # started without this shell's Claude Code and Herdr session markers (a nested Claude would see
@@ -200,6 +220,7 @@ gui() {
 
 cd "$HOME_DIR"
 link_shortcut
+link_cos
 case "${1:-}" in
     ""|-*) ;;
     *) if [ -x "$HOME_DIR/bin/manager-$1" ]; then cmd="$HOME_DIR/bin/manager-$1"; shift; exec "$cmd" "$@"; fi ;;

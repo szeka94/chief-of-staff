@@ -1,6 +1,6 @@
 # Design: `cos`, one verb to start and stop an initiative
 
-Status: draft for markup · 2026-11-30
+Status: built in this PR (draft for markup) · 2026-11-30
 
 ## Why
 
@@ -124,7 +124,9 @@ what `run` and `stop` use with no words; an initiative with no `default` needs w
   so the window doesn't jump. A stack CLI that builds its own space (aerton does) makes it first.
 - **Running** means: for a tab part, a tab of that name in the space with a live terminal (`hc ls
   --json`); for a command part with `up`, its `up` exits 0 within 10 s.
-- **Stop** closes the part's tab (`tab.close`, confirmed) or runs its `stop`. Nothing else.
+- **Stop** closes the part's tab (`tab.close`, confirmed) or runs its `stop`. Nothing else. cos
+  never closes a space, but Herdr does when its last tab goes.
+- A tab whose program ended is closed and opened again by `run` (it is the part's, by name).
 - Every `herdr-app` and `hc` call runs without the caller's Claude Code and Herdr markers, as
   `bin/manager` does, so an agent cos opens never thinks it is nested.
 
