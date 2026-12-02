@@ -341,22 +341,36 @@ class Delivery(Base):
         self.assertEqual(len(self.queued(new)), 1)               # and handed to the new session
 
     def test_a_mailbox_entry_written_by_hand_is_delivered_once(self) -> None:
-        old = instance.write_entry(self.shop / "outbox", "report", "shop", "Old news", "x")
+        old = instance.write_entry(self.shop / "outbox", "escalation", "shop", "Old news", "x")
         os.utime(old, (OLD, OLD))
         manager, im = self.hub(self.home, "t1"), self.hub(self.shop, "t2")   # baseline: Old news is handled
-        new = instance.write_entry(self.shop / "outbox", "report", "shop", "By hand", "y")
+        new = instance.write_entry(self.shop / "outbox", "escalation", "shop", "By hand", "y")
         os.utime(new, (OLD, OLD))
         im.dispatch.run_once()                                    # any hub turns it into a message
         self.assertEqual(manager.dispatch.run_once(), 1)
         content, meta = self.pushed["t1"][-1]
-        self.assertTrue(content.startswith("report from t2 (initiative manager of shop): By hand"))
+        self.assertTrue(content.startswith("escalation from t2 (initiative manager of shop): By hand"))
         self.assertEqual(meta["file"], str(new))
         self.assertEqual(im.dispatch.run_once() + manager.dispatch.run_once(), 0)
         self.assertEqual(len(self.pushed["t1"]), 1)
 
+    def test_a_report_is_queued_not_pushed(self) -> None:
+        manager, im = self.hub(self.home, "t1"), self.hub(self.shop, "t2")
+        out = im.send("manager", "PR #3 is open.", "report", "Checkout: PR open")
+        self.assertTrue(out.startswith("queued: " + str(self.shop / "outbox")))
+        entry = next((self.shop / "outbox").iterdir())
+        os.utime(entry, (OLD, OLD))
+        by_hand = instance.write_entry(self.shop / "outbox", "report", "shop", "By hand", "y")
+        os.utime(by_hand, (OLD, OLD))
+        self.assertEqual(im.dispatch.run_once() + manager.dispatch.run_once(), 0)
+        self.assertEqual(self.pushed.get("t1", []), [])           # the manager's session never sees them
+        self.assertFalse(instance.delivered(entry))               # so its signal watch brings them in
+        self.assertEqual(instance.unseen(self.shop / "outbox", {"seen": []}, time.time()),
+                         sorted([entry, by_hand]))
+
     def test_a_half_written_entry_waits(self) -> None:
         manager = self.hub(self.home, "t1")
-        instance.write_entry(self.shop / "outbox", "report", "shop", "Fresh", "x")
+        instance.write_entry(self.shop / "outbox", "escalation", "shop", "Fresh", "x")
         self.t[0] = time.time()                                   # younger than SETTLE
         self.assertEqual(manager.dispatch.run_once(), 0)
         self.t[0] += instance.SETTLE + 1

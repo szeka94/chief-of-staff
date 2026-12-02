@@ -124,12 +124,17 @@ class Hub:
         record = {MANAGER: " To an initiative manager, kind task or ticket (with a title) is filed in its inbox "
                            "too, and starts it when it isn't running; any other kind (question, fyi, …) is only "
                            "delivered.",
-                  INITIATIVE_MANAGER: " To the manager, kind report, escalation or decision (only the owner can "
-                                      "decide: your recommendation in the body), with a title, is filed in your "
-                                      "outbox too; any other kind (question, fyi, …) is only delivered."}.get(self.role or "", "")
+                  INITIATIVE_MANAGER: " To the manager, the kind is the priority. report (low): filed in your "
+                                      "outbox and queued, never pushed: the manager's signal watch brings it in "
+                                      "with its next wake or briefing, so send one whenever your state changes. "
+                                      "escalation (high: stuck or failing) and decision (only the owner can decide: "
+                                      "your recommendation in the body): filed and pushed in now, waking it. "
+                                      "Each needs a title. Any other kind (question, fyi, …) is only "
+                                      "delivered."}.get(self.role or "", "")
         out = [
             ("send", "Message another agent: the one way to reach one. It is pushed into its session, or typed "
-             "into its terminal (after the owner's unfinished draft, never into a dialog), and wakes it. "
+             "into its terminal (after the owner's unfinished draft, never into a dialog), and wakes it, "
+             "except a report to the manager (below). "
              "to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager."
              + record,
              _schema({"to": S, "body": {**S, "description": "the message: what happened, the evidence, the ask"},
@@ -218,6 +223,10 @@ class Hub:
             raise Refused(f"{to} isn't running: only a {kinds} is filed for it"
                           + (" (and starts it)" if box == "inbox" else ""))
         record = self.file(initiative if box == "inbox" else me.initiative, box, kind, title, body) if filed else ""
+        if filed and kind in instance.QUEUED.get(box, ()):
+            return (f"queued: {record}. A report is low priority: it doesn't wake the manager; its signal "
+                    "watch brings it in with its next wake or briefing. Something that can't wait is an "
+                    "escalation (or a decision for the owner).")
         msg = hub.message(me, target.id if target else to, body, kind, title, record)
 
         if target is None:
@@ -443,7 +452,9 @@ class Server:
                 "type into another agent's terminal yourself.")
         if self.hub.role == MANAGER:
             text += (" A message with a record file from an initiative manager is that initiative_report "
-                     "(the signal skips what was delivered here).")
+                     "(the signal skips what was delivered here). Initiative managers' reports are never "
+                     "pushed here: they come as initiative_report lines with your signal watch's next wake "
+                     "or briefing.")
         elif self.hub.role == INITIATIVE_MANAGER:
             text += (" A message with a record file from the manager is that initiative_inbox entry (the "
                      "signal skips what was delivered here).")

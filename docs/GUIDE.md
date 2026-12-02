@@ -417,9 +417,14 @@ What happened, the evidence, the recommendation, links.
   14). The hub wakes the initiative manager at once; the `initiative_inbox` source wakes it only
   when the hub couldn't (it skips what the hub delivered). It files the ticket, or does the task.
 - **Up, `outbox/`:** `report`, `escalation` or `decision`, written by the initiative manager with
-  `send`. The hub wakes the manager; the manager's `initiative_reports` source turns each the hub
-  didn't deliver into an `initiative_report` line (escalations and decisions important). Only the
-  hub types into the manager's or an initiative manager's pane, and only when it has no channel.
+  `send`. **The kind is the priority.** An escalation or a decision is pushed into the manager's
+  session and wakes it. A report is low priority: the initiative managers' stream of events (work
+  started, a PR merged, something blocked), sent whenever their state changes so the manager stays
+  aware. The hub files it and never pushes it; the manager's `initiative_reports` source turns it
+  into an info `initiative_report` line that rides along with the next wake or the briefing (alone,
+  it waits 8 hours). The same source raises an important line for an escalation or decision the hub
+  couldn't deliver. Only the hub types into the manager's or an initiative manager's pane, and only
+  when it has no channel.
 
 **The watchdog.** `initiative_watchdog` sends `initiative_silent` when an initiative manager has
 written nothing (no outbox entry, no journal line) for `[instance] initiative_silent_after`
@@ -478,7 +483,7 @@ agents are listed: the shells and servers in a space (`term`, `services`) are no
 
 | Tool | Who has it | What it does |
 |---|---|---|
-| `send` | every agent with the hub | A message to an id (or `"manager"`, or an initiative's name for its initiative manager). Between the manager and an initiative manager, a mailbox kind is also filed in the mailbox of section 12 (`task`, `ticket` down; `report`, `escalation`, `decision` up), and a `task` or `ticket` for an initiative manager that isn't running starts it; any other kind (`question`, `fyi`) is only delivered. |
+| `send` | every agent with the hub | A message to an id (or `"manager"`, or an initiative's name for its initiative manager). Between the manager and an initiative manager, a mailbox kind is also filed in the mailbox of section 12 (`task`, `ticket` down; `report`, `escalation`, `decision` up), and a `task` or `ticket` for an initiative manager that isn't running starts it; any other kind (`question`, `fyi`) is only delivered. A `report` to the manager is the exception: low priority, it is filed and queued, never pushed (section 12). |
 | `list_agents` | every agent with the hub | Whom you may message: id, role, tab, status, and whether a message is pushed or typed. |
 | `read_messages` | the managers | The newest mailbox entries sent to this session, whole. |
 | `status`, `start`, `stop`, `check` | the managers | `cos status`, `cos run`, `cos stop`, `cos check` (section 13). |

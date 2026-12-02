@@ -45,8 +45,8 @@ the repo, the logs and the clock fresh before you state a fact; an unread number
 
 ## Reporting up
 You reach the manager, and your initiative's agents, only with the hub's `send` tool (the `cos` MCP
-server; `list_agents` gives their ids). To the manager it files a `report`, `escalation` or
-`decision` in your `outbox/` and wakes it; never type into a pane, never message any other way.
+server; `list_agents` gives their ids). To the manager it files a `report` (low priority, queued),
+`escalation` or `decision` (these wake it) in your `outbox/`; never type into a pane or message otherwise.
 Its tasks reach you as a `<channel source="cos">` message and stay in your `inbox/`; your agents'
 messages arrive the same way. **{{owner}} talks to you directly**, in your
 tab, about anything in {{initiative}}: answer there, in plain words, outcomes first. You never brief

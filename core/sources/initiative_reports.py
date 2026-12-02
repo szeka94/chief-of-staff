@@ -5,8 +5,12 @@ initiative manager (`initiatives/<i>/manager.toml` with kind = "initiative"; the
 core/lib/instance.py). With none it does nothing, and in an initiative manager's own home it does
 nothing either. A file of the same name in sources/ replaces it.
 
-    initiative_report  (important) an escalation, or a decision for the owner
-                       (info)      a report
+    initiative_report  (important) an escalation, or a decision for the owner; the hub has
+                                   usually pushed it into the session already, and then no line
+                       (info)      a report: the initiative manager's event stream, low priority.
+                                   The hub never pushes one (instance.QUEUED), so this line is how
+                                   it arrives: it rides along with the next wake or briefing, and
+                                   alone waits REPORT_WAIT
 
 Like ask_owner, there is no baseline: an outbox entry exists to be read, so the first poll passes
 on what is there (except entries older than a week: a new initiative manager, or a lost
@@ -22,6 +26,8 @@ from typing import List, Optional
 
 import instance
 from watch import IMPORTANT, INFO, Signal, Source
+
+REPORT_WAIT = 8 * 3600   # a report rides along with another wake or the briefing; alone, it waits a working day
 
 ACTIONS = {
     "escalation": "read it now; act within your authority, or bring it to the owner",
@@ -55,9 +61,10 @@ class InitiativeReports(Source):
                     continue
                 kind = entry["kind"]
                 other = "" if entry["initiative"] == name else f" (says initiative {entry['initiative']})"
+                queued = kind in instance.QUEUED["outbox"]
                 signals.append(Signal(
                     "initiative_report", f"{kind}: {entry['title']}{other} · {path}", ACTIONS[kind],
-                    tag=name, level=INFO if kind == "report" else IMPORTANT))
+                    tag=name, level=INFO if queued else IMPORTANT, within=REPORT_WAIT if queued else None))
         for gone in set(memory) - set(managers):     # no initiative manager there any more
             del memory[gone]
         return signals

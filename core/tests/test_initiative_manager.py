@@ -157,6 +157,7 @@ class InitiativeReportsTest(Base):
                          [("initiative_report", "shop", INFO), ("initiative_report", "shop", IMPORTANT),
                           ("initiative_report", "shop", IMPORTANT)])
         self.assertEqual(signals[0].text, f"report: Release ready · {box / '1.md'}")
+        self.assertEqual([s.wait for s in signals[:2]], [8 * 3600, 600])   # a report rides along
         self.assertIn("(says initiative other)", signals[2].text)
         self.assertIn("briefing", signals[2].action)
         self.assertEqual(src.poll(memory), [])
