@@ -50,6 +50,7 @@ HOME = Path(os.environ.get("MANAGER_HOME") or Path(__file__).resolve().parents[2
 sys.path.insert(0, str(HOME / "core" / "lib"))
 
 import flat_toml  # noqa: E402
+import hub  # noqa: E402
 import instance  # noqa: E402
 
 AGENT = "initiative-manager"
@@ -229,11 +230,14 @@ def main(argv=None) -> int:
         print(f"  1. Commit them by name: git -C {HOME} add -- {paths}")
         print(f"     git -C {HOME} commit -m '{args.initiative}: initiative manager' -- {paths}")
     start = {"name": args.initiative, "folder": str(repo), "tab": "initiative manager",
-             "argv": ["claude", "--add-dir", str(home), "--settings", str(home / ".claude" / "settings.json")],
+             "argv": ["claude", "--add-dir", str(home), "--settings", str(home / ".claude" / "settings.json"),
+                      *hub.claude_args(home)],
              "task": "Load the initiative-manager skill and follow its Starting part."}
     print(f"  2. Start it as the first tab of {args.initiative}'s space (the open-agent skill's space.new),")
     print("     or have the initiative's launcher start it there with the same command:")
     print(f"     {json.dumps(start, ensure_ascii=False)}")
+    print("     It starts with the hub (core/lib/hub.py), whose channel asks once to go on: pass it with")
+    print(f"     python3 {HOME}/core/lib/hub.py confirm <its terminal>. `cos run {args.initiative} manager` does all this.")
     return 0
 
 

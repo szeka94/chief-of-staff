@@ -1,0 +1,562 @@
+#!/usr/bin/env python3
+"""The hub's MCP server: every agent's way to message the others, and the managers' way to start
+and stop initiatives and open, read and close agents.
+
+    python3 core/bin/cos-mcp.py --home <home> [--channel] [--agent [--opened-by <id>]]
+    python3 core/bin/cos-mcp.py send <to> <text> [--kind K --title T]   from a shell, without the hub
+    python3 core/bin/cos-mcp.py agents                                   who you may message
+
+Claude Code starts it (stdio) in the manager, in every initiative manager and in every agent opened
+through it; core/lib/hub.py builds the arguments that do that. `--home` is the manager's home, or an
+initiative manager's `initiatives/<i>/` (its manager.toml [instance]); `--agent` marks an agent
+opened through the hub, `--opened-by` by whom; `--channel` says the session listens on the channel
+(Claude Code doesn't tell its servers). The session's Herdr terminal (HC_TERMINAL_ID) is its id.
+
+What it registers, who may message whom, and how a message is delivered: core/lib/hub.py. Every
+session runs this same program on the same spool, so there is one hub and no daemon to keep up.
+
+Python 3.9+, standard library only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import io
+import json
+import os
+import shlex
+import signal
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+from typing import Callable, Dict, List, Optional
+
+CODE = Path(os.path.abspath(__file__)).resolve().parents[2]
+sys.path.insert(0, str(CODE / "core" / "lib"))
+
+import importlib.util  # noqa: E402
+
+import hub  # noqa: E402
+import initiative as ini_lib  # noqa: E402
+import instance  # noqa: E402
+from herdr import Herdr, HerdrError  # noqa: E402
+from hub import AGENT, INITIATIVE_MANAGER, MANAGER, Agent, Directory  # noqa: E402
+
+_spec = importlib.util.spec_from_file_location("cos", CODE / "core" / "bin" / "cos.py")
+cos_cli = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(cos_cli)
+
+PROTOCOL = "2025-06-18"     # answered when the client names none
+POLL = 1.0                  # seconds between two passes over the spool
+READ_LINES = 40             # lines `read_agent` returns by default
+FOUND_WAIT = 30             # seconds an initiative manager just started has to show up in Herdr
+
+
+class Refused(Exception):
+    """A tool call that can't be done as asked; the message says why, for the agent."""
+
+
+def _schema(props: Dict[str, dict], required: List[str]) -> dict:
+    return {"type": "object", "properties": props, "required": required, "additionalProperties": False}
+
+
+S = {"type": "string"}
+ID = {"type": "string", "description": "the agent's id, from list_agents (e.g. t1x2)"}
+WORDS = {"type": "array", "items": S, "description": "parts or profiles from its initiative.toml; none: its default profile"}
+
+
+class Hub:
+    def __init__(self, home: Path, herdr=None, notify: Optional[Callable[[str, Dict[str, str]], None]] = None,
+                 sleep=time.sleep, clock=time.monotonic, poll: float = 1.0, me: str = "",
+                 role: Optional[str] = None, channel: bool = False, opened_by: str = "",
+                 spool: Optional["hub.Spool"] = None, now: Callable[[], float] = time.time) -> None:
+        self.inst = instance.load(home)
+        self.manager_home = home if self.inst.kind == "manager" else self.inst.parent
+        self.herdr = herdr if herdr is not None else Herdr()
+        self.notify = notify or (lambda content, meta: None)
+        self.sleep, self.clock, self.poll, self.now = sleep, clock, poll, now
+        self.me, self.channel, self.opened_by = me, channel, opened_by
+        self.role = role
+        self.spool = spool or hub.Spool(hub.default_spool())
+        self.dispatch = hub.Dispatcher(self.herdr, self.manager_home, self.spool, me,
+                                       push=(lambda c, m: self.notify(c, m)) if channel else None, now=now)
+        self.lock = threading.Lock()
+
+    @classmethod
+    def session(cls, home: Path, agent: bool, **kw) -> "Hub":
+        """The hub of a session Claude Code started: its role from --home and --agent."""
+        h = cls(home, **kw)
+        h.role = AGENT if agent else (MANAGER if h.inst.kind == "manager" else INITIATIVE_MANAGER)
+        return h
+
+    # --- who is asking ------------------------------------------------------------------------
+
+    def directory(self) -> Directory:
+        if not self.herdr.available():
+            raise Refused("herdr-app and hc aren't on PATH: agents live in the Herdr GUI")
+        try:
+            return hub.discover(self.herdr, self.manager_home)
+        except HerdrError as exc:
+            raise Refused(f"Herdr: {exc}") from None
+
+    def whoami(self, d: Directory) -> Agent:
+        found = d.get(self.me) if self.me else None
+        role = self.role or (found.role if found else None)
+        if role is None:
+            raise Refused("this isn't a Herdr terminal (no HC_TERMINAL_ID): the hub can't tell who you are")
+        initiative = (self.inst.initiative if self.inst.kind == "initiative"
+                      else "" if role == MANAGER else (found.initiative if found else ""))
+        return Agent(self.me, role, initiative, found.space if found else "", found.tab if found else "",
+                     found.status if found else "", "channel" if self.channel else "",
+                     os.getpid(), self.opened_by or (found.opened_by if found else ""))
+
+    @property
+    def manages(self) -> bool:
+        return self.role in (MANAGER, INITIATIVE_MANAGER)
+
+    # --- the tools ---------------------------------------------------------------------------
+
+    def tools(self) -> List[dict]:
+        manager = self.role == MANAGER
+        mine = "" if manager else f" (yours: {self.inst.initiative})"
+        record = {MANAGER: " To an initiative manager, kind is task or ticket, with a title: it is filed in its "
+                           "inbox too, and an initiative manager that isn't running is started.",
+                  INITIATIVE_MANAGER: " To the manager, kind is report, escalation or decision (only the owner "
+                                      "can decide: your recommendation in the body), with a title: it is filed "
+                                      "in your outbox too."}.get(self.role or "", "")
+        out = [
+            ("send", "Message another agent: the one way to reach one. It is pushed into its session, or typed "
+             "into its terminal (after the owner's unfinished draft, never into a dialog), and wakes it. "
+             "to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager."
+             + record,
+             _schema({"to": S, "body": {**S, "description": "the message: what happened, the evidence, the ask"},
+                      "kind": {**S, "description": "one word: task, ticket, report, escalation, decision, question, …"},
+                      "title": {**S, "description": "one short line"}}, ["to", "body"]), self.send),
+            ("list_agents", "The agents you may message, by initiative: id, role, tab, status, and whether a "
+             "message is pushed (it has the hub) or typed.", _schema({}, []), self.list_agents),
+        ]
+        if self.manages:
+            out += [
+                ("read_messages", "The newest mailbox entries sent to you, whole, newest first (the record of "
+                 "what send delivered).",
+                 _schema({"limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 5}}, []),
+                 self.read_messages),
+                ("status", "What runs: every initiative, one line each, or one initiative part by part" + mine + ".",
+                 _schema({"initiative": S}, []), self.status),
+                ("start", "Start an initiative's parts (cos run): only what isn't running, each part's needs first"
+                 + mine + ".", _schema({"initiative": S, "words": WORDS}, ["initiative"]), self.start),
+                ("stop", "Stop an initiative's parts (cos stop), last first; a working agent only with force"
+                 + mine + ".", _schema({"initiative": S, "words": WORDS, "force": {"type": "boolean", "default": False}},
+                                       ["initiative"]), self.stop),
+                ("check", "Validate initiative.toml after you edit it (cos check)" + mine + ".",
+                 _schema({"initiative": S}, []), self.check),
+                ("open_agent", "Open an agent in a new tab of an initiative's space, through the initiative's "
+                 "launcher, with the hub and a first message (usually: Read <brief path> and follow it.). It "
+                 "can message you and its initiative manager." + mine,
+                 _schema({"initiative": S, "tab": {**S, "description": "the tab's name: the topic"},
+                          "task": {**S, "description": "its first message, one line"},
+                          "folder": {**S, "description": "where it starts; default: the initiative's folder"}},
+                         ["initiative", "tab", "task"]), self.open_agent),
+                ("read_agent", "An agent's screen (and history above it).",
+                 _schema({"id": ID, "lines": {"type": "integer", "minimum": 0, "maximum": 2000, "default": READ_LINES}},
+                         ["id"]), self.read_agent),
+                ("close_agent", "Close an agent's tab when its work has landed; a working agent only with force. "
+                 "Not the managers; parts of initiative.toml stop with stop.",
+                 _schema({"id": ID, "force": {"type": "boolean", "default": False}}, ["id"]), self.close_agent),
+            ]
+        if manager:
+            out.append(("new_initiative", "Scaffold initiatives/<name>/ (charter, state, initiative.toml) "
+                        "and open its space (cos new).",
+                        _schema({"name": S, "folder": {**S, "description": "its own folder, if it has one"}},
+                                ["name"]), self.new_initiative))
+        return [{"name": n, "description": d, "inputSchema": s, "handler": h} for n, d, s, h in out]
+
+    def call(self, name: str, args: dict) -> str:
+        tool = next((t for t in self.tools() if t["name"] == name), None)
+        if tool is None:
+            raise Refused(f"no tool {name!r} here")
+        with self.lock:
+            return tool["handler"](**args)
+
+    # --- messages ----------------------------------------------------------------------------
+
+    def send(self, to: str, body: str, kind: str = "", title: str = "") -> str:
+        body, kind, to = body.strip(), " ".join(kind.split()), to.strip()
+        if not body:
+            raise Refused("body is empty")
+        d = self.directory()
+        me = self.whoami(d)
+        names = set(ini_lib.names(self.manager_home))
+        if to == MANAGER:
+            target, initiative = d.manager(), ""
+        elif to in names:
+            target, initiative = d.initiative_manager(to), to
+        else:
+            target = d.get(to)
+            if target is None:
+                raise Refused(f"no live agent {to!r} (list_agents shows whom you may message)")
+            initiative = target.initiative if target.role == INITIATIVE_MANAGER else ""
+        # not running: the rules still say whether it may be reached (and then it is filed, or started)
+        why = hub.may_message(me, target or Agent(to, MANAGER if to == MANAGER else INITIATIVE_MANAGER, initiative))
+        if why:
+            raise Refused(f"{to}: {why}")
+        if target is None and not (me.role == MANAGER or me.role == INITIATIVE_MANAGER and to == MANAGER):
+            raise Refused(f"{to} isn't running")
+
+        record = ""
+        if me.role == MANAGER and initiative:
+            record = self.file(initiative, "inbox", kind, title, body)
+        elif me.role == INITIATIVE_MANAGER and (to == MANAGER or (target is not None and target.role == MANAGER)):
+            record = self.file(me.initiative, "outbox", kind, title, body)
+        msg = hub.message(me, target.id if target else to, body, kind, title, record)
+
+        if target is None:
+            if me.role == INITIATIVE_MANAGER:
+                return f"filed: {record}. The manager isn't running in Herdr; its signal watch picks it up."
+            woke = self.wake(initiative)
+            deadline = self.clock() + FOUND_WAIT        # Herdr sees the new agent a few seconds after it starts
+            while (target := self.directory().initiative_manager(initiative)) is None and self.clock() < deadline:
+                self.sleep(self.poll)
+            if target is None:
+                return f"filed: {record}. {woke}"
+            self.spool.put(target.id, hub.message(me, target.id, body, kind, title, record))
+            return f"filed: {record}. {woke}\nThe message goes to it as {target.id} as well."
+        path = self.spool.put(target.id, msg)
+        where = f"{target.id} ({target.describe()}, {target.space} / {target.tab})"
+        if target.listens and target.id != self.me:
+            return f"sent to {where}: its hub pushes it in" + (f". Filed: {record}" if record else "")
+        queue = sorted(p for p in path.parent.iterdir() if p.suffix == ".json" and not p.name.startswith("."))
+        if queue[0] == path and queue[0].stat().st_mtime <= self.now():
+            self.dispatch.type_out({target.id: [path]}, d)
+        if path.exists():
+            return (f"queued for {where}: it is waiting on a dialog or the owner's draft; it is typed in as "
+                    "soon as it can take it" + (f". Filed: {record}" if record else ""))
+        return f"typed into {where}" + (f". Filed: {record}" if record else "")
+
+    def file(self, initiative: str, box: str, kind: str, title: str, body: str) -> str:
+        """The mailbox record of a message between the manager and an initiative manager."""
+        homes = instance.initiative_managers(self.manager_home)
+        if initiative not in homes:
+            if box == "inbox":
+                return ""               # an initiative manager without a home here: the message is enough
+            raise Refused(f"{initiative} has no home in initiatives/: nowhere to file the report")
+        kinds = instance.ENTRY_KINDS[box]
+        if kind not in kinds:
+            raise Refused(f"kind must be one of {', '.join(kinds)} here (it is filed in the {box})")
+        try:
+            path = instance.write_entry(homes[initiative] / box, kind, initiative, title, body)
+        except ValueError as exc:
+            raise Refused(str(exc)) from None
+        self.spool.mark(str(path))      # delivered by send, not again by the mailbox pass
+        return str(path)
+
+    def wake(self, initiative: str) -> str:
+        ini = ini_lib.load(self.manager_home, initiative)
+        if ini_lib.MANAGER not in ini.parts:
+            return (f"{initiative}'s initiative manager isn't running and initiative.toml has no manager "
+                    "part to start: it reads the message when it starts")
+        out = self.cos(lambda c: c.run(initiative, [ini_lib.MANAGER]))
+        return f"{initiative}'s initiative manager wasn't running: started it.\n{out}"
+
+    def list_agents(self) -> str:
+        d = self.directory()
+        me = self.whoami(d)
+        agents = d.visible_to(me)
+        if not agents:
+            return "nobody you may message is running"
+        groups: Dict[str, List[Agent]] = {}
+        for a in agents:
+            key = "manager" if a.role == MANAGER else a.initiative or "outside the initiatives"
+            groups.setdefault(key, []).append(a)
+        lines = [f"You are {me.id or '?'} ({me.describe()}). send to an id:"]
+        for key in sorted(groups, key=lambda k: (k != "manager", k == "outside the initiatives", k)):
+            lines.append(key)
+            for a in sorted(groups[key], key=lambda a: (a.role != INITIATIVE_MANAGER, a.tab)):
+                how = "pushed" if a.listens else "typed (has the hub's tools)" if a.hub else "typed"
+                lines.append(f"  {a.id}  {a.describe()} · {a.space} / {a.tab} · {a.status or '?'} · {how}")
+        return "\n".join(lines)
+
+    def boxes(self) -> List[Path]:
+        if self.inst.kind == "initiative":
+            return [self.inst.home / "inbox"]
+        return [folder / "outbox" for folder in instance.initiative_managers(self.manager_home).values()]
+
+    def read_messages(self, limit: int = 5) -> str:
+        files = sorted((p for box in self.boxes() if box.is_dir() for p in box.iterdir()
+                        if p.suffix == ".md" and not p.name.startswith(".")), key=lambda p: p.name, reverse=True)
+        if not files[:limit]:
+            return "no messages"
+        return "\n\n".join(f"## {p}\n{p.read_text(encoding='utf-8').strip()}" for p in files[:limit])
+
+    # --- initiatives, through cos ------------------------------------------------------------
+
+    def mine(self, initiative: str) -> str:
+        if self.inst.kind == "initiative" and initiative != self.inst.initiative:
+            raise Refused(f"an initiative manager acts on its own initiative only ({self.inst.initiative})")
+        if not ini_lib.NAME.fullmatch(initiative or ""):
+            raise Refused(f"{initiative!r} is not an initiative name")
+        return initiative
+
+    def cos(self, run: Callable[["cos_cli.Cos"], int]) -> str:
+        out = io.StringIO()
+        with tempfile.TemporaryFile("w+") as child:      # what the stack CLIs print; never our stdout
+            c = cos_cli.Cos(self.manager_home, herdr=self.herdr, out=out, child_out=child,
+                            sleep=self.sleep, clock=self.clock, poll=self.poll)
+            rc = run(c)
+            text = out.getvalue().rstrip()
+            if rc != 0:
+                child.seek(0)
+                tail = child.read().strip().splitlines()[-20:]
+                if tail:
+                    text += "\n\nits commands printed (last lines):\n" + "\n".join(tail)
+                raise Refused(text or f"exit {rc}")
+        return text or "done"
+
+    def status(self, initiative: str = "") -> str:
+        if self.inst.kind == "initiative":
+            initiative = initiative or self.inst.initiative
+        name = self.mine(initiative) if initiative else None
+        return self.cos(lambda c: c.status(name))
+
+    def start(self, initiative: str, words: Optional[List[str]] = None) -> str:
+        name = self.mine(initiative)
+        return self.cos(lambda c: c.run(name, list(words or [])))
+
+    def stop(self, initiative: str, words: Optional[List[str]] = None, force: bool = False) -> str:
+        name = self.mine(initiative)
+        if self.inst.kind == "initiative" and ini_lib.MANAGER in self.load(name).words(list(words or [])):
+            raise Refused("an initiative manager doesn't stop itself: ask the manager (send)")
+        return self.cos(lambda c: c.stop(name, list(words or []), force))
+
+    def check(self, initiative: str = "") -> str:
+        if self.inst.kind == "initiative":
+            initiative = initiative or self.inst.initiative
+        name = self.mine(initiative) if initiative else None
+        return self.cos(lambda c: c.check(name))
+
+    def new_initiative(self, name: str, folder: str = "") -> str:
+        if not ini_lib.NAME.fullmatch(name or ""):
+            raise Refused(f"{name!r}: use letters, digits, - and _")
+        return self.cos(lambda c: c.new(name, folder or None))
+
+    # --- agents ------------------------------------------------------------------------------
+
+    def load(self, name: str) -> "ini_lib.Initiative":
+        ini = ini_lib.load(self.manager_home, name)
+        if ini.problems:
+            raise Refused(f"{name}: initiative.toml has {len(ini.problems)} problem(s): "
+                          + "; ".join(ini.problems) + " (check)")
+        return ini
+
+    def open_agent(self, initiative: str, tab: str, task: str, folder: str = "") -> str:
+        ini = self.load(self.mine(initiative))
+        if not ini.launcher:
+            raise Refused(f"{initiative}: initiative.toml has no launcher, and an agent never starts as a "
+                          "bare claude: add `launcher` (check)")
+        if tab in ini.parts or tab == ini_lib.MANAGER or any(p.tab == tab for p in ini.parts.values()):
+            raise Refused(f"{tab!r} is a part of {initiative}: start it with start")
+        task = " ".join(task.split())
+        if not task:
+            raise Refused("task is empty: the agent needs a first message")
+        try:
+            snap = self.herdr.snapshot()
+        except HerdrError as exc:
+            raise Refused(f"Herdr: {exc}") from None
+        if snap.is_live(snap.tab(ini.space, tab)):
+            raise Refused(f"{initiative} has a tab {tab!r} running already (list_agents); pick another name")
+        part = ini_lib.Part(tab)
+        part.launcher = " ".join([ini.launcher] + [shlex.quote(a) for a in
+                                                   hub.claude_args(self.manager_home, opened_by=self.me)])
+        part.task, part.tab = task, tab
+        part.folder = Path(os.path.expanduser(folder)).resolve() if folder else ini.folder
+        part.env = dict(ini.env)
+        if not part.folder.is_dir():
+            raise Refused(f"{part.folder} is not a folder")
+        out = self.cos(lambda c: 0 if c.start_tab(ini, part, snap) else 1)
+        after = self.herdr.snapshot()
+        live = after.live_terminals(after.tab(ini.space, tab))
+        return out + (f"\nits id: {live[0]['terminal']}" if live else "")
+
+    def agent(self, id: str) -> Agent:
+        """A live agent this session may act on: any for the manager, its initiative's for an initiative manager."""
+        a = self.directory().get(id)
+        if a is None:
+            raise Refused(f"no live agent {id!r} (list_agents)")
+        if self.role == INITIATIVE_MANAGER and a.initiative != self.inst.initiative:
+            raise Refused(f"{id} is outside {self.inst.initiative}")
+        return a
+
+    def read_agent(self, id: str, lines: int = READ_LINES) -> str:
+        self.agent(id)
+        try:
+            text = self.herdr.read(id, lines)
+        except HerdrError as exc:
+            raise Refused(f"Herdr: {exc}") from None
+        return text.rstrip() or "(empty screen)"
+
+    def close_agent(self, id: str, force: bool = False) -> str:
+        a = self.agent(id)
+        if a.role in (MANAGER, INITIATIVE_MANAGER):
+            raise Refused(f"{id} is the {a.describe()}: never closed from here")
+        if a.initiative and any(p.tab == a.tab for p in self.load(a.initiative).parts.values() if p.in_tab):
+            raise Refused(f"{a.tab!r} is a part of {a.initiative}: stop it with stop")
+        if a.status == "working" and not force:
+            raise Refused(f"{id} is working; left it (force closes it)")
+        try:
+            tab = self.herdr.snapshot().tab(a.space, a.tab)
+            if tab is None:
+                raise Refused(f"{id}'s tab is gone already")
+            self.herdr.do("tab.close", {"id": tab["id"], "confirmed": True})
+        except HerdrError as exc:
+            raise Refused(f"Herdr: {exc}") from None
+        return f"closed {id} ({a.space} / {a.tab})"
+
+
+# --- MCP over stdio: one JSON-RPC message per line ----------------------------------------------
+
+class Server:
+    def __init__(self, hub: Hub, out=None) -> None:
+        self.hub, self.out = hub, out or sys.stdout
+        self.write_lock = threading.Lock()
+        hub.notify = self.channel
+
+    def write(self, message: dict) -> None:
+        with self.write_lock:
+            self.out.write(json.dumps(message, ensure_ascii=False) + "\n")
+            self.out.flush()
+
+    def channel(self, content: str, meta: Dict[str, str]) -> None:
+        self.write({"jsonrpc": "2.0", "method": "notifications/claude/channel",
+                    "params": {"content": content, "meta": meta}})
+
+    def instructions(self) -> str:
+        text = ("The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" "
+                "kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. "
+                "list_agents shows whom you may message, by id; send is the one way to reach them: never "
+                "type into another agent's terminal yourself.")
+        if self.hub.role == MANAGER:
+            text += (" A message with a record file from an initiative manager is that initiative_report: "
+                     "handle it once, here or from the signal.")
+        elif self.hub.role == INITIATIVE_MANAGER:
+            text += (" A message with a record file from the manager is that initiative_inbox entry: handle "
+                     "it once, here or from the signal.")
+        return text
+
+    def handle(self, msg: dict) -> Optional[dict]:
+        method, mid = msg.get("method"), msg.get("id")
+        if mid is None:                       # a notification: nothing to answer
+            return None
+        if method == "initialize":
+            version = (msg.get("params") or {}).get("protocolVersion") or PROTOCOL
+            return {"jsonrpc": "2.0", "id": mid, "result": {
+                "protocolVersion": version,
+                "capabilities": {"tools": {}, "experimental": {"claude/channel": {}}},
+                "serverInfo": {"name": hub.SERVER, "version": "2"},
+                "instructions": self.instructions()}}
+        if method == "ping":
+            return {"jsonrpc": "2.0", "id": mid, "result": {}}
+        if method == "tools/list":
+            tools = [{k: v for k, v in t.items() if k != "handler"} for t in self.hub.tools()]
+            return {"jsonrpc": "2.0", "id": mid, "result": {"tools": tools}}
+        if method == "tools/call":
+            params = msg.get("params") or {}
+            try:
+                text, error = self.hub.call(params.get("name", ""), params.get("arguments") or {}), False
+            except Refused as exc:
+                text, error = str(exc), True
+            except TypeError as exc:          # arguments the tool doesn't take
+                text, error = f"bad arguments: {exc}", True
+            except Exception as exc:          # noqa: BLE001 - the session gets the reason, the server lives on
+                text, error = f"{type(exc).__name__}: {exc}", True
+            return {"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": text}],
+                                                             "isError": error}}
+        return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"no method {method}"}}
+
+    def watch(self, stop: threading.Event) -> None:
+        while not stop.wait(POLL):
+            try:
+                with self.hub.lock:
+                    self.hub.dispatch.run_once()
+            except Exception as exc:          # noqa: BLE001 - one bad message must not end the delivery
+                print(f"cos-mcp: delivering: {exc}", file=sys.stderr)
+
+    def serve(self, lines) -> None:
+        stop = threading.Event()
+        threading.Thread(target=self.watch, args=(stop,), daemon=True).start()
+        try:
+            for line in lines:
+                if not line.strip():
+                    continue
+                try:
+                    msg = json.loads(line)
+                except ValueError:
+                    self.write({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
+                    continue
+                reply = self.handle(msg) if isinstance(msg, dict) else None
+                if reply is not None:
+                    self.write(reply)
+        finally:
+            stop.set()
+
+
+def cli(argv: List[str]) -> int:
+    """`send` and `agents`, for an agent in Herdr that has a shell but not the hub's tools."""
+    ap = argparse.ArgumentParser(prog="cos-mcp.py", description="The cos hub, from a shell.")
+    sub = ap.add_subparsers(dest="command", required=True)
+    sub.add_parser("agents", help="who you may message")
+    s = sub.add_parser("send", help="message an agent")
+    s.add_argument("to", help='an id from agents, "manager", or an initiative name')
+    s.add_argument("text", nargs="+")
+    s.add_argument("--kind", default="", help="between the manager and an initiative manager: the mailbox kind")
+    s.add_argument("--title", default="", help="one short line (needed with --kind)")
+    args = ap.parse_args(argv)
+    try:
+        h = Hub(instance.default_home(), me=os.environ.get("HC_TERMINAL_ID", ""))
+        print(h.list_agents() if args.command == "agents"
+              else h.send(args.to, " ".join(args.text), args.kind, args.title))
+        return 0
+    except (Refused, OSError, ValueError) as exc:
+        print(f"cos hub: {exc}", file=sys.stderr)
+        return 1
+
+
+def main(argv=None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] in ("send", "agents"):
+        return cli(argv)
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--home", required=True, help="the manager's home, or an initiative manager's initiatives/<i>/")
+    ap.add_argument("--channel", action="store_true", help="the session listens on the channel")
+    ap.add_argument("--agent", action="store_true", help="an agent opened through the hub")
+    ap.add_argument("--opened-by", default="", help="the id of the agent that opened it")
+    args = ap.parse_args(argv)
+    me = os.environ.get("HC_TERMINAL_ID", "")
+    try:
+        h = Hub.session(Path(os.path.expanduser(args.home)).resolve(), args.agent, me=me,
+                        channel=args.channel, opened_by=args.opened_by)
+    except (OSError, ValueError) as exc:
+        print(f"cos-mcp: {exc}", file=sys.stderr)
+        return 1
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))     # Claude Code ending us: unregister first
+    registered = False
+    if me and h.herdr.available():
+        try:
+            hub.register(h.herdr, me, h.role, args.channel, args.opened_by)
+            registered = True
+        except HerdrError as exc:
+            print(f"cos-mcp: registering {me}: {exc}", file=sys.stderr)
+    try:
+        Server(h).serve(sys.stdin)
+    finally:
+        if registered:
+            try:
+                hub.unregister(h.herdr, me)
+            except HerdrError:
+                pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,444 @@
+#!/usr/bin/env python3
+"""cos: start, stop and look at an initiative, the same words everywhere.
+
+    cos run <i> [word…]        start the parts the words name (no words: the default profile);
+                               only what isn't running, each part's needs first
+    cos stop <i> [word…] [--force]
+                               stop them, last first (no words: the default profile); a working
+                               agent's tab only with --force
+    cos status [<i>]           what runs: one line per initiative, or part by part
+    cos new <i> [--folder F]   scaffold initiatives/<i>/ (charter, state, initiative.toml) and its space
+    cos check [<i>]            validate initiative.toml (every initiative's when no name)
+
+A word is a part or a profile from initiatives/<i>/initiative.toml (docs/design/cos-cli.md has the
+schema). The manager's home is found from this file's place, or $MANAGER_HOME.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import List, Optional, Tuple
+
+CODE = Path(os.path.abspath(__file__)).resolve().parents[2]      # this checkout: libs, templates
+HOME = Path(os.environ.get("MANAGER_HOME") or CODE)              # the manager's home: initiatives/
+sys.path.insert(0, str(CODE / "core" / "lib"))
+
+import hub  # noqa: E402
+import initiative as ini_lib  # noqa: E402
+from herdr import Herdr, HerdrError, Snapshot, clean_env, pass_channels_warning  # noqa: E402
+from initiative import Initiative, Part  # noqa: E402
+
+UP_TIMEOUT = 10          # seconds an `up` check may take
+TAB_TIMEOUT = 15         # seconds a new tab's program has to show up live
+STOP_WAIT = 30           # seconds `up` has to fail after `stop`
+CONFIRM_WAIT = 30        # seconds an initiative manager's tab has to show the hub's channels warning
+RUNNING, STOPPED, UNKNOWN = "running", "stopped", "unknown"
+
+
+class Cos:
+    def __init__(self, home: Path, herdr=None, out=None, child_out=None, sleep=time.sleep,
+                 clock=time.monotonic, poll: float = 1.0) -> None:
+        self.home, self.herdr = home, herdr if herdr is not None else Herdr()
+        self.out = out or sys.stdout
+        self.child_out = child_out           # where commands print (None: this terminal)
+        self.sleep, self.clock, self.poll = sleep, clock, poll
+
+    def say(self, text: str = "") -> None:
+        print(text, file=self.out, flush=True)
+
+    # --- reading state ---------------------------------------------------------------------
+
+    def snapshot(self, ini: Initiative, parts: List[Part]) -> Optional[Snapshot]:
+        """The window, when any of the parts lives in a tab; None without Herdr."""
+        if not any(p.in_tab for p in parts) or not self.herdr.available():
+            return None
+        return self.herdr.snapshot()
+
+    def up(self, part: Part) -> bool:
+        try:
+            return subprocess.run(part.up, shell=True, cwd=str(part.folder), env=clean_env(part.env),
+                                  stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                  stderr=subprocess.DEVNULL, timeout=UP_TIMEOUT).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            return False
+
+    def state(self, ini: Initiative, part: Part, snap: Optional[Snapshot]) -> Tuple[str, str]:
+        """(running | stopped | unknown, a few words on why)."""
+        if not part.in_tab:
+            return (RUNNING if self.up(part) else STOPPED), "its up check"
+        if snap is None:
+            return UNKNOWN, "no Herdr to look in"
+        tab = snap.tab(ini.space, part.tab)
+        if tab is None:
+            return STOPPED, f"no tab {part.tab}"
+        terms = snap.live_terminals(tab)
+        if not terms:
+            return STOPPED, f"tab {part.tab}, its program ended"
+        status = ", ".join(sorted({t.get("status") or "" for t in terms} - {""}))
+        return RUNNING, f"tab {part.tab}" + (f", {status}" if status else "")
+
+    def load(self, name: str) -> Optional[Initiative]:
+        ini = ini_lib.load(self.home, name)
+        if ini.problems:
+            self.say(f"cos: {name}: initiative.toml has {len(ini.problems)} problem(s); nothing done:")
+            for p in ini.problems:
+                self.say(f"  - {p}")
+            return None
+        return ini
+
+    # --- status ----------------------------------------------------------------------------
+
+    def status(self, name: Optional[str]) -> int:
+        if name:
+            return self.status_one(name)
+        names = ini_lib.names(self.home)
+        if not names:
+            self.say(f"cos: no initiative has an initiative.toml yet (in {self.home}/initiatives)")
+            return 0
+        snap = None
+        if self.herdr.available():
+            try:
+                snap = self.herdr.snapshot()
+            except HerdrError as exc:
+                self.say(f"cos: Herdr: {exc}")
+        width = max(len(n) for n in names)
+        for n in names:
+            ini = ini_lib.load(self.home, n)
+            if ini.problems:
+                self.say(f"{n:<{width}}  {len(ini.problems)} problem(s) in initiative.toml: cos check {n}")
+                continue
+            states = {p.name: self.state(ini, p, snap)[0] for p in ini.parts.values()}
+            running = [p for p, s in states.items() if s == RUNNING]
+            space = "" if snap is None else (" · space open" if snap.space(ini.space) else "")
+            self.say(f"{n:<{width}}  {len(running)}/{len(states)} running"
+                     + (f" ({', '.join(running)})" if running else "") + space)
+        return 0
+
+    def status_one(self, name: str) -> int:
+        ini = ini_lib.load(self.home, name)
+        if ini.problems:
+            self.say(f"{name}: {len(ini.problems)} problem(s) in initiative.toml: cos check {name}")
+            return 0
+        snap = None
+        try:
+            snap = self.snapshot(ini, list(ini.parts.values()))
+        except HerdrError as exc:
+            self.say(f"cos: Herdr: {exc}")
+        profiles = " · ".join(f"{p}: {' '.join(m)}" for p, m in ini.profiles.items())
+        self.say(f"{name}  space {ini.space}" + (f" · {profiles}" if profiles else ""))
+        width = max(len(p) for p in ini.parts)
+        for part in ini.parts.values():
+            state, why = self.state(ini, part, snap)
+            self.say(f"  {part.name:<{width}}  {state:<8} {part.kind}, {why}")
+        if snap is not None and snap.space(ini.space):
+            ours = {p.tab for p in ini.parts.values() if p.in_tab}
+            others = [t.get("name") or "?" for t in snap.space(ini.space).get("tabs", [])
+                      if t.get("name") not in ours]
+            if others:
+                self.say(f"  other tabs (not parts; cos leaves them alone): {', '.join(others)}")
+        return 0
+
+    # --- run -------------------------------------------------------------------------------
+
+    def run(self, name: str, words: List[str]) -> int:
+        ini = self.load(name)
+        if ini is None:
+            return 1
+        try:
+            names = ini.with_needs(ini.words(words))
+        except ValueError as exc:
+            self.say(f"cos: {exc}")
+            return 1
+        parts = [ini.parts[n] for n in names]
+        if any(p.in_tab for p in parts) and not self.herdr.available():
+            self.say("cos: herdr-app and hc aren't on PATH, and these parts run in Herdr tabs: "
+                     + ", ".join(p.name for p in parts if p.in_tab))
+            return 1
+        failed: List[str] = []
+        for part in parts:
+            blocked = [n for n in part.needs if n in failed]
+            if blocked:
+                self.say(f"{name} {part.name}: skipped, it needs {', '.join(blocked)}")
+                failed.append(part.name)
+                continue
+            try:
+                snap = self.snapshot(ini, [part])
+                state, why = self.state(ini, part, snap)
+                if state == RUNNING:
+                    self.say(f"{name} {part.name}: already running ({why})")
+                    continue
+                ok = self.start_tab(ini, part, snap) if part.in_tab else self.start_command(name, part)
+            except HerdrError as exc:
+                self.say(f"{name} {part.name}: Herdr: {exc}")
+                ok = False
+            if not ok:
+                failed.append(part.name)
+        return 1 if failed else 0
+
+    def start_command(self, name: str, part: Part) -> bool:
+        self.say(f"{name} {part.name}: starting: {part.run}")
+        try:
+            rc = subprocess.run(part.run, shell=True, cwd=str(part.folder), env=clean_env(part.env),
+                                stdin=subprocess.DEVNULL, stdout=self.child_out,
+                                stderr=self.child_out).returncode
+        except OSError as exc:
+            self.say(f"{name} {part.name}: could not run it: {exc}")
+            return False
+        if rc != 0:
+            self.say(f"{name} {part.name}: the command exited {rc}")
+            return False
+        deadline = self.clock() + part.wait
+        while True:
+            if self.up(part):
+                self.say(f"{name} {part.name}: running")
+                return True
+            if self.clock() >= deadline:
+                self.say(f"{name} {part.name}: not up {part.wait} s after it started "
+                         f"(its up check still fails: {part.up})")
+                return False
+            self.sleep(self.poll)
+
+    def argv(self, ini: Initiative, part: Part) -> List[str]:
+        env = [f"{k}={v}" for k, v in part.env.items()]
+        if part.kind == "command":
+            cmd = ["sh", "-c", part.run]
+        else:
+            cmd = shlex.split(part.launcher)
+            servers = {s: ini.mcp[s] for s in part.mcp if s in ini.mcp}
+            if servers:   # `=`: the option takes a list, and Herdr appends the first message to argv
+                cmd.append("--mcp-config=" + json.dumps({"mcpServers": servers}, separators=(",", ":")))
+            if part.name == ini_lib.MANAGER:      # the initiative manager talks to the manager through the hub
+                cmd += hub.claude_args(ini.notes)
+        return (["env"] + env + cmd) if env else cmd
+
+    def start_tab(self, ini: Initiative, part: Part, snap: Snapshot) -> bool:
+        label = f"{ini.name} {part.name}"
+        old = snap.tab(ini.space, part.tab)
+        if old is not None:                       # its program ended: the tab is ours, by name
+            self.herdr.do("tab.close", {"id": old["id"], "confirmed": True})
+        spec = {"name": part.tab, "folder": str(part.folder), "argv": self.argv(ini, part), "focus": False}
+        if part.first_message():
+            spec["task"] = part.first_message()
+        space = snap.space(ini.space)
+        if space is None:
+            self.say(f"{label}: starting in a new space {ini.space}, tab {part.tab}")
+            self.herdr.do("space.new", {**{k: v for k, v in spec.items() if k != "name"},
+                                        "name": ini.space, "tab": part.tab})
+        else:
+            self.say(f"{label}: starting in tab {part.tab}")
+            self.herdr.do("tab.new", {**spec, "space": space["id"]})
+        deadline = self.clock() + TAB_TIMEOUT
+        while True:
+            snap = self.herdr.snapshot()
+            tab = snap.tab(ini.space, part.tab)
+            if snap.is_live(tab):
+                break
+            if self.clock() >= deadline:
+                self.say(f"{label}: tab {part.tab} opened, but its program isn't running "
+                         f"after {TAB_TIMEOUT} s (look at the tab)")
+                return False
+            self.sleep(self.poll)
+        if part.name == ini_lib.MANAGER and space is not None:
+            self.herdr.do("tab.move", {"id": tab["id"], "index": 1})
+        if any(a == hub.CHANNELS for a in spec["argv"]):      # the hub's channel: pass its startup warning
+            address = snap.live_terminals(tab)[0]["terminal"]
+            if pass_channels_warning(self.herdr, address, CONFIRM_WAIT, self.sleep, self.clock,
+                                     self.poll) == "trust":
+                self.say(f"{label}: tab {part.tab} asks whether to trust {part.folder}: the owner answers that")
+        self.say(f"{label}: running (tab {part.tab})")
+        return True
+
+    # --- stop ------------------------------------------------------------------------------
+
+    def stop(self, name: str, words: List[str], force: bool = False) -> int:
+        ini = self.load(name)
+        if ini is None:
+            return 1
+        try:
+            names = list(reversed(ini.words(words)))
+        except ValueError as exc:
+            self.say(f"cos: {exc}")
+            return 1
+        failed = False
+        for pname in names:
+            part = ini.parts[pname]
+            try:
+                ok = self.stop_part(ini, part, force)
+            except HerdrError as exc:
+                self.say(f"{name} {pname}: Herdr: {exc}")
+                ok = False
+            failed = failed or not ok
+        try:
+            snap = self.snapshot(ini, list(ini.parts.values()))
+            for pname in names:
+                still = [n for n in ini.needers(pname) if n not in names
+                         and self.state(ini, ini.parts[n], snap)[0] == RUNNING]
+                if still:
+                    self.say(f"{name} {pname}: note: {', '.join(still)} need(s) it and still run(s)")
+        except HerdrError:
+            pass
+        return 1 if failed else 0
+
+    def stop_part(self, ini: Initiative, part: Part, force: bool) -> bool:
+        label = f"{ini.name} {part.name}"
+        if not part.in_tab:
+            if not self.up(part):
+                self.say(f"{label}: not running")
+                return True
+            if not part.stop:
+                self.say(f"{label}: it has no stop command in initiative.toml; stop it with its own CLI")
+                return False
+            self.say(f"{label}: stopping: {part.stop}")
+            try:
+                rc = subprocess.run(part.stop, shell=True, cwd=str(part.folder), env=clean_env(part.env),
+                                    stdin=subprocess.DEVNULL, stdout=self.child_out,
+                                    stderr=self.child_out).returncode
+            except OSError as exc:
+                self.say(f"{label}: could not run it: {exc}")
+                return False
+            deadline = self.clock() + STOP_WAIT
+            while self.up(part):
+                if self.clock() >= deadline:
+                    self.say(f"{label}: still up {STOP_WAIT} s after its stop command (exit {rc})")
+                    return False
+                self.sleep(self.poll)
+            self.say(f"{label}: stopped")
+            return True
+        if not self.herdr.available():
+            self.say(f"{label}: herdr-app and hc aren't on PATH; can't close tab {part.tab}")
+            return False
+        snap = self.herdr.snapshot()
+        tab = snap.tab(ini.space, part.tab)
+        if tab is None:
+            self.say(f"{label}: not running")
+            return True
+        if snap.working(tab) and not force:
+            self.say(f"{label}: its agent is working in tab {part.tab}; left it (--force closes it)")
+            return False
+        self.herdr.do("tab.close", {"id": tab["id"], "confirmed": True})
+        self.say(f"{label}: stopped (closed tab {part.tab})")
+        return True
+
+    # --- check -----------------------------------------------------------------------------
+
+    def check(self, name: Optional[str]) -> int:
+        names = [name] if name else ini_lib.names(self.home)
+        if not names:
+            self.say(f"cos: no initiative has an initiative.toml yet (in {self.home}/initiatives)")
+            return 0
+        bad = 0
+        for n in names:
+            ini = ini_lib.load(self.home, n)
+            if not ini.problems:
+                default = " ".join(ini.profiles.get(ini_lib.DEFAULT, [])) or "none (cos run needs words)"
+                self.say(f"{n}: ok · parts: {', '.join(ini.parts)} · default: {default}")
+                continue
+            bad += 1
+            self.say(f"{n}: {len(ini.problems)} problem(s) in {ini.path}:")
+            for p in ini.problems:
+                self.say(f"  - {p}")
+        return 1 if bad else 0
+
+    # --- new -------------------------------------------------------------------------------
+
+    def new(self, name: str, folder: Optional[str]) -> int:
+        if not ini_lib.NAME.fullmatch(name):
+            self.say(f"cos: {name!r}: use letters, digits, - and _ (it becomes initiatives/{name}/)")
+            return 1
+        notes = ini_lib.notes_folder(self.home, name)
+        if (notes / ini_lib.FILE).exists():
+            self.say(f"cos: {notes / ini_lib.FILE} is there already; nothing changed (cos check {name})")
+            return 1
+        own = Path(os.path.expanduser(folder)).resolve() if folder else None
+        if own is not None and not own.is_dir():
+            self.say(f"cos: --folder {own} is not a folder")
+            return 1
+        templates = CODE / "core" / "templates"
+        values = {"Initiative": name[:1].upper() + name[1:], "name": name,
+                  "path": str(own) if own else "none", "today": datetime.date.today().isoformat()}
+        toml = (templates / "initiative.toml").read_text(encoding="utf-8")
+        toml = toml.replace("{{name}}", name)
+        toml = toml.replace("{{folder_line}}", f'folder = "{own}"' if own else
+                            '# folder = "~/src/<it>"     # its own folder; default: this notes folder')
+        files = {
+            "charter.md": lambda: fill(templates / "charter.md", values),
+            "state.md": lambda: fill(templates / "initiative-state.md", values),
+            ini_lib.FILE: lambda: toml,
+        }
+        notes.mkdir(parents=True, exist_ok=True)
+        added, kept = [], []
+        for rel, make in files.items():
+            path = notes / rel
+            if path.exists():
+                kept.append(rel)
+                continue
+            path.write_text(make(), encoding="utf-8")
+            added.append(f"initiatives/{name}/{rel}")
+        self.say(f"cos: {name} is set up in {notes}")
+        self.say(f"  added: {', '.join(added)}")
+        if kept:
+            self.say(f"  kept as they were: {', '.join(kept)}")
+        if self.herdr.available():
+            try:
+                if self.herdr.snapshot().space(name) is None:
+                    self.herdr.do("space.new", {"name": name, "folder": str(own or notes),
+                                                "tab": "term", "focus": False})
+                    self.say(f"  opened the Herdr space {name} (a term tab in {own or notes})")
+                else:
+                    self.say(f"  the Herdr space {name} is open already")
+            except HerdrError as exc:
+                self.say(f"  the Herdr space: {exc}")
+        self.say("Next: fill the charter, add the parts and a default profile to initiative.toml, "
+                 f"then cos check {name}. Commit by name: git -C {self.home} add -- {' '.join(added)}")
+        return 0
+
+
+def fill(path: Path, values: dict) -> str:
+    """The template with the values it knows filled; the other {{…}} are left for the manager."""
+    text = path.read_text(encoding="utf-8")
+    return re.sub(r"\{\{([^}]*)\}\}", lambda m: values.get(m.group(1), m.group(0)), text)
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(prog="cos", description=__doc__.split("\n")[0],
+                                 formatter_class=argparse.RawDescriptionHelpFormatter,
+                                 epilog="A word is a part or a profile in initiatives/<i>/initiative.toml.")
+    sub = ap.add_subparsers(dest="cmd", required=True, metavar="command")
+    p = sub.add_parser("run", help="start the parts the words name (none: the default profile), only what isn't running")
+    p.add_argument("initiative")
+    p.add_argument("words", nargs="*", help="parts or profiles")
+    p = sub.add_parser("stop", help="stop the parts the words name (none: the default profile), last first")
+    p.add_argument("initiative")
+    p.add_argument("words", nargs="*", help="parts or profiles")
+    p.add_argument("--force", action="store_true", help="close an agent's tab even while it is working")
+    p = sub.add_parser("status", help="what runs: every initiative, or one part by part")
+    p.add_argument("initiative", nargs="?")
+    p = sub.add_parser("new", help="scaffold initiatives/<i>/ (charter, state, initiative.toml) and its Herdr space")
+    p.add_argument("initiative")
+    p.add_argument("--folder", help="the initiative's own folder (default: none, its notes folder)")
+    p = sub.add_parser("check", help="validate initiative.toml (every initiative's when no name)")
+    p.add_argument("initiative", nargs="?")
+    args = ap.parse_args(argv)
+    cos = Cos(HOME)
+    if args.cmd == "run":
+        return cos.run(args.initiative, args.words)
+    if args.cmd == "stop":
+        return cos.stop(args.initiative, args.words, args.force)
+    if args.cmd == "status":
+        return cos.status(args.initiative)
+    if args.cmd == "new":
+        return cos.new(args.initiative, args.folder)
+    return cos.check(args.initiative)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

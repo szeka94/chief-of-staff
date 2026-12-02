@@ -50,14 +50,19 @@ Read the board, the repo, the logs and the clock fresh before you state a fact. 
 subagents; keep only the answer.
 
 ## Work from the manager: `inbox/`
-An `initiative_inbox` line means a new file in `$MANAGER_HOME/inbox/`, a `task` or a `ticket`,
-in the format below. File the ticket on the board in the board's own format (the charter says
+An `initiative_inbox` line, or a `<channel source="cos" sender="manager">` message (the hub
+pushes it the moment the manager sends it), means a new file in `$MANAGER_HOME/inbox/`, a `task`
+or a `ticket`, in the format below. The same entry can come both ways: handle it once (the
+journal says whether you did). File the ticket on the board in the board's own format (the charter says
 where it lives), do the task, or say in an outbox entry why not. Never edit or delete an inbox
 file; journal what became of each one.
 
 ## Reporting up: `outbox/`
-One file per thing in `$MANAGER_HOME/outbox/`, never edited once written. The manager's watch
-turns each into an `initiative_report` line.
+One file per thing in `$MANAGER_HOME/outbox/`, never edited once written. Write it with the hub's
+`send` tool (`to: "manager"`, `kind`, `title`, `body`): it names the file, checks the format and
+wakes the manager. Never reach the manager any other way. Only when the hub isn't loaded (no `cos`
+tools in this session) write the file by hand, in this format; the manager's watch turns each
+into an `initiative_report` line.
 
 ```
 outbox/YYYY-MM-DD-HHMM-<slug>.md
@@ -81,9 +86,12 @@ All four fields are required; `created` is local time, from `date +%Y-%m-%dT%H:%
 source is `core/lib/instance.py`.
 
 ## Workers
-Agents in the initiative's space, started in the initiative's own folder (the `open-agent` skill),
-each with a brief in `$MANAGER_HOME/briefs/`. Follow each to the end and close its tab. Never
-start one in the home: anything started there is a second you.
+Agents in the initiative's space, started in the initiative's own folder (the `open-agent` skill:
+the hub's `open_agent`), each with a brief in `$MANAGER_HOME/briefs/`. Follow each to the end and
+close its tab. Never start one in the home: anything started there is a second you. They, and the
+ticket agents your loop starts, message you through the hub (`<channel source="cos"
+sender="<id>">`, or typed in starting `[cos hub]`); answer with `send` to that id. A ticket agent
+reaches only you, so what the manager must hear from it goes up through you.
 
 ## Git in the home
 The home is inside the manager's git repo. Commit only paths inside it, each staged by name:

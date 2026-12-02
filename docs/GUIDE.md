@@ -280,6 +280,7 @@ Add a hook only for a failure you've seen, and journal why.
 | Change how a core skill works for you | `overrides/<skill>.md`: read last, and it wins |
 | Add a workflow of your own | A skill: `.claude/skills/<your-name>/SKILL.md` |
 | Add a command of your own | `bin/manager-<cmd>` (executable): `manager <cmd>` runs it |
+| Start or stop an initiative | `cos run <i>`, `cos stop <i>`, `cos status` (section 13); its parts in `initiatives/<i>/initiative.toml` |
 | Add an initiative | Ask the manager *(the add-initiative skill comes in step 5)*; it asks whether the initiative gets an initiative manager (section 12) |
 | Watch a new kind of event | A signal source: ask the manager, or copy `core/templates/source.py` to `sources/` |
 | Change or turn off a default source | `sources/<its name>.py` replaces `core/sources/<its name>.py` |
@@ -399,11 +400,13 @@ title: Checkout redesign needs a pricing decision
 What happened, the evidence, the recommendation, links.
 ```
 
-- **Down, `inbox/`:** `task` or `ticket`, written by the manager. The `initiative_inbox` source
-  wakes the initiative manager; it files the ticket on its board, or does the task.
-- **Up, `outbox/`:** `report`, `escalation` or `decision`, written by the initiative manager. The
-  manager's `initiative_reports` source turns each into an `initiative_report` line (escalations
-  and decisions important, reports info). Nothing ever types into the manager's pane.
+- **Down, `inbox/`:** `task` or `ticket`, written by the manager with the hub's `send` (section
+  14). The hub wakes the initiative manager at once; the `initiative_inbox` source does too, a
+  little later, for a session without the hub. It files the ticket on its board, or does the task.
+- **Up, `outbox/`:** `report`, `escalation` or `decision`, written by the initiative manager with
+  `send`. The hub wakes the manager; the manager's `initiative_reports` source also turns each
+  into an `initiative_report` line (escalations and decisions important, reports info). Only the
+  hub types into the manager's or an initiative manager's pane, and only when it has no channel.
 
 **The watchdog.** `initiative_watchdog` sends `initiative_silent` when an initiative manager has
 written nothing (no outbox entry, no journal line) for `[instance] initiative_silent_after`
@@ -413,3 +416,90 @@ arguments (`--add-dir <home>`; `hc ls --json`, then `hc get <t> --json`), and it
 folder can't tell it from its workers, which run in the initiative's folder too. Without Herdr,
 the file times alone decide. One that was made but has not run yet (no live session ever seen, no
 outbox entry, no `HH:MM` line in its journal) is never silent. Until `initiative_back`, the initiative's signals are the manager's again.
+
+## 13. Starting and stopping an initiative: `cos`
+
+One verb for every initiative, whatever its stack and launchers. `bin/manager` links it as
+`~/.local/bin/cos` (`core/bin/cos.py`).
+
+```
+cos run shop                   # the default profile; only what isn't running, needs first
+cos run shop agent             # one part (and what it needs)
+cos run shop full              # a profile: a named list of parts
+cos stop shop apps             # the same words in reverse
+cos status [shop]              # what runs
+cos new <i> [--folder F]       # initiatives/<i>/: charter, state, initiative.toml, and its space
+cos check [<i>]                # validate initiative.toml
+```
+
+Each initiative says what the words mean in `initiatives/<i>/initiative.toml`: its **parts** (a
+command part calls the initiative's own stack CLI; an agent part opens a tab with an agent through
+the initiative's launcher, never a bare `claude`; `manager` is the initiative manager, always tab 1)
+and its **profiles** (`default` and any others). The manager edits the file directly and runs
+`cos check` after. The schema and the reasons are in [design/cos-cli.md](design/cos-cli.md).
+`cos stop` touches only the parts it names: never a tab no part names, and an agent that is
+working only with `--force`.
+
+## 14. The hub: how agents talk to each other, and start agents
+
+**The rule:** agents reach each other only through the hub, the `cos` MCP server
+(`core/bin/cos-mcp.py`, with `core/lib/hub.py`). Never by typing into another agent's pane
+themselves, never through another messaging tool.
+
+**Every agent has an id**: its Herdr terminal's address (`t1x2`). **The registry** is Herdr's own
+labels on those terminals: each session's hub labels its terminal when it starts (role, whether it
+listens on a channel) and clears them when it ends, so the registry can't go stale. An agent that
+never loaded the hub (a ticket agent a project's loop started) is found from where it runs:
+
+| Role | Who it is | May message |
+|---|---|---|
+| manager | the `manager` tab of the `👑 manager` space | anyone |
+| initiative manager | the `manager` part's tab in an initiative's space | the manager, and every agent of its initiative |
+| agent | opened through the hub's `open_agent` | its initiative manager, and whoever opened it |
+| ticket agent | any other agent in an initiative's space | its initiative manager only |
+
+`list_agents` shows exactly whom one may message: the manager sees every agent, by initiative; an
+initiative manager sees the manager and its initiative's agents.
+
+| Tool | Who has it | What it does |
+|---|---|---|
+| `send` | every agent with the hub | A message to an id (or `"manager"`, or an initiative's name for its initiative manager). Between the manager and an initiative manager it is also filed in the mailbox of section 12 (`task`, `ticket` down; `report`, `escalation`, `decision` up). An initiative manager that isn't running is started first. |
+| `list_agents` | every agent with the hub | Whom you may message: id, role, tab, status, and whether a message is pushed or typed. |
+| `read_messages` | the managers | The newest mailbox entries sent to this session, whole. |
+| `status`, `start`, `stop`, `check` | the managers | `cos status`, `cos run`, `cos stop`, `cos check` (section 13). |
+| `new_initiative` | the manager | `cos new`. |
+| `open_agent` | the managers | A new tab in an initiative's space, through the initiative's launcher, with the hub and a first message; it returns the new agent's id. |
+| `read_agent`, `close_agent` | the managers | An agent's screen; its tab closed when its work has landed (never a manager's, never a part's). |
+
+An initiative manager's hub acts on its own initiative only, and doesn't stop itself. An agent
+without the hub's tools (a ticket agent) uses the same thing from its shell:
+`python3 <this repo>/core/bin/cos-mcp.py send <id> "<text>"` (and `agents`); every message typed
+into it says so.
+
+**Delivery.** Every message goes into one queue (`$XDG_RUNTIME_DIR/cos-hub/`), and from there:
+
+- **pushed**, when the receiver's hub listens on a Claude Code channel: it arrives as
+  `<channel source="cos" sender="<id>" kind="…">` and starts a turn even when the session is idle;
+- **typed**, otherwise: pasted into its terminal with Enter (`hc send`), starting `[cos hub]`.
+  Herdr waits for your unfinished draft and never types into a dialog; a receiver waiting on one
+  gets it on a later try, in order. Every running hub delivers, each message exactly once, and a
+  receiver that has ended is reported back to the sender.
+
+A mailbox entry written by hand (by a session without the hub) is delivered the same way, once.
+Channels are a Claude Code research preview: they need a claude.ai login, a Team or Enterprise
+organisation must turn them on (`channelsEnabled`), and `claude -p` ignores them. Claude Code
+doesn't tell a server whether its session listens, so the hub is told (`--channel`).
+
+**How it's loaded.** `bin/manager`, `cos run <i> manager`, `open_agent` and the start command
+`core/bin/new-initiative-manager.py` prints add two arguments to `claude` (`core/lib/hub.py`):
+`--mcp-config=…` (the server, with `--home` saying whose session it is) and
+`--dangerously-load-development-channels=server:cos`. The second shows a warning when the session
+starts. Its default is to go on, and `cos`, `open_agent`, `bin/manager` and
+`python3 core/lib/hub.py confirm <t>` press Enter on it for you; when you start `manager` in a
+terminal, press it yourself. They never answer the "trust this folder?" prompt: that one is yours.
+To give a project loop's ticket agents the tools too, add the same two arguments to its launcher.
+
+**There is one hub.** Each session runs its own copy of the server (Claude Code starts stdio
+servers per session); all of them share the registry and the queue. No daemon has to stay up,
+and the mailbox files stay the record in git.
+

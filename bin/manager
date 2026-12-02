@@ -147,6 +147,26 @@ link_shortcut() {
     case ":$PATH:" in *":$bin:"*) ;; *) echo "manager: $bin isn't on your PATH yet (the setup offers to add it)" ;; esac
 }
 
+# Put `cos` (start and stop initiatives: core/bin/cos.py) on PATH the same way: never in debug mode,
+# never over another `cos`; a dangling link to a moved clone's cos.py is repointed.
+link_cos() {
+    local bin="$HOME/.local/bin" target="$HOME_DIR/core/bin/cos.py" current
+    [ "${CHIEF_OF_STAFF_DEBUG:-}" = 1 ] && return 0
+    [ -f "$target" ] || return 0
+    current="$(readlink "$bin/cos" 2>/dev/null || true)"
+    [ "$current" = "$target" ] && return 0
+    [ -n "$current" ] && [ -e "$bin/cos" ] && [ "$(realpath_of "$bin/cos")" = "$(realpath_of "$target")" ] && return 0
+    if [ -e "$bin/cos" ]; then
+        return 0                                   # another command of that name: left alone
+    fi
+    if [ -L "$bin/cos" ]; then
+        case "$current" in */core/bin/cos.py) ;; *) return 0 ;; esac
+    fi
+    mkdir -p "$bin"
+    ln -sfn "$target" "$bin/cos"
+    echo "manager: linked $bin/cos -> $target (cos run|stop|status|new|check <initiative>)"
+}
+
 # --- the Herdr GUI -----------------------------------------------------------------------------
 # Terminals inherit the environment of the core that runs them, so the core and the window are
 # started without this shell's Claude Code and Herdr session markers (a nested Claude would see
@@ -193,13 +213,16 @@ gui() {
         echo "manager: shown in the Herdr window ($addr)"
         return 0
     fi
-    spec="$(python3 -c 'import json, sys; print(json.dumps({"name": "👑 manager", "folder": sys.argv[1], "tab": "manager", "argv": ["claude"], "task": "Load the session-start skill and follow it."}))' "$HOME_DIR")"
-    clean_env herdr-app do space.new "$spec" >/dev/null
+    spec="$(python3 -c 'import json, sys; print(json.dumps({"name": "👑 manager", "folder": sys.argv[1], "tab": "manager", "argv": ["claude"] + sys.argv[2:], "task": "Load the session-start skill and follow it."}))' "$HOME_DIR" "${HUB[@]}")"
+    addr="$(clean_env herdr-app do space.new "$spec" | python3 -c 'import json, sys; print(json.load(sys.stdin).get("terminal", ""))' 2>/dev/null)"
+    # the hub's channel shows a warning at startup; one Enter passes it (its default goes on)
+    [ -n "$addr" ] && (clean_env python3 "$HOME_DIR/core/lib/hub.py" confirm "$addr" >/dev/null 2>&1 &)
     echo "manager: started in the Herdr window, in the 👑 manager space"
 }
 
 cd "$HOME_DIR"
 link_shortcut
+link_cos
 case "${1:-}" in
     ""|-*) ;;
     *) if [ -x "$HOME_DIR/bin/manager-$1" ]; then cmd="$HOME_DIR/bin/manager-$1"; shift; exec "$cmd" "$@"; fi ;;
@@ -214,9 +237,13 @@ if [ ! -f .claude/settings.json ] && [ $# -eq 0 ]; then   # not set up yet
     fi
     exec claude /install
 fi
+# The hub (core/bin/cos-mcp.py): its tools, and the channel that wakes the manager when an
+# initiative manager sends it something (core/lib/hub.py says why each argument is written as it is).
+HUB=()
+while IFS= read -r arg; do HUB+=("$arg"); done < <(python3 "$HOME_DIR/core/lib/hub.py" args "$HOME_DIR")
 if [ $# -eq 0 ] && command -v herdr-app >/dev/null && command -v hc >/dev/null; then
     gui
     exit 0
 fi
 [ $# -eq 0 ] && echo "manager: the Herdr GUI isn't installed, so here in the terminal (the setup installs it)" >&2
-exec claude "$@"
+exec claude "${HUB[@]}" "$@"

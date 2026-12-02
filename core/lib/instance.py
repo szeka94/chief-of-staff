@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import datetime
 import os
+import re
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -154,6 +155,38 @@ def read_entry(path: Path, box: str) -> Dict[str, str]:
     except ValueError:
         raise ValueError(f"created is not an ISO 8601 time: {meta['created']!r}") from None
     return meta
+
+
+def write_entry(folder: Path, kind: str, initiative: str, title: str, body: str,
+                now: Optional[datetime.datetime] = None) -> Path:
+    """Add one entry to a mailbox (`folder` is an inbox/ or outbox/) and return its path.
+
+    Never overwrites: a second entry with the same minute and slug gets -2, -3, … The kind is
+    checked against the box, and the file against read_entry before it is left there.
+    """
+    box = folder.name
+    if box not in ENTRY_KINDS:
+        raise ValueError(f"{folder} is not an inbox/ or outbox/")
+    if kind not in ENTRY_KINDS[box]:
+        raise ValueError(f"kind must be one of {', '.join(ENTRY_KINDS[box])} in {box}/, not {kind!r}")
+    title = " ".join(title.split())
+    if not title:
+        raise ValueError("title is empty")
+    now = (now or datetime.datetime.now()).replace(second=0, microsecond=0)
+    slug = "-".join(re.findall(r"[a-z0-9]+", title.lower()))[:48].strip("-") or kind
+    folder.mkdir(parents=True, exist_ok=True)
+    stem = f"{now:%Y-%m-%d-%H%M}-{slug}"
+    path, n = folder / f"{stem}.md", 1
+    while path.exists():
+        n += 1
+        path = folder / f"{stem}-{n}.md"
+    text = (f"---\nkind: {kind}\ninitiative: {initiative}\ncreated: {now:%Y-%m-%dT%H:%M}\n"
+            f"title: {title}\n---\n{body.strip()}\n")
+    tmp = folder / f".{path.name}.tmp"           # dot files are skipped by unseen()
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+    read_entry(path, box)
+    return path
 
 
 def unseen(folder: Path, memory: dict, now: float) -> List[Path]:

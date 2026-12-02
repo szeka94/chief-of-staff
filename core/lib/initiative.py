@@ -1,0 +1,359 @@
+"""An initiative's `initiative.toml`: its parts, its profiles, and what is wrong with them.
+
+The file lives in the initiative's notes folder, `initiatives/<i>/initiative.toml`, beside its
+charter. docs/design/cos-cli.md has the schema; in short:
+
+    folder   = "~/src/shop"            # its own folder (default: the notes folder)
+    space    = "shop"                  # its Herdr space (default: the initiative's name)
+    launcher = "claude-shop --local"   # how its agents start; a part may override
+    env      = { SHOP_ENV = "local" }  # for every part; a part's env is merged over it
+
+    [parts.services]                   # a command part: `run` (+ `up`, `stop`, `wait`)
+    [parts.agent]                      # an agent part: no `run` (`launcher`, `prompt`|`task`, `mcp`)
+    [profiles]                         # name = [parts]; `default` is used when no word is given
+    [mcp.<name>]                       # a server an agent part names in `mcp`, as in .mcp.json
+
+`load()` reads it and never raises on a mistake in it: every problem lands in
+`Initiative.problems`, which `cos check` prints and `cos run`/`cos stop` refuse on.
+
+Python 3.9+, standard library only.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+import shutil
+from pathlib import Path
+from typing import Dict, List, Optional
+
+import toml_lite
+
+FILE = "initiative.toml"
+MANAGER = "manager"            # the one fixed part name: the initiative manager, always tab 1
+DEFAULT = "default"            # the profile `run` and `stop` use with no words
+WAIT = 60                      # default seconds `up` may take after `run`
+NAME = re.compile(r"[A-Za-z0-9_-]+")
+TOP_KEYS = ("folder", "space", "launcher", "env", "parts", "profiles", "mcp")
+COMMAND_KEYS = ("run", "up", "stop", "wait", "tab", "folder", "env", "needs")
+AGENT_KEYS = ("launcher", "prompt", "task", "mcp", "tab", "folder", "env", "needs")
+
+
+def _path(value: str, base: Path) -> Path:
+    p = Path(os.path.expanduser(value))
+    return p if p.is_absolute() else (base / p)
+
+
+class Part:
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.kind = "agent"                 # command | agent
+        self.run = self.up = self.stop = ""
+        self.wait = WAIT
+        self.launcher = ""
+        self.prompt: Optional[Path] = None
+        self.task = ""
+        self.mcp: List[str] = []
+        self.tab = name
+        self.folder: Path = Path()
+        self.env: Dict[str, str] = {}
+        self.needs: List[str] = []
+
+    @property
+    def in_tab(self) -> bool:
+        """Runs in a tab of its own (agents, and commands with no `up`): the tab is the process."""
+        return not (self.kind == "command" and self.up)
+
+    def first_message(self) -> str:
+        if self.prompt is not None:
+            return f"Read {self.prompt} and follow it."
+        return self.task
+
+
+class Initiative:
+    def __init__(self, name: str, notes: Path) -> None:
+        self.name, self.notes = name, notes
+        self.path = notes / FILE
+        self.folder: Path = notes
+        self.space = name
+        self.launcher = ""
+        self.env: Dict[str, str] = {}
+        self.parts: Dict[str, Part] = {}
+        self.profiles: Dict[str, List[str]] = {}
+        self.mcp: Dict[str, dict] = {}
+        self.problems: List[str] = []
+
+    def problem(self, text: str) -> None:
+        self.problems.append(text)
+
+    # --- words -> parts ---------------------------------------------------------------------
+
+    def words(self, words: List[str]) -> List[str]:
+        """The parts the words name, in order, without duplicates; raises ValueError on an unknown
+        word. No words is the default profile."""
+        if not words:
+            if DEFAULT not in self.profiles:
+                raise ValueError(f"{self.name} has no default profile: name the parts or a profile "
+                                 f"({self.vocabulary()})")
+            words = [DEFAULT]
+        out: List[str] = []
+        for word in words:
+            if word in self.profiles:
+                names = self.profiles[word]
+            elif word in self.parts:
+                names = [word]
+            else:
+                raise ValueError(f"{self.name} has no part or profile {word!r} ({self.vocabulary()})")
+            out += [n for n in names if n not in out]
+        return out
+
+    def with_needs(self, names: List[str]) -> List[str]:
+        """The parts and everything they need, each after what it needs."""
+        out: List[str] = []
+
+        def visit(name: str) -> None:
+            if name in out:
+                return
+            for need in self.parts[name].needs:
+                visit(need)
+            out.append(name)
+
+        for name in names:
+            visit(name)
+        return out
+
+    def needers(self, name: str) -> List[str]:
+        """Every part that needs `name`, directly or through another."""
+        return [p for p in self.parts if p != name and name in self.with_needs([p])[:-1]]
+
+    def vocabulary(self) -> str:
+        parts = ", ".join(self.parts) or "none"
+        profiles = ", ".join(self.profiles) or "none"
+        return f"parts: {parts}; profiles: {profiles}"
+
+
+def notes_folder(home: Path, name: str) -> Path:
+    return home / "initiatives" / name
+
+
+def names(home: Path) -> List[str]:
+    """The initiatives that have an initiative.toml."""
+    return sorted(p.parent.name for p in (home / "initiatives").glob(f"*/{FILE}"))
+
+
+def _strings(value, what: str, ini: Initiative) -> List[str]:
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        ini.problem(f"{what} must be a list of names, like [\"a\", \"b\"]")
+        return []
+    return list(value)
+
+
+def _env(value, what: str, ini: Initiative) -> Dict[str, str]:
+    if not isinstance(value, dict):
+        ini.problem(f"{what} must be a table, like {{ KEY = \"value\" }}")
+        return {}
+    out = {}
+    for k, v in value.items():
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k) or not isinstance(v, str):
+            ini.problem(f"{what}: {k} must be a variable name set to a string")
+            continue
+        out[k] = v
+    return out
+
+
+def _string(raw: dict, key: str, what: str, ini: Initiative) -> str:
+    value = raw.get(key, "")
+    if not isinstance(value, str):
+        ini.problem(f"{what}.{key} must be a string")
+        return ""
+    return value.strip()
+
+
+def _part(name: str, raw, ini: Initiative) -> Part:
+    part = Part(name)
+    what = f"parts.{name}"
+    if isinstance(raw, str):
+        raw = {"run": raw}
+    if not isinstance(raw, dict):
+        ini.problem(f"{what} must be a command (a string) or a table")
+        return part
+    part.kind = "command" if "run" in raw else "agent"
+    allowed = COMMAND_KEYS if part.kind == "command" else AGENT_KEYS
+    for key in raw:
+        if key not in allowed:
+            other = "an agent part's" if part.kind == "command" else "a command part's (it has no run)"
+            known = key in COMMAND_KEYS + AGENT_KEYS
+            ini.problem(f"{what}.{key}: " + (f"{key} is {other} key" if known else "unknown key"))
+    part.folder = _path(_string(raw, "folder", what, ini), ini.folder) if raw.get("folder") else ini.folder
+    part.env = {**ini.env, **_env(raw.get("env", {}), f"{what}.env", ini)}
+    part.needs = _strings(raw.get("needs", []), f"{what}.needs", ini)
+    tab = _string(raw, "tab", what, ini)
+    part.tab = tab or name
+    if part.kind == "command":
+        part.run, part.up, part.stop = (_string(raw, k, what, ini) for k in ("run", "up", "stop"))
+        if not part.run:
+            ini.problem(f"{what}.run is empty")
+        if not part.up:
+            if part.stop:
+                ini.problem(f"{what}.stop needs an up check: without one the part runs in a tab, "
+                            "and stop closes the tab")
+            if "wait" in raw:
+                ini.problem(f"{what}.wait needs an up check")
+            if tab == "" and "tab" in raw:
+                ini.problem(f"{what}.tab is empty")
+        elif "tab" in raw:
+            ini.problem(f"{what}.tab: a part with an up check runs no tab of its own")
+        wait = raw.get("wait", WAIT)
+        if isinstance(wait, bool) or not isinstance(wait, int) or wait <= 0:
+            ini.problem(f"{what}.wait must be a positive number of seconds")
+        else:
+            part.wait = wait
+        return part
+    part.launcher = _string(raw, "launcher", what, ini) or ini.launcher
+    if not part.launcher:
+        ini.problem(f"{what} has no launcher (and there is no top-level launcher): "
+                    "cos never starts a bare agent")
+    else:
+        try:
+            argv = shlex.split(part.launcher)
+        except ValueError as exc:
+            ini.problem(f"{what}.launcher: {exc}")
+            argv = []
+        search = part.env.get("PATH") or os.environ.get("PATH", "")
+        search = os.pathsep.join([os.path.expanduser("~/.local/bin"), search])   # as herdr.clean_env
+        if argv and not shutil.which(argv[0], path=search):
+            ini.problem(f"{what}.launcher: {argv[0]} is not on PATH")
+    if raw.get("prompt") and raw.get("task"):
+        ini.problem(f"{what}: prompt and task are both set; keep one")
+    if raw.get("prompt"):
+        part.prompt = _path(_string(raw, "prompt", what, ini), ini.notes)
+        if not part.prompt.is_file():
+            ini.problem(f"{what}.prompt: no file {part.prompt}")
+    part.task = _string(raw, "task", what, ini)
+    part.mcp = _strings(raw.get("mcp", []), f"{what}.mcp", ini)
+    return part
+
+
+def _dot_mcp(folder: Path) -> Dict[str, dict]:
+    try:
+        servers = json.loads((folder / ".mcp.json").read_text(encoding="utf-8")).get("mcpServers", {})
+    except (OSError, ValueError, AttributeError):
+        return {}
+    return servers if isinstance(servers, dict) else {}
+
+
+def load(home: Path, name: str) -> Initiative:
+    """The initiative as its file says; every mistake in `problems`. A missing file is a problem."""
+    ini = Initiative(name, notes_folder(home, name))
+    if not NAME.fullmatch(name):
+        ini.problem(f"{name!r} is not an initiative name (its folder under initiatives/)")
+        return ini
+    if not ini.path.is_file():
+        ini.problem(f"no {ini.path} (cos new {name} makes one)")
+        return ini
+    try:
+        raw = toml_lite.loads(ini.path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        ini.problem(f"{ini.path}: {exc}")
+        return ini
+    for key in raw:
+        if key not in TOP_KEYS:
+            ini.problem(f"{key}: unknown key (known: {', '.join(TOP_KEYS)})")
+    if raw.get("folder"):
+        ini.folder = _path(_string(raw, "folder", "", ini), ini.notes)
+    if not ini.folder.is_dir():
+        ini.problem(f"folder: {ini.folder} is not a folder")
+    ini.space = _string(raw, "space", "", ini) or name
+    ini.launcher = _string(raw, "launcher", "", ini)
+    ini.env = _env(raw.get("env", {}), "env", ini)
+
+    mcp = raw.get("mcp", {})
+    if not isinstance(mcp, dict) or not all(isinstance(v, dict) for v in mcp.values()):
+        ini.problem("mcp: each server is a table, [mcp.<name>], shaped like an .mcp.json entry")
+    else:
+        ini.mcp = dict(mcp)
+
+    parts = raw.get("parts", {})
+    if not isinstance(parts, dict):
+        ini.problem("parts must be a table")
+        parts = {}
+    if not parts:
+        ini.problem("no parts yet: add one under [parts]")
+    for pname, praw in parts.items():
+        if not NAME.fullmatch(pname):
+            ini.problem(f"parts.{pname}: use letters, digits, - and _")
+            continue
+        ini.parts[pname] = _part(pname, praw, ini)
+
+    profiles = raw.get("profiles", {})
+    if not isinstance(profiles, dict):
+        ini.problem("profiles must be a table")
+        profiles = {}
+    for prof, members in profiles.items():
+        members = _strings(members, f"profiles.{prof}", ini)
+        if prof in ini.parts:
+            ini.problem(f"profiles.{prof}: a part has that name too; a word must mean one thing")
+        if not members:
+            ini.problem(f"profiles.{prof} is empty")
+        for m in members:
+            if m not in ini.parts:
+                ini.problem(f"profiles.{prof}: no part {m!r}")
+        ini.profiles[prof] = [m for m in members if m in ini.parts]
+
+    _check_parts(ini)
+    return ini
+
+
+def _check_parts(ini: Initiative) -> None:
+    tabs: Dict[str, str] = {}
+    for part in ini.parts.values():
+        for need in part.needs:
+            if need not in ini.parts:
+                ini.problem(f"parts.{part.name}.needs: no part {need!r}")
+        if part.in_tab:
+            if part.tab in tabs:
+                ini.problem(f"parts.{part.name}: tab {part.tab!r} is parts.{tabs[part.tab]}'s too")
+            tabs[part.tab] = part.name
+        if part.kind == "agent":
+            known = _dot_mcp(part.folder)
+            for server in part.mcp:
+                if server not in ini.mcp and server not in known:
+                    ini.problem(f"parts.{part.name}.mcp: unknown server {server!r} (define it in "
+                                f"[mcp.{server}], or in {part.folder}/.mcp.json)")
+    for part in ini.parts.values():            # cycles, once every need is known
+        part.needs = [n for n in part.needs if n in ini.parts]
+
+    def cycle(path: List[str]) -> Optional[List[str]]:
+        for need in ini.parts[path[-1]].needs:
+            if need in path:
+                return path[path.index(need):] + [need]
+            found = cycle(path + [need])
+            if found:
+                return found
+        return None
+
+    for name in ini.parts:
+        found = cycle([name])
+        if found:
+            ini.problem(f"parts.{found[0]}.needs: a cycle ({' → '.join(found)})")
+            for p in ini.parts.values():
+                p.needs = []               # so nothing loops on it; run refuses on the problem anyway
+            break
+    manager = ini.parts.get(MANAGER)
+    if manager is not None:
+        if manager.kind != "agent":
+            ini.problem("parts.manager is the initiative manager: an agent part, without run")
+        if not _has_initiative_manager(ini.notes, ini.name):
+            ini.problem(f"parts.manager: {ini.notes}/manager.toml doesn't say kind = \"initiative\" "
+                        "(core/bin/new-initiative-manager.py makes it)")
+
+
+def _has_initiative_manager(notes: Path, name: str) -> bool:
+    import instance
+    try:
+        inst = instance.load(notes)
+    except (ValueError, OSError):
+        return False
+    return inst.kind == "initiative" and inst.initiative == name

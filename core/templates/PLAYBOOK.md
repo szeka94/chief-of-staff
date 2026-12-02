@@ -47,10 +47,11 @@ Sent by the watch itself: a file in `.signals/inbox/` wasn't a signal; it was ke
 The manager's side of initiative managers. Sent by `core/sources/initiative_reports.py` (a core
 default) for each new entry in the `outbox/` of an initiative that has an initiative manager
 (`initiatives/<i>/manager.toml` with `kind = "initiative"`). The line names the entry's kind, its
-title and its file; the tag is the initiative.
+title and its file; the tag is the initiative. The hub may have pushed the same entry already, as
+a `<channel source="cos">` message: handle it once.
 - **Do:** read the file. `escalation`: act within your authority, or bring it to {{owner}}.
-  `decision`: keep it for the briefing with the recommendation; send the answer back as a `task` in
-  the initiative's `inbox/`. `report`: fold it into the picture; the initiative manager keeps the
+  `decision`: keep it for the briefing with the recommendation; send the answer back as a `task`
+  with the hub's `send`. `report`: fold it into the picture; the initiative manager keeps the
   initiative's `state.md`. An unreadable entry: read it as it is, and say how to fix its format.
 - **Reaches {{owner}}:** escalations they must act on, at once; decisions in the briefing; reports
   only when they change {{owner}}'s plans.
@@ -68,10 +69,11 @@ writes once more.
 ## initiative_inbox (important)
 The initiative manager's side. Sent by `core/sources/initiative_inbox.py` (a core default, only in
 an initiative manager's home) for each new file the manager drops in its `inbox/`: a `task` or a
-`ticket`.
-- **Do:** read it. A ticket: file it on the board in the board's own format. A task: do it, or say in
-  the outbox why not. Journal what became of it.
-- **Reaches {{owner}}:** through the outbox, when it needs them.
+`ticket`. The hub may have pushed the same entry already, as a `<channel source="cos">` message:
+handle it once.
+- **Do:** read it. A ticket: file it on the board in the board's own format. A task: do it, or say
+  why not with the hub's `send`. Journal what became of it.
+- **Reaches {{owner}}:** through `send` to the manager, when it needs them.
 
 <!-- Copy this block for each kind:
 

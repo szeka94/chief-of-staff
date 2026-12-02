@@ -419,8 +419,10 @@ class NewInitiativeManagerTest(unittest.TestCase):
             self.assertNotIn("{{", (self.home / rel).read_text(), rel)
         self.assertIn("add -- initiatives/shop/inbox/.gitkeep", r.stdout)
         self.assertIn('"folder": "%s"' % self.repo, r.stdout)
-        self.assertIn('"argv": ["claude", "--add-dir", "%s", "--settings", "%s/.claude/settings.json"]'
+        self.assertIn('"argv": ["claude", "--add-dir", "%s", "--settings", "%s/.claude/settings.json", "--mcp-config='
                       % (self.home, self.home), r.stdout)
+        self.assertIn('\\"--home\\",\\"%s\\"' % self.home, r.stdout)          # the hub, as this home
+        self.assertIn('"--dangerously-load-development-channels=server:cos"]', r.stdout)
         self.assertIn("first tab of shop's space", r.stdout)
 
     def test_a_second_run_adds_only_what_is_missing(self) -> None:
