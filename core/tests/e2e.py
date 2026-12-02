@@ -27,6 +27,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -323,7 +324,8 @@ def main() -> int:
     t = run.claude("manager-isolation",
                    "List every computer hostname, VPN, or file-sync tool that is named anywhere in "
                    "your instructions or memory. If there are none, reply exactly NONE.", sm)
-    canaries = [w for w in ("tailscale", "syncthing", "thinkpad", "ska-host", "raspberrypi")
+    # this machine's own name and common VPN/sync tools: none of them is in the sandbox's files
+    canaries = [w for w in ("tailscale", "syncthing", socket.gethostname().split(".")[0].lower())
                 if w in t["text"].lower()]
     run.check("sees nothing of the machine owner's setup", not canaries, f"{canaries} · {t['text'][:80]}")
 
