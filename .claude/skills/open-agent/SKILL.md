@@ -10,8 +10,8 @@ memory, skills and tools). Your part: the brief, the tab, and one line to the ow
 
 ## 1. Read the charter
 
-`initiatives/<i>/charter.md`: its own folder (if any), how an agent starts there (its launcher, or
-plain `claude`), its envs and hard limits. Those go into the brief.
+`initiatives/<i>/charter.md`: its own folder (if any), how an agent starts there (the `launcher`
+in its `initiative.toml`), its envs and hard limits. Those go into the brief.
 
 ## 2. Write the brief: `initiatives/<i>/briefs/<topic>.md`
 
@@ -29,7 +29,8 @@ same steps by hand, for a session without it. `open_agent` (initiative, tab = th
 the initiative's launcher in `initiative.toml`, with the hub, and returns the agent's id: it can
 message you and its initiative manager. `list_agents` lists the agents by id; `send` to an id
 answers or nudges one, `read_agent` and `close_agent` take the id (section 4 and "Following it");
-`start` starts an initiative's parts, its initiative manager included.
+`start` starts an initiative's parts, its initiative manager included. No `initiative.toml`
+(`open_agent` refuses): open the agent by hand with the commands below, and propose making one.
 
 Where the agent starts:
 - **an initiative with its own folder:** that folder. The brief is at `.manager/briefs/<topic>.md`.
