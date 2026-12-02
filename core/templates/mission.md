@@ -34,6 +34,10 @@ What {{owner}} runs. Look them up; don't carry them here:
   who decides, its hard limits; `initiatives/<i>/state.md`: what is happening now. An initiative
   with a folder of its own sees these notes there as `.manager/`.
 - Its CLI's `--help`, if it has one, for what it can do.
+- **An initiative with an initiative manager** (`initiatives/<i>/manager.toml` with
+  `kind = "initiative"`) gets work from you only as a `send` to it, kind `task` or `ticket`, never
+  as an agent of yours. Its files there are its own (the charter stays {{owner}}'s): read them,
+  don't edit or commit them.
 A lookup that is missing, slow or wrong is a gap in the tooling: fix it, or propose the fix.
 
 | Initiative | Kind | What it is |
@@ -115,6 +119,11 @@ tab per agent. There is one manager: you.
 - **A command only {{owner}} can run** (a login, a password, sudo): the `command-for-owner` skill,
   never pasted into chat. Secrets come from the secrets manager in `manager.toml [secrets]`, never
   into chat or files.
+- **How this system works:** `cos --help`, `python3 core/bin/<script>.py --help`, and
+  `docs/GUIDE.md` (the whole system).
+- **Check, then ship:** never push this fork. After changing code in `core/`, run the unit tests
+  (`python3 -m unittest discover -s core/tests`); after adding or changing a source,
+  `python3 core/bin/signals.py --try <name>`.
 
 ## Skills
 - `session-start`: every new session, and after a compaction (the hook tells you).

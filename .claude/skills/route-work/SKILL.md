@@ -26,6 +26,7 @@ Go down the list; the first that fits wins.
 | The work | Path |
 |---|---|
 | A question about an initiative (code, logs, a board, a long thread) | A subagent with a brief: what you need, where to start, what to return and how short. Keep only its answer |
+| Any work in an initiative that has an initiative manager (`initiatives/<i>/manager.toml`, kind initiative) | The hub's `send` to it, kind `task` (or `ticket` for its board): it routes the work itself. Never an agent of yours there |
 | A one-off (a lookup, a small fix in your own files, a command) | Do it directly |
 | Well specified, one area, and the initiative has a ticket loop | A ticket, ready for the loop (the `file-ticket` skill) |
 | Well specified, but no loop | A ticket on its board; work starts when the owner picks it up, or an agent you open for it |
