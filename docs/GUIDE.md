@@ -457,6 +457,7 @@ never loaded the hub (a ticket agent a project's loop started) is found from whe
 | initiative manager | the `manager` part's tab in an initiative's space | the manager, and every agent of its initiative |
 | agent | opened through the hub's `open_agent` | its initiative manager, and whoever opened it |
 | ticket agent | any other agent in an initiative's space | its initiative manager only |
+| other | an agent outside every initiative's space | the manager |
 
 `list_agents` shows exactly whom one may message: the manager sees every agent, by initiative; an
 initiative manager sees the manager and its initiative's agents, so often only the manager. Only

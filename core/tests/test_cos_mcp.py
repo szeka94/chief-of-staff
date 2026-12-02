@@ -198,6 +198,13 @@ class Rules(Base):
         with self.assertRaisesRegex(cos_mcp.Refused, "its initiative manager and whoever opened it"):
             a.send("t6", "hi")
 
+    def test_an_agent_outside_the_initiatives_reaches_the_manager(self) -> None:
+        sh = self.shell("t6")
+        self.assertEqual(sh.list_agents().count("  t"), 1)
+        self.assertIn("its hub pushes it in", sh.send("t1", "PR #15 is up."))
+        with self.assertRaisesRegex(cos_mcp.Refused, "outside the initiatives messages the manager"):
+            sh.send("t2", "hi")
+
     def test_nobody_messages_themselves_or_a_ghost(self) -> None:
         with self.assertRaisesRegex(cos_mcp.Refused, "that is you"):
             self.hub(self.home, "t1").send("t1", "hi")
@@ -273,8 +280,10 @@ class Delivery(Base):
         to, text = self.herdr.sent[-1]
         self.assertEqual(to, "t3")
         self.assertTrue(text.startswith("[cos hub] message from t1 (manager)\n\nRebase on main."))
-        self.assertIn("cos-mcp.py send t1", text)                # how to answer without the tools
+        self.assertNotIn("Answer", text)                         # a ticket agent can't answer the manager
         self.assertEqual(self.queued("t3"), [])
+        self.hub(self.shop, "t2").send("t3", "And then tell me.")
+        self.assertIn("cos-mcp.py send t2", self.herdr.sent[-1][1])   # its initiative manager: how, without tools
 
     def test_a_blocked_agent_gets_it_later_in_order(self) -> None:
         manager = self.hub(self.home, "t1")
