@@ -23,6 +23,13 @@ back to you.
 
 ## 3. Open the tab
 
+**With the hub** (the `cos` MCP tools in this session), use its tools; the commands below are the
+same steps by hand, for a session without it. `open_agent` (initiative, tab = the topic, task =
+"Read <brief path> and follow it.", folder when it isn't the initiative's) opens the tab through
+the initiative's launcher in `initiative.toml`; `agents` lists the space with each terminal's
+address and status; `read_agent`, `tell_agent` and `close_agent` follow it (section 4 and
+"Following it"); `start` starts an initiative's parts, its initiative manager included.
+
 Where the agent starts:
 - **an initiative with its own folder:** that folder. The brief is at `.manager/briefs/<topic>.md`.
 - **one without:** its notes folder, `<this repo>/initiatives/<i>/`. The brief is at
@@ -33,12 +40,16 @@ Where the agent starts:
   initiative's own folder.
 
 **Starting an initiative starts its initiative manager as the first tab.** When the initiative has
-one and its space doesn't exist yet, make the space with it first (through the initiative's
-launcher when it starts one): `folder` the initiative's own folder, `argv` `["claude", "--add-dir",
-"<initiatives/<i>/>", "--settings", "<initiatives/<i>/>/.claude/settings.json"]`, `task` "Load the
-initiative-manager skill and follow its Starting part." (`core/bin/new-initiative-manager.py`
-prints it). Other tabs come after it. Work for an initiative with an initiative manager goes to it
-as a file in its `inbox/` (docs/GUIDE.md section 12), not to an agent of your own.
+one and its space doesn't exist yet, make the space with it first. When its `initiative.toml` has
+a `manager` part, `start` (or `cos run <i> manager`) does all of it. Otherwise by hand, through
+the initiative's launcher when it starts one: `folder` the initiative's own folder, `argv` the one
+`core/bin/new-initiative-manager.py` prints (`claude --add-dir <initiatives/<i>/> --settings …`
+and the hub's two arguments), `task` "Load the initiative-manager skill and follow its Starting
+part."; then pass the hub's startup warning: `python3 core/lib/hub.py confirm <its terminal>`.
+Other tabs come after it. Work for an initiative with an initiative manager goes to it
+with the hub's `send` (kind `task` or `ticket`), which writes the file in its `inbox/` and wakes
+it (docs/GUIDE.md section 12), not to an agent of your own. Never type into an initiative
+manager's tab.
 
 Its space is named after the initiative. Look for it, then make a tab in it, or a new space:
 

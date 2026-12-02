@@ -32,13 +32,15 @@ CODE = Path(os.path.abspath(__file__)).resolve().parents[2]      # this checkout
 HOME = Path(os.environ.get("MANAGER_HOME") or CODE)              # the manager's home: initiatives/
 sys.path.insert(0, str(CODE / "core" / "lib"))
 
+import hub  # noqa: E402
 import initiative as ini_lib  # noqa: E402
-from herdr import Herdr, HerdrError, Snapshot, clean_env  # noqa: E402
+from herdr import Herdr, HerdrError, Snapshot, clean_env, pass_channels_warning  # noqa: E402
 from initiative import Initiative, Part  # noqa: E402
 
 UP_TIMEOUT = 10          # seconds an `up` check may take
 TAB_TIMEOUT = 15         # seconds a new tab's program has to show up live
 STOP_WAIT = 30           # seconds `up` has to fail after `stop`
+CONFIRM_WAIT = 30        # seconds an initiative manager's tab has to show the hub's channels warning
 RUNNING, STOPPED, UNKNOWN = "running", "stopped", "unknown"
 
 
@@ -212,8 +214,10 @@ class Cos:
         else:
             cmd = shlex.split(part.launcher)
             servers = {s: ini.mcp[s] for s in part.mcp if s in ini.mcp}
-            if servers:
-                cmd += ["--mcp-config", json.dumps({"mcpServers": servers}, separators=(",", ":"))]
+            if servers:   # `=`: the option takes a list, and Herdr appends the first message to argv
+                cmd.append("--mcp-config=" + json.dumps({"mcpServers": servers}, separators=(",", ":")))
+            if part.name == ini_lib.MANAGER:      # the initiative manager talks to the manager through the hub
+                cmd += hub.claude_args(ini.notes)
         return (["env"] + env + cmd) if env else cmd
 
     def start_tab(self, ini: Initiative, part: Part, snap: Snapshot) -> bool:
@@ -243,8 +247,13 @@ class Cos:
                          f"after {TAB_TIMEOUT} s (look at the tab)")
                 return False
             self.sleep(self.poll)
-        if part.name == ini_lib.MANAGER and space is not None:
-            self.herdr.do("tab.move", {"id": tab["id"], "index": 1})
+        if part.name == ini_lib.MANAGER:
+            if space is not None:
+                self.herdr.do("tab.move", {"id": tab["id"], "index": 1})
+            address = snap.live_terminals(tab)[0]["terminal"]
+            if pass_channels_warning(self.herdr, address, CONFIRM_WAIT, self.sleep, self.clock,
+                                     self.poll) == "trust":
+                self.say(f"{label}: tab {part.tab} asks whether to trust {part.folder}: the owner answers that")
         self.say(f"{label}: running (tab {part.tab})")
         return True
 

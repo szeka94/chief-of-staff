@@ -400,11 +400,13 @@ title: Checkout redesign needs a pricing decision
 What happened, the evidence, the recommendation, links.
 ```
 
-- **Down, `inbox/`:** `task` or `ticket`, written by the manager. The `initiative_inbox` source
-  wakes the initiative manager; it files the ticket on its board, or does the task.
-- **Up, `outbox/`:** `report`, `escalation` or `decision`, written by the initiative manager. The
-  manager's `initiative_reports` source turns each into an `initiative_report` line (escalations
-  and decisions important, reports info). Nothing ever types into the manager's pane.
+- **Down, `inbox/`:** `task` or `ticket`, written by the manager with the hub's `send` (section
+  14). The hub wakes the initiative manager at once; the `initiative_inbox` source does too, a
+  little later, for a session without the hub. It files the ticket on its board, or does the task.
+- **Up, `outbox/`:** `report`, `escalation` or `decision`, written by the initiative manager with
+  `send`. The hub wakes the manager; the manager's `initiative_reports` source also turns each
+  into an `initiative_report` line (escalations and decisions important, reports info). Nothing
+  ever types into the manager's or an initiative manager's pane.
 
 **The watchdog.** `initiative_watchdog` sends `initiative_silent` when an initiative manager has
 written nothing (no outbox entry, no journal line) for `[instance] initiative_silent_after`
@@ -437,3 +439,40 @@ and its **profiles** (`default` and any others). The manager edits the file dire
 `cos check` after. The schema and the reasons are in [design/cos-cli.md](design/cos-cli.md).
 `cos stop` touches only the parts it names: never a tab no part names, and an agent that is
 working only with `--force`.
+
+## 14. The hub: how the managers talk, and start agents
+
+**The rule:** the manager and the initiative managers reach each other only through the hub, the
+`cos` MCP server (`core/bin/cos-mcp.py`). Never by typing into each other's pane, never through
+another messaging tool. Every manager session loads it, with the same tools everywhere:
+
+| Tool | What it does |
+|---|---|
+| `send` | A message to the other side: the manager → an initiative manager (`task`, `ticket`), an initiative manager → the manager (`report`, `escalation`, `decision`). It writes the mailbox file of section 12 and wakes the receiver. |
+| `read_messages` | The newest messages sent to this session, whole. |
+| `status`, `start`, `stop`, `check` | `cos status`, `cos run`, `cos stop`, `cos check` (section 13). |
+| `new_initiative` | `cos new` (the manager only). |
+| `agents` | An initiative's space: each tab's terminal, program and status, and which tab is its initiative manager. |
+| `open_agent` | A new tab in an initiative's space, through the initiative's launcher, with a first message. |
+| `read_agent`, `tell_agent`, `close_agent` | A worker's screen; one line typed into a worker; its tab closed when its work has landed. `tell_agent` refuses the manager and the initiative managers (`send` reaches them) and an agent waiting at a dialog (that one is the owner's). |
+
+An initiative manager's hub acts on its own initiative only, and doesn't stop itself.
+
+**Waking.** The hub pushes each new message into the receiving session as a Claude Code channel
+message (`<channel source="cos" sender="…" kind="…" file="…">`), which starts a turn even when the
+session is idle. Channels are a Claude Code research preview: they need a claude.ai login, a Team
+or Enterprise organisation must turn them on (`channelsEnabled`), and `claude -p` ignores them.
+Without them the tools still work, and the signal watch still wakes each side from the files.
+
+**How it's loaded.** `bin/manager`, `cos run <i> manager` and the start command
+`core/bin/new-initiative-manager.py` prints add two arguments to `claude` (`core/lib/hub.py`):
+`--mcp-config=…` (the server, with `--home` saying whose session it is) and
+`--dangerously-load-development-channels=server:cos`. The second shows a warning when the session
+starts. Its default is to go on, and `cos`, `bin/manager` and `python3 core/lib/hub.py confirm <t>`
+press Enter on it for you; when you start `manager` in a terminal, press it yourself. They never
+answer the "trust this folder?" prompt: that one is yours.
+
+**There is one hub.** Each session runs its own copy of the server (Claude Code starts stdio
+servers per session), and all of them read and write the same mailboxes and drive the same Herdr
+window. No daemon has to stay up, and the files stay the record in git.
+

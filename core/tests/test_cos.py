@@ -40,6 +40,9 @@ class FakeHerdr:
         self.never = set()           # tab names whose program never runs
         self.working = set()
         self.n = 0
+        self.screens = {}            # terminal → what `read` shows
+        self.keyed = []              # (terminal, keys) for every keys()
+        self.sent = []               # (terminal, text) for every send()
 
     def available(self) -> bool:
         return True
@@ -80,6 +83,17 @@ class FakeHerdr:
                 if tab:
                     s["tabs"].remove(tab)
                     s["tabs"].insert(args["index"] - 1, tab)
+        return {"ok": True}
+
+    def read(self, address, lines=0):
+        return self.screens.get(address, "")
+
+    def keys(self, address, *keys):
+        self.keyed.append((address, keys))
+        return {"ok": True}
+
+    def send(self, address, text):
+        self.sent.append((address, text))
         return {"ok": True}
 
     def tabs(self, space):
@@ -376,12 +390,28 @@ class Run(StackBase):
             args = ["--x"]
             """)
         self.herdr.add_space("shop", "term")
+        self.herdr.screens["t3"] = "WARNING: Loading development channels"     # the manager tab's
         self.assertEqual(self.cos.run("shop", ["worker", "manager"]), 0)
         self.assertEqual(self.herdr.tabs("shop"), ["manager", "term", "worker"])
         argv = self.herdr.tab_argv("shop", "manager")
         self.assertEqual(argv[:4], ["env", "A=1", "B=2", "sh"])
-        self.assertEqual(argv[4], "--mcp-config")
-        self.assertEqual(json.loads(argv[5]), {"mcpServers": {"plane": {"command": "plane-mcp", "args": ["--x"]}}})
+        # `--opt=value`: each option takes a list, and Herdr appends the first message to argv
+        self.assertTrue(argv[4].startswith("--mcp-config="))
+        self.assertEqual(json.loads(argv[4].split("=", 1)[1]),
+                         {"mcpServers": {"plane": {"command": "plane-mcp", "args": ["--x"]}}})
+        hub_config = json.loads(argv[5].split("=", 1)[1])["mcpServers"]["cos"]
+        self.assertEqual(hub_config["args"][1:], ["--home", str(self.home / "initiatives" / "shop")])
+        self.assertEqual(argv[6], "--dangerously-load-development-channels=server:cos")
+        self.assertEqual(self.herdr.keyed, [("t3", ("enter",))])           # the warning passed
+        self.assertNotIn("--dangerously", " ".join(self.herdr.tab_argv("shop", "worker")))
+
+    def test_the_trust_prompt_is_left_to_the_owner(self) -> None:
+        self.manager_toml()
+        self.write('launcher = "sh"\n[parts]\nmanager = {}\n')
+        self.herdr.screens["t1"] = "Quick safety check: Is this a project you created or one you trust?"
+        self.assertEqual(self.cos.run("shop", ["manager"]), 0)
+        self.assertEqual(self.herdr.keyed, [])
+        self.assertIn("asks whether to trust", self.output())
 
     def test_a_dead_tab_is_replaced(self) -> None:
         self.stack()

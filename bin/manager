@@ -213,8 +213,10 @@ gui() {
         echo "manager: shown in the Herdr window ($addr)"
         return 0
     fi
-    spec="$(python3 -c 'import json, sys; print(json.dumps({"name": "👑 manager", "folder": sys.argv[1], "tab": "manager", "argv": ["claude"], "task": "Load the session-start skill and follow it."}))' "$HOME_DIR")"
-    clean_env herdr-app do space.new "$spec" >/dev/null
+    spec="$(python3 -c 'import json, sys; print(json.dumps({"name": "👑 manager", "folder": sys.argv[1], "tab": "manager", "argv": ["claude"] + sys.argv[2:], "task": "Load the session-start skill and follow it."}))' "$HOME_DIR" "${HUB[@]}")"
+    addr="$(clean_env herdr-app do space.new "$spec" | python3 -c 'import json, sys; print(json.load(sys.stdin).get("terminal", ""))' 2>/dev/null)"
+    # the hub's channel shows a warning at startup; one Enter passes it (its default goes on)
+    [ -n "$addr" ] && (clean_env python3 "$HOME_DIR/core/lib/hub.py" confirm "$addr" >/dev/null 2>&1 &)
     echo "manager: started in the Herdr window, in the 👑 manager space"
 }
 
@@ -235,9 +237,13 @@ if [ ! -f .claude/settings.json ] && [ $# -eq 0 ]; then   # not set up yet
     fi
     exec claude /install
 fi
+# The hub (core/bin/cos-mcp.py): its tools, and the channel that wakes the manager when an
+# initiative manager sends it something (core/lib/hub.py says why each argument is written as it is).
+HUB=()
+while IFS= read -r arg; do HUB+=("$arg"); done < <(python3 "$HOME_DIR/core/lib/hub.py" args "$HOME_DIR")
 if [ $# -eq 0 ] && command -v herdr-app >/dev/null && command -v hc >/dev/null; then
     gui
     exit 0
 fi
 [ $# -eq 0 ] && echo "manager: the Herdr GUI isn't installed, so here in the terminal (the setup installs it)" >&2
-exec claude "$@"
+exec claude "${HUB[@]}" "$@"

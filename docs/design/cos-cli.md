@@ -176,3 +176,42 @@ charter line changed.
 3. **`cos new` opens the space** (one `term` tab in the folder), as the brief says. **Default: yes.**
 4. **`up` checks are port probes for now** (`ss … :8080` in the Shop pilot). **Default: every
    stack CLI gets an `--up [part]` that exits 0/1**, and the pilot switches to it.
+
+## The hub: `cos` as an MCP server (added 2026-12-02)
+
+Attila, 12-02: the manager and the initiative managers should talk through one MCP server, as a
+rule; the same server should start initiatives and agents (no Bash needed for it), and it should
+wake an agent when something happened.
+
+**What Claude Code offers (checked 12-02, Claude Code 2.1.334):**
+- **Channels** (research preview): a stdio MCP server that declares `experimental.claude/channel`
+  can send `notifications/claude/channel`, which lands in the session as a `<channel>` message and
+  starts a turn when the session is idle. A server of our own needs
+  `--dangerously-load-development-channels server:<name>`; it needs a claude.ai login, the org's
+  `channelsEnabled`, and `-p` ignores it. Tried live: an idle session answered a push, and a Herdr
+  tab's first message still arrived. This is the bridge: plain MCP notifications
+  (`resources/updated`, logging) don't reach the model.
+- **The warning.** That option shows a "Loading development channels" prompt at startup, default
+  "go on". `herdr.pass_channels_warning` presses Enter on it, and never on the folder-trust prompt.
+- **`--opt value` swallows the first message.** `--mcp-config` and the channels option each take a
+  list, and Herdr appends a tab's `task` to its argv, so the task became one more config (found
+  live). Every such option is now written `--opt=value`; this also fixes the `mcp` key of agent
+  parts, which had the same bug.
+- Claude Code's own cross-session `SendMessage` exists too. Not used: it ties the protocol to one
+  vendor's session sockets, and the mailbox files are already the record.
+
+**Built:** `core/bin/cos-mcp.py` (the server and its tools), `core/lib/hub.py` (the two arguments,
+`confirm`), `instance.write_entry` (a mailbox file, checked), `herdr.read/send/keys`. The manager
+gets it from `bin/manager`, an initiative manager from its `manager` part (cos adds the arguments
+and passes the warning) or the command `new-initiative-manager.py` prints. Workers don't get it.
+The rule is in both mission templates, the initiative-manager and open-agent skills, the
+playbook and GUIDE section 14.
+
+**Open questions (default in bold):**
+1. **A message can wake its receiver twice**: the push, then the signal line from the same file.
+   **Default: keep both** (a session without the hub still hears it); the skills say to handle an
+   entry once. Later the sources could skip what the hub has delivered.
+2. **Workers stay off the hub.** **Default: yes**; they report through their brief and their
+   manager reads them with `read_agent`. Adding them is one launcher argument.
+3. **The `👑 manager` space name** is how `tell_agent` recognises the manager. **Default: keep it**
+   (bin/manager names it so); the alternative is to match the terminal's folder.

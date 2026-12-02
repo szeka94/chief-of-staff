@@ -1,7 +1,8 @@
 """The Herdr calls `cos` makes: read the window's spaces and tabs, open and close tabs.
 
 Two tools, as everywhere in this core: `herdr-app` for the window (`ls`, `do space.new | tab.new |
-tab.move | tab.close`) and `hc` for the terminals (`hc ls --json`: which ones are live). Every
+tab.move | tab.close`) and `hc` for the terminals (`hc ls --json`: which ones are live; `hc read |
+send | keys`: an agent's screen, a line typed into it, a key pressed). Every
 call runs without the caller's Claude Code and Herdr markers, like bin/manager's clean_env, so
 an agent opened from inside another one never thinks it is nested.
 
@@ -61,7 +62,7 @@ class Snapshot:
 
 
 class Herdr:
-    """The real thing. Tests pass a stand-in with the same four methods."""
+    """The real thing. Tests pass a stand-in with the same methods."""
 
     def available(self) -> bool:
         return bool(shutil.which("herdr-app") and shutil.which("hc"))
@@ -88,3 +89,42 @@ class Herdr:
 
     def do(self, command: str, args: dict) -> dict:
         return self._call("herdr-app", "do", command, json.dumps(args, ensure_ascii=False))
+
+    def read(self, address: str, lines: int = 0) -> str:
+        """A terminal's screen, and `lines` of history above it."""
+        return str(self._call("hc", "read", address, "--json", "--lines", str(lines)).get("text", ""))
+
+    def send(self, address: str, text: str) -> dict:
+        """Paste `text` into the terminal and press Enter (hc waits for a person's unfinished draft)."""
+        return self._call("hc", "send", address, text, "--json")
+
+    def keys(self, address: str, *keys: str) -> dict:
+        return self._call("hc", "keys", address, *keys, "--json")
+
+
+CHANNELS_WARNING = "Loading development channels"
+TRUST_PROMPT = "Is this a project you created or one you trust?"
+
+
+def pass_channels_warning(herdr, address: str, timeout: float, sleep, clock, poll: float = 1.0) -> str:
+    """Confirm Claude Code's startup warning for --dangerously-load-development-channels.
+
+    The warning's default is "I am using this for local development", so one Enter passes it, and
+    the tab's first message follows. Returns "passed", "trust" (the folder's trust prompt is up:
+    that one is the owner's call, and Enter there would answer "No, exit") or "none" (no warning
+    within `timeout`).
+    """
+    deadline = clock() + timeout
+    while True:
+        try:
+            screen = herdr.read(address)
+        except HerdrError:
+            screen = ""
+        if TRUST_PROMPT in screen:
+            return "trust"
+        if CHANNELS_WARNING in screen:
+            herdr.keys(address, "enter")
+            return "passed"
+        if clock() >= deadline:
+            return "none"
+        sleep(poll)
