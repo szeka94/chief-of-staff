@@ -318,7 +318,7 @@ Two kinds of files live in a fork, and they never overlap, so pulling improvemen
 
 | Owned by upstream (don't edit in your fork) | Owned by your fork (upstream never ships these) |
 |---|---|
-| `README.md`, `docs/`, `bin/manager` | `mission.md`, `state.md`, `journal.md`, `TODO.md`, `IDEAS.md` |
+| `README.md`, `CLAUDE.md` (for work on the framework; it says nothing to a manager), `docs/`, `bin/manager` | `mission.md`, `state.md`, `journal.md`, `TODO.md`, `IDEAS.md` |
 | `core/` (templates, scripts, default sources and asks, scheduling examples, tests) | `initiatives/`, `reports/`, `archive/`, `briefings/`, `sources/`, `asks/`, `manager.toml` |
 | `.claude/skills/` (the core skills) | `.claude/settings.json`, `overrides/` (your rules for core skills) |
 | `.claude/agents/manager.md` (a link to `mission.md`) | your own skills: `.claude/skills/<any other name>/` |
