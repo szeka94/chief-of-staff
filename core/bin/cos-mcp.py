@@ -531,7 +531,16 @@ def main(argv=None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] in ("send", "agents"):
         return cli(argv)
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap = argparse.ArgumentParser(
+        prog="cos-mcp.py", description=__doc__.split("\n\n")[0],
+        usage="%(prog)s --home <home> [--channel] [--agent [--opened-by <id>]]\n"
+              "       %(prog)s send <to> <text> [--kind K --title T]\n"
+              "       %(prog)s agents",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="from a shell, without the hub's tools (a ticket agent):\n"
+               "  send <to> <text>   message an agent: an id from `agents`, \"manager\", or an initiative's\n"
+               "                     name (send --help for --kind and --title)\n"
+               "  agents             who you may message")
     ap.add_argument("--home", required=True, help="the manager's home, or an initiative manager's initiatives/<i>/")
     ap.add_argument("--channel", action="store_true", help="the session listens on the channel")
     ap.add_argument("--agent", action="store_true", help="an agent opened through the hub")
