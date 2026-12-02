@@ -16,7 +16,8 @@ agent a project's loop started) is still found, from where it runs:
 
 **Who may message whom** (may_message): the manager, anyone; an initiative manager, the manager
 and every agent of its initiative; an agent opened through the hub, its initiative manager and
-whoever opened it; a ticket agent, its initiative manager only. `list_agents` shows exactly the
+whoever opened it; a ticket agent, its initiative manager only; an agent outside every initiative,
+the manager. A message says how to answer only when its receiver may. `list_agents` shows exactly the
 agents one may message.
 
 **Delivery.** Every message is a file in the spool (`$XDG_RUNTIME_DIR/cos-hub/mail/<id>/`), so it
@@ -136,8 +137,12 @@ def may_message(me: Agent, to: Agent) -> str:
         return ""
     if me.opened_by and to.id == me.opened_by:
         return ""
+    if me.role == OTHER and to.role == MANAGER:
+        return ""                               # no initiative, so no initiative manager to report to
     if me.role == TICKET_AGENT:
         return "a ticket agent messages its initiative manager only"
+    if me.role == OTHER:
+        return "an agent outside the initiatives messages the manager (and whoever opened it) only"
     return "an agent messages its initiative manager and whoever opened it only"
 
 
@@ -319,14 +324,14 @@ def message(sender: Agent, to: str, body: str, kind: str = "", title: str = "", 
             "file": file, "sent": datetime.datetime.now().isoformat(timespec="seconds")}
 
 
-def render(msg: dict, typed: bool, receiver_has_hub: bool) -> str:
+def render(msg: dict, typed: bool, receiver_has_hub: bool, can_answer: bool = True) -> str:
     head = f"{msg['kind']} from {msg['from']} ({msg['from_desc']})"
     if msg.get("title"):
         head += f": {msg['title']}"
     lines = [("[cos hub] " if typed else "") + head, "", msg["body"]]
     if msg.get("file"):
         lines += ["", f"(record: {msg['file']})"]
-    if msg["from"] not in ("hub", ""):
+    if msg["from"] not in ("hub", "") and can_answer:
         how = f'send to "{msg["from"]}"'
         if not receiver_has_hub:
             how += f" (without the hub's tools: {CLI} send {msg['from']} \"<text>\")"
@@ -356,7 +361,18 @@ class Dispatcher:
             done += self.type_out(waiting, discover(self.herdr, self.home))
         return done
 
+    def can_answer(self, receiver: str, msg: dict, directory: Optional[Directory]) -> bool:
+        """Whether the receiver may message the sender back: only then does the message say how."""
+        if directory is None:
+            return True
+        to, sender = directory.get(receiver), directory.get(msg["from"])
+        return to is None or sender is None or not may_message(to, sender)
+
     def push_mine(self, files: List[Path]) -> int:
+        try:
+            directory: Optional[Directory] = discover(self.herdr, self.home)
+        except (HerdrError, OSError):
+            directory = None
         n = 0
         for path in files:
             claimed = self.spool.claim(path)
@@ -366,7 +382,8 @@ class Dispatcher:
             meta = {"sender": msg["from"], "kind": msg["kind"]}
             if msg.get("file"):
                 meta["file"] = msg["file"]
-            self.push(render(msg, typed=False, receiver_has_hub=True), meta)
+            self.push(render(msg, typed=False, receiver_has_hub=True,
+                             can_answer=self.can_answer(self.me, msg, directory)), meta)
             self.delivered(msg)
             claimed.unlink()
             n += 1
@@ -388,7 +405,8 @@ class Dispatcher:
                     claimed.unlink()
                     continue
                 try:
-                    self.herdr.send(to, render(msg, typed=True, receiver_has_hub=bool(agent.hub)))
+                    self.herdr.send(to, render(msg, typed=True, receiver_has_hub=bool(agent.hub),
+                                               can_answer=self.can_answer(to, msg, directory)))
                 except HerdrError:              # blocked on a dialog, or busy with the owner's draft
                     self.spool.release(claimed, retry_at=self.now() + RETRY)
                     break                       # keep the order: the rest waits behind it

@@ -260,6 +260,14 @@ reporting to it; a task to a stopped initiative manager starting it and reaching
 - The projects' launchers start their initiative managers with the hub (their `--pm` mode adds
   `hub.py args` and runs `hub.py confirm` beside them); those changes live in each project's repo.
 
+**From the manager's first live test (12-02):** a question or an FYI to an initiative manager
+had to become an inbox task; now only a mailbox kind is filed, any other kind is only delivered
+(and can't reach a session that isn't running). The header's "server:cos · no MCP server
+configured" line shows for any channel server given with `--mcp-config` (tried inline, as a file,
+and before the option); the channel works, so it is documented, not worked around. `cos status`
+lists only initiatives with an `initiative.toml`: writing one for each initiative is a proposal
+to the owner, not a fix here.
+
 **Open questions (default in bold):**
 1. **Ticket agents get the tools only if their loop's launcher adds the two arguments.**
    **Default: the shell command** until a loop wants them; the launchers aren't in this repo.
