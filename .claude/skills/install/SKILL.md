@@ -197,6 +197,8 @@ dormant one. Never decide it yourself. One without a folder of its own gets none
   initiative's space (the `open-agent` skill), until it has one.
 - **No:** write `- **Initiative manager:** none (<owner>, YYYY-MM-DD)` in the charter's
   `## Who decides`, so it isn't asked again. You keep covering the initiative yourself.
+- **Later, or skipped:** leave it. The `recommend` source (a core default) asks again in a
+  briefing for an initiative that is active, has a folder of its own and has no answer recorded.
 
 ## 4. The daily cycle
 
