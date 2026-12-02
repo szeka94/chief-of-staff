@@ -305,8 +305,8 @@ Two kinds of files live in a fork, and they never overlap, so pulling improvemen
 | `.claude/agents/manager.md` (a link to `mission.md`) | your own skills: `.claude/skills/<any other name>/` |
 
 - **Get improvements:** `git pull upstream main`. It only touches upstream's files. The `upstream`
-  remote is the repo you forked from; `/install` offers to add it
-  (`git remote add upstream <the repo you forked>`).
+  remote is the public repo you cloned from (the README's Start steps set it); `/install` offers to
+  add it if it's missing (`git remote add upstream <that repo>`).
 - **Templates changed upstream?** Your `mission.md` was made from an older one and isn't updated
   automatically. Ask your manager to compare `core/templates/mission.md` with your mission and
   propose a diff.

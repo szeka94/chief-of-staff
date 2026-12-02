@@ -3,6 +3,10 @@
 ## TL;DR
 One AI manager you talk to about everything you run, so your attention goes only where it's needed.
 
+**Requirements:** macOS (Apple silicon) or Linux, [Claude Code](https://claude.com/claude-code),
+the [Herdr](https://herdr.dev) GUI (`/install` installs it), git, and python3 3.9 or newer.
+Optional: a secrets manager CLI (Infisical, 1Password, Doppler or Bitwarden).
+
 ## What it is
 A chief of staff that runs on AI agents in the Herdr GUI. It knows your goals and priorities, works
 across everything you run, and brings you only what needs you. You talk to one manager: it keeps
@@ -49,10 +53,15 @@ the work happening in parallel, and you can step into any tab.
 4. **It closes loops:** it hands real work to agents and follows it to the end.
 
 ## Start
-Fork this repo (keep your fork private), then:
+Your copy will hold your notes, people and plans, so keep it in a **private** repo of your own. Don't
+use GitHub's Fork button: a fork of a public repo is public. Clone this one and push it to a new
+private repo, keeping this one as `upstream` so you can pull improvements:
 
 ```bash
-git clone <your-fork> ~/chief-of-staff && cd ~/chief-of-staff && ./bin/manager
+git clone https://github.com/szeka94/chief-of-staff ~/chief-of-staff && cd ~/chief-of-staff
+git remote rename origin upstream          # updates come from here
+git remote add origin <your-private-repo> && git push -u origin main
+./bin/manager
 ```
 
 It asks three questions and sets itself up. Everything else: [docs/GUIDE.md](docs/GUIDE.md).
