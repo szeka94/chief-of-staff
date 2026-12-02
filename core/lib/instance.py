@@ -49,8 +49,10 @@ Python 3.9+, standard library only.
 from __future__ import annotations
 
 import datetime
+import hashlib
 import os
 import re
+import tempfile
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -189,11 +191,27 @@ def write_entry(folder: Path, kind: str, initiative: str, title: str, body: str,
     return path
 
 
+def hub_dir() -> Path:
+    """The hub's queue and ledger (core/lib/hub.py): per user, gone at reboot like the terminals."""
+    run = os.environ.get("XDG_RUNTIME_DIR")
+    return Path(run) / "cos-hub" if run else Path(tempfile.gettempdir()) / f"cos-hub-{os.getuid()}"
+
+
+def ledger_name(key: str) -> str:
+    return hashlib.sha1(key.encode()).hexdigest()
+
+
+def delivered(path: Path) -> bool:
+    """The hub has put this mailbox entry into its receiver's session already."""
+    return (hub_dir() / "seen" / ledger_name(f"delivered:{path.resolve()}")).exists()
+
+
 def unseen(folder: Path, memory: dict, now: float) -> List[Path]:
     """The entries in a mailbox not passed on yet, oldest name first; `memory["seen"]` keeps the rest.
 
     No baseline: an entry exists to be read, so the first read passes on what is there, except
-    entries older than STALE (a mailbox read for the first time, or after a lost .signals/).
+    entries older than STALE (a mailbox read for the first time, or after a lost .signals/), and
+    entries the hub has delivered into the session already (`delivered`): a message wakes once.
     `seen` holds only names still in the folder, so it never outgrows it.
     """
     if not folder.is_dir():
@@ -210,7 +228,7 @@ def unseen(folder: Path, memory: dict, now: float) -> List[Path]:
         if age < SETTLE:
             continue
         seen.add(path.name)
-        if not (first and age > STALE):
+        if not (first and age > STALE) and not delivered(path):
             new.append(path)
     names = {p.name for p in files}
     memory["seen"] = sorted(n for n in seen if n in names)

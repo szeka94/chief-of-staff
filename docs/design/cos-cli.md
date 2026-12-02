@@ -250,12 +250,19 @@ channel); the manager typing into a ticket agent; the ticket agent answering its
 manager from the shell, and refused when it tried the manager; an agent opened by the manager
 reporting to it; a task to a stopped initiative manager starting it and reaching it.
 
+**Later the same day (fix/hub-initiative-homes):**
+- **Initiatives without an initiative.toml** (most of them, before they move to cos) are known by
+  their initiative manager's home: their space is their name, and an initiative manager's hub
+  registers its initiative (`cos.initiative`). Before this, `send <initiative>` found none of them.
+- **A message wakes once.** The hub records each mailbox entry it put into a session (the ledger,
+  `delivered:<path>`), and `instance.unseen`, which both mailbox sources read through, skips
+  those. An entry the hub couldn't deliver (its receiver not running) still raises its line.
+- The projects' launchers start their initiative managers with the hub (their `--pm` mode adds
+  `hub.py args` and runs `hub.py confirm` beside them); those changes live in each project's repo.
+
 **Open questions (default in bold):**
-1. **A message can wake its receiver twice**: the push, then the signal line from the same file.
-   **Default: keep both** (a session without the hub still hears it); the skills say to handle an
-   entry once. Later the sources could skip what the hub has delivered (the ledger knows).
-2. **Ticket agents get the tools only if their loop's launcher adds the two arguments.**
+1. **Ticket agents get the tools only if their loop's launcher adds the two arguments.**
    **Default: the shell command** until a loop wants them; the launchers aren't in this repo.
-3. **A hub in a session that ignores channels** (an org without `channelsEnabled`) still says it
+2. **A hub in a session that ignores channels** (an org without `channelsEnabled`) still says it
    listens, and its messages are pushed into nothing. **Default: accept** (it is the owner's own
    setup); the alternative is to type into every session and give up the channel.

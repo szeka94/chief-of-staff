@@ -401,11 +401,11 @@ What happened, the evidence, the recommendation, links.
 ```
 
 - **Down, `inbox/`:** `task` or `ticket`, written by the manager with the hub's `send` (section
-  14). The hub wakes the initiative manager at once; the `initiative_inbox` source does too, a
-  little later, for a session without the hub. It files the ticket on its board, or does the task.
+  14). The hub wakes the initiative manager at once; the `initiative_inbox` source wakes it only
+  when the hub couldn't (it skips what the hub delivered). It files the ticket, or does the task.
 - **Up, `outbox/`:** `report`, `escalation` or `decision`, written by the initiative manager with
-  `send`. The hub wakes the manager; the manager's `initiative_reports` source also turns each
-  into an `initiative_report` line (escalations and decisions important, reports info). Only the
+  `send`. The hub wakes the manager; the manager's `initiative_reports` source turns each the hub
+  didn't deliver into an `initiative_report` line (escalations and decisions important). Only the
   hub types into the manager's or an initiative manager's pane, and only when it has no channel.
 
 **The watchdog.** `initiative_watchdog` sends `initiative_silent` when an initiative manager has

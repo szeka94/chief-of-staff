@@ -188,7 +188,7 @@ class Hub:
             raise Refused("body is empty")
         d = self.directory()
         me = self.whoami(d)
-        names = set(ini_lib.names(self.manager_home))
+        names = set(hub.known(self.manager_home))
         if to == MANAGER:
             target, initiative = d.manager(), ""
         elif to in names:
@@ -437,11 +437,11 @@ class Server:
                 "list_agents shows whom you may message, by id; send is the one way to reach them: never "
                 "type into another agent's terminal yourself.")
         if self.hub.role == MANAGER:
-            text += (" A message with a record file from an initiative manager is that initiative_report: "
-                     "handle it once, here or from the signal.")
+            text += (" A message with a record file from an initiative manager is that initiative_report "
+                     "(the signal skips what was delivered here).")
         elif self.hub.role == INITIATIVE_MANAGER:
-            text += (" A message with a record file from the manager is that initiative_inbox entry: handle "
-                     "it once, here or from the signal.")
+            text += (" A message with a record file from the manager is that initiative_inbox entry (the "
+                     "signal skips what was delivered here).")
         return text
 
     def handle(self, msg: dict) -> Optional[dict]:
@@ -543,7 +543,8 @@ def main(argv=None) -> int:
     registered = False
     if me and h.herdr.available():
         try:
-            hub.register(h.herdr, me, h.role, args.channel, args.opened_by)
+            hub.register(h.herdr, me, h.role, args.channel, args.opened_by,
+                         h.inst.initiative if h.role == INITIATIVE_MANAGER else "")
             registered = True
         except HerdrError as exc:
             print(f"cos-mcp: registering {me}: {exc}", file=sys.stderr)

@@ -52,8 +52,8 @@ subagents; keep only the answer.
 ## Work from the manager: `inbox/`
 An `initiative_inbox` line, or a `<channel source="cos" sender="manager">` message (the hub
 pushes it the moment the manager sends it), means a new file in `$MANAGER_HOME/inbox/`, a `task`
-or a `ticket`, in the format below. The same entry can come both ways: handle it once (the
-journal says whether you did). File the ticket on the board in the board's own format (the charter says
+or a `ticket`, in the format below. It comes one way: the signal skips an entry the hub has
+delivered (the journal says whether you handled it). File the ticket on the board in the board's own format (the charter says
 where it lives), do the task, or say in an outbox entry why not. Never edit or delete an inbox
 file; journal what became of each one.
 

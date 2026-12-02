@@ -47,8 +47,8 @@ Sent by the watch itself: a file in `.signals/inbox/` wasn't a signal; it was ke
 The manager's side of initiative managers. Sent by `core/sources/initiative_reports.py` (a core
 default) for each new entry in the `outbox/` of an initiative that has an initiative manager
 (`initiatives/<i>/manager.toml` with `kind = "initiative"`). The line names the entry's kind, its
-title and its file; the tag is the initiative. The hub may have pushed the same entry already, as
-a `<channel source="cos">` message: handle it once.
+title and its file; the tag is the initiative. An entry the hub has already put into this session
+(a `<channel source="cos">` message) raises no line.
 - **Do:** read the file. `escalation`: act within your authority, or bring it to {{owner}}.
   `decision`: keep it for the briefing with the recommendation; send the answer back as a `task`
   with the hub's `send`. `report`: fold it into the picture; the initiative manager keeps the
@@ -69,8 +69,8 @@ writes once more.
 ## initiative_inbox (important)
 The initiative manager's side. Sent by `core/sources/initiative_inbox.py` (a core default, only in
 an initiative manager's home) for each new file the manager drops in its `inbox/`: a `task` or a
-`ticket`. The hub may have pushed the same entry already, as a `<channel source="cos">` message:
-handle it once.
+`ticket`. An entry the hub has already put into this session (a `<channel source="cos">` message)
+raises no line.
 - **Do:** read it. A ticket: file it on the board in the board's own format. A task: do it, or say
   why not with the hub's `send`. Journal what became of it.
 - **Reaches {{owner}}:** through `send` to the manager, when it needs them.
