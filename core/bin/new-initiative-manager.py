@@ -31,9 +31,13 @@ MCP servers and permission rules load natively and nothing of the manager's is i
 there), and `--settings` its agent, MANAGER_HOME and hook (checked with Claude Code 2.1). The
 home's settings.json is not found by itself, because the session doesn't start there.
 
+In the initiative's folder it makes the `.manager` link to the home when there is none (as the
+install skill's section 3 does), and in a git repo adds `/.manager` to .git/info/exclude, so the
+link stays out of the team's history.
+
 The manager's sources find it by its manager.toml, so there is nothing to register. At the end the
-script prints the paths it added (to commit by name) and how to start it as the first tab of the
-initiative's space.
+script prints the paths it added (to commit by name), the [parts.manager] lines to add to the
+initiative's initiative.toml (it never edits that file), and how to start it by hand.
 """
 
 from __future__ import annotations
@@ -43,6 +47,7 @@ import datetime
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -52,11 +57,13 @@ sys.path.insert(0, str(HOME / "core" / "lib"))
 import flat_toml  # noqa: E402
 import hub  # noqa: E402
 import instance  # noqa: E402
+import toml_lite  # noqa: E402
 
 AGENT = "initiative-manager"
 SKILLS = ("initiative-manager", "signals", "records", "open-agent", "command-for-owner", "ask-owner")
 SECRET_KEYS = ("provider", "host", "project_dir", "env", "access", "login")
 MAILBOXES = ("inbox", "outbox")
+TASK = "Load the initiative-manager skill and follow its Starting part."
 
 
 class Refused(Exception):
@@ -206,6 +213,47 @@ def make(initiative: str, repo: Path, owner: str):
     return home, [prefix + p for p in added], [prefix + p for p in kept]
 
 
+def link_repo(repo: Path, home: Path) -> list:
+    """The repo's `.manager` link to the home, and its line in .git/info/exclude, when absent;
+    what was done (or found in the way), one line each."""
+    done = []
+    link = repo / ".manager"
+    if not (link.exists() or link.is_symlink()):
+        os.symlink(home, link)
+        done.append(f"linked {link} -> {home}")
+    elif link.resolve() != home.resolve():
+        done.append(f"note: {link} is there and isn't a link to {home}; left it alone")
+    r = subprocess.run(["git", "-C", str(repo), "rev-parse", "--git-common-dir", "--show-prefix"],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        return done                                      # not a git repo: no history to keep it out of
+    common, prefix = (r.stdout.split("\n") + ["", ""])[:2]
+    line = f"/{prefix}.manager"                          # /.manager at the repo's root, as install writes it
+    exclude = (repo / common).resolve() / "info" / "exclude"
+    text = exclude.read_text(encoding="utf-8") if exclude.is_file() else ""
+    if line not in text.splitlines():
+        exclude.parent.mkdir(parents=True, exist_ok=True)
+        with exclude.open("a", encoding="utf-8") as fh:
+            fh.write(("\n" if text and not text.endswith("\n") else "") + line + "\n")
+        done.append(f"added {line} to {exclude}")
+    return done
+
+
+def manager_part(home: Path, initiative: str, repo: Path) -> list:
+    """Where the `manager` part goes, one line each; empty when initiative.toml has one."""
+    path = home / "initiative.toml"
+    if not path.is_file():
+        return [f"There is no initiative.toml yet: python3 {HOME}/core/bin/cos.py new {initiative} "
+                f"--folder {repo}", "then add these lines at its end:"]
+    try:
+        parts = toml_lite.loads(path.read_text(encoding="utf-8")).get("parts", {})
+    except ValueError as exc:
+        return [f"{path}: {exc}.", "Once it reads, add these lines at its end:"]
+    if isinstance(parts, dict) and "manager" in parts:
+        return []
+    return [f"Add these lines at the end of {path}:"]
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("initiative", help="its folder name under the manager's initiatives/")
@@ -222,22 +270,40 @@ def main(argv=None) -> int:
     print(f"  added: {', '.join(added) or 'nothing (all there already)'}")
     if kept:
         print(f"  kept as they were: {', '.join(kept)}")
-    if not (repo / ".manager").exists():
-        print(f"  note: {repo}/.manager doesn't link here yet (the install skill's section 3 makes it)")
+    try:
+        for line in link_repo(repo, home):
+            print(f"  {line}")
+    except OSError as exc:
+        print(f"  note: {repo}/.manager: {exc} (the install skill's section 3 makes it by hand)")
     print("Left for the manager:")
+    step = 1
     if added:
         paths = " ".join(added)
-        print(f"  1. Commit them by name: git -C {HOME} add -- {paths}")
+        print(f"  {step}. Commit them by name: git -C {HOME} add -- {paths}")
         print(f"     git -C {HOME} commit -m '{args.initiative}: initiative manager' -- {paths}")
+        step += 1
+    where = manager_part(home, args.initiative, repo)
+    if where:
+        print(f"  {step}. Give initiative.toml its manager part, so `cos run {args.initiative} manager` starts it as")
+        print(f"     the first tab of {args.initiative}'s space, with --add-dir, --settings and the hub.")
+        for line in where:
+            print(f"     {line}")
+        print("")
+        print("     [parts.manager]")
+        print('     launcher = "claude"     # or the initiative\'s own launcher')
+        print(f'     task = "{TASK}"')
+        print("")
+        print(f"     Then: python3 {HOME}/core/bin/cos.py check {args.initiative}")
+        step += 1
     start = {"name": args.initiative, "folder": str(repo), "tab": "initiative manager",
              "argv": ["claude", "--add-dir", str(home), "--settings", str(home / ".claude" / "settings.json"),
                       *hub.claude_args(home)],
-             "task": "Load the initiative-manager skill and follow its Starting part."}
-    print(f"  2. Start it as the first tab of {args.initiative}'s space (the open-agent skill's space.new),")
-    print("     or have the initiative's launcher start it there with the same command:")
+             "task": TASK}
+    print(f"  {step}. Without cos, start it as the first tab of {args.initiative}'s space (the open-agent")
+    print("     skill's space.new) with this command:")
     print(f"     {json.dumps(start, ensure_ascii=False)}")
     print("     It starts with the hub (core/lib/hub.py), whose channel asks once to go on: pass it with")
-    print(f"     python3 {HOME}/core/lib/hub.py confirm <its terminal>. `cos run {args.initiative} manager` does all this.")
+    print(f"     python3 {HOME}/core/lib/hub.py confirm <its terminal>.")
     return 0
 
 

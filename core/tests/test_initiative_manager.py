@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT / "core" / "lib"))
 
 import instance  # noqa: E402
 import secret  # noqa: E402
+import toml_lite  # noqa: E402
 from watch import IMPORTANT, INFO, Signal, Source, Watch, load_sources  # noqa: E402
 
 SOURCES = {s.name: type(s) for s in load_sources(ROOT / "core" / "sources")}
@@ -424,6 +425,40 @@ class NewInitiativeManagerTest(unittest.TestCase):
         self.assertIn('\\"--home\\",\\"%s\\"' % self.home, r.stdout)          # the hub, as this home
         self.assertIn('"--dangerously-load-development-channels=server:cos"]', r.stdout)
         self.assertIn("first tab of shop's space", r.stdout)
+
+    def test_links_the_repo_to_its_home_and_keeps_the_link_out_of_git(self) -> None:
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+        for _ in range(2):                                         # the second run adds nothing
+            r = self.make()
+            self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(os.readlink(self.repo / ".manager"), str(self.home))
+        exclude = (self.repo / ".git/info/exclude").read_text().splitlines()
+        self.assertEqual(exclude.count("/.manager"), 1)
+        status = subprocess.run(["git", "-C", str(self.repo), "status", "--short"], capture_output=True, text=True)
+        self.assertNotIn(".manager", status.stdout)
+
+    def test_a_link_of_its_own_is_left_alone(self) -> None:
+        (self.repo / ".manager").mkdir()
+        r = self.make()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue((self.repo / ".manager").is_dir() and not (self.repo / ".manager").is_symlink())
+        self.assertIn("isn't a link to", r.stdout)
+
+    def test_prints_the_manager_part_until_initiative_toml_has_one(self) -> None:
+        r = self.make()
+        self.assertIn(f"cos.py new shop --folder {self.repo}", r.stdout)
+        block = r.stdout.split("[parts.manager]\n", 1)[1].split("\n\n", 1)[0]
+        part = toml_lite.loads("[parts.manager]\n" + textwrap.dedent(block))["parts"]["manager"]
+        self.assertEqual(part["task"], "Load the initiative-manager skill and follow its Starting part.")
+        self.assertEqual(part["launcher"], "claude")
+        (self.home / "initiative.toml").write_text('launcher = "claude"\n[parts]\nworker = "x"\n')
+        r = self.make()
+        self.assertIn(f"Add these lines at the end of {self.home / 'initiative.toml'}", r.stdout)
+        self.assertNotIn("cos.py new", r.stdout)
+        (self.home / "initiative.toml").write_text('[parts]\nmanager = { launcher = "claude" }\n')
+        r = self.make()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("[parts.manager]", r.stdout)
 
     def test_a_second_run_adds_only_what_is_missing(self) -> None:
         self.assertEqual(self.make().returncode, 0)

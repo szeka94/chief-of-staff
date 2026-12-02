@@ -363,8 +363,10 @@ without these files:
 
 **Making one:** `python3 core/bin/new-initiative-manager.py <initiative> --repo <its folder>
 --owner "<name>"`, from the manager's home. It adds only what is missing in `initiatives/<i>/`
-(never overwriting a file), then prints the paths to commit and the first tab to start. The
-manager's sources find it by its `manager.toml`; there is nothing to register.
+(never overwriting a file), links the initiative's folder to it as `.manager` (kept out of that
+repo's git by `.git/info/exclude`) when it isn't yet, then prints the paths to commit and the
+`[parts.manager]` lines to add to `initiative.toml`. The manager's sources find it by its
+`manager.toml`; there is nothing to register.
 
 **It runs in the initiative's own folder, not in its home:**
 
@@ -381,8 +383,9 @@ comes from the home (checked with Claude Code 2.1): `--add-dir <home>` loads the
 `.claude/agents` (its mission, as the `initiative-manager` agent) and `.claude/skills`;
 `--settings` loads the home's settings.json, which names the agent, sets `MANAGER_HOME` to the
 home (so `python3 "$MANAGER_HOME/core/bin/signals.py"` and the other core scripts work on it) and
-holds the compaction hook. An initiative's launcher that starts it as the first tab runs this
-command.
+holds the compaction hook. `cos run <i> manager` (section 13) runs this command: to the `manager`
+part's launcher it adds `--add-dir` and `--settings` when the launcher doesn't give them already
+and the home has its settings, then the hub's arguments.
 
 **Mission and skills.** The mission (`core/templates/initiative-mission.md`) is its system prompt
 and stays short: who it is, the scope, what it owns, how it reports, the hard limits. Every
