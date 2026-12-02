@@ -216,8 +216,9 @@ class Cos:
             servers = {s: ini.mcp[s] for s in part.mcp if s in ini.mcp}
             if servers:   # `=`: the option takes a list, and Herdr appends the first message to argv
                 cmd.append("--mcp-config=" + json.dumps({"mcpServers": servers}, separators=(",", ":")))
-            if part.name == ini_lib.MANAGER:      # the initiative manager talks to the manager through the hub
-                cmd += hub.claude_args(ini.notes)
+            if part.name == ini_lib.MANAGER:
+                cmd += home_args(cmd, ini.notes)
+                cmd += hub.claude_args(ini.notes)  # it talks to the manager through the hub
         return (["env"] + env + cmd) if env else cmd
 
     def start_tab(self, ini: Initiative, part: Part, snap: Snapshot) -> bool:
@@ -400,6 +401,21 @@ class Cos:
         self.say("Next: fill the charter, add the parts and a default profile to initiative.toml, "
                  f"then cos check {name}. Commit by name: git -C {self.home} add -- {' '.join(added)}")
         return 0
+
+
+def home_args(launcher: List[str], notes: Path) -> List[str]:
+    """What an initiative manager needs from its home (`--add-dir`: its mission and skills;
+    `--settings`: its agent, MANAGER_HOME and hook), when the home has its settings and the launcher
+    doesn't give them already. `=`: Herdr appends the first message to argv."""
+    settings = notes / ".claude" / "settings.json"
+    if not settings.is_file():
+        return []
+
+    def has(option: str) -> bool:
+        return any(a == option or a.startswith(option + "=") for a in launcher)
+
+    return ([] if has("--add-dir") else [f"--add-dir={notes}"]) + \
+           ([] if has("--settings") else [f"--settings={settings}"])
 
 
 def fill(path: Path, values: dict) -> str:
