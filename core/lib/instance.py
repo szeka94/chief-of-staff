@@ -60,6 +60,10 @@ from flat_toml import loads
 
 KINDS = ("manager", "initiative")
 ENTRY_KINDS = {"outbox": ("report", "escalation", "decision"), "inbox": ("task", "ticket")}
+# Low priority: an initiative manager's report is a line in the manager's event stream. The hub
+# files it and never pushes it into the manager's session; the manager's signal watch brings it in
+# with its next wake or briefing (core/sources/initiative_reports.py). Escalations and decisions wake it.
+QUEUED = {"outbox": ("report",)}
 ENTRY_FIELDS = ("kind", "initiative", "created", "title")
 SILENT_AFTER = 7200      # default initiative_silent_after, seconds
 SETTLE = 5               # seconds a new mailbox file is left alone, in case it is half written

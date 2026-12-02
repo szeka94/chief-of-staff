@@ -1,15 +1,15 @@
 # Design: `cos`, one verb to start and stop an initiative
 
-Status: built in this PR (draft for markup) · 2026-11-30
+A design record: what `cos` and its hub do, and why. The guide (sections 13 and 14) says how to
+use them.
 
 ## Why
 
-Every initiative starts differently today: `shop --local --gui --no-apps`, `backoffice --local
---no-loop`, `claude-backoffice`, `claude-acme --pm`, `claude-billing-pm`, `claude-blog --pm`. The settings
-are spread over the fork's `bin/projects.toml`, each `initiatives/<i>/manager.toml`, the launchers
-and the charters. The manager has to remember each one, and gets it wrong (once: an initiative started
-with the full app instead of lite). `cos` is the same words for every initiative, and one file per
-initiative says what those words mean there.
+Without it, every initiative starts differently: `shop --local --gui --no-apps`, `claude-shop`,
+`claude-acme --pm`, `claude-blog --pm`. The settings are spread over each initiative's launchers,
+its stack CLI, its `manager.toml` and its charter. The manager has to remember each one, and gets
+it wrong (an initiative started with the full app instead of a light one). `cos` is the same words
+for every initiative, and one file per initiative says what those words mean there.
 
 ## Commands
 
@@ -89,7 +89,7 @@ args    = ["--workspace", "x"]
 | `up` | a shell check, exit 0 = running. With it, cos runs `run` in the foreground and then waits up to `wait` s for `up`. Without it, `run` goes in a tab named after the part, and the tab's terminal being live is "running" | — |
 | `stop` | the command that stops it (with `up`); without `up`, stop closes the tab | — |
 | `wait` | seconds `up` may take to pass after `run` (default 60) | — |
-| `launcher` | — | the command that starts the agent (default: the top-level `launcher`). Required one way or the other: cos never starts a bare `claude` |
+| `launcher` | — | the command that starts the agent (default: the top-level `launcher`). Required one way or the other: cos never falls back to a bare `claude` (writing `launcher = "claude"` is fine) |
 | `prompt` | — | a file (relative to this folder), sent as the first message "Read `<path>` and follow it." |
 | `task` | — | a literal first message instead of `prompt` |
 | `mcp` | — | MCP server names, each defined in `[mcp.<name>]` here or in the folder's `.mcp.json`; the `[mcp]` ones are passed as `--mcp-config` |
@@ -134,98 +134,77 @@ what `run` and `stop` use with no words; an initiative with no `default` needs w
 
 | What exists | With `cos` |
 |---|---|
-| `bin/manager` | Unchanged as the entry point. Its first run also links `~/.local/bin/cos` to `core/bin/cos.py` (never over another command of that name), as it links itself. |
+| `bin/manager` | The entry point. Its first run also links `~/.local/bin/cos` to `core/bin/cos.py` (never over another command of that name), as it links itself. |
 | `core/launchers` | Unrelated: those are the Manager.app / desktop entries that open the 👑 space. |
-| The initiatives' launchers (`claude-acme --pm`, `claude-shop`, …) | Stay, and are what `launcher` names. cos adds only `--mcp-config` (for `mcp`) and the first message. |
-| The initiatives' stack CLIs (`shop`, `backoffice`, …) | Stay; a command part calls them, never replaces them. Their `--status`/`--brief`/`--tell` stay theirs. |
-| `core/bin/new-initiative-manager.py` | Unchanged in this PR. It prints the manager's start command; next, it writes the `manager` part into `initiative.toml` instead. |
-| The fork's `bin/projects.toml` | `workspace` → `space`, `cli` → the command parts. Merge policy, repos, `loop_tab`, `factory`, Plane ids stay there (the signal watch and `manager merge` read them). |
+| The initiatives' launchers (`claude-shop`, `claude-acme --pm`, …) | Stay, and are what `launcher` names. cos adds only `--mcp-config` (for `mcp`), the hub's arguments for the `manager` part, and the first message. |
+| The initiatives' stack CLIs (`shop`, …) | Stay; a command part calls them, never replaces them. Their own status and log commands stay theirs. |
+| `core/bin/new-initiative-manager.py` | Makes the initiative manager's home, and prints the `manager` part to add to `initiative.toml`. |
 | `initiatives/<i>/manager.toml` | Stays: the initiative manager's scope and secrets. cos only reads `[instance] kind`. |
-| Charters | "How an agent starts here" becomes "`cos run <i>`"; the launcher detail moves to `initiative.toml`. |
-| The `open-agent` skill | Unchanged in this PR. Workers for one task still get a `tab.new` with a brief; `cos` is for the standing parts. |
+| Charters | "How an agent starts here" says `cos run <i>`; the launcher detail is in `initiative.toml`. |
+| The `open-agent` skill | Workers for one task get a tab through the hub's `open_agent`, with a brief; `cos` is for the standing parts. |
+
+Merge policy, repos, boards, signals and secrets are not in `initiative.toml`: they stay in the
+charter, the initiative's own repo and its sources.
 
 **Code:** `core/bin/cos.py` (the CLI), `core/lib/initiative.py` (read and validate
 `initiative.toml`), `core/lib/toml_lite.py` (the TOML subset it uses: tables, arrays, inline
 tables; Python 3.9 has no `tomllib`), `core/lib/herdr.py` (the Herdr calls), tests in `core/tests`.
 The template `core/templates/initiative.toml` is what `cos new` writes.
 
-## Migration
+## Decisions
 
-1. **Shop (this PR, pilot):** `initiatives/shop/initiative.toml` in the fork, written here,
-   committed by the manager. `default` = lite stack + agent, `full` = with apps.
-2. **Initiatives with no stack:** one manager part each (`claude-blog --pm`). The simplest after Shop.
-3. **Initiatives with a stack and a manager part** (`claude-acme --pm`).
-4. **The one with a loop and the most parts** (`backoffice`) last.
-Each is its own small PR in the fork: the file, `cos check`, one `cos run` with Attila watching, the
-charter line changed.
+- **Left to the stacks:** remote machines, restarts and logs stay with each
+  initiative's stack CLI.
+- **`cos stop <i>` with no words** stops the default profile, not every running part (which would
+  close more than was asked).
+- **`cos new` opens the space**, with one `term` tab in the folder.
+- **A part a stack starts only with a flag** (apps on a stack started without them) can't be added
+  to a running stack: `cos run` says so and exits 1. The stack CLI can grow a way to add it.
+- **`up` checks** are whatever exits 0 when the part runs: a port probe works; a stack CLI's own
+  "is it up" command is better.
 
-## Out of scope for this PR
+## The hub: `cos` as an MCP server
 
-- Migrating any initiative but Shop; changing `projects.toml`, the launchers or any stack CLI.
-- `open-agent`, the `install` skill and `new-initiative-manager.py` using `cos` (next PRs).
-- Remote machines (`machine` in Herdr), restarts, logs: the stack CLIs keep those.
+The owner wants the manager and the initiative managers to talk through one MCP server, as a rule;
+the same server starts initiatives and agents (no Bash needed for it), and wakes an agent when
+something happened for it.
 
-## Open questions (default in bold)
-
-1. **Apps on a running lite stack.** `shop --no-apps` applies only when the stack starts, so
-   `cos run shop full` on a running lite stack can't add the apps; cos says so and exits 1.
-   **Default: leave it, and later give the stack CLIs an `--apps` that adds them to a running
-   stack**; the other way is a `restart` verb.
-2. **`cos stop <i>` with no words** stops the default profile. **Default: yes**; the alternative,
-   every running part, closes more than was asked.
-3. **`cos new` opens the space** (one `term` tab in the folder), as the brief says. **Default: yes.**
-4. **`up` checks are port probes for now** (`ss … :8080` in the Shop pilot). **Default: every
-   stack CLI gets an `--up [part]` that exits 0/1**, and the pilot switches to it.
-
-## The hub: `cos` as an MCP server (added 2026-12-02)
-
-Attila, 12-02: the manager and the initiative managers should talk through one MCP server, as a
-rule; the same server should start initiatives and agents (no Bash needed for it), and it should
-wake an agent when something happened.
-
-**What Claude Code offers (checked 12-02, Claude Code 2.1.334):**
+**What Claude Code offers (checked with Claude Code 2.1):**
 - **Channels** (research preview): a stdio MCP server that declares `experimental.claude/channel`
   can send `notifications/claude/channel`, which lands in the session as a `<channel>` message and
   starts a turn when the session is idle. A server of our own needs
   `--dangerously-load-development-channels server:<name>`; it needs a claude.ai login, the org's
-  `channelsEnabled`, and `-p` ignores it. Tried live: an idle session answered a push, and a Herdr
-  tab's first message still arrived. This is the bridge: plain MCP notifications
-  (`resources/updated`, logging) don't reach the model.
+  `channelsEnabled`, and `-p` ignores it. A Herdr tab's first message still arrives. Plain MCP
+  notifications (`resources/updated`, logging) don't reach the model, so channels are the bridge.
 - **The warning.** That option shows a "Loading development channels" prompt at startup, default
   "go on". `herdr.pass_channels_warning` presses Enter on it, and never on the folder-trust prompt.
 - **`--opt value` swallows the first message.** `--mcp-config` and the channels option each take a
-  list, and Herdr appends a tab's `task` to its argv, so the task became one more config (found
-  live). Every such option is now written `--opt=value`; this also fixes the `mcp` key of agent
-  parts, which had the same bug.
+  list, and Herdr appends a tab's `task` to its argv, so the task would become one more config.
+  Every such option is written `--opt=value`, including the `mcp` key of agent parts.
 - Claude Code's own cross-session `SendMessage` exists too. Not used: it ties the protocol to one
   vendor's session sockets, and the mailbox files are already the record.
 
-**Built, first pass:** the server and its tools, the two arguments, `instance.write_entry`, and
-pushes from the mailbox files between the manager and the initiative managers.
+### Every agent, a registry, one queue
 
-### Every agent, a registry, one queue (12-02, second pass)
+Every agent can talk, not only the managers: the manager to anyone; an initiative manager to the
+manager and its initiative's agents (ad hoc and ticket agents); a ticket agent to its initiative
+manager only. `list_agents` lists the live agents by id (the manager sees all, by initiative; an
+initiative manager its own and the manager), and `send` takes that id. The mailbox alone is too
+slow (the signal watch can wait an hour), so a message goes straight into the session: by
+channel, or typed through Herdr.
 
-Attila, 12-02: every agent should be able to talk, not only the managers: the manager to anyone;
-an initiative manager to the manager and its initiative's agents (ad hoc and ticket agents); a
-ticket agent to its initiative manager only. `list_agents` lists the live agents by id (the
-manager sees all, by initiative; an initiative manager its own and the manager), and `send` takes
-that id. The mailbox alone was too slow (the signal watch can wait an hour), so a message goes
-straight into the session: by channel, or typed through Herdr. "Make it solid: a registry that
-registers the agent's address, and we list and talk through it." Pi agents may come later; Claude
-Code first.
-
-**What we found (live, Claude Code 2.1.334, Herdr):**
+**What it builds on (Claude Code 2.1, Herdr):**
 - A stdio server inherits `HC_TERMINAL_ID`: each session's hub knows its own address.
 - `initialize` is identical with and without the channels option: a server can't tell whether its
-  session listens. The arguments now say so (`--channel`).
+  session listens. The arguments say so (`--channel`).
 - Herdr has terminal labels (`hc label`, `hc ls --label`, `hc get`): a registry keyed by address
   that ends with the terminal. `hc send` pastes and presses Enter, waits for a person's draft, and
   refuses a terminal blocked on a dialog unless forced.
 - A just-started session shows up in Herdr (its program detected) a few seconds after `cos run`
   returns.
 
-**Built (core/lib/hub.py; the server in core/bin/cos-mcp.py):**
-- **Registry:** each hub labels its terminal (`cos=1`, `cos.role`, `cos.hub=channel|tools`,
+**How it works (core/lib/hub.py; the server in core/bin/cos-mcp.py):**
+- **Registry:** each hub labels its terminal (`cos=1`, `cos.role`, `cos.initiative`, `cos.hub=channel|tools`,
   `cos.pid`, `cos.opened_by`) and clears it on exit; `discover` joins the labels with Herdr's
   spaces, so agents without the hub are found by where they run (the `manager` tab of
   `👑 manager`; the `manager` part's tab; any other agent in an initiative's space is a ticket
@@ -237,40 +216,32 @@ Code first.
   is retried every 15 s, in order; a claim of a hub that died goes back; a receiver that ended is
   reported to the sender. Mailbox entries written by hand go through the same queue, once (a
   ledger; on first sight of a home its existing entries count as handled).
-- **Start on send:** a task for an initiative manager that isn't running is filed, its `manager`
-  part started, and the message handed to the new session.
-- **Agents opened through the hub** carry it (`--agent --opened-by <id>`), and `cos` passes the
-  channels warning for any tab whose argv loads the channel. `tell_agent` and `agents` are gone:
-  `send` types into an agent, `list_agents` lists them; `read_agent` and `close_agent` take an id.
-- **From a shell:** `cos-mcp.py send <id> <text> [--kind --title]` and `cos-mcp.py agents`, for a
-  ticket agent a project's loop started without the hub; every typed message says how to answer.
-
-Tried live with five real sessions: a task to the initiative manager and its report back (both
-channel); the manager typing into a ticket agent; the ticket agent answering its initiative
-manager from the shell, and refused when it tried the manager; an agent opened by the manager
-reporting to it; a task to a stopped initiative manager starting it and reaching it.
-
-**Later the same day (fix/hub-initiative-homes):**
-- **Initiatives without an initiative.toml** (most of them, before they move to cos) are known by
-  their initiative manager's home: their space is their name, and an initiative manager's hub
-  registers its initiative (`cos.initiative`). Before this, `send <initiative>` found none of them.
 - **A message wakes once.** The hub records each mailbox entry it put into a session (the ledger,
   `delivered:<path>`), and `instance.unseen`, which both mailbox sources read through, skips
   those. An entry the hub couldn't deliver (its receiver not running) still raises its line.
-- The projects' launchers start their initiative managers with the hub (their `--pm` mode adds
-  `hub.py args` and runs `hub.py confirm` beside them); those changes live in each project's repo.
+- **Only mailbox kinds are filed.** Between the manager and an initiative manager, `task` and
+  `ticket` (down) and `report`, `escalation` and `decision` (up) go into the mailbox too; any
+  other kind (a question, an FYI) is only delivered, and can't reach a session that isn't running.
+- **Start on send:** a task for an initiative manager that isn't running is filed, its `manager`
+  part started, and the message handed to the new session.
+- **Initiatives without an initiative.toml** are known by their initiative manager's home: their
+  space is their name, and an initiative manager's hub registers its initiative
+  (`cos.initiative`). `cos status` lists only initiatives with an `initiative.toml`.
+- **Agents opened through the hub** carry it (`--agent --opened-by <id>`), and `cos` passes the
+  channels warning for any tab whose argv loads the channel. `send` types into an agent,
+  `list_agents` lists them; `read_agent` and `close_agent` take an id.
+- **From a shell:** `cos-mcp.py send <id> <text> [--kind --title]` and `cos-mcp.py agents`, for a
+  ticket agent a project's loop started without the hub; every typed message says how to answer.
+- **An initiative's own launcher** can start its initiative manager with the hub: add the
+  arguments `python3 core/lib/hub.py args <home>` prints, and run `hub.py confirm <terminal>` on
+  its tab.
+- **The header line.** "server:cos · no MCP server configured with that name" shows for any channel
+  server given with `--mcp-config` (inline, as a file, before or after the option). The channel
+  works, so it is documented, not worked around.
 
-**From the manager's first live test (12-02):** a question or an FYI to an initiative manager
-had to become an inbox task; now only a mailbox kind is filed, any other kind is only delivered
-(and can't reach a session that isn't running). The header's "server:cos · no MCP server
-configured" line shows for any channel server given with `--mcp-config` (tried inline, as a file,
-and before the option); the channel works, so it is documented, not worked around. `cos status`
-lists only initiatives with an `initiative.toml`: writing one for each initiative is a proposal
-to the owner, not a fix here.
-
-**Open questions (default in bold):**
-1. **Ticket agents get the tools only if their loop's launcher adds the two arguments.**
-   **Default: the shell command** until a loop wants them; the launchers aren't in this repo.
+**Trade-offs kept:**
+1. **Ticket agents get the tools only if their loop's launcher adds the two arguments.** Until
+   then they use the shell command; the launchers aren't in this repo.
 2. **A hub in a session that ignores channels** (an org without `channelsEnabled`) still says it
-   listens, and its messages are pushed into nothing. **Default: accept** (it is the owner's own
-   setup); the alternative is to type into every session and give up the channel.
+   listens, and its messages are pushed into nothing. Accepted: it is the owner's own setup; the
+   alternative is to type into every session and give up the channel.

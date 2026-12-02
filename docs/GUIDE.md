@@ -51,7 +51,8 @@ The manager is a Claude Code **agent**, and this folder is its home:
 - `.claude/agents/manager.md` is a link to `mission.md`, so the mission is the agent's definition
   and system prompt.
 
-So any `claude` started in this folder *is* the manager, and there is only ever one. Agents the
+So once `/install` has written `.claude/settings.json`, any `claude` started in this folder *is*
+the manager, and there is only ever one. Agents the
 manager opens for work start in the initiative's folder instead, where they load that initiative's own
 `CLAUDE.md`, memory and tools. They are never managers.
 
@@ -107,7 +108,8 @@ real Claude sessions, so it costs a few dollars and takes several minutes.
 **Small on purpose.** The mission holds principles, hard limits and the environment; it looks the
 rest up. Procedures live in skills (`session-start`, `route-work`, `signals`, `records`, …); facts
 live in charters, state files and the initiatives' own CLIs. When you correct the manager about how
-it does something, it changes the skill that does it and journals the change. Only a new principle
+it does something, it changes the skill that does it (for a core skill, its
+`overrides/<skill>.md`: section 10) and journals the change. Only a new principle
 or hard limit is a mission diff, and it never changes the mission without your yes: that's a hard
 limit in the mission itself, and the settings ask before any edit to `mission.md`.
 
@@ -182,9 +184,11 @@ others are mapped to their CLIs and less tested.
 
 **Two skills hold the procedures the mission only points to:**
 - `session-start`: what a new session reads and does first (records, the watch, the daily note,
-  the briefing), and how it picks up after a compaction. `manager` sends "Load the session-start
-  skill" as the first prompt; a `SessionStart` hook on `compact` in `.claude/settings.json` says it
-  again after a compaction.
+  the briefing), and how it picks up after a compaction. When `manager` starts it in the Herdr
+  window, it sends "Load the session-start skill" as the first prompt. In a plain terminal
+  (`manager <claude args>`, or no Herdr) nothing is sent: the mission tells the manager to load it
+  at your first message. A `SessionStart` hook on `compact` in `.claude/settings.json` says it again
+  after a compaction.
 - `route-work`: how big a piece of work is and how it starts (a subagent, directly, a ticket, an
   agent in the initiative, `/design` then `/pm`), and the rules every path keeps.
 
@@ -229,7 +233,8 @@ others are mapped to their CLIs and less tested.
 - The `open-agent` skill does it: brief, tab (`herdr-app do tab.new` or `space.new`), confirm with
   `hc ls`, journal, one line to the owner.
 - An initiative without a folder of its own (a client account) gets its agents in its notes folder
-  here, `initiatives/<i>/`, never in the repo's root (anything started there is a manager).
+  here, `initiatives/<i>/`, never in the repo's root (once installed, anything started there is a
+  manager).
 - A command only the owner can run (a login, sudo) goes in a pane beside the manager that shows it
   and runs it when they press Enter: the `command-for-owner` skill. How it went comes back to
   the manager as an `owner_command` signal.
@@ -273,8 +278,10 @@ others are mapped to their CLIs and less tested.
 
 ## 9. When to add a hook
 
-The skeleton ships no hooks: the mission's rules are enough until one of them fails in practice.
-When one does (say the manager keeps forgetting to re-arm the watch), a hook makes the rule
+The skeleton ships one hook: `SessionStart` on `compact` in the settings template, which tells the
+manager to load `session-start` again after a compaction (an initiative manager's settings have the
+same, for its own skill). Beyond that, the mission's rules are enough until one of them fails in
+practice. When one does (say the manager keeps forgetting to re-arm the watch), a hook makes the rule
 automatic. For that case, a Stop hook in your fork's `.claude/settings.json` that reminds it:
 
 ```json
@@ -294,7 +301,7 @@ Add a hook only for a failure you've seen, and journal why.
 | Add a workflow of your own | A skill: `.claude/skills/<your-name>/SKILL.md` |
 | Add a command of your own | `bin/manager-<cmd>` (executable): `manager <cmd>` runs it |
 | Start or stop an initiative | `cos run <i>`, `cos stop <i>`, `cos status` (section 13); its parts in `initiatives/<i>/initiative.toml` |
-| Add an initiative | Ask the manager *(the add-initiative skill comes in step 5)*; it asks whether the initiative gets an initiative manager (section 12) |
+| Add an initiative | Ask the manager. `cos new <i> [--folder F]` (the hub's `new_initiative`) makes its notes, `initiative.toml` and space; the manager asks whether it gets an initiative manager (section 12) |
 | Watch a new kind of event | A signal source: ask the manager, or copy `core/templates/source.py` to `sources/` |
 | Change or turn off a default source | `sources/<its name>.py` replaces `core/sources/<its name>.py` |
 | Keep a question for later | Ask the manager, or `core/bin/ask.py add` |
@@ -312,7 +319,7 @@ Two kinds of files live in a fork, and they never overlap, so pulling improvemen
 
 | Owned by upstream (don't edit in your fork) | Owned by your fork (upstream never ships these) |
 |---|---|
-| `README.md`, `docs/`, `bin/manager` | `mission.md`, `state.md`, `journal.md`, `TODO.md`, `IDEAS.md` |
+| `README.md`, `CLAUDE.md` (for work on the framework; it says nothing to a manager), `docs/`, `bin/manager` | `mission.md`, `state.md`, `journal.md`, `TODO.md`, `IDEAS.md` |
 | `core/` (templates, scripts, default sources and asks, scheduling examples, tests) | `initiatives/`, `reports/`, `archive/`, `briefings/`, `sources/`, `asks/`, `manager.toml` |
 | `.claude/skills/` (the core skills) | `.claude/settings.json`, `overrides/` (your rules for core skills) |
 | `.claude/agents/manager.md` (a link to `mission.md`) | your own skills: `.claude/skills/<any other name>/` |
@@ -363,8 +370,10 @@ without these files:
 
 **Making one:** `python3 core/bin/new-initiative-manager.py <initiative> --repo <its folder>
 --owner "<name>"`, from the manager's home. It adds only what is missing in `initiatives/<i>/`
-(never overwriting a file), then prints the paths to commit and the first tab to start. The
-manager's sources find it by its `manager.toml`; there is nothing to register.
+(never overwriting a file), links the initiative's folder to it as `.manager` (kept out of that
+repo's git by `.git/info/exclude`) when it isn't yet, then prints the paths to commit and the
+`[parts.manager]` lines to add to `initiative.toml`. The manager's sources find it by its
+`manager.toml`; there is nothing to register.
 
 **It runs in the initiative's own folder, not in its home:**
 
@@ -381,8 +390,9 @@ comes from the home (checked with Claude Code 2.1): `--add-dir <home>` loads the
 `.claude/agents` (its mission, as the `initiative-manager` agent) and `.claude/skills`;
 `--settings` loads the home's settings.json, which names the agent, sets `MANAGER_HOME` to the
 home (so `python3 "$MANAGER_HOME/core/bin/signals.py"` and the other core scripts work on it) and
-holds the compaction hook. An initiative's launcher that starts it as the first tab runs this
-command.
+holds the compaction hook. `cos run <i> manager` (section 13) runs this command: to the `manager`
+part's launcher it adds `--add-dir` and `--settings` when the launcher doesn't give them already
+and the home has its settings, then the hub's arguments.
 
 **Mission and skills.** The mission (`core/templates/initiative-mission.md`) is its system prompt
 and stays short: who it is, the scope, what it owns, how it reports, the hard limits. Every
@@ -417,9 +427,14 @@ What happened, the evidence, the recommendation, links.
   14). The hub wakes the initiative manager at once; the `initiative_inbox` source wakes it only
   when the hub couldn't (it skips what the hub delivered). It files the ticket, or does the task.
 - **Up, `outbox/`:** `report`, `escalation` or `decision`, written by the initiative manager with
-  `send`. The hub wakes the manager; the manager's `initiative_reports` source turns each the hub
-  didn't deliver into an `initiative_report` line (escalations and decisions important). Only the
-  hub types into the manager's or an initiative manager's pane, and only when it has no channel.
+  `send`. **The kind is the priority.** An escalation or a decision is pushed into the manager's
+  session and wakes it. A report is low priority: the initiative managers' stream of events (work
+  started, a PR merged, something blocked), sent whenever their state changes so the manager stays
+  aware. The hub files it and never pushes it; the manager's `initiative_reports` source turns it
+  into an info `initiative_report` line that rides along with the next wake or the briefing (alone,
+  it waits 8 hours). The same source raises an important line for an escalation or decision the hub
+  couldn't deliver. Only the hub types into the manager's or an initiative manager's pane, and only
+  when it has no channel.
 
 **The watchdog.** `initiative_watchdog` sends `initiative_silent` when an initiative manager has
 written nothing (no outbox entry, no journal line) for `[instance] initiative_silent_after`
@@ -447,7 +462,7 @@ cos check [<i>]                # validate initiative.toml
 
 Each initiative says what the words mean in `initiatives/<i>/initiative.toml`: its **parts** (a
 command part calls the initiative's own stack CLI; an agent part opens a tab with an agent through
-the initiative's launcher, never a bare `claude`; `manager` is the initiative manager, always tab 1)
+the initiative's launcher, which must be set: plain `claude` is fine, but cos never assumes it; `manager` is the initiative manager, always tab 1)
 and its **profiles** (`default` and any others). The manager edits the file directly and runs
 `cos check` after. The schema and the reasons are in [design/cos-cli.md](design/cos-cli.md).
 `cos stop` touches only the parts it names: never a tab no part names, and an agent that is
@@ -478,7 +493,7 @@ agents are listed: the shells and servers in a space (`term`, `services`) are no
 
 | Tool | Who has it | What it does |
 |---|---|---|
-| `send` | every agent with the hub | A message to an id (or `"manager"`, or an initiative's name for its initiative manager). Between the manager and an initiative manager, a mailbox kind is also filed in the mailbox of section 12 (`task`, `ticket` down; `report`, `escalation`, `decision` up), and a `task` or `ticket` for an initiative manager that isn't running starts it; any other kind (`question`, `fyi`) is only delivered. |
+| `send` | every agent with the hub | A message to an id (or `"manager"`, or an initiative's name for its initiative manager). Between the manager and an initiative manager, a mailbox kind is also filed in the mailbox of section 12 (`task`, `ticket` down; `report`, `escalation`, `decision` up), and a `task` or `ticket` for an initiative manager that isn't running starts it; any other kind (`question`, `fyi`) is only delivered. A `report` to the manager is the exception: low priority, it is filed and queued, never pushed (section 12). |
 | `list_agents` | every agent with the hub | Whom you may message: id, role, tab, status, and whether a message is pushed or typed. |
 | `read_messages` | the managers | The newest mailbox entries sent to this session, whole. |
 | `status`, `start`, `stop`, `check` | the managers | `cos status`, `cos run`, `cos stop`, `cos check` (section 13). |
@@ -521,4 +536,17 @@ To give a project loop's ticket agents the tools too, add the same two arguments
 **There is one hub.** Each session runs its own copy of the server (Claude Code starts stdio
 servers per session); all of them share the registry and the queue. No daemon has to stay up,
 and the mailbox files stay the record in git.
+
+**Adding a message kind.** A mailbox kind lives in several places, and they must agree. A kind in
+`ENTRY_KINDS` with no action in its source crashes that source on the first such message
+(`core/tests/test_message_kinds.py` checks the two). Change all of these together:
+
+1. `core/lib/instance.py`: `ENTRY_KINDS`, and the kinds in its notes on the mailboxes.
+2. The source that reads the box: `ACTIONS` in `core/sources/initiative_reports.py` (`outbox/`) or
+   `core/sources/initiative_inbox.py` (`inbox/`), and the levels in its docstring.
+3. `core/bin/cos-mcp.py`: the `send` tool's description and its `kind` parameter.
+4. This guide: the tree and "The mailboxes" in section 12, and the `send` row above.
+5. `.claude/skills/initiative-manager/SKILL.md`: the kinds it may send or receive.
+6. `core/templates/initiative-mission.md`: how it reports.
+7. `core/templates/PLAYBOOK.md`: the `initiative_report` or `initiative_inbox` section.
 

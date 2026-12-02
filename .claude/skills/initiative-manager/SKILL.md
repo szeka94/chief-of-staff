@@ -19,6 +19,9 @@ Your mission says who you are, what you own and your limits. This skill is how y
   one says `core/…`, `sources/…`, `journal.md` or `overrides/…`, read `$MANAGER_HOME/` before it:
   `python3 "$MANAGER_HOME/core/bin/signals.py" --wait`. A command that needs the home as its
   folder runs in a subshell, `(cd "$MANAGER_HOME" && …)`, so your session stays in the repo.
+- **Paths to the manager's repo are under its `[instance] parent`** (in your `manager.toml`), not
+  your home: a core skill's `docs/…`, `README.md` or `.claude/skills/…` is `<parent>/docs/…` and
+  so on. How initiative managers work is `<parent>/docs/GUIDE.md`, sections 12 to 14.
 - **The manager's skills are not yours.** Its procedures (`session-start`, `install`,
   `route-work`, …) don't load here; the six linked into `$MANAGER_HOME/.claude/skills` do. Your own
   rules for one of them go in `$MANAGER_HOME/overrides/<skill>.md`. The repo's own skills
@@ -59,8 +62,10 @@ file; journal what became of each one.
 
 ## Reporting up: `outbox/`
 One file per thing in `$MANAGER_HOME/outbox/`, never edited once written. Write it with the hub's
-`send` tool (`to: "manager"`, `kind`, `title`, `body`): it names the file, checks the format and
-wakes the manager. Never reach the manager any other way. Only when the hub isn't loaded (no `cos`
+`send` tool (`to: "manager"`, `kind`, `title`, `body`): it names the file and checks the format.
+**The kind is the priority**: a `report` is queued and never wakes the manager (its signal watch
+brings it in with its next wake or briefing); an `escalation` or a `decision` is pushed into its
+session at once. Never reach the manager any other way. Only when the hub isn't loaded (no `cos`
 tools in this session) write the file by hand, in this format; the manager's watch turns each
 into an `initiative_report` line.
 
@@ -76,10 +81,14 @@ title: One short line
 What happened, the evidence, your recommendation, links.
 ```
 
-- `report`: something the manager should know: a milestone, a release ready, the day's summary,
-  anything about another initiative.
-- `escalation`: something stuck or failing that you can't fix within your authority.
-- `decision`: something only the owner can decide, answerable in one line, with your
+- `report` (low priority): your stream of events, so the manager is aware without asking. Send one
+  each time your state's `## Now` changes in a way the manager would want to know: work started, a
+  PR opened or merged, a release ready, something blocked or unblocked, a worker finished, and
+  anything about another initiative. One event per report, the title saying it all ("Checkout: PR
+  #12 merged"), the body a few lines. Don't overdo it: not every step, not what nothing depends on,
+  not a journal line copied up. A quiet day needs none.
+- `escalation` (high, wakes it): something stuck or failing that you can't fix within your authority.
+- `decision` (wakes it): something only the owner can decide, answerable in one line, with your
   recommendation.
 
 All four fields are required; `created` is local time, from `date +%Y-%m-%dT%H:%M`. The format's

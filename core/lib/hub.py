@@ -32,7 +32,9 @@ is never lost to a busy or blocked receiver:
   receiver that has gone is reported back to the sender.
 
 The mailbox files (docs/GUIDE.md section 12) stay the record between the manager and an initiative
-manager; one written by hand is delivered too, once (the ledger in the spool).
+manager; one written by hand is delivered too, once (the ledger in the spool). An initiative
+manager's `report` is the exception (instance.QUEUED): low priority, it is filed and never pushed,
+and the manager's signal watch brings it in with its next wake or briefing.
 
     python3 core/lib/hub.py args <home>          the claude arguments, one per line (bin/manager)
     python3 core/lib/hub.py confirm <terminal>   pass the channels warning in that terminal
@@ -448,6 +450,8 @@ class Dispatcher:
             sender, receiver = ((directory.manager(), directory.initiative_manager(initiative))
                                 if box == "inbox" else
                                 (directory.initiative_manager(initiative), directory.manager()))
+            if meta["kind"] in instance.QUEUED.get(box, ()):
+                continue                        # low priority: the receiver's signal watch brings it in
             if receiver is None:
                 continue                        # not running: it reads its mailbox when it starts
             if sender is None:

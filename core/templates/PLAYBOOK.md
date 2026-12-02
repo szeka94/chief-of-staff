@@ -48,10 +48,13 @@ The manager's side of initiative managers. Sent by `core/sources/initiative_repo
 default) for each new entry in the `outbox/` of an initiative that has an initiative manager
 (`initiatives/<i>/manager.toml` with `kind = "initiative"`). The line names the entry's kind, its
 title and its file; the tag is the initiative. An entry the hub has already put into this session
-(a `<channel source="cos">` message) raises no line.
+(a `<channel source="cos">` message) raises no line. Reports are the initiative managers' event
+stream, low priority: the hub never pushes one, so they arrive only here, riding along with the next
+wake or briefing (alone, a report waits 8 hours).
 - **Do:** read the file. `escalation`: act within your authority, or bring it to {{owner}}.
   `decision`: keep it for the briefing with the recommendation; send the answer back as a `task`
-  with the hub's `send`. `report`: fold it into the picture; the initiative manager keeps the
+  with the hub's `send`. `report`: fold it into the picture (one journal line for the batch is
+  enough); act on one only when it changes what you'd do. The initiative manager keeps the
   initiative's `state.md`. An unreadable entry: read it as it is, and say how to fix its format.
 - **Reaches {{owner}}:** escalations they must act on, at once; decisions in the briefing; reports
   only when they change {{owner}}'s plans.

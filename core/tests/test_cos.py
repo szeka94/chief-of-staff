@@ -422,6 +422,39 @@ class Run(StackBase):
         self.assertEqual(self.herdr.keyed, [("t3", ("enter",))])           # the warning passed
         self.assertNotIn("--dangerously", " ".join(self.herdr.tab_argv("shop", "worker")))
 
+    def test_the_manager_part_gets_its_home_when_the_launcher_lacks_it(self) -> None:
+        self.manager_toml()
+        notes = self.home / "initiatives" / "shop"
+        (notes / ".claude").mkdir()
+        (notes / ".claude" / "settings.json").write_text('{"agent": "initiative-manager"}')
+        self.write('folder = "FOLDER"\nlauncher = "sh"\n[parts]\nmanager = {}\n')
+        argv = self.cos.argv(self.load(), self.load().parts["manager"])
+        self.assertEqual(argv[:3], ["sh", f"--add-dir={notes}", f"--settings={notes}/.claude/settings.json"])
+        self.assertTrue(argv[3].startswith("--mcp-config="))                # then the hub
+        self.assertEqual(argv[-1], "--dangerously-load-development-channels=server:cos")
+
+    def test_a_launcher_that_spells_them_out_is_not_given_them_twice(self) -> None:
+        self.manager_toml()
+        notes = self.home / "initiatives" / "shop"
+        (notes / ".claude").mkdir()
+        (notes / ".claude" / "settings.json").write_text('{"agent": "initiative-manager"}')
+        self.write(f'folder = "FOLDER"\n[parts]\nmanager = {{ launcher = "sh --add-dir {notes} '
+                   f'--settings={notes}/.claude/settings.json" }}\n')
+        argv = self.cos.argv(self.load(), self.load().parts["manager"])
+        self.assertEqual(argv[:5], ["sh", "--add-dir", str(notes), f"--settings={notes}/.claude/settings.json",
+                                    argv[4]])
+        self.assertEqual(sum(a.startswith("--add-dir") for a in argv), 1)
+        self.assertEqual(sum(a.startswith("--settings") for a in argv), 1)
+
+    def test_no_home_settings_no_home_arguments(self) -> None:
+        self.manager_toml()
+        self.write('folder = "FOLDER"\nlauncher = "sh"\n[parts]\nmanager = {}\nagent = {}\n')
+        ini = self.load()
+        self.assertFalse(any(a.startswith(("--add-dir", "--settings")) for a in self.cos.argv(ini, ini.parts["manager"])))
+        (ini.notes / ".claude").mkdir()
+        (ini.notes / ".claude" / "settings.json").write_text("{}")
+        self.assertEqual(self.cos.argv(ini, ini.parts["agent"]), ["sh"])      # only the manager part
+
     def test_the_trust_prompt_is_left_to_the_owner(self) -> None:
         self.manager_toml()
         self.write('launcher = "sh"\n[parts]\nmanager = {}\n')

@@ -1,6 +1,6 @@
 ---
 name: session-start
-description: How the manager starts a session, and how it picks up again after a compaction - read the records, arm the signal watch, write the daily note if it's due, flush what's waiting, brief the owner. Use at the first prompt of every new manager session ("Load the session-start skill…", sent by `manager`), whenever the SessionStart hook says the context was compacted, and when you're unsure what was going on.
+description: How the manager starts a session, and how it picks up again after a compaction - read the records, arm the signal watch, write the daily note if it's due, flush what's waiting, brief the owner. Use at the first prompt of every new manager session ("Load the session-start skill…", sent by `manager` in the Herdr window; in a plain terminal, at the owner's first message), whenever the SessionStart hook says the context was compacted, and when you're unsure what was going on.
 ---
 
 # Starting a session
