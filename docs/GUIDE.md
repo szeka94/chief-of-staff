@@ -462,7 +462,7 @@ cos check [<i>]                # validate initiative.toml
 
 Each initiative says what the words mean in `initiatives/<i>/initiative.toml`: its **parts** (a
 command part calls the initiative's own stack CLI; an agent part opens a tab with an agent through
-the initiative's launcher, never a bare `claude`; `manager` is the initiative manager, always tab 1)
+the initiative's launcher, which must be set: plain `claude` is fine, but cos never assumes it; `manager` is the initiative manager, always tab 1)
 and its **profiles** (`default` and any others). The manager edits the file directly and runs
 `cos check` after. The schema and the reasons are in [design/cos-cli.md](design/cos-cli.md).
 `cos stop` touches only the parts it names: never a tab no part names, and an agent that is

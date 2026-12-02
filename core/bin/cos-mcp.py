@@ -368,7 +368,7 @@ class Hub:
         ini = self.load(self.mine(initiative))
         if not ini.launcher:
             raise Refused(f"{initiative}: initiative.toml has no launcher, and an agent never starts as a "
-                          "bare claude: add `launcher` (check)")
+                          "bare claude by default: add `launcher` (plain \"claude\" is fine) (check)")
         if tab in ini.parts or tab == ini_lib.MANAGER or any(p.tab == tab for p in ini.parts.values()):
             raise Refused(f"{tab!r} is a part of {initiative}: start it with start")
         task = " ".join(task.split())

@@ -89,7 +89,7 @@ args    = ["--workspace", "x"]
 | `up` | a shell check, exit 0 = running. With it, cos runs `run` in the foreground and then waits up to `wait` s for `up`. Without it, `run` goes in a tab named after the part, and the tab's terminal being live is "running" | — |
 | `stop` | the command that stops it (with `up`); without `up`, stop closes the tab | — |
 | `wait` | seconds `up` may take to pass after `run` (default 60) | — |
-| `launcher` | — | the command that starts the agent (default: the top-level `launcher`). Required one way or the other: cos never starts a bare `claude` |
+| `launcher` | — | the command that starts the agent (default: the top-level `launcher`). Required one way or the other: cos never falls back to a bare `claude` (writing `launcher = "claude"` is fine) |
 | `prompt` | — | a file (relative to this folder), sent as the first message "Read `<path>` and follow it." |
 | `task` | — | a literal first message instead of `prompt` |
 | `mcp` | — | MCP server names, each defined in `[mcp.<name>]` here or in the folder's `.mcp.json`; the `[mcp]` ones are passed as `--mcp-config` |
