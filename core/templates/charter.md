@@ -15,7 +15,8 @@ in state.md.
 <!-- Keep the lines that apply; a client account or a marketing push may have none of the code ones. -->
 - Its own folder: `{{path}}` (sees these notes as `.manager/`), or none: agents work in this folder
 - Repo: `{{owner/repo}}` → `{{base}}` · board: {{board}} · ticket format: {{where its conventions live}}
-- How an agent starts here: `{{launcher}}` · envs: {{local / staging / production}}
+- How an agent starts here: `cos run {{name}}` for its parts, the hub's `open_agent` for the rest,
+  both through the `launcher` in `initiative.toml` (`{{launcher}}`) · envs: {{local / staging / production}}
 - Its CLI, if any: `{{cli}}` · its own memory: {{its CLAUDE.md and agent memory}}
 - Documents, drives, accounts: {{where the rest lives}}
 

@@ -19,6 +19,9 @@ Your mission says who you are, what you own and your limits. This skill is how y
   one says `core/…`, `sources/…`, `journal.md` or `overrides/…`, read `$MANAGER_HOME/` before it:
   `python3 "$MANAGER_HOME/core/bin/signals.py" --wait`. A command that needs the home as its
   folder runs in a subshell, `(cd "$MANAGER_HOME" && …)`, so your session stays in the repo.
+- **Paths to the manager's repo are under its `[instance] parent`** (in your `manager.toml`), not
+  your home: a core skill's `docs/…`, `README.md` or `.claude/skills/…` is `<parent>/docs/…` and
+  so on. How initiative managers work is `<parent>/docs/GUIDE.md`, sections 12 to 14.
 - **The manager's skills are not yours.** Its procedures (`session-start`, `install`,
   `route-work`, …) don't load here; the six linked into `$MANAGER_HOME/.claude/skills` do. Your own
   rules for one of them go in `$MANAGER_HOME/overrides/<skill>.md`. The repo's own skills

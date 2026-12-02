@@ -16,4 +16,5 @@ A branch off `{{base}}` and a pull request into it; or, for an investigation, a 
 ## Limits
 The charter's hard limits that apply, and anything {{owner}} said.
 
-Write for {{owner}}: plain words, outcomes first. Blockers and milestones go to the manager.
+Write for {{owner}}: plain words, outcomes first. Blockers and milestones go, with the hub's
+`send`, to whoever opened you (or the initiative's initiative manager, when it has one).

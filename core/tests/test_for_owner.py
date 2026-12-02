@@ -175,6 +175,30 @@ class PaneTest(unittest.TestCase):
         self.assertIn("was not run", line["text"])
 
 
+class HelpTest(unittest.TestCase):
+    """`--help` prints the docstring and writes nothing: it is never taken as the owner's command."""
+
+    def test_help_prints_the_docstring_and_writes_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            for flag in (["--help"], ["-h"], ["--home", str(home), "--help"]):
+                env = {k: v for k, v in os.environ.items() if k != "MANAGER_HOME"}
+                env["MANAGER_HOME"] = str(home)
+                r = subprocess.run([sys.executable, str(RUNNER), *flag], env=env, stdin=subprocess.DEVNULL,
+                                   capture_output=True, text=True, timeout=30)
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertIn("Run one command for the owner", r.stdout)
+                self.assertNotIn("For you to run", r.stdout)
+            self.assertEqual(list(home.iterdir()), [])
+
+    def test_help_in_a_terminal_does_not_leave_a_shell(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            screen = drive([str(RUNNER), "--help"], {"MANAGER_HOME": tmp})
+            self.assertIn("Run one command for the owner", screen)
+            self.assertNotIn("Press Enter", screen)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
+
 class InitiativePaneTest(unittest.TestCase):
     """An initiative manager's pane: its home is initiatives/<i>/ with a `core` link to the manager's
     core, and the new pane has no MANAGER_HOME. The result must return to the home that asked."""

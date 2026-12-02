@@ -1,6 +1,6 @@
 ---
 name: install
-description: Turn a fresh clone of chief-of-staff into the owner's working manager (started by `./bin/manager` on its first run). Interviews the owner (name, what they want from a manager, where their initiatives are), creates the manager's files from core/templates, links each initiative to its folder, and writes .claude/settings.json last, after which `claude` in this folder starts as the manager. Use on "/install", "set this up", or when the repo has no .claude/settings.json yet.
+description: Turn a fresh clone of chief-of-staff into the owner's working manager (started by `./bin/manager` on its first run). Interviews the owner (name, what they want from a manager, where their initiatives are), creates the manager's files from core/templates, links each initiative to its folder, and writes .claude/settings.json last, after which `claude` in this folder starts as the manager. Use only on "/install", or when `./bin/manager` starts it on a first run; never for work on the framework's code, even in a clone with no .claude/settings.json.
 ---
 
 # Install
@@ -18,6 +18,9 @@ Herdr, don't schedule the archive, don't put `manager` on PATH, don't edit shell
 link into an initiative outside the sandbox. For each of those, show the command you would have run.
 
 ## 0. Check where you are
+
+Run this only on `/install`, or when `./bin/manager` started it on a first run. Never for work on
+the framework's code, even in a clone with no `.claude/settings.json` (`docs/CONTRIBUTING.md`).
 
 - The current directory is the repo root (it holds `core/templates/` and `README.md`).
 - If `.claude/settings.json` already exists, this fork is installed. Say so and stop, unless the
@@ -79,8 +82,9 @@ folder, repo or what they called it) and a kind (codebase, client, marketing, or
 For each one with a folder:
 - is it a git repo; its remote (`git -C <path> remote get-url origin`) and default branch;
 - its `CLAUDE.md` and README: one line on what it is;
-- a launcher (`command -v claude-<name>`) or initiative CLI (`command -v <name>`), if any; otherwise
-  an agent starts there with plain `claude` in the folder;
+- a launcher (`command -v claude-<name>`) or initiative CLI (`command -v <name>`), if any, and its
+  envs; otherwise its launcher is plain `claude` in the folder, written down in its
+  `initiative.toml` (section 2);
 
 An initiative without a folder has its notes here only; its agents start in `initiatives/<i>/`.
 
@@ -118,7 +122,11 @@ not lost: section 2 turns each into an ask, which the manager brings back in a l
 
 ## 2. Create the files
 
-Copy each template from `core/templates/` to its place, then fill it:
+First, for each initiative, `python3 core/bin/cos.py new <i> --folder "<its folder>"` (no
+`--folder` for one without a folder). It makes `initiatives/<i>/` with `charter.md`, `state.md`
+and `initiative.toml` from the templates, never over a file that exists, and opens the
+initiative's Herdr space. Then copy each other template from `core/templates/` to its place, and
+fill them all:
 
 | Template | Goes to |
 |---|---|
@@ -127,8 +135,9 @@ Copy each template from `core/templates/` to its place, then fill it:
 | `journal.md` | `journal.md` |
 | `TODO.md` | `TODO.md` |
 | `IDEAS.md` | `IDEAS.md` |
-| `charter.md` | `initiatives/<i>/charter.md`, one per initiative |
-| `initiative-state.md` | `initiatives/<i>/state.md`, one per initiative |
+| `charter.md` | `initiatives/<i>/charter.md`, one per initiative (made by `cos new`) |
+| `initiative-state.md` | `initiatives/<i>/state.md`, one per initiative (made by `cos new`) |
+| `initiative.toml` | `initiatives/<i>/initiative.toml`, one per initiative (made by `cos new`) |
 | `manager.toml` | `manager.toml`, only when the owner answered the secrets question |
 
 Also create `initiatives/<i>/briefs/`, `initiatives/<i>/reports/`, `reports/`, `briefings/`,
@@ -146,11 +155,17 @@ templates stay in `core/templates/`; the manager reads them from there.
 - Where you have nothing for a section, leave the section out rather than writing "none".
 - The mission's `People` section is left out at install: the owner adds people later by telling
   the manager who it should know about.
+- In each `initiative.toml`: set `launcher` to how an agent starts there, its launcher with the
+  env named (`claude-shop --local`), or `"claude"` when it has none; under `[parts]`, add
+  `agent = {}`; under `[profiles]`, `default = ["agent"]`. The hub's `open_agent` starts every
+  agent through that launcher, and refuses an initiative without one.
 - Keep the mission's principles as they are. The mission stays small: the owner's later corrections
-  go into the skills that run each procedure, and only principles and hard limits into the mission.
+  go into the skills that run each procedure (a core skill's in `overrides/<skill>.md`), and only
+  principles and hard limits into the mission.
 
 **Check:** `grep -rn '{{' mission.md state.md journal.md TODO.md IDEAS.md initiatives/ sources/` prints
-nothing (add `manager.toml` when it exists). With a `manager.toml`,
+nothing (add `manager.toml` when it exists), and `python3 core/bin/cos.py check` says ok for each
+initiative. With a `manager.toml`,
 `python3 core/bin/secret.py provider` prints the provider.
 
 **Asks.** For each question the owner skipped (other than the secrets one), keep it as an ask:
@@ -190,11 +205,12 @@ own initiative manager, an agent that holds it in depth all day (docs/GUIDE.md s
 Recommend **yes** for one with ongoing development or operations to run, **no** for a small or
 dormant one. Never decide it yourself. One without a folder of its own gets none: don't ask.
 
-- **Yes:** `python3 core/bin/new-initiative-manager.py <i> --repo "<its folder>" --owner "<name>"`,
-  then commit the paths it prints, by name. The initiative's launcher must start the initiative
-  manager as the first tab of its space, with the command the script prints: say so, and who
-  changes the launcher. With no launcher yet, you start it yourself that way whenever you open the
-  initiative's space (the `open-agent` skill), until it has one.
+- **Yes:** `python3 core/bin/new-initiative-manager.py <i> --repo "<its folder>" --owner "<name>"`
+  (it makes the `.manager` link above when it is missing; in debug mode, only for a folder inside
+  the sandbox), then commit the paths it prints, by name. Add the `[parts.manager]` lines it prints
+  to `initiatives/<i>/initiative.toml`, put `manager` first in its `default` profile, and run
+  `python3 core/bin/cos.py check <i>`: from then on `cos run <i>` starts the initiative manager
+  as the first tab of its space.
 - **No:** write `- **Initiative manager:** none (<owner>, YYYY-MM-DD)` in the charter's
   `## Who decides`, so it isn't asked again. You keep covering the initiative yourself.
 - **Later, or skipped:** leave it. The `recommend` source (a core default) asks again in a
@@ -224,8 +240,9 @@ works from anywhere. Skip this section in debug mode.
 1. Check: `readlink ~/.local/bin/manager` points at this repo's `bin/manager`, and
    `command -v manager` finds it (`~/.local/bin` is on PATH since the Herdr section).
 2. If `bin/manager` left it alone because another `manager` was already there: tell the owner what
-   that one is, and offer a different name (recommend `cos`). With their OK:
-   `ln -s "<this repo>/bin/manager" ~/.local/bin/cos`, and use that name in the hand-over.
+   that one is, and offer a different name (recommend `mgr`; not `cos`, which `bin/manager` links
+   to `core/bin/cos.py`). With their OK: `ln -s "<this repo>/bin/manager" ~/.local/bin/mgr`, and
+   use that name in the hand-over.
 
 ### A launcher
 
