@@ -108,7 +108,8 @@ real Claude sessions, so it costs a few dollars and takes several minutes.
 **Small on purpose.** The mission holds principles, hard limits and the environment; it looks the
 rest up. Procedures live in skills (`session-start`, `route-work`, `signals`, `records`, …); facts
 live in charters, state files and the initiatives' own CLIs. When you correct the manager about how
-it does something, it changes the skill that does it and journals the change. Only a new principle
+it does something, it changes the skill that does it (for a core skill, its
+`overrides/<skill>.md`: section 10) and journals the change. Only a new principle
 or hard limit is a mission diff, and it never changes the mission without your yes: that's a hard
 limit in the mission itself, and the settings ask before any edit to `mission.md`.
 

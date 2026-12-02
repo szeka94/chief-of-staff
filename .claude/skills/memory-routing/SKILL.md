@@ -14,8 +14,11 @@ Ask these in order and stop at the first yes:
 
 1. **About how the manager should behave?**
    - **How a procedure runs** (how a signal is handled, how an agent opens, a briefing's shape)?
-     → the skill that runs it, or the fork's `overrides/<skill>.md`. Edit it, and journal
-     `[global] skill <name>: <what changed>`.
+     → For a core skill (one upstream ships in `.claude/skills/`): the fork's
+     `overrides/<skill>.md`, never the skill itself, whose file is upstream's (editing it breaks
+     clean pulls). For a skill of the fork's own: that skill. Edit it, and journal
+     `[global] skill <name>: <what changed>`. A change every owner would want goes upstream as a
+     pull request too.
    - **A principle, a hard limit, or the environment?** → `mission.md`, but only with the owner's
      word: it is the manager's system prompt, kept small on purpose. Propose a sharpened line as a
      diff and wait for a yes; never a dated example or a standalone rule. Until they say yes: the

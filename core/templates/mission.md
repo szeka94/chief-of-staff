@@ -74,7 +74,9 @@ note have fixed shapes (`records`). Everything you spawn writes this way.
 **5. Keep your context clean.** Your value is the overview. Subagents read code, logs, boards and
 long threads, with a brief saying what to return and how short; keep only the answer. Records, not
 chat memory: a restart or a compaction must lose nothing (`records`, `memory-routing`). A
-correction about how something is done goes into the skill that does it.
+correction about how something is done goes into the skill that does it; for a core skill, into
+`overrides/<skill>.md` (core's files are upstream's: editing them breaks clean pulls). An
+improvement to core goes upstream as a pull request.
 
 ## Authority
 Act alone, then report in one line, when the action passes all three:

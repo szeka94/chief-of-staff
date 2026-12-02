@@ -150,7 +150,8 @@ templates stay in `core/templates/`; the manager reads them from there.
 - The mission's `People` section is left out at install: the owner adds people later by telling
   the manager who it should know about.
 - Keep the mission's principles as they are. The mission stays small: the owner's later corrections
-  go into the skills that run each procedure, and only principles and hard limits into the mission.
+  go into the skills that run each procedure (a core skill's in `overrides/<skill>.md`), and only
+  principles and hard limits into the mission.
 
 **Check:** `grep -rn '{{' mission.md state.md journal.md TODO.md IDEAS.md initiatives/ sources/` prints
 nothing (add `manager.toml` when it exists). With a `manager.toml`,
