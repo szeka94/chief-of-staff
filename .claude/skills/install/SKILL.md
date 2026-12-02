@@ -1,6 +1,6 @@
 ---
 name: install
-description: Turn a fresh clone of chief-of-staff into the owner's working manager (started by `./bin/manager` on its first run). Interviews the owner (name, what they want from a manager, where their initiatives are), creates the manager's files from core/templates, links each initiative to its folder, and writes .claude/settings.json last, after which `claude` in this folder starts as the manager. Use on "/install", "set this up", or when the repo has no .claude/settings.json yet.
+description: Turn a fresh clone of chief-of-staff into the owner's working manager (started by `./bin/manager` on its first run). Interviews the owner (name, what they want from a manager, where their initiatives are), creates the manager's files from core/templates, links each initiative to its folder, and writes .claude/settings.json last, after which `claude` in this folder starts as the manager. Use only on "/install", or when `./bin/manager` starts it on a first run; never for work on the framework's code, even in a clone with no .claude/settings.json.
 ---
 
 # Install
@@ -18,6 +18,9 @@ Herdr, don't schedule the archive, don't put `manager` on PATH, don't edit shell
 link into an initiative outside the sandbox. For each of those, show the command you would have run.
 
 ## 0. Check where you are
+
+Run this only on `/install`, or when `./bin/manager` started it on a first run. Never for work on
+the framework's code, even in a clone with no `.claude/settings.json` (`docs/CONTRIBUTING.md`).
 
 - The current directory is the repo root (it holds `core/templates/` and `README.md`).
 - If `.claude/settings.json` already exists, this fork is installed. Say so and stop, unless the
