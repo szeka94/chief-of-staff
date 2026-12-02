@@ -522,3 +522,16 @@ To give a project loop's ticket agents the tools too, add the same two arguments
 servers per session); all of them share the registry and the queue. No daemon has to stay up,
 and the mailbox files stay the record in git.
 
+**Adding a message kind.** A mailbox kind lives in several places, and they must agree. A kind in
+`ENTRY_KINDS` with no action in its source crashes that source on the first such message
+(`core/tests/test_message_kinds.py` checks the two). Change all of these together:
+
+1. `core/lib/instance.py`: `ENTRY_KINDS`, and the kinds in its notes on the mailboxes.
+2. The source that reads the box: `ACTIONS` in `core/sources/initiative_reports.py` (`outbox/`) or
+   `core/sources/initiative_inbox.py` (`inbox/`), and the levels in its docstring.
+3. `core/bin/cos-mcp.py`: the `send` tool's description and its `kind` parameter.
+4. This guide: the tree and "The mailboxes" in section 12, and the `send` row above.
+5. `.claude/skills/initiative-manager/SKILL.md`: the kinds it may send or receive.
+6. `core/templates/initiative-mission.md`: how it reports.
+7. `core/templates/PLAYBOOK.md`: the `initiative_report` or `initiative_inbox` section.
+
