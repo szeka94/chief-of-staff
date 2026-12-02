@@ -14,6 +14,7 @@ import textwrap
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "core" / "lib"))
@@ -68,7 +69,10 @@ class Base(unittest.TestCase):
                                     "cos.pid": ALIVE}}
         self.clock = Clock()
         self.t = [time.time() + 100]
-        self.spool = hub.Spool(root / "spool")
+        env = mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(root / "run")})
+        env.start()
+        self.addCleanup(env.stop)
+        self.spool = hub.Spool(instance.hub_dir())
         self.pushed = {}
 
     def tearDown(self) -> None:
@@ -128,6 +132,33 @@ class Registry(Base):
     def test_a_dead_server_does_not_listen(self) -> None:
         self.herdr.labels["t2"]["cos.pid"] = "999999999"
         self.assertFalse(hub.discover(self.herdr, self.home).get("t2").listens)
+
+
+class WithoutInitiativeToml(Base):
+    """An initiative with an initiative manager's home but no initiative.toml yet (most of them,
+    before they move to cos): its space is its name, its initiative manager says who it is."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.shop / "initiative.toml").unlink()
+        self.herdr.labels["t2"]["cos.initiative"] = "shop"
+
+    def test_it_is_known_and_its_agents_found(self) -> None:
+        d = hub.discover(self.herdr, self.home)
+        self.assertEqual((d.get("t2").role, d.get("t2").initiative), ("initiative-manager", "shop"))
+        self.assertEqual((d.get("t3").role, d.get("t3").initiative), ("ticket-agent", "shop"))
+        self.assertIn("shop", hub.known(self.home))
+
+    def test_the_manager_reaches_it_by_name(self) -> None:
+        manager, im = self.hub(self.home, "t1"), self.hub(self.shop, "t2")
+        self.assertIn("sent to t2", manager.send("shop", "Details.", "task", "Ship it"))
+        self.assertEqual(im.dispatch.run_once(), 1)
+        self.assertIn("t3  ticket agent of shop", im.list_agents())
+
+    def test_its_initiative_manager_registers_its_initiative(self) -> None:
+        hub.register(self.herdr, "t6", hub.INITIATIVE_MANAGER, channel=True, initiative="shop")
+        self.assertEqual(self.herdr.labels["t6"]["cos.initiative"], "shop")
+        self.assertEqual(hub.discover(self.herdr, self.home).get("t6").initiative, "shop")
 
 
 class Rules(Base):
@@ -195,6 +226,19 @@ class Delivery(Base):
         manager.dispatch.run_once()
         self.assertEqual(self.pushed["t1"][-1][1]["kind"], "decision")
         self.assertIn("Recommend A.", manager.read_messages())
+
+    def test_a_delivered_entry_does_not_wake_its_receiver_again(self) -> None:
+        manager, im = self.hub(self.home, "t1"), self.hub(self.shop, "t2")
+        manager.send("shop", "A.", "task", "Delivered")
+        entry = next((self.shop / "inbox").iterdir())
+        os.utime(entry, (OLD, OLD))
+        self.assertFalse(instance.delivered(entry))                # queued, not in the session yet
+        im.dispatch.run_once()
+        self.assertTrue(instance.delivered(entry))
+        by_hand = instance.write_entry(self.shop / "inbox", "task", "shop", "Not through the hub", "B.")
+        os.utime(by_hand, (OLD + 1, OLD + 1))
+        memory = {"seen": []}                                      # a signal source that has read before
+        self.assertEqual(instance.unseen(self.shop / "inbox", memory, time.time()), [by_hand])
 
     def test_the_record_needs_a_mailbox_kind(self) -> None:
         manager, im = self.hub(self.home, "t1"), self.hub(self.shop, "t2")

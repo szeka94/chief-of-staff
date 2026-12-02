@@ -3,7 +3,8 @@
 **Agents.** Every agent is a live Herdr terminal running a coding agent; its id is the terminal's
 address (`t1x2`, what Herdr puts in `HC_TERMINAL_ID`). The **registry** is Herdr's own labels on
 those terminals: each `cos` MCP server (core/bin/cos-mcp.py) labels its session's terminal when it
-starts (`cos=1`, `cos.role`, `cos.hub`, `cos.pid`, `cos.opened_by`) and clears them when it ends, so
+starts (`cos=1`, `cos.role`, `cos.initiative`, `cos.hub`, `cos.pid`, `cos.opened_by`) and clears
+them when it ends, so
 the registry lives and dies with the terminals. An agent that never loaded the hub (a ticket
 agent a project's loop started) is still found, from where it runs:
 
@@ -45,11 +46,9 @@ Python 3.9+, standard library only.
 from __future__ import annotations
 
 import datetime
-import hashlib
 import json
 import os
 import sys
-import tempfile
 import time
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
@@ -72,7 +71,7 @@ MANAGER, INITIATIVE_MANAGER, AGENT, TICKET_AGENT, OTHER = (
     "manager", "initiative-manager", "agent", "ticket-agent", "other")
 ROLE_NAMES = {MANAGER: "manager", INITIATIVE_MANAGER: "initiative manager", AGENT: "agent",
               TICKET_AGENT: "ticket agent", OTHER: "agent outside the initiatives"}
-LABELS = ("cos", "cos.role", "cos.hub", "cos.pid", "cos.opened_by")
+LABELS = ("cos", "cos.role", "cos.initiative", "cos.hub", "cos.pid", "cos.opened_by")
 
 
 def claude_args(home: Path, opened_by: Optional[str] = None) -> List[str]:
@@ -170,12 +169,21 @@ def initiatives(home: Path) -> Dict[str, "ini_lib.Initiative"]:
     return {name: ini_lib.load(home, name) for name in ini_lib.names(home)}
 
 
+def known(home: Path) -> List[str]:
+    """Every initiative the hub can name: those with an initiative.toml, and those with an
+    initiative manager's home (initiatives/<i>/manager.toml) but no initiative.toml yet."""
+    return sorted(set(ini_lib.names(home)) | set(instance.initiative_managers(home)))
+
+
 def discover(herdr, home: Path) -> Directory:
     """The live agents: the registry's labels where an agent has the hub, its place where not."""
     snap = herdr.snapshot()
     registered = herdr.labeled()
     inis = initiatives(home)
     by_space = {ini.space: name for name, ini in inis.items()}
+    for name in instance.initiative_managers(home):           # no initiative.toml: its space is its name
+        if name not in inis:
+            by_space.setdefault(name, name)
     im_tab = {name: ini.parts[ini_lib.MANAGER].tab for name, ini in inis.items() if ini_lib.MANAGER in ini.parts}
     found: List[Agent] = []
     for space in snap.spaces:
@@ -187,7 +195,7 @@ def discover(herdr, home: Path) -> Directory:
                 labels = registered.get(tid, {})
                 if not term.get("app") and not labels:
                     continue                    # a shell or a server: not an agent
-                ini = by_space.get(sname, "")
+                ini = labels.get("cos.initiative") or by_space.get(sname, "")
                 role = labels.get("cos.role") or (
                     MANAGER if sname == MANAGER_SPACE and tname == MANAGER_TAB else
                     INITIATIVE_MANAGER if ini and tname == im_tab.get(ini) else
@@ -202,9 +210,10 @@ def discover(herdr, home: Path) -> Directory:
     return Directory(found)
 
 
-def register(herdr, address: str, role: str, channel: bool, opened_by: str = "") -> None:
-    herdr.label(address, {"cos": "1", "cos.role": role, "cos.hub": "channel" if channel else "tools",
-                          "cos.pid": str(os.getpid()), "cos.opened_by": opened_by})
+def register(herdr, address: str, role: str, channel: bool, opened_by: str = "", initiative: str = "") -> None:
+    herdr.label(address, {"cos": "1", "cos.role": role, "cos.initiative": initiative,
+                          "cos.hub": "channel" if channel else "tools", "cos.pid": str(os.getpid()),
+                          "cos.opened_by": opened_by})
 
 
 def unregister(herdr, address: str) -> None:
@@ -214,8 +223,7 @@ def unregister(herdr, address: str) -> None:
 # --- the spool ------------------------------------------------------------------------------------
 
 def default_spool() -> Path:
-    run = os.environ.get("XDG_RUNTIME_DIR")
-    return Path(run) / "cos-hub" if run else Path(tempfile.gettempdir()) / f"cos-hub-{os.getuid()}"
+    return instance.hub_dir()
 
 
 class Spool:
@@ -281,7 +289,7 @@ class Spool:
         seen = self.root / "seen"
         seen.mkdir(parents=True, exist_ok=True)
         try:
-            fd = os.open(seen / hashlib.sha1(key.encode()).hexdigest(), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            fd = os.open(seen / instance.ledger_name(key), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         except FileExistsError:
             return False
         os.close(fd)
@@ -359,6 +367,7 @@ class Dispatcher:
             if msg.get("file"):
                 meta["file"] = msg["file"]
             self.push(render(msg, typed=False, receiver_has_hub=True), meta)
+            self.delivered(msg)
             claimed.unlink()
             n += 1
         return n
@@ -383,9 +392,15 @@ class Dispatcher:
                 except HerdrError:              # blocked on a dialog, or busy with the owner's draft
                     self.spool.release(claimed, retry_at=self.now() + RETRY)
                     break                       # keep the order: the rest waits behind it
+                self.delivered(msg)
                 claimed.unlink()
                 n += 1
         return n
+
+    def delivered(self, msg: dict) -> None:
+        """A mailbox entry is in its receiver's session: its signal source passes it over."""
+        if msg.get("file"):
+            self.spool.mark(f"delivered:{Path(msg['file']).resolve()}")
 
     def bounce(self, msg: dict, why: str) -> None:
         if msg["from"] in ("hub", "") or msg["kind"] == "undelivered":
@@ -426,7 +441,7 @@ class Dispatcher:
         return n
 
     def seen(self, path: Path) -> bool:
-        return (self.spool.root / "seen" / hashlib.sha1(str(path).encode()).hexdigest()).exists()
+        return (self.spool.root / "seen" / instance.ledger_name(str(path))).exists()
 
 
 def main(argv: List[str]) -> int:
