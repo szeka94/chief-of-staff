@@ -150,6 +150,14 @@ once its check passes, so "done" means the answer is recorded. `core/bin/ask.py`
 `ask-owner` skill the rules; the setup turns every question you skipped into one, and core ships
 the first: "Which secrets manager do you use?"
 
+**Recommendations.** The setup grows with you instead of asking everything at install time. The
+`recommend` source (a core default) looks for ways your setup could work better and puts one at a
+time to you as an ask, so it is held to the same limits: two questions a day, "later" snoozes it,
+and "skip" means it is never made again. For now it makes two: an active initiative with a folder
+of its own could get an initiative manager (section 12), and an initiative manager that has
+worked three days could write down its own start-up rules (`overrides/initiative-manager.md`). Each
+closes by itself once the thing exists. The checks are in `core/sources/recommend.py`.
+
 **Secrets: `manager.toml [secrets]`.** Which secrets manager you use (Infisical, 1Password,
 Doppler, Bitwarden or none), its server, the folder its CLI is linked from, the default
 environment, and your login command. No values, ever: the file is in git. Agents and sources read
@@ -241,7 +249,7 @@ others are mapped to their CLIs and less tested.
   every wake.
 - **A source** is one Python file in `sources/`: a class with `every` (seconds between polls) and
   `poll(memory)`, returning only what's new. The watch saves `memory` for it.
-- **Default sources** ship in `core/sources/` and run in every fork (`ask_owner`, and the
+- **Default sources** ship in `core/sources/` and run in every fork (`ask_owner`, `recommend`, and the
   initiative-manager ones of section 12, which do nothing until there is one). A file of the same name in
   `sources/` replaces one; an empty file turns it off.
 - **The wait is the interface.** A source never decides when the manager wakes; it says how long

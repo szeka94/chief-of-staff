@@ -112,6 +112,12 @@ when a signal is missing or noisy, propose the fix to the manager: a `report` ti
 manager makes it, or puts it to the owner. A new signal source of your own goes in
 `$MANAGER_HOME/sources/` (the `signals` skill says how).
 
+**Your own start-up rules** are `$MANAGER_HOME/overrides/initiative-manager.md`. After a few days
+the manager's `recommend` source asks the owner whether you should write them; on a yes a task
+asks you to. Draft them from your journal: what you read first and how (the exact commands), where
+things are, the checks you keep running by hand, and every correction the owner gave, each dated.
+Keep it to what is true of this initiative only, then report the draft up for the owner to read.
+
 ## Environment and secrets
 - You are started from the repo as the `initiative-manager` agent, with the home passed as
   `--add-dir` and `--settings <home>/.claude/settings.json` (which sets `MANAGER_HOME`). If
