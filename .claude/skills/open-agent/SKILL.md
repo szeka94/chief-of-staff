@@ -85,7 +85,8 @@ herdr-app do space.new '{"name": "<initiative>", "folder": "<where>", "tab": "<t
 - Read its screen: `hc read <t>`; wait until it stops working: `hc wait <t>`.
 - Answer it or nudge it: the hub's `send` to its id. Only without the hub: `hc send <t> "<one line>"`
   (types the line and presses Enter).
-- When its report or pull request has landed: link it from the TODO, tell the owner, and close
+- When its report or pull request has landed: link it from the TODO when you keep one (an
+  initiative manager keeps none: its journal and `state.md`), tell the owner, and close
   the tab (`herdr-app do tab.close '{"id": "<tab id>", "confirmed": true}'`). No stale tabs.
 
 ## Your fork's own rules

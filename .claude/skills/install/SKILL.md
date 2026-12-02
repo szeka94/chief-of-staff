@@ -224,8 +224,9 @@ works from anywhere. Skip this section in debug mode.
 1. Check: `readlink ~/.local/bin/manager` points at this repo's `bin/manager`, and
    `command -v manager` finds it (`~/.local/bin` is on PATH since the Herdr section).
 2. If `bin/manager` left it alone because another `manager` was already there: tell the owner what
-   that one is, and offer a different name (recommend `cos`). With their OK:
-   `ln -s "<this repo>/bin/manager" ~/.local/bin/cos`, and use that name in the hand-over.
+   that one is, and offer a different name (recommend `mgr`; not `cos`, which `bin/manager` links
+   to `core/bin/cos.py`). With their OK: `ln -s "<this repo>/bin/manager" ~/.local/bin/mgr`, and
+   use that name in the hand-over.
 
 ### A launcher
 

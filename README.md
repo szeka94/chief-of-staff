@@ -35,7 +35,8 @@ changed.
 ## Initiative managers
 An initiative that needs a whole day of attention gets its own initiative manager: a second
 instance scoped to that one initiative, running in the initiative's own folder, owning its feature
-work end to end and reporting up to the manager through files. The manager asks you which
+work end to end and reporting up to the manager through the hub, the one channel every agent
+talks through (each report is also kept as a file, in git). The manager asks you which
 initiatives get one. Starting the initiative starts it as the first tab.
 You still hear one voice for the whole portfolio.
 

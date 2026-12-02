@@ -51,7 +51,8 @@ The manager is a Claude Code **agent**, and this folder is its home:
 - `.claude/agents/manager.md` is a link to `mission.md`, so the mission is the agent's definition
   and system prompt.
 
-So any `claude` started in this folder *is* the manager, and there is only ever one. Agents the
+So once `/install` has written `.claude/settings.json`, any `claude` started in this folder *is*
+the manager, and there is only ever one. Agents the
 manager opens for work start in the initiative's folder instead, where they load that initiative's own
 `CLAUDE.md`, memory and tools. They are never managers.
 
@@ -182,9 +183,11 @@ others are mapped to their CLIs and less tested.
 
 **Two skills hold the procedures the mission only points to:**
 - `session-start`: what a new session reads and does first (records, the watch, the daily note,
-  the briefing), and how it picks up after a compaction. `manager` sends "Load the session-start
-  skill" as the first prompt; a `SessionStart` hook on `compact` in `.claude/settings.json` says it
-  again after a compaction.
+  the briefing), and how it picks up after a compaction. When `manager` starts it in the Herdr
+  window, it sends "Load the session-start skill" as the first prompt. In a plain terminal
+  (`manager <claude args>`, or no Herdr) nothing is sent: the mission tells the manager to load it
+  at your first message. A `SessionStart` hook on `compact` in `.claude/settings.json` says it again
+  after a compaction.
 - `route-work`: how big a piece of work is and how it starts (a subagent, directly, a ticket, an
   agent in the initiative, `/design` then `/pm`), and the rules every path keeps.
 
@@ -229,7 +232,8 @@ others are mapped to their CLIs and less tested.
 - The `open-agent` skill does it: brief, tab (`herdr-app do tab.new` or `space.new`), confirm with
   `hc ls`, journal, one line to the owner.
 - An initiative without a folder of its own (a client account) gets its agents in its notes folder
-  here, `initiatives/<i>/`, never in the repo's root (anything started there is a manager).
+  here, `initiatives/<i>/`, never in the repo's root (once installed, anything started there is a
+  manager).
 - A command only the owner can run (a login, sudo) goes in a pane beside the manager that shows it
   and runs it when they press Enter: the `command-for-owner` skill. How it went comes back to
   the manager as an `owner_command` signal.
@@ -273,8 +277,10 @@ others are mapped to their CLIs and less tested.
 
 ## 9. When to add a hook
 
-The skeleton ships no hooks: the mission's rules are enough until one of them fails in practice.
-When one does (say the manager keeps forgetting to re-arm the watch), a hook makes the rule
+The skeleton ships one hook: `SessionStart` on `compact` in the settings template, which tells the
+manager to load `session-start` again after a compaction (an initiative manager's settings have the
+same, for its own skill). Beyond that, the mission's rules are enough until one of them fails in
+practice. When one does (say the manager keeps forgetting to re-arm the watch), a hook makes the rule
 automatic. For that case, a Stop hook in your fork's `.claude/settings.json` that reminds it:
 
 ```json
@@ -294,7 +300,7 @@ Add a hook only for a failure you've seen, and journal why.
 | Add a workflow of your own | A skill: `.claude/skills/<your-name>/SKILL.md` |
 | Add a command of your own | `bin/manager-<cmd>` (executable): `manager <cmd>` runs it |
 | Start or stop an initiative | `cos run <i>`, `cos stop <i>`, `cos status` (section 13); its parts in `initiatives/<i>/initiative.toml` |
-| Add an initiative | Ask the manager *(the add-initiative skill comes in step 5)*; it asks whether the initiative gets an initiative manager (section 12) |
+| Add an initiative | Ask the manager. `cos new <i> [--folder F]` (the hub's `new_initiative`) makes its notes, `initiative.toml` and space; the manager asks whether it gets an initiative manager (section 12) |
 | Watch a new kind of event | A signal source: ask the manager, or copy `core/templates/source.py` to `sources/` |
 | Change or turn off a default source | `sources/<its name>.py` replaces `core/sources/<its name>.py` |
 | Keep a question for later | Ask the manager, or `core/bin/ask.py add` |
