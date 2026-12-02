@@ -158,6 +158,11 @@ of its own could get an initiative manager (section 12), and an initiative manag
 worked three days could write down its own start-up rules (`overrides/initiative-manager.md`). Each
 closes by itself once the thing exists. The checks are in `core/sources/recommend.py`.
 
+Releases add to them: each file in `core/recommendations/` is an improvement you can start using.
+When you pull a release that brings one, your manager puts it to you in the same way, unless its
+check shows you use it already. Pull five releases at once and you get them one by one. How to
+write one: `core/recommendations/README.md`.
+
 **Secrets: `manager.toml [secrets]`.** Which secrets manager you use (Infisical, 1Password,
 Doppler, Bitwarden or none), its server, the folder its CLI is linked from, the default
 environment, and your login command. No values, ever: the file is in git. Agents and sources read

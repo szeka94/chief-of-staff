@@ -22,6 +22,10 @@ The checks, in order:
     initiative-start-<i>     <i>'s initiative manager has worked on START_DAYS days or more and
                              has no start-up rules of its own (overrides/initiative-manager.md).
                              By then its journal holds what it keeps looking up by hand
+    <id>                     each file in core/recommendations/ (in file-name order): something a
+                             release added that the owner can start using. A pull that brings a new
+                             file is all it takes; its done_when skips it for anyone who has it
+                             already. The format is in core/recommendations/README.md
 
 It sends no line itself (the ask_owner line is the one the owner sees) and writes only new ask
 files, never under `signals.py --try`.
@@ -35,6 +39,7 @@ from pathlib import Path
 from typing import Iterator, List, Optional
 
 import asks
+from flat_toml import loads
 import initiative
 import instance
 from watch import Signal, Source
@@ -100,9 +105,22 @@ def wants_start_rules(name: str, folder: Path) -> Optional[dict]:
         done_when=f"test -f {rel}", origin=ORIGIN, ask_id=f"initiative-start-{name}")
 
 
+def shipped(folder: Path) -> Iterator[dict]:
+    """The release recommendations in folder (core/recommendations/*.toml), in file-name order. A
+    broken file raises: it shipped with core, so it fails loudly rather than going unasked."""
+    for path in sorted(folder.glob("*.toml")):
+        data = loads(path.read_text(encoding="utf-8"))
+        if not str(data.get("done_when", "")).strip():
+            raise ValueError(f"{path}: done_when is missing (it must pass once the improvement is in use)")
+        yield asks.new(data.get("question", ""), data.get("recommended", ""),
+                       data.get("record_to", ""), why=data.get("why", ""),
+                       done_when=data["done_when"], origin=ORIGIN, ask_id=data.get("id") or path.stem)
+
+
 class Recommend(Source):
     every = 3600
     home: Optional[Path] = None   # the manager's home; default: $MANAGER_HOME or this repo
+    releases: Path = Path(__file__).resolve().parents[1] / "recommendations"   # core/recommendations
 
     def candidates(self, home: Path) -> Iterator[dict]:
         managers = instance.initiative_managers(home)
@@ -115,6 +133,7 @@ class Recommend(Source):
             ask = wants_start_rules(name, folder)
             if ask:
                 yield ask
+        yield from shipped(self.releases)
 
     def poll(self, memory: dict) -> List[Signal]:
         inst = instance.load(self.home)

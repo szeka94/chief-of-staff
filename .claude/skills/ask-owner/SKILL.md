@@ -70,7 +70,8 @@ Then journal `HH:MM [global] ask <id>: <outcome>` and commit `asks/` and whateve
 explicit path. An ask is not a todo: nothing goes in `TODO.md` for it.
 
 **A recommendation** (origin `recommend`, made by the `recommend` source: an initiative that could
-use an initiative manager, or one that has no start-up rules yet) is answered the same way. Yes
+use an initiative manager, an initiative manager with no start-up rules yet, or an improvement a
+release added, from `core/recommendations/`) is answered the same way. Yes
 means doing what its recommended answer says. Its check closes it once that is done, so don't mark
 it `done` by hand. A "skip" is final: the same recommendation is never made again.
 

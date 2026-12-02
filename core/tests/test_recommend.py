@@ -30,6 +30,8 @@ class RecommendTest(unittest.TestCase):
         sources = load_sources(ROOT / "core" / "sources")
         self.source = next(s for s in sources if s.name == "recommend")
         self.source.home = self.home
+        self.source.releases = Path(self.tmp.name) / "recommendations"
+        self.source.releases.mkdir()
         self.ask_owner = next(s for s in sources if s.name == "ask_owner")
         self.ask_owner.home = self.home
 
@@ -155,6 +157,47 @@ class RecommendTest(unittest.TestCase):
         lines = self.ask_owner.poll({})
         self.assertEqual([s.kind for s in lines], ["ask_owner"])
         self.assertTrue(lines[0].text.startswith("initiative-manager-shop: Should shop get"))
+
+    def release(self, name: str, ask_id: str, done_when: str = "test -f sources/x.py") -> None:
+        (self.source.releases / name).write_text(
+            f'id = "{ask_id}"\nquestion = "Turn on {ask_id}?"\nwhy = "It helps."\n'
+            f'recommended = "Yes: do it."\nrecord_to = "sources/x.py"\ndone_when = "{done_when}"\n')
+
+    def test_release_recommendations_one_by_one_in_file_order(self) -> None:
+        self.release("2030-03-02-later.toml", "later", done_when="false")
+        self.release("2030-03-01-first.toml", "first", done_when="false")
+        self.source.poll({})
+        self.assertEqual(self.open_ids(), ["first"])
+        self.assertEqual(asks.find(self.home, "first")["origin"], "recommend")
+        asks.close(self.home, asks.find(self.home, "first"), "dropped", on=DAY)
+        self.source.poll({})
+        self.assertEqual(self.open_ids(), ["later"])
+
+    def test_release_recommendations_wait_for_the_initiative_ones(self) -> None:
+        self.release("2030-03-01-first.toml", "first", done_when="false")
+        self.initiative("shop")
+        self.source.poll({})
+        self.assertEqual(self.open_ids(), ["initiative-manager-shop"])
+
+    def test_a_release_recommendation_already_in_use_is_never_asked(self) -> None:
+        (self.home / "sources").mkdir()
+        (self.home / "sources" / "x.py").write_text("")
+        self.release("2030-03-01-x.toml", "x")
+        self.source.poll({})
+        self.assertEqual(self.open_ids(), [])
+        self.assertFalse(asks.exists(self.home, "x"))
+
+    def test_a_release_recommendation_needs_done_when(self) -> None:
+        self.release("2030-03-01-x.toml", "x", done_when="")
+        with self.assertRaises(ValueError):
+            self.source.poll({})
+
+    def test_shipped_recommendations_are_valid(self) -> None:
+        folder = self.source.releases = ROOT / "core" / "recommendations"
+        ids = [ask["id"] for ask in self.source.candidates(self.home)]   # each parses and validates
+        self.assertEqual(len(ids), len(set(ids)))
+        for path in folder.glob("*.toml"):
+            self.assertRegex(path.name, r"^\d{4}-\d{2}-\d{2}-[a-z0-9-]+\.toml$")
 
 
 if __name__ == "__main__":
