@@ -26,9 +26,10 @@ back to you.
 **With the hub** (the `cos` MCP tools in this session), use its tools; the commands below are the
 same steps by hand, for a session without it. `open_agent` (initiative, tab = the topic, task =
 "Read <brief path> and follow it.", folder when it isn't the initiative's) opens the tab through
-the initiative's launcher in `initiative.toml`; `agents` lists the space with each terminal's
-address and status; `read_agent`, `tell_agent` and `close_agent` follow it (section 4 and
-"Following it"); `start` starts an initiative's parts, its initiative manager included.
+the initiative's launcher in `initiative.toml`, with the hub, and returns the agent's id: it can
+message you and its initiative manager. `list_agents` lists the agents by id; `send` to an id
+answers or nudges one, `read_agent` and `close_agent` take the id (section 4 and "Following it");
+`start` starts an initiative's parts, its initiative manager included.
 
 Where the agent starts:
 - **an initiative with its own folder:** that folder. The brief is at `.manager/briefs/<topic>.md`.
@@ -48,8 +49,8 @@ and the hub's two arguments), `task` "Load the initiative-manager skill and foll
 part."; then pass the hub's startup warning: `python3 core/lib/hub.py confirm <its terminal>`.
 Other tabs come after it. Work for an initiative with an initiative manager goes to it
 with the hub's `send` (kind `task` or `ticket`), which writes the file in its `inbox/` and wakes
-it (docs/GUIDE.md section 12), not to an agent of your own. Never type into an initiative
-manager's tab.
+it (docs/GUIDE.md sections 12 and 14), not to an agent of your own. Never type into an initiative
+manager's tab yourself.
 
 Its space is named after the initiative. Look for it, then make a tab in it, or a new space:
 
@@ -82,7 +83,8 @@ herdr-app do space.new '{"name": "<initiative>", "folder": "<where>", "tab": "<t
 ## Following it
 
 - Read its screen: `hc read <t>`; wait until it stops working: `hc wait <t>`.
-- Answer it or nudge it: `hc send <t> "<one line>"` (types the line and presses Enter).
+- Answer it or nudge it: the hub's `send` to its id. Only without the hub: `hc send <t> "<one line>"`
+  (types the line and presses Enter).
 - When its report or pull request has landed: link it from the TODO, tell the owner, and close
   the tab (`herdr-app do tab.close '{"id": "<tab id>", "confirmed": true}'`). No stale tabs.
 

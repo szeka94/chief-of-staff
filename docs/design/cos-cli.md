@@ -200,18 +200,62 @@ wake an agent when something happened.
 - Claude Code's own cross-session `SendMessage` exists too. Not used: it ties the protocol to one
   vendor's session sockets, and the mailbox files are already the record.
 
-**Built:** `core/bin/cos-mcp.py` (the server and its tools), `core/lib/hub.py` (the two arguments,
-`confirm`), `instance.write_entry` (a mailbox file, checked), `herdr.read/send/keys`. The manager
-gets it from `bin/manager`, an initiative manager from its `manager` part (cos adds the arguments
-and passes the warning) or the command `new-initiative-manager.py` prints. Workers don't get it.
-The rule is in both mission templates, the initiative-manager and open-agent skills, the
-playbook and GUIDE section 14.
+**Built, first pass:** the server and its tools, the two arguments, `instance.write_entry`, and
+pushes from the mailbox files between the manager and the initiative managers.
+
+### Every agent, a registry, one queue (12-02, second pass)
+
+Attila, 12-02: every agent should be able to talk, not only the managers: the manager to anyone;
+an initiative manager to the manager and its initiative's agents (ad hoc and ticket agents); a
+ticket agent to its initiative manager only. `list_agents` lists the live agents by id (the
+manager sees all, by initiative; an initiative manager its own and the manager), and `send` takes
+that id. The mailbox alone was too slow (the signal watch can wait an hour), so a message goes
+straight into the session: by channel, or typed through Herdr. "Make it solid: a registry that
+registers the agent's address, and we list and talk through it." Pi agents may come later; Claude
+Code first.
+
+**What we found (live, Claude Code 2.1.334, Herdr):**
+- A stdio server inherits `HC_TERMINAL_ID`: each session's hub knows its own address.
+- `initialize` is identical with and without the channels option: a server can't tell whether its
+  session listens. The arguments now say so (`--channel`).
+- Herdr has terminal labels (`hc label`, `hc ls --label`, `hc get`): a registry keyed by address
+  that ends with the terminal. `hc send` pastes and presses Enter, waits for a person's draft, and
+  refuses a terminal blocked on a dialog unless forced.
+- A just-started session shows up in Herdr (its program detected) a few seconds after `cos run`
+  returns.
+
+**Built (core/lib/hub.py; the server in core/bin/cos-mcp.py):**
+- **Registry:** each hub labels its terminal (`cos=1`, `cos.role`, `cos.hub=channel|tools`,
+  `cos.pid`, `cos.opened_by`) and clears it on exit; `discover` joins the labels with Herdr's
+  spaces, so agents without the hub are found by where they run (the `manager` tab of
+  `👑 manager`; the `manager` part's tab; any other agent in an initiative's space is a ticket
+  agent). When two claim the manager, the one with the hub wins.
+- **Rules** in one function (`may_message`), and `list_agents` is exactly that set.
+- **One queue** (`$XDG_RUNTIME_DIR/cos-hub/mail/<id>/`, one JSON file a message). A receiver
+  whose hub listens (label, and its pid alive) gets a channel push from its own hub; anyone else
+  is typed into by whichever hub claims the message first (an atomic rename); a blocked receiver
+  is retried every 15 s, in order; a claim of a hub that died goes back; a receiver that ended is
+  reported to the sender. Mailbox entries written by hand go through the same queue, once (a
+  ledger; on first sight of a home its existing entries count as handled).
+- **Start on send:** a task for an initiative manager that isn't running is filed, its `manager`
+  part started, and the message handed to the new session.
+- **Agents opened through the hub** carry it (`--agent --opened-by <id>`), and `cos` passes the
+  channels warning for any tab whose argv loads the channel. `tell_agent` and `agents` are gone:
+  `send` types into an agent, `list_agents` lists them; `read_agent` and `close_agent` take an id.
+- **From a shell:** `cos-mcp.py send <id> <text> [--kind --title]` and `cos-mcp.py agents`, for a
+  ticket agent a project's loop started without the hub; every typed message says how to answer.
+
+Tried live with five real sessions: a task to the initiative manager and its report back (both
+channel); the manager typing into a ticket agent; the ticket agent answering its initiative
+manager from the shell, and refused when it tried the manager; an agent opened by the manager
+reporting to it; a task to a stopped initiative manager starting it and reaching it.
 
 **Open questions (default in bold):**
 1. **A message can wake its receiver twice**: the push, then the signal line from the same file.
    **Default: keep both** (a session without the hub still hears it); the skills say to handle an
-   entry once. Later the sources could skip what the hub has delivered.
-2. **Workers stay off the hub.** **Default: yes**; they report through their brief and their
-   manager reads them with `read_agent`. Adding them is one launcher argument.
-3. **The `👑 manager` space name** is how `tell_agent` recognises the manager. **Default: keep it**
-   (bin/manager names it so); the alternative is to match the terminal's folder.
+   entry once. Later the sources could skip what the hub has delivered (the ledger knows).
+2. **Ticket agents get the tools only if their loop's launcher adds the two arguments.**
+   **Default: the shell command** until a loop wants them; the launchers aren't in this repo.
+3. **A hub in a session that ignores channels** (an org without `channelsEnabled`) still says it
+   listens, and its messages are pushed into nothing. **Default: accept** (it is the owner's own
+   setup); the alternative is to type into every session and give up the channel.

@@ -86,9 +86,12 @@ All four fields are required; `created` is local time, from `date +%Y-%m-%dT%H:%
 source is `core/lib/instance.py`.
 
 ## Workers
-Agents in the initiative's space, started in the initiative's own folder (the `open-agent` skill),
-each with a brief in `$MANAGER_HOME/briefs/`. Follow each to the end and close its tab. Never
-start one in the home: anything started there is a second you.
+Agents in the initiative's space, started in the initiative's own folder (the `open-agent` skill:
+the hub's `open_agent`), each with a brief in `$MANAGER_HOME/briefs/`. Follow each to the end and
+close its tab. Never start one in the home: anything started there is a second you. They, and the
+ticket agents your loop starts, message you through the hub (`<channel source="cos"
+sender="<id>">`, or typed in starting `[cos hub]`); answer with `send` to that id. A ticket agent
+reaches only you, so what the manager must hear from it goes up through you.
 
 ## Git in the home
 The home is inside the manager's git repo. Commit only paths inside it, each staged by name:

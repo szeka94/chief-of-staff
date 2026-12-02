@@ -2,9 +2,9 @@
 
 Two tools, as everywhere in this core: `herdr-app` for the window (`ls`, `do space.new | tab.new |
 tab.move | tab.close`) and `hc` for the terminals (`hc ls --json`: which ones are live; `hc read |
-send | keys`: an agent's screen, a line typed into it, a key pressed). Every
-call runs without the caller's Claude Code and Herdr markers, like bin/manager's clean_env, so
-an agent opened from inside another one never thinks it is nested.
+send | keys`: an agent's screen, a message typed into it, a key pressed; `hc label | get`: the
+hub's registry). Every call runs without the caller's Claude Code and Herdr markers, like
+bin/manager's clean_env, so an agent opened from inside another one never thinks it is nested.
 
 Python 3.9+, standard library only.
 """
@@ -100,6 +100,19 @@ class Herdr:
 
     def keys(self, address: str, *keys: str) -> dict:
         return self._call("hc", "keys", address, *keys, "--json")
+
+    def label(self, address: str, labels: Dict[str, str]) -> dict:
+        """Set a terminal's labels; an empty value removes one."""
+        return self._call("hc", "label", address, *[f"{k}={v}" for k, v in labels.items()], "--json")
+
+    def labeled(self) -> Dict[str, Dict[str, str]]:
+        """The live terminals the hub registered (label cos=1): address → their labels."""
+        out = {}
+        for t in self._call("hc", "ls", "--json", "--label", "cos=1").get("terminals", []):
+            address = t.get("address")
+            if address and t.get("state", "live") == "live":
+                out[address] = dict(self._call("hc", "get", address, "--json").get("labels") or {})
+        return out
 
 
 CHANNELS_WARNING = "Loading development channels"

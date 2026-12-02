@@ -1,45 +1,432 @@
-"""How a session gets the hub: the `cos` MCP server (core/bin/cos-mcp.py) and its channel.
+"""The hub: which agents there are, who may message whom, and how a message reaches a session.
 
-The manager and every initiative manager start with two extra Claude Code arguments:
+**Agents.** Every agent is a live Herdr terminal running a coding agent; its id is the terminal's
+address (`t1x2`, what Herdr puts in `HC_TERMINAL_ID`). The **registry** is Herdr's own labels on
+those terminals: each `cos` MCP server (core/bin/cos-mcp.py) labels its session's terminal when it
+starts (`cos=1`, `cos.role`, `cos.hub`, `cos.pid`, `cos.opened_by`) and clears them when it ends, so
+the registry lives and dies with the terminals. An agent that never loaded the hub (a ticket
+agent a project's loop started) is still found, from where it runs:
 
-    --mcp-config={"mcpServers": {"cos": {"command": "python3", "args": [<cos-mcp.py>, "--home", <home>]}}}
-    --dangerously-load-development-channels=server:cos
+    manager              the "manager" tab of the "👑 manager" space
+    initiative-manager   the `manager` part's tab in an initiative's space
+    agent                opened through the hub (`open_agent`), by the agent in cos.opened_by
+    ticket-agent         any other agent in an initiative's space
+    other                an agent outside every initiative's space
 
-The first gives the session the hub's tools; `--home` tells the server whose session it is (the
-manager's home, or an initiative manager's `initiatives/<i>/`). The second lets the server push a
-message into the session, so a report or a task wakes it the moment it is sent (Claude Code
-channels, a research preview: it needs a claude.ai login, and -p ignores it).
+**Who may message whom** (may_message): the manager, anyone; an initiative manager, the manager
+and every agent of its initiative; an agent opened through the hub, its initiative manager and
+whoever opened it; a ticket agent, its initiative manager only. `list_agents` shows exactly the
+agents one may message.
 
-Both are written with `=`. Each option takes a list, and Herdr appends a tab's first message to
-its argv: written `--option value`, the option would take that message as one more value.
+**Delivery.** Every message is a file in the spool (`$XDG_RUNTIME_DIR/cos-hub/mail/<id>/`), so it
+is never lost to a busy or blocked receiver:
 
-The channels option shows a warning when the session starts; its default answer goes on, so one
-Enter passes it (herdr.pass_channels_warning, `hub.py confirm <terminal>`).
+- a receiver whose hub listens on a channel (`cos.hub=channel`, its server's pid alive): its own
+  server pushes it in as a Claude Code channel message (`notifications/claude/channel`), which
+  wakes an idle session;
+- any other receiver: it is typed into its terminal (`hc send`: pasted, then Enter). Herdr waits
+  for the owner's unfinished draft and never types into a dialog; a blocked receiver gets it on a
+  later try. Every live hub server tries, each message is claimed by one (a rename), and a
+  receiver that has gone is reported back to the sender.
 
-    python3 core/lib/hub.py args <home>        the two arguments, one per line (for bin/manager)
-    python3 core/lib/hub.py confirm <terminal> pass the warning in that Herdr terminal
+The mailbox files (docs/GUIDE.md section 12) stay the record between the manager and an initiative
+manager; one written by hand is delivered too, once (the ledger in the spool).
+
+    python3 core/lib/hub.py args <home>          the claude arguments, one per line (bin/manager)
+    python3 core/lib/hub.py confirm <terminal>   pass the channels warning in that terminal
+
+The arguments are written with `=`: each option takes a list, and Herdr appends a tab's first
+message to its argv. The channels option shows a warning when the session starts; its default
+answer goes on, so one Enter passes it (herdr.pass_channels_warning).
 
 Python 3.9+, standard library only.
 """
 
 from __future__ import annotations
 
+import datetime
+import hashlib
 import json
+import os
 import sys
+import tempfile
 import time
 from pathlib import Path
-from typing import List
+from typing import Callable, Dict, List, Optional
+
+CODE = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(CODE / "core" / "lib"))
+
+import initiative as ini_lib  # noqa: E402
+import instance  # noqa: E402
+from herdr import HerdrError, pass_channels_warning  # noqa: E402
 
 SERVER = "cos"
-CODE = Path(__file__).resolve().parents[2]
-CONFIRM_WAIT = 30        # seconds a new session has to show the warning
+CHANNELS = f"--dangerously-load-development-channels=server:{SERVER}"
+CONFIRM_WAIT = 30            # seconds a new session has to show the channels warning
+RETRY = 15                   # seconds before a message that couldn't be typed is tried again
+MANAGER_SPACE, MANAGER_TAB = "👑 manager", "manager"     # where bin/manager starts the manager
+CLI = f"python3 {CODE / 'core' / 'bin' / 'cos-mcp.py'}"
+
+MANAGER, INITIATIVE_MANAGER, AGENT, TICKET_AGENT, OTHER = (
+    "manager", "initiative-manager", "agent", "ticket-agent", "other")
+ROLE_NAMES = {MANAGER: "manager", INITIATIVE_MANAGER: "initiative manager", AGENT: "agent",
+              TICKET_AGENT: "ticket agent", OTHER: "agent outside the initiatives"}
+LABELS = ("cos", "cos.role", "cos.hub", "cos.pid", "cos.opened_by")
 
 
-def claude_args(home: Path) -> List[str]:
-    config = {"mcpServers": {SERVER: {"command": "python3",
-                                      "args": [str(CODE / "core" / "bin" / "cos-mcp.py"), "--home", str(home)]}}}
-    return ["--mcp-config=" + json.dumps(config, separators=(",", ":"), ensure_ascii=False),
-            f"--dangerously-load-development-channels=server:{SERVER}"]
+def claude_args(home: Path, opened_by: Optional[str] = None) -> List[str]:
+    """What a session needs to have the hub: its tools, and a channel the hub pushes messages into.
+    `opened_by` (an id, or "" when unknown) makes it an agent opened through the hub."""
+    args = [str(CODE / "core" / "bin" / "cos-mcp.py"), "--home", str(home), "--channel"]
+    if opened_by is not None:
+        args += ["--agent"] + (["--opened-by", opened_by] if opened_by else [])
+    config = {"mcpServers": {SERVER: {"command": "python3", "args": args}}}
+    return ["--mcp-config=" + json.dumps(config, separators=(",", ":"), ensure_ascii=False), CHANNELS]
+
+
+def pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+# --- the agents -----------------------------------------------------------------------------------
+
+class Agent:
+    def __init__(self, id: str, role: str, initiative: str = "", space: str = "", tab: str = "",
+                 status: str = "", hub: str = "", pid: int = 0, opened_by: str = "") -> None:
+        self.id, self.role, self.initiative = id, role, initiative
+        self.space, self.tab, self.status = space, tab, status
+        self.hub, self.pid, self.opened_by = hub, pid, opened_by
+
+    @property
+    def listens(self) -> bool:
+        """Its own hub pushes messages into it."""
+        return self.hub == "channel" and pid_alive(self.pid)
+
+    def describe(self) -> str:
+        role = ROLE_NAMES.get(self.role, self.role)
+        if self.initiative and self.role != MANAGER:
+            role += f" of {self.initiative}"
+        if self.opened_by:
+            role += f", opened by {self.opened_by}"
+        return role
+
+    def __repr__(self) -> str:
+        return f"Agent({self.id}, {self.role}, {self.initiative or '-'})"
+
+
+def may_message(me: Agent, to: Agent) -> str:
+    """Why `me` may not message `to`; "" when it may."""
+    if to.id == me.id:
+        return "that is you"
+    if me.role == MANAGER:
+        return ""
+    if me.role == INITIATIVE_MANAGER:
+        if to.role == MANAGER or (to.initiative == me.initiative and me.initiative):
+            return ""
+        return f"an initiative manager messages the manager and {me.initiative}'s agents only"
+    if to.role == INITIATIVE_MANAGER and me.initiative and to.initiative == me.initiative:
+        return ""
+    if me.opened_by and to.id == me.opened_by:
+        return ""
+    if me.role == TICKET_AGENT:
+        return "a ticket agent messages its initiative manager only"
+    return "an agent messages its initiative manager and whoever opened it only"
+
+
+class Directory:
+    """Every live agent, by id, read from Herdr once."""
+
+    def __init__(self, agents: List[Agent]) -> None:
+        self.agents = {a.id: a for a in agents}
+
+    def get(self, id: str) -> Optional[Agent]:
+        return self.agents.get(id)
+
+    def manager(self) -> Optional[Agent]:
+        return self._first(lambda a: a.role == MANAGER)
+
+    def initiative_manager(self, initiative: str) -> Optional[Agent]:
+        return self._first(lambda a: a.role == INITIATIVE_MANAGER and a.initiative == initiative)
+
+    def _first(self, match) -> Optional[Agent]:
+        """The one that has the hub when there are two (a copy started by hand), else the first."""
+        found = sorted((a for a in self.agents.values() if match(a)), key=lambda a: not a.hub)
+        return found[0] if found else None
+
+    def visible_to(self, me: Agent) -> List[Agent]:
+        return [a for a in self.agents.values() if not may_message(me, a)]
+
+
+def initiatives(home: Path) -> Dict[str, "ini_lib.Initiative"]:
+    return {name: ini_lib.load(home, name) for name in ini_lib.names(home)}
+
+
+def discover(herdr, home: Path) -> Directory:
+    """The live agents: the registry's labels where an agent has the hub, its place where not."""
+    snap = herdr.snapshot()
+    registered = herdr.labeled()
+    inis = initiatives(home)
+    by_space = {ini.space: name for name, ini in inis.items()}
+    im_tab = {name: ini.parts[ini_lib.MANAGER].tab for name, ini in inis.items() if ini_lib.MANAGER in ini.parts}
+    found: List[Agent] = []
+    for space in snap.spaces:
+        sname = space.get("name") or ""
+        for tab in space.get("tabs", []):
+            tname = tab.get("name") or ""
+            for term in snap.live_terminals(tab):
+                tid = term.get("terminal") or ""
+                labels = registered.get(tid, {})
+                if not term.get("app") and not labels:
+                    continue                    # a shell or a server: not an agent
+                ini = by_space.get(sname, "")
+                role = labels.get("cos.role") or (
+                    MANAGER if sname == MANAGER_SPACE and tname == MANAGER_TAB else
+                    INITIATIVE_MANAGER if ini and tname == im_tab.get(ini) else
+                    TICKET_AGENT if ini else OTHER)
+                try:
+                    pid = int(labels.get("cos.pid") or 0)
+                except ValueError:
+                    pid = 0
+                found.append(Agent(tid, role, "" if role == MANAGER else ini, sname, tname,
+                                   term.get("status") or "", labels.get("cos.hub", ""), pid,
+                                   labels.get("cos.opened_by", "")))
+    return Directory(found)
+
+
+def register(herdr, address: str, role: str, channel: bool, opened_by: str = "") -> None:
+    herdr.label(address, {"cos": "1", "cos.role": role, "cos.hub": "channel" if channel else "tools",
+                          "cos.pid": str(os.getpid()), "cos.opened_by": opened_by})
+
+
+def unregister(herdr, address: str) -> None:
+    herdr.label(address, {k: "" for k in LABELS})
+
+
+# --- the spool ------------------------------------------------------------------------------------
+
+def default_spool() -> Path:
+    run = os.environ.get("XDG_RUNTIME_DIR")
+    return Path(run) / "cos-hub" if run else Path(tempfile.gettempdir()) / f"cos-hub-{os.getuid()}"
+
+
+class Spool:
+    """Messages waiting for their receiver, one JSON file each, in the order they were sent."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+
+    def put(self, to: str, msg: dict) -> Path:
+        box = self.root / "mail" / to
+        box.mkdir(parents=True, exist_ok=True)
+        name = f"{time.time_ns()}-{os.getpid()}.json"
+        tmp = box / f".tmp-{name}"
+        tmp.write_text(json.dumps(msg, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, box / name)
+        return box / name
+
+    def waiting(self, now: float) -> Dict[str, List[Path]]:
+        """Receiver → its messages that are due (a retried one waits until its mtime)."""
+        out: Dict[str, List[Path]] = {}
+        mail = self.root / "mail"
+        if not mail.is_dir():
+            return out
+        for box in sorted(mail.iterdir()):
+            if not box.is_dir():
+                continue
+            self.recover(box)
+            files = sorted(p for p in box.iterdir() if p.suffix == ".json" and not p.name.startswith("."))
+            if files and files[0].stat().st_mtime <= now:
+                out[box.name] = files
+        return out
+
+    def claim(self, path: Path) -> Optional[Path]:
+        """Take one message for delivery; None when another hub took it first."""
+        claimed = path.with_name(f".claim-{os.getpid()}-{path.name}")
+        try:
+            os.rename(path, claimed)
+        except FileNotFoundError:
+            return None
+        return claimed
+
+    def release(self, claimed: Path, retry_at: Optional[float] = None) -> None:
+        back = claimed.with_name(claimed.name.split("-", 2)[2])
+        os.rename(claimed, back)
+        if retry_at is not None:
+            os.utime(back, (retry_at, retry_at))
+
+    def recover(self, box: Path) -> None:
+        """Claims of a hub that died while delivering go back in the queue."""
+        for p in box.glob(".claim-*"):
+            try:
+                pid = int(p.name.split("-")[1])
+            except (IndexError, ValueError):
+                continue
+            if not pid_alive(pid):
+                try:
+                    self.release(p)
+                except FileNotFoundError:
+                    pass
+
+    def mark(self, key: str) -> bool:
+        """Note `key` as handled; False when it already was (by any hub)."""
+        seen = self.root / "seen"
+        seen.mkdir(parents=True, exist_ok=True)
+        try:
+            fd = os.open(seen / hashlib.sha1(key.encode()).hexdigest(), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            return False
+        os.close(fd)
+        return True
+
+    def baseline(self, home: Path) -> None:
+        """On a spool's first sight of a manager home, its mailbox entries count as handled already."""
+        if self.mark(f"baseline:{home}"):
+            for path in mailbox_entries(home):
+                self.mark(str(path))
+
+
+def mailbox_entries(home: Path) -> List[Path]:
+    out = []
+    for folder in instance.initiative_managers(home).values():
+        for box in (folder / "inbox", folder / "outbox"):
+            if box.is_dir():
+                out += sorted(p for p in box.iterdir() if p.suffix == ".md" and not p.name.startswith("."))
+    return out
+
+
+# --- messages ---------------------------------------------------------------------------------------
+
+def message(sender: Agent, to: str, body: str, kind: str = "", title: str = "", file: str = "") -> dict:
+    return {"from": sender.id or sender.role, "from_desc": sender.describe(), "to": to,
+            "kind": kind or "message", "title": " ".join(title.split()), "body": body.strip(),
+            "file": file, "sent": datetime.datetime.now().isoformat(timespec="seconds")}
+
+
+def render(msg: dict, typed: bool, receiver_has_hub: bool) -> str:
+    head = f"{msg['kind']} from {msg['from']} ({msg['from_desc']})"
+    if msg.get("title"):
+        head += f": {msg['title']}"
+    lines = [("[cos hub] " if typed else "") + head, "", msg["body"]]
+    if msg.get("file"):
+        lines += ["", f"(record: {msg['file']})"]
+    if msg["from"] not in ("hub", ""):
+        how = f'send to "{msg["from"]}"'
+        if not receiver_has_hub:
+            how += f" (without the hub's tools: {CLI} send {msg['from']} \"<text>\")"
+        lines += ["", f"Answer, if it needs one: {how}."]
+    return "\n".join(lines)
+
+
+class Dispatcher:
+    """Delivers what waits in the spool. `push` is this session's channel (None: it has none)."""
+
+    def __init__(self, herdr, home: Path, spool: Spool, me: str = "",
+                 push: Optional[Callable[[str, Dict[str, str]], None]] = None,
+                 now: Callable[[], float] = time.time) -> None:
+        self.herdr, self.home, self.spool, self.me = herdr, home, spool, me
+        self.push, self.now = push, now
+        spool.baseline(home)
+
+    def run_once(self) -> int:
+        """One pass: new mailbox entries, this session's channel, everything typed. Returns how many
+        messages it delivered."""
+        self.mailbox()
+        done = 0
+        waiting = self.spool.waiting(self.now())
+        if self.push and self.me in waiting:
+            done += self.push_mine(waiting.pop(self.me))
+        if waiting:
+            done += self.type_out(waiting, discover(self.herdr, self.home))
+        return done
+
+    def push_mine(self, files: List[Path]) -> int:
+        n = 0
+        for path in files:
+            claimed = self.spool.claim(path)
+            if claimed is None:
+                continue
+            msg = json.loads(claimed.read_text(encoding="utf-8"))
+            meta = {"sender": msg["from"], "kind": msg["kind"]}
+            if msg.get("file"):
+                meta["file"] = msg["file"]
+            self.push(render(msg, typed=False, receiver_has_hub=True), meta)
+            claimed.unlink()
+            n += 1
+        return n
+
+    def type_out(self, waiting: Dict[str, List[Path]], directory: Directory) -> int:
+        n = 0
+        for to, files in waiting.items():
+            agent = directory.get(to)
+            if agent is not None and agent.listens and to != self.me:
+                continue                        # its own hub pushes these
+            for path in files:
+                claimed = self.spool.claim(path)
+                if claimed is None:
+                    continue
+                msg = json.loads(claimed.read_text(encoding="utf-8"))
+                if agent is None:
+                    self.bounce(msg, "its agent has ended")
+                    claimed.unlink()
+                    continue
+                try:
+                    self.herdr.send(to, render(msg, typed=True, receiver_has_hub=bool(agent.hub)))
+                except HerdrError:              # blocked on a dialog, or busy with the owner's draft
+                    self.spool.release(claimed, retry_at=self.now() + RETRY)
+                    break                       # keep the order: the rest waits behind it
+                claimed.unlink()
+                n += 1
+        return n
+
+    def bounce(self, msg: dict, why: str) -> None:
+        if msg["from"] in ("hub", "") or msg["kind"] == "undelivered":
+            return
+        title = msg.get("title") or (msg["body"].splitlines()[0][:60] if msg["body"] else "")
+        self.spool.put(msg["from"], {
+            "from": "hub", "from_desc": "the cos hub", "to": msg["from"], "kind": "undelivered",
+            "title": f"to {msg['to']}: {title}", "body": f"Not delivered: {why}. It said:\n\n{msg['body']}",
+            "file": msg.get("file", ""), "sent": datetime.datetime.now().isoformat(timespec="seconds")})
+
+    def mailbox(self) -> int:
+        """Queue the mailbox entries not written through the hub (by hand, or by a session without it)."""
+        fresh = [p for p in mailbox_entries(self.home)
+                 if self.now() - p.stat().st_mtime >= instance.SETTLE and not self.seen(p)]
+        if not fresh:
+            return 0
+        directory = discover(self.herdr, self.home)
+        n = 0
+        for path in fresh:
+            if not self.spool.mark(str(path)):
+                continue
+            box, initiative = path.parent.name, path.parent.parent.name
+            try:
+                meta = instance.read_entry(path, box)
+            except (OSError, ValueError):
+                continue                        # the signal watch reports a broken entry
+            sender, receiver = ((directory.manager(), directory.initiative_manager(initiative))
+                                if box == "inbox" else
+                                (directory.initiative_manager(initiative), directory.manager()))
+            if receiver is None:
+                continue                        # not running: it reads its mailbox when it starts
+            if sender is None:
+                sender = Agent("", MANAGER if box == "inbox" else INITIATIVE_MANAGER,
+                               "" if box == "inbox" else initiative)
+            body = path.read_text(encoding="utf-8").split("---", 2)[-1].strip()
+            self.spool.put(receiver.id, message(sender, receiver.id, body, meta["kind"], meta["title"], str(path)))
+            n += 1
+        return n
+
+    def seen(self, path: Path) -> bool:
+        return (self.spool.root / "seen" / hashlib.sha1(str(path).encode()).hexdigest()).exists()
 
 
 def main(argv: List[str]) -> int:
@@ -47,8 +434,7 @@ def main(argv: List[str]) -> int:
         print("\n".join(claude_args(Path(argv[1]).resolve())))
         return 0
     if len(argv) == 2 and argv[0] == "confirm":
-        sys.path.insert(0, str(CODE / "core" / "lib"))
-        from herdr import Herdr, pass_channels_warning
+        from herdr import Herdr
         result = pass_channels_warning(Herdr(), argv[1], CONFIRM_WAIT, time.sleep, time.monotonic)
         if result == "trust":
             print(f"hub: {argv[1]} asks whether to trust its folder; that answer is the owner's", file=sys.stderr)

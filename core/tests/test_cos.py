@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / "core" / "lib"))
 
 import initiative  # noqa: E402
 import toml_lite  # noqa: E402
-from herdr import Snapshot  # noqa: E402
+from herdr import HerdrError, Snapshot  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("cos", ROOT / "core" / "bin" / "cos.py")
 cos = importlib.util.module_from_spec(_spec)
@@ -43,6 +43,8 @@ class FakeHerdr:
         self.screens = {}            # terminal → what `read` shows
         self.keyed = []              # (terminal, keys) for every keys()
         self.sent = []               # (terminal, text) for every send()
+        self.labels = {}             # terminal → its labels (the hub's registry)
+        self.blocked = set()         # terminals whose agent waits on a dialog: send() fails
 
     def available(self) -> bool:
         return True
@@ -93,8 +95,23 @@ class FakeHerdr:
         return {"ok": True}
 
     def send(self, address, text):
+        if address in self.blocked:
+            raise HerdrError(f"hc send {address}: blocked")
         self.sent.append((address, text))
         return {"ok": True}
+
+    def label(self, address, labels):
+        mine = self.labels.setdefault(address, {})
+        for k, v in labels.items():
+            if v:
+                mine[k] = v
+            else:
+                mine.pop(k, None)
+        return {"ok": True}
+
+    def labeled(self):
+        live = self.snapshot().live
+        return {a: dict(l) for a, l in self.labels.items() if l.get("cos") == "1" and a in live}
 
     def tabs(self, space):
         s = next((s for s in self.spaces if s["name"] == space), None)
@@ -400,7 +417,7 @@ class Run(StackBase):
         self.assertEqual(json.loads(argv[4].split("=", 1)[1]),
                          {"mcpServers": {"plane": {"command": "plane-mcp", "args": ["--x"]}}})
         hub_config = json.loads(argv[5].split("=", 1)[1])["mcpServers"]["cos"]
-        self.assertEqual(hub_config["args"][1:], ["--home", str(self.home / "initiatives" / "shop")])
+        self.assertEqual(hub_config["args"][1:], ["--home", str(self.home / "initiatives" / "shop"), "--channel"])
         self.assertEqual(argv[6], "--dangerously-load-development-channels=server:cos")
         self.assertEqual(self.herdr.keyed, [("t3", ("enter",))])           # the warning passed
         self.assertNotIn("--dangerously", " ".join(self.herdr.tab_argv("shop", "worker")))

@@ -247,9 +247,9 @@ class Cos:
                          f"after {TAB_TIMEOUT} s (look at the tab)")
                 return False
             self.sleep(self.poll)
-        if part.name == ini_lib.MANAGER:
-            if space is not None:
-                self.herdr.do("tab.move", {"id": tab["id"], "index": 1})
+        if part.name == ini_lib.MANAGER and space is not None:
+            self.herdr.do("tab.move", {"id": tab["id"], "index": 1})
+        if any(a == hub.CHANNELS for a in spec["argv"]):      # the hub's channel: pass its startup warning
             address = snap.live_terminals(tab)[0]["terminal"]
             if pass_channels_warning(self.herdr, address, CONFIRM_WAIT, self.sleep, self.clock,
                                      self.poll) == "trust":

@@ -405,8 +405,8 @@ What happened, the evidence, the recommendation, links.
   little later, for a session without the hub. It files the ticket on its board, or does the task.
 - **Up, `outbox/`:** `report`, `escalation` or `decision`, written by the initiative manager with
   `send`. The hub wakes the manager; the manager's `initiative_reports` source also turns each
-  into an `initiative_report` line (escalations and decisions important, reports info). Nothing
-  ever types into the manager's or an initiative manager's pane.
+  into an `initiative_report` line (escalations and decisions important, reports info). Only the
+  hub types into the manager's or an initiative manager's pane, and only when it has no channel.
 
 **The watchdog.** `initiative_watchdog` sends `initiative_silent` when an initiative manager has
 written nothing (no outbox entry, no journal line) for `[instance] initiative_silent_after`
@@ -440,39 +440,66 @@ and its **profiles** (`default` and any others). The manager edits the file dire
 `cos stop` touches only the parts it names: never a tab no part names, and an agent that is
 working only with `--force`.
 
-## 14. The hub: how the managers talk, and start agents
+## 14. The hub: how agents talk to each other, and start agents
 
-**The rule:** the manager and the initiative managers reach each other only through the hub, the
-`cos` MCP server (`core/bin/cos-mcp.py`). Never by typing into each other's pane, never through
-another messaging tool. Every manager session loads it, with the same tools everywhere:
+**The rule:** agents reach each other only through the hub, the `cos` MCP server
+(`core/bin/cos-mcp.py`, with `core/lib/hub.py`). Never by typing into another agent's pane
+themselves, never through another messaging tool.
 
-| Tool | What it does |
-|---|---|
-| `send` | A message to the other side: the manager → an initiative manager (`task`, `ticket`), an initiative manager → the manager (`report`, `escalation`, `decision`). It writes the mailbox file of section 12 and wakes the receiver. |
-| `read_messages` | The newest messages sent to this session, whole. |
-| `status`, `start`, `stop`, `check` | `cos status`, `cos run`, `cos stop`, `cos check` (section 13). |
-| `new_initiative` | `cos new` (the manager only). |
-| `agents` | An initiative's space: each tab's terminal, program and status, and which tab is its initiative manager. |
-| `open_agent` | A new tab in an initiative's space, through the initiative's launcher, with a first message. |
-| `read_agent`, `tell_agent`, `close_agent` | A worker's screen; one line typed into a worker; its tab closed when its work has landed. `tell_agent` refuses the manager and the initiative managers (`send` reaches them) and an agent waiting at a dialog (that one is the owner's). |
+**Every agent has an id**: its Herdr terminal's address (`t1x2`). **The registry** is Herdr's own
+labels on those terminals: each session's hub labels its terminal when it starts (role, whether it
+listens on a channel) and clears them when it ends, so the registry can't go stale. An agent that
+never loaded the hub (a ticket agent a project's loop started) is found from where it runs:
 
-An initiative manager's hub acts on its own initiative only, and doesn't stop itself.
+| Role | Who it is | May message |
+|---|---|---|
+| manager | the `manager` tab of the `👑 manager` space | anyone |
+| initiative manager | the `manager` part's tab in an initiative's space | the manager, and every agent of its initiative |
+| agent | opened through the hub's `open_agent` | its initiative manager, and whoever opened it |
+| ticket agent | any other agent in an initiative's space | its initiative manager only |
 
-**Waking.** The hub pushes each new message into the receiving session as a Claude Code channel
-message (`<channel source="cos" sender="…" kind="…" file="…">`), which starts a turn even when the
-session is idle. Channels are a Claude Code research preview: they need a claude.ai login, a Team
-or Enterprise organisation must turn them on (`channelsEnabled`), and `claude -p` ignores them.
-Without them the tools still work, and the signal watch still wakes each side from the files.
+`list_agents` shows exactly whom one may message: the manager sees every agent, by initiative; an
+initiative manager sees the manager and its initiative's agents.
 
-**How it's loaded.** `bin/manager`, `cos run <i> manager` and the start command
+| Tool | Who has it | What it does |
+|---|---|---|
+| `send` | every agent with the hub | A message to an id (or `"manager"`, or an initiative's name for its initiative manager). Between the manager and an initiative manager it is also filed in the mailbox of section 12 (`task`, `ticket` down; `report`, `escalation`, `decision` up). An initiative manager that isn't running is started first. |
+| `list_agents` | every agent with the hub | Whom you may message: id, role, tab, status, and whether a message is pushed or typed. |
+| `read_messages` | the managers | The newest mailbox entries sent to this session, whole. |
+| `status`, `start`, `stop`, `check` | the managers | `cos status`, `cos run`, `cos stop`, `cos check` (section 13). |
+| `new_initiative` | the manager | `cos new`. |
+| `open_agent` | the managers | A new tab in an initiative's space, through the initiative's launcher, with the hub and a first message; it returns the new agent's id. |
+| `read_agent`, `close_agent` | the managers | An agent's screen; its tab closed when its work has landed (never a manager's, never a part's). |
+
+An initiative manager's hub acts on its own initiative only, and doesn't stop itself. An agent
+without the hub's tools (a ticket agent) uses the same thing from its shell:
+`python3 <this repo>/core/bin/cos-mcp.py send <id> "<text>"` (and `agents`); every message typed
+into it says so.
+
+**Delivery.** Every message goes into one queue (`$XDG_RUNTIME_DIR/cos-hub/`), and from there:
+
+- **pushed**, when the receiver's hub listens on a Claude Code channel: it arrives as
+  `<channel source="cos" sender="<id>" kind="…">` and starts a turn even when the session is idle;
+- **typed**, otherwise: pasted into its terminal with Enter (`hc send`), starting `[cos hub]`.
+  Herdr waits for your unfinished draft and never types into a dialog; a receiver waiting on one
+  gets it on a later try, in order. Every running hub delivers, each message exactly once, and a
+  receiver that has ended is reported back to the sender.
+
+A mailbox entry written by hand (by a session without the hub) is delivered the same way, once.
+Channels are a Claude Code research preview: they need a claude.ai login, a Team or Enterprise
+organisation must turn them on (`channelsEnabled`), and `claude -p` ignores them. Claude Code
+doesn't tell a server whether its session listens, so the hub is told (`--channel`).
+
+**How it's loaded.** `bin/manager`, `cos run <i> manager`, `open_agent` and the start command
 `core/bin/new-initiative-manager.py` prints add two arguments to `claude` (`core/lib/hub.py`):
 `--mcp-config=…` (the server, with `--home` saying whose session it is) and
 `--dangerously-load-development-channels=server:cos`. The second shows a warning when the session
-starts. Its default is to go on, and `cos`, `bin/manager` and `python3 core/lib/hub.py confirm <t>`
-press Enter on it for you; when you start `manager` in a terminal, press it yourself. They never
-answer the "trust this folder?" prompt: that one is yours.
+starts. Its default is to go on, and `cos`, `open_agent`, `bin/manager` and
+`python3 core/lib/hub.py confirm <t>` press Enter on it for you; when you start `manager` in a
+terminal, press it yourself. They never answer the "trust this folder?" prompt: that one is yours.
+To give a project loop's ticket agents the tools too, add the same two arguments to its launcher.
 
 **There is one hub.** Each session runs its own copy of the server (Claude Code starts stdio
-servers per session), and all of them read and write the same mailboxes and drive the same Herdr
-window. No daemon has to stay up, and the files stay the record in git.
+servers per session); all of them share the registry and the queue. No daemon has to stay up,
+and the mailbox files stay the record in git.
 
