@@ -240,14 +240,32 @@ class Delivery(Base):
         memory = {"seen": []}                                      # a signal source that has read before
         self.assertEqual(instance.unseen(self.shop / "inbox", memory, time.time()), [by_hand])
 
-    def test_the_record_needs_a_mailbox_kind(self) -> None:
+    def test_only_a_mailbox_kind_is_filed(self) -> None:
         manager, im = self.hub(self.home, "t1"), self.hub(self.shop, "t2")
-        with self.assertRaisesRegex(cos_mcp.Refused, "kind must be one of task, ticket"):
-            manager.send("shop", "y", "report", "x")
+        out = manager.send("t2", "Is #4 merged?", "question")             # by id, not a mailbox kind
+        self.assertIn("sent to t2", out)
+        self.assertNotIn("Filed", out)
+        self.assertFalse((self.shop / "inbox").exists())
+        im.dispatch.run_once()
+        content, meta = self.pushed["t2"][-1]
+        self.assertTrue(content.startswith("question from t1 (manager)\n\nIs #4 merged?"))
+        self.assertNotIn("file", meta)
+        self.assertNotIn("Filed", im.send("manager", "Yes, at 14:02.", "fyi"))
+        self.assertFalse((self.shop / "outbox").exists())
+        self.assertIn("Filed: " + str(self.shop / "inbox"), manager.send("shop", "Ship it.", "Task", "Ship"))
+
+    def test_a_filed_message_needs_a_title_and_a_body(self) -> None:
+        im = self.hub(self.shop, "t2")
         with self.assertRaisesRegex(cos_mcp.Refused, "title is empty"):
             im.send("manager", "y", "report", "  ")
         with self.assertRaisesRegex(cos_mcp.Refused, "body is empty"):
             im.send("manager", " ", "report", "x")
+
+    def test_only_a_filed_kind_reaches_one_that_isnt_running(self) -> None:
+        self.herdr.dead.add(self.tab_id("im"))
+        with self.assertRaisesRegex(cos_mcp.Refused, "only a task or ticket is filed for it \\(and starts it\\)"):
+            self.hub(self.home, "t1").send("shop", "Around?", "question")
+        self.assertEqual(self.herdr.calls, [])                             # nothing started
 
     def test_an_agent_without_the_hub_has_it_typed_in(self) -> None:
         out = self.hub(self.home, "t1").send("t3", "Rebase on main.")

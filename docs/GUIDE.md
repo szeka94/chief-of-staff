@@ -459,11 +459,12 @@ never loaded the hub (a ticket agent a project's loop started) is found from whe
 | ticket agent | any other agent in an initiative's space | its initiative manager only |
 
 `list_agents` shows exactly whom one may message: the manager sees every agent, by initiative; an
-initiative manager sees the manager and its initiative's agents.
+initiative manager sees the manager and its initiative's agents, so often only the manager. Only
+agents are listed: the shells and servers in a space (`term`, `services`) are not.
 
 | Tool | Who has it | What it does |
 |---|---|---|
-| `send` | every agent with the hub | A message to an id (or `"manager"`, or an initiative's name for its initiative manager). Between the manager and an initiative manager it is also filed in the mailbox of section 12 (`task`, `ticket` down; `report`, `escalation`, `decision` up). An initiative manager that isn't running is started first. |
+| `send` | every agent with the hub | A message to an id (or `"manager"`, or an initiative's name for its initiative manager). Between the manager and an initiative manager, a mailbox kind is also filed in the mailbox of section 12 (`task`, `ticket` down; `report`, `escalation`, `decision` up), and a `task` or `ticket` for an initiative manager that isn't running starts it; any other kind (`question`, `fyi`) is only delivered. |
 | `list_agents` | every agent with the hub | Whom you may message: id, role, tab, status, and whether a message is pushed or typed. |
 | `read_messages` | the managers | The newest mailbox entries sent to this session, whole. |
 | `status`, `start`, `stop`, `check` | the managers | `cos status`, `cos run`, `cos stop`, `cos check` (section 13). |
@@ -497,6 +498,10 @@ doesn't tell a server whether its session listens, so the hub is told (`--channe
 starts. Its default is to go on, and `cos`, `open_agent`, `bin/manager` and
 `python3 core/lib/hub.py confirm <t>` press Enter on it for you; when you start `manager` in a
 terminal, press it yourself. They never answer the "trust this folder?" prompt: that one is yours.
+The session's header then shows "server:cos · no MCP server configured with that name" under the
+Channels line: Claude Code checks the channel before it reads `--mcp-config`, and says so for any
+server given that way (inline, as a file, before or after the option: all the same). The channel
+works; the line can be ignored.
 To give a project loop's ticket agents the tools too, add the same two arguments to its launcher.
 
 **There is one hub.** Each session runs its own copy of the server (Claude Code starts stdio

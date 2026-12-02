@@ -121,11 +121,12 @@ class Hub:
     def tools(self) -> List[dict]:
         manager = self.role == MANAGER
         mine = "" if manager else f" (yours: {self.inst.initiative})"
-        record = {MANAGER: " To an initiative manager, kind is task or ticket, with a title: it is filed in its "
-                           "inbox too, and an initiative manager that isn't running is started.",
-                  INITIATIVE_MANAGER: " To the manager, kind is report, escalation or decision (only the owner "
-                                      "can decide: your recommendation in the body), with a title: it is filed "
-                                      "in your outbox too."}.get(self.role or "", "")
+        record = {MANAGER: " To an initiative manager, kind task or ticket (with a title) is filed in its inbox "
+                           "too, and starts it when it isn't running; any other kind (question, fyi, …) is only "
+                           "delivered.",
+                  INITIATIVE_MANAGER: " To the manager, kind report, escalation or decision (only the owner can "
+                                      "decide: your recommendation in the body), with a title, is filed in your "
+                                      "outbox too; any other kind (question, fyi, …) is only delivered."}.get(self.role or "", "")
         out = [
             ("send", "Message another agent: the one way to reach one. It is pushed into its session, or typed "
              "into its terminal (after the owner's unfinished draft, never into a dialog), and wakes it. "
@@ -135,7 +136,8 @@ class Hub:
                       "kind": {**S, "description": "one word: task, ticket, report, escalation, decision, question, …"},
                       "title": {**S, "description": "one short line"}}, ["to", "body"]), self.send),
             ("list_agents", "The agents you may message, by initiative: id, role, tab, status, and whether a "
-             "message is pushed (it has the hub) or typed.", _schema({}, []), self.list_agents),
+             "message is pushed (it has the hub) or typed. Agents only: the shells and servers in a space are "
+             "not listed.", _schema({}, []), self.list_agents),
         ]
         if self.manages:
             out += [
@@ -183,7 +185,7 @@ class Hub:
     # --- messages ----------------------------------------------------------------------------
 
     def send(self, to: str, body: str, kind: str = "", title: str = "") -> str:
-        body, kind, to = body.strip(), " ".join(kind.split()), to.strip()
+        body, kind, to = body.strip(), " ".join(kind.split()).lower(), to.strip()
         if not body:
             raise Refused("body is empty")
         d = self.directory()
@@ -205,11 +207,17 @@ class Hub:
         if target is None and not (me.role == MANAGER or me.role == INITIATIVE_MANAGER and to == MANAGER):
             raise Refused(f"{to} isn't running")
 
-        record = ""
-        if me.role == MANAGER and initiative:
-            record = self.file(initiative, "inbox", kind, title, body)
-        elif me.role == INITIATIVE_MANAGER and (to == MANAGER or (target is not None and target.role == MANAGER)):
-            record = self.file(me.initiative, "outbox", kind, title, body)
+        # Between the manager and an initiative manager, a mailbox kind is filed too; any other kind
+        # (a question, an fyi) is only delivered.
+        box = ("inbox" if me.role == MANAGER and initiative else
+               "outbox" if me.role == INITIATIVE_MANAGER and (to == MANAGER or (target is not None and
+                                                                               target.role == MANAGER)) else "")
+        filed = bool(box) and kind in instance.ENTRY_KINDS[box]
+        if target is None and not filed:
+            kinds = " or ".join(instance.ENTRY_KINDS[box or "inbox"])
+            raise Refused(f"{to} isn't running: only a {kinds} is filed for it"
+                          + (" (and starts it)" if box == "inbox" else ""))
+        record = self.file(initiative if box == "inbox" else me.initiative, box, kind, title, body) if filed else ""
         msg = hub.message(me, target.id if target else to, body, kind, title, record)
 
         if target is None:
@@ -242,9 +250,6 @@ class Hub:
             if box == "inbox":
                 return ""               # an initiative manager without a home here: the message is enough
             raise Refused(f"{initiative} has no home in initiatives/: nowhere to file the report")
-        kinds = instance.ENTRY_KINDS[box]
-        if kind not in kinds:
-            raise Refused(f"kind must be one of {', '.join(kinds)} here (it is filed in the {box})")
         try:
             path = instance.write_entry(homes[initiative] / box, kind, initiative, title, body)
         except ValueError as exc:
