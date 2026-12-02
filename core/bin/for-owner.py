@@ -2,6 +2,7 @@
 """Run one command for the owner and tell the manager how it went (the command-for-owner skill's pane).
 
     for-owner.py [--home <dir>] '<command>'
+    for-owner.py --help             this text; writes nothing
 
 Shows the command and waits for Enter on the terminal (Ctrl+C or Ctrl+D: it is not run). Runs it
 with bash in a pseudo-terminal, so prompts, passwords and colours work as usual. Then, whatever
@@ -44,6 +45,10 @@ def split_home(argv: List[str]) -> Tuple[str, List[str]]:
         return argv[1][len("--home="):], [argv[0], *argv[2:]]
     return "", list(argv)
 
+
+if __name__ == "__main__" and split_home(sys.argv)[1][1:] in (["--help"], ["-h"]):
+    print(__doc__.strip())  # never the owner's command; and before anything loads from a home
+    sys.exit(0)
 
 HOME = Path(split_home(sys.argv)[0] or os.environ.get("MANAGER_HOME")
             or Path(os.path.abspath(__file__)).parents[2])
