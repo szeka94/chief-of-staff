@@ -421,11 +421,11 @@ One verb for every initiative, whatever its stack and launchers. `bin/manager` l
 `~/.local/bin/cos` (`core/bin/cos.py`).
 
 ```
-cos run aerton                 # the default profile; only what isn't running, needs first
-cos run aerton agent           # one part (and what it needs)
-cos run aerton full            # a profile: a named list of parts
-cos stop aerton apps           # the same words in reverse
-cos status [aerton]            # what runs
+cos run shop                   # the default profile; only what isn't running, needs first
+cos run shop agent             # one part (and what it needs)
+cos run shop full              # a profile: a named list of parts
+cos stop shop apps             # the same words in reverse
+cos status [shop]              # what runs
 cos new <i> [--folder F]       # initiatives/<i>/: charter, state, initiative.toml, and its space
 cos check [<i>]                # validate initiative.toml
 ```
