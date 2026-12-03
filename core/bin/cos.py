@@ -230,6 +230,10 @@ class Cos:
         if part.first_message():
             spec["task"] = part.first_message()
         space = snap.space(ini.space)
+        if space is None and ini.space_by:
+            space = self.space_from_maker(ini, label)
+            if space is None:
+                return False
         if space is None:
             self.say(f"{label}: starting in a new space {ini.space}, tab {part.tab}")
             self.herdr.do("space.new", {**{k: v for k, v in spec.items() if k != "name"},
@@ -257,6 +261,21 @@ class Cos:
                 self.say(f"{label}: tab {part.tab} asks whether to trust {part.folder}: the owner answers that")
         self.say(f"{label}: running (tab {part.tab})")
         return True
+
+    def space_from_maker(self, ini: Initiative, label: str) -> Optional[dict]:
+        """The space, built by the `space_by` part's command (started if it isn't running). cos never
+        makes such a space itself: a stack CLI that looks its space up its own way would not find
+        one cos made, and would build a second one beside it."""
+        maker = ini.parts[ini.space_by]
+        self.say(f"{label}: no space {ini.space} yet; {ini.space_by} builds it")
+        state, _ = self.state(ini, maker, None)
+        if state != RUNNING and not self.start_command(ini.name, maker):
+            return None
+        space = self.herdr.snapshot().space(ini.space)
+        if space is None:
+            self.say(f"{label}: {ini.space_by} runs, but there is no space {ini.space}: cos doesn't "
+                     f"make it (space_by); check what {maker.run!r} builds")
+        return space
 
     # --- stop ------------------------------------------------------------------------------
 

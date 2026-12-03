@@ -479,6 +479,61 @@ class Run(StackBase):
         self.assertEqual(self.cos.run("shop", ["worker"]), 1)
         self.assertIn("its program isn't running", self.output())
 
+    def space_by(self, builds: bool = True) -> None:
+        """services builds the space itself, as a stack CLI does (here: the stand-in adds it)."""
+        self.write("""\
+            folder = "FOLDER"
+            launcher = "sh"
+            space_by = "services"
+            [parts]
+            services = { run = "touch up", up = "test -f up", wait = 5 }
+            agent = { task = "Hello." }
+            """)
+        real = self.cos.start_command
+
+        def stack_cli(name, part):
+            ok = real(name, part)
+            if builds:
+                self.herdr.add_space("shop", "agents")
+            return ok
+
+        self.cos.start_command = stack_cli
+
+    def test_space_by_builds_the_space_and_cos_joins_it(self) -> None:
+        self.space_by()
+        self.assertEqual(self.cos.run("shop", ["agent"]), 0)
+        self.assertTrue((self.folder / "up").exists())
+        self.assertEqual([s["name"] for s in self.herdr.spaces], ["shop"])     # one space, the CLI's
+        self.assertNotIn("space.new", [c for c, _ in self.herdr.calls])
+        self.assertEqual(self.herdr.tabs("shop"), ["agents", "agent"])
+        self.assertIn("no space shop yet; services builds it", self.output())
+
+    def test_space_by_already_running_is_not_started_again(self) -> None:
+        self.space_by()
+        (self.folder / "up").touch()
+        self.herdr.add_space("shop", "agents")
+        self.cos.start_command = lambda name, part: self.fail("services runs already")
+        self.assertEqual(self.cos.run("shop", ["agent"]), 0)
+        self.assertEqual(self.herdr.tabs("shop"), ["agents", "agent"])
+
+    def test_space_by_that_builds_no_space_is_never_replaced_by_one_of_cos(self) -> None:
+        self.space_by(builds=False)
+        self.assertEqual(self.cos.run("shop", ["agent"]), 1)
+        self.assertEqual(self.herdr.spaces, [])
+        self.assertIn("services runs, but there is no space shop", self.output())
+
+    def test_space_by_must_name_a_command_part_with_up(self) -> None:
+        for value, problem in (("nope", "space_by: no part 'nope'"),
+                               ("agent", "space_by: parts.agent must be a command part")):
+            self.write(f"""\
+                folder = "FOLDER"
+                launcher = "sh"
+                space_by = "{value}"
+                [parts]
+                agent = {{ task = "Hello." }}
+                """)
+            self.assertTrue(any(p.startswith(problem) for p in self.load().problems), self.load().problems)
+
     def test_refuses_a_file_with_problems(self) -> None:
         self.write('[parts]\na = { run = "x", bogus = 1 }')
         self.assertEqual(self.cos.run("shop", ["a"]), 1)

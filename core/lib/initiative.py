@@ -5,6 +5,7 @@ charter. docs/design/cos-cli.md has the schema; in short:
 
     folder   = "~/src/shop"            # its own folder (default: the notes folder)
     space    = "shop"                  # its Herdr space (default: the initiative's name)
+    space_by = "services"              # the part whose command builds that space (default: cos does)
     launcher = "claude-shop --local"   # how its agents start; a part may override
     env      = { SHOP_ENV = "local" }  # for every part; a part's env is merged over it
 
@@ -36,7 +37,7 @@ MANAGER = "manager"            # the one fixed part name: the initiative manager
 DEFAULT = "default"            # the profile `run` and `stop` use with no words
 WAIT = 60                      # default seconds `up` may take after `run`
 NAME = re.compile(r"[A-Za-z0-9_-]+")
-TOP_KEYS = ("folder", "space", "launcher", "env", "parts", "profiles", "mcp")
+TOP_KEYS = ("folder", "space", "space_by", "launcher", "env", "parts", "profiles", "mcp")
 COMMAND_KEYS = ("run", "up", "stop", "wait", "tab", "folder", "env", "needs")
 AGENT_KEYS = ("launcher", "prompt", "task", "mcp", "tab", "folder", "env", "needs")
 
@@ -78,6 +79,7 @@ class Initiative:
         self.path = notes / FILE
         self.folder: Path = notes
         self.space = name
+        self.space_by = ""                  # a part whose command builds the space; cos never makes it
         self.launcher = ""
         self.env: Dict[str, str] = {}
         self.parts: Dict[str, Part] = {}
@@ -266,6 +268,7 @@ def load(home: Path, name: str) -> Initiative:
     if not ini.folder.is_dir():
         ini.problem(f"folder: {ini.folder} is not a folder")
     ini.space = _string(raw, "space", "", ini) or name
+    ini.space_by = _string(raw, "space_by", "", ini)
     ini.launcher = _string(raw, "launcher", "", ini)
     ini.env = _env(raw.get("env", {}), "env", ini)
 
@@ -322,6 +325,13 @@ def _check_parts(ini: Initiative) -> None:
                 if server not in ini.mcp and server not in known:
                     ini.problem(f"parts.{part.name}.mcp: unknown server {server!r} (define it in "
                                 f"[mcp.{server}], or in {part.folder}/.mcp.json)")
+    if ini.space_by:
+        maker = ini.parts.get(ini.space_by)
+        if maker is None:
+            ini.problem(f"space_by: no part {ini.space_by!r}")
+        elif maker.in_tab:
+            ini.problem(f"space_by: parts.{ini.space_by} must be a command part with an up check "
+                        "(the command that builds the space)")
     for part in ini.parts.values():            # cycles, once every need is known
         part.needs = [n for n in part.needs if n in ini.parts]
 

@@ -41,6 +41,7 @@ fork's git and the initiative's folder sees it as `.manager/initiative.toml`.
 ```toml
 folder   = "~/code/shop"                 # the initiative's own folder; default: this folder
 space    = "shop"                        # its Herdr space; default: the initiative's name
+space_by = "services"                    # the part whose command builds the space; default: cos does
 launcher = "claude-shop --local --new"   # how its agents start; parts may override
 
 # A command part that manages itself: cos runs it and waits, `up` says whether it runs.
@@ -121,7 +122,11 @@ what `run` and `stop` use with no words; an initiative with no `default` needs w
 
 - **The space** is found by name in `herdr-app ls`. When a part needs a tab and there is no space,
   cos makes it with `space.new` (that tab first); otherwise `tab.new` in it, with `focus: false`,
-  so the window doesn't jump. A stack CLI that builds its own space (shop does) makes it first.
+  so the window doesn't jump. A stack CLI that builds its own space (shop does) makes it first,
+  and says so with `space_by`: then cos never makes the space. When a tab part needs it and it
+  isn't open, cos starts the `space_by` part (if it isn't running) and joins the space it builds;
+  if none appears, the tab part fails. Reason: a stack CLI looks its space up its own way, may not
+  see one that `space.new` made, and builds a second one with the same name beside it.
 - **Running** means: for a tab part, a tab of that name in the space with a live terminal (`hc ls
   --json`); for a command part with `up`, its `up` exits 0 within 10 s.
 - **Stop** closes the part's tab (`tab.close`, confirmed) or runs its `stop`. Nothing else. cos
