@@ -1,0 +1,6 @@
+id = "space-by"
+question = "Does a stack CLI build an initiative's Herdr space itself? If so, add space_by to its initiative.toml, so cos never opens a second space with the same name beside it?"
+why = "When cos opened the space first (an initiative manager started before its stack), a stack CLI that looks its space up its own way didn't see it and built a second one, with its own copy of the agents."
+recommended = "Yes: in initiatives/<i>/initiative.toml, add space_by = \"<the part whose command builds the space>\" next to space, then cos check <i>. Skip if cos makes every space."
+record_to = "initiatives/<i>/initiative.toml"
+done_when = "for f in initiatives/*/initiative.toml; do [ -f \"$f\" ] || continue; grep -q '^space_by' \"$f\" && continue; grep -qE '(^|[{,[:space:]])up *=' \"$f\" && exit 1; done; exit 0"
