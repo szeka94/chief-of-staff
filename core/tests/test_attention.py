@@ -1052,6 +1052,25 @@ class Cli(unittest.TestCase):
         shown = json.loads(out)
         self.assertEqual((shown["body"], shown["preview"]), ("## Details\n\nThe numbers.", {}))
 
+    def test_list_is_in_the_sidebars_order(self) -> None:
+        # The group with the newest item first, newest first within it: the order the panel goes
+        # through, and moves on in when the item it shows is answered.
+        self.queue.mkdir()
+        for id, initiative, role, updated in [("acme.old", "acme", "agent", "2030-12-14T09:00:00"),
+                                              ("blog.mid", "blog", "agent", "2030-12-14T10:00:00"),
+                                              ("manager.plan", "", "manager", "2030-12-14T10:30:00"),
+                                              ("acme.new", "acme", "agent", "2030-12-14T11:00:00"),
+                                              ("other.loose", "", "other", "2030-12-14T08:00:00")]:
+            fields = {"key": id.split(".")[1], "title": id, "kind": "review", "status": "open",
+                      "initiative": initiative, "role": role, "created": updated, "updated": updated}
+            attention.write(self.queue / f"{id}.md", fields, "")
+        rc, out = self.run_cli("list", "--json")
+        self.assertEqual([i["id"] for i in json.loads(out)["items"]],
+                         ["acme.new", "acme.old", "manager.plan", "blog.mid", "other.loose"])
+        rc, out = self.run_cli("list")
+        self.assertEqual([line.split()[0] for line in out.splitlines()],
+                         ["acme.new", "acme.old", "manager.plan", "blog.mid", "other.loose"])
+
     def test_show_makes_bare_addresses_links(self) -> None:
         self.run_cli("raise", stdin=json.dumps({**item(), "initiative": "acme",
                                                 "about": "The PR: https://example.com/ann/shop/pull/12.",

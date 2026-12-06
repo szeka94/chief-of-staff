@@ -402,7 +402,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         if not args.queue and args.command not in ("back", "visitors"):
             attention.check_home(home)
         if args.command == "list":
-            found = attention.items(queue)
+            found = attention.in_order(attention.items(queue))
             if args.json:
                 queue.mkdir(parents=True, exist_ok=True)     # the panel watches it
                 print(json.dumps({"queue": str(queue), "items": found, "spaces": attention.spaces_of(home)},
