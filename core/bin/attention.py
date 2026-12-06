@@ -6,18 +6,21 @@
     attention.py show <id> [--json]         one item, with its file as the panel shows it
     attention.py answer <id> [--data JSON]  the answer, {choice, answers, note} (default: JSON on stdin)
     attention.py drop <id> [--note TEXT]
-    attention.py discuss <id> [--into S:T]  the agent that raised it beside the item (moved into the
-                                            Attention tab T of space S), or resumed (JSON out)
-    attention.py back --from S:T            every agent Discuss moved into that tab, back to its own
-    attention.py visitors --from S:T        the terminals Discuss moved into that tab (JSON)
+    attention.py discuss <id> [--into S:T --below P]
+                                            the agent that raised it below the item (moved into tab T
+                                            of space S, below the Attention pane P), or resumed there
+                                            (JSON out)
+    attention.py back --from S:T            every agent Discuss moved into that tab, back to its own;
+                                            a conversation it resumed there, closed
+    attention.py visitors --from S:T        the terminals Discuss put in that tab (JSON)
     attention.py raise [--data JSON]        an item (the hub's `raise` fields; default: JSON on stdin)
                                             then the decision dispatcher (core/lib/dispatch.py)
     attention.py version [--json]           the protocol this CLI speaks; the panel checks it against its own
     attention.py install-mod [--check]      link the panel into Herdr and reload it (bin/manager does it on
                                             every run); --check changes nothing and says whether all is well
-    attention.py install-layout [--switch]  a Herdr layout of our own: main, with a button in the top
-                                            right that shows the Attention tab (and takes out the
-                                            column the first release added)
+    attention.py install-layout [--switch]  a Herdr layout of our own: main, with an Attention section
+                                            in the sidebar (and takes out the button and the column
+                                            earlier releases added)
 
 `--queue <folder>` (before the command) reads another queue: the tests, and trying the panel. The
 default is the manager home's attention/; a home that isn't a manager's (a checkout to work on, no
@@ -115,14 +118,17 @@ def check_mod(home: Path, herdr: Optional[Path] = None) -> Tuple[List[str], bool
 
 # --- the layout ---------------------------------------------------------------------------------------
 #
-# Herdr's own layouts are read-only, and its tab bar (sheet-tabs) has buttons for Files and Changes
-# only. So Attention gets a place of its own in a clone of `main`: a button right of the tab bar, which
-# shows the Attention tab and goes back. `main` and every other layout stay as they are. The first
-# release also added a column of the items right of the panel (`attention-panel`); install-layout
-# takes it out of a layout that has it.
+# Herdr's own layouts are read-only. So Attention gets a place of its own in a clone of `main`: a
+# section of the sidebar, "Attention" and how many, between Spaces and Agents (the three share the
+# column's height). A click on an item opens it in a split of the tab shown. `main` and every other
+# layout stay as they are. Earlier releases put a button right of the tab bar (`attention-button`,
+# in a row with the tab bar), and before that a column of the items right of the panel
+# (`attention-panel`); install-layout takes both out of a layout that has them.
 
 LAYOUT = "attention"
-BUTTON_PX = 132
+SECTION = "attention-section"   # the sidebar block
+BUTTON = "attention-button"     # the previous release's button: removed, never added
+TAB_ROW = "attention-tab-row"   # the row it shared with the tab bar
 COLUMN = "attention-panel"      # the first release's column: removed, never added
 
 
@@ -137,23 +143,36 @@ def find_node(node: dict, id: str):
     return (node, None) if node.get("id") == id else (None, None)
 
 
+def add_section(tree: dict) -> bool:
+    """Put the Attention section in the sidebar, between `spaces` and `agents`, the three of the same
+    weight; whether it was added (False: it is there already). ValueError when the sidebar isn't
+    shaped as expected."""
+    if find_node(tree, SECTION)[0] is not None:
+        return False
+    spaces, lists = find_node(tree, "spaces")
+    agents, parent = find_node(tree, "agents")
+    if spaces is None or lists is None or parent is not lists:
+        raise ValueError("the layout has no `spaces` and `agents` blocks in one column (a newer Herdr?): "
+                         "Attention can't be added; nothing was changed")
+    for block in (spaces, agents):
+        block["size"] = {"weight": 1}
+    lists["children"].insert(lists["children"].index(spaces) + 1, {
+        "id": SECTION, "type": "block", "size": {"weight": 1},
+        "content": {"mod": "attention", "props": {"part": "sidebar"}}})
+    return True
+
+
 def add_attention(tree: dict) -> dict:
-    """`main`'s tree with Attention's button added; ValueError when `main` isn't shaped as expected."""
-    tabs, work = find_node(tree, "tabs")
-    if tabs is None or work is None:
-        raise ValueError("main has no `tabs` block (a newer Herdr?): the layout can't be made; nothing was changed")
-    bar = {"id": "attention-tab-row", "type": "row", "size": tabs.get("size") or {"px": 46}, "resizable": False,
-           "children": [{k: v for k, v in tabs.items() if k != "size"},
-                        {"id": "attention-button", "type": "block", "size": {"px": BUTTON_PX}, "window_drag": True,
-                         "content": {"mod": "attention", "props": {"part": "button"}}}]}
-    work["children"][work["children"].index(tabs)] = bar
+    """`main`'s tree with Attention's section added; ValueError when `main` isn't shaped as expected."""
+    add_section(tree)
     tree["title"] = "Herdr + Attention"
     return tree
 
 
 def has_attention(tree: dict) -> bool:
-    """Made by install-layout: this release's button, or the first release's column."""
-    return any(find_node(tree, id)[0] is not None for id in ("attention-button", COLUMN))
+    """Made by install-layout: this release's section, the previous one's button, or the first
+    release's column."""
+    return any(find_node(tree, id)[0] is not None for id in (SECTION, BUTTON, COLUMN))
 
 
 def drop_column(tree: dict) -> bool:
@@ -162,6 +181,22 @@ def drop_column(tree: dict) -> bool:
     if column is None or parent is None:
         return False
     parent["children"].remove(column)
+    return True
+
+
+def drop_button(tree: dict) -> bool:
+    """Take the previous release's button out, and the tab bar back out of the row it shared with
+    it, in the row's place and size; whether it was there."""
+    button, row = find_node(tree, BUTTON)
+    if button is None or row is None:
+        return False
+    row["children"].remove(button)
+    _, work = find_node(tree, TAB_ROW)
+    if row.get("id") == TAB_ROW and work is not None and len(row["children"]) == 1:
+        tabs = dict(row["children"][0])
+        if row.get("size"):
+            tabs["size"] = row["size"]
+        work["children"][work["children"].index(row)] = tabs
     return True
 
 
@@ -192,9 +227,9 @@ def install_layout(home: Optional[Path] = None, do=None, name: str = LAYOUT, swi
                    wait: float = 10.0) -> str:
     """Make layouts/<name>.json from `main` once: with Herdr running, by `layout.clone` (it copies the
     owner's clicks too, the theme and the sidebar's width; then the shown layout is switched back),
-    else by copying the file. A layout it made before keeps everything but the first release's column
-    (Herdr follows an edit of the file while it runs). Never writes main or any other layout; again,
-    it does nothing."""
+    else by copying the file. A layout an earlier release made loses its button and column and gains
+    the section, keeping everything else (Herdr follows an edit of the file while it runs). Never
+    writes main or any other layout; again, it does nothing."""
     import time
     layouts = (home or herdr_home()) / "layouts"
     target = layouts / f"{name}.json"
@@ -203,9 +238,13 @@ def install_layout(home: Optional[Path] = None, do=None, name: str = LAYOUT, swi
         tree = json.loads(target.read_text(encoding="utf-8"))
         if not has_attention(tree):
             raise SystemExit(f"attention: {target} is a layout without Attention; left it alone")
-        if drop_column(tree):
+        changes = [what for what, done in (("removed the Attention column", drop_column(tree)),
+                                           ("removed the Attention button", drop_button(tree)),
+                                           ("added the Attention section to the sidebar", add_section(tree)))
+                   if done]
+        if changes:
             write_layout(target, tree)
-            said.append(f"removed the Attention column from {target}: the button shows the Attention tab")
+            said.append(f"{'; '.join(changes)} in {target}")
         else:
             said.append(f"{target} has Attention already")
     else:
@@ -298,13 +337,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--note", default="")
     p = sub.add_parser("discuss")
     p.add_argument("id")
-    p.add_argument("--into", help="SPACE:TAB, the Attention tab's ids: move a running agent there")
+    p.add_argument("--into", help="SPACE:TAB, the ids of the Attention pane's tab: move a running agent there")
+    p.add_argument("--below", default="", help="the Attention pane's id: the agent goes below it")
     p = sub.add_parser("back")
-    p.add_argument("--from", dest="source", required=True, help="SPACE:TAB, the Attention tab's ids")
+    p.add_argument("--from", dest="source", required=True, help="SPACE:TAB, the ids of the Attention pane's tab")
     p = sub.add_parser("raise")
     p.add_argument("--data", help="the item as JSON (default: read from stdin)")
     p = sub.add_parser("visitors")
-    p.add_argument("--from", dest="source", required=True, help="SPACE:TAB, the Attention tab's ids")
+    p.add_argument("--from", dest="source", required=True, help="SPACE:TAB, the ids of the Attention pane's tab")
     p = sub.add_parser("install-mod")
     p.add_argument("--check", action="store_true", help="change nothing: say where it links and whether all is well")
     p = sub.add_parser("version")
@@ -390,7 +430,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0
         if args.command == "discuss":
             into = tab_ids(args.into) if args.into else None
-            out = attention.discuss(home, queue, args.id, herdr, spool, into=into)
+            out = attention.discuss(home, queue, args.id, herdr, spool, into=into, below=args.below)
             print(json.dumps(out, ensure_ascii=False))
             return 1 if "error" in out else 0
         if args.command == "answer":

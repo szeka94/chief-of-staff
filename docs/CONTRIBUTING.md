@@ -34,15 +34,23 @@ the CLI of the home its link points to. A clone you work in is not a manager's h
 refuses to read a list there (no `manager.toml`), so a mod linked to it shows "unknown".
 
 - `herdr-app check core/herdr/attention` first: it loads and draws the mod without the window.
-- Try it in a tab of your own with a test queue, which leaves the link alone:
-  `herdr-app do tab.new '{"name": "Attention test", "mod": "attention", "props": {"queue": "/tmp/q"}}'`
-  (raise items into it with `python3 core/bin/attention.py --queue /tmp/q raise`). That tab runs
-  the code the link points to, so to try your own code, link the mod to your clone with
-  `python3 core/bin/attention.py install-mod` there (it links and reloads) only while you look:
-  the owner's button and Attention tab say "unknown" meanwhile.
+- Try it in a space of your own with a test queue, which leaves the link alone: open the section
+  as a pane, `herdr-app do pane.split '{"direction": "right", "mod": "attention", "props": {"part":
+  "sidebar", "queue": "/tmp/q"}}'`, and raise items into it with `python3 core/bin/attention.py
+  --queue /tmp/q raise`. It runs the code the link points to. Mod commands (`herdr-app do
+  attention.toggle`, `.next`, `.discuss`, `.close`) reach only the copies Herdr draws, so keep that
+  space shown while you drive it. In a pane the section counts as an Attention pane itself (a pane
+  doesn't say its props), so give it a name and leave it out of `attentionPanes()` in your copy.
+- To try your own code without touching the owner's panel, run a copy under another name:
+  `mods/attention-dev` linking to a folder `<x>/core/herdr/attention` with your `main.js` (its
+  `NAME` set to `attention-dev`) and a `<x>/core/bin/attention.py` that runs your clone's CLI. Stand
+  plain shells in for agents (`hc label <t> cos=1 cos.role=other`), never a Claude session, and
+  point the copy's hub spool at a folder of your own so no message reaches a real agent. Linking the
+  `attention` mod itself to your clone (`python3 core/bin/attention.py install-mod` there) also
+  works, but only while you look: the owner's section and pane say "unknown" meanwhile.
 - Before you stop, link it back from the manager's home, `python3 <manager home>/core/bin/attention.py
   install-mod` (it relinks and reloads), then check `install-mod --check` there, `herdr-app status`
-  (no errors) and `herdr-app shot` (the button shows the count).
+  (no errors) and `herdr-app shot` (the section shows the count).
 - Never remove a clone or worktree that the mod still links into: Herdr keeps running the old
   code until something reloads it, then the panel is gone. The `attention_health` source tells the
   manager about a link outside its home.

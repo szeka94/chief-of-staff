@@ -69,7 +69,7 @@ def queue_dir(home: Optional[Path] = None) -> Path:
 # Raise both together whenever one side needs something new of the other. 1 was the first release,
 # which had no `version` command.
 
-PROTOCOL = 2
+PROTOCOL = 3
 HEALTH = ".health.json"                  # in the queue: what the panel last saw (written by the mod)
 MOD_PROTOCOL = re.compile(r"^const PROTOCOL = (\d+);", re.M)
 
@@ -623,13 +623,15 @@ def route(home: Path, item: dict, herdr):
 # --- discuss ----------------------------------------------------------------------------------------
 
 def discuss(home: Path, queue: Path, id: str, herdr, spool, into: Optional[Tuple[str, str]] = None,
-            sleep=time.sleep, clock=time.monotonic) -> dict:
-    """What Discuss does. The agent that raised it still runs: it is told the owner opened the item,
-    and, given `into` (the Attention tab's space and tab ids), its terminal moves there, right of the
-    item: {"moved": its id, ...}; any other agent still there goes home first. Without `into`, or
-    when the move fails: {"show": its id, ...} (the panel shows it in a window; "why" says why it
-    didn't move). It has ended: its conversation is resumed in a pane right of the focused one
-    (the panel), {"opened": the new terminal}. Neither: {"error": why}."""
+            below: str = "", sleep=time.sleep, clock=time.monotonic) -> dict:
+    """What Discuss does. The agent that raised it still runs: it is told which item the owner opened
+    and how to change it, and, given `into` (the space and tab ids of the Attention pane's tab) and
+    `below` (that pane's id), its terminal moves into that tab, below the pane: {"moved": its id, ...};
+    any other agent Discuss put there goes home first. Already in that tab of its own: it stays and
+    is focused, {"here": its id, ...}. Without `into`, or when the move fails: {"show": its id, ...}
+    (the panel shows it in a window; "why" says why it didn't move). It has ended: its conversation
+    is resumed below the pane (right of the focused one without `below`), {"opened": the new
+    terminal}, and closed when the discussion ends. Neither: {"error": why}."""
     import hub
     import initiative as ini_lib
     from herdr import HerdrError
@@ -642,12 +644,15 @@ def discuss(home: Path, queue: Path, id: str, herdr, spool, into: Optional[Tuple
         return {"error": f"Herdr: {exc}"}
     running = d.get(item["raised_by"]) if item.get("raised_by") else None
     if running is not None:
+        key = item.get("key") or id.partition(".")[2]
         spool.put(running.id, {
             "from": OWNER, "from_desc": "the owner, through Attention", "to": running.id, "kind": "fyi",
             "title": f"discussing: {item['title']}",
-            "body": (f"The owner opened “{item['title']}” in Attention and is looking at this conversation "
-                     f"beside it, to talk it over with you. The item: {item['path']}\nWhen they decide, record "
-                     f"it with the hub's answer tool (id {id}), or they submit it in the panel."),
+            "body": (f"The owner opened your Attention item “{item['title']}” (id {id}, key {key}) and is "
+                     f"talking it over with you in this conversation, the item above you. When they ask "
+                     f"you to change it, raise it again with the hub's raise and the same key ({key}): the "
+                     f"item they see changes at once. Don't answer it for them (no answer tool): they "
+                     f"submit it in the panel. The item: {item['path']}"),
             "file": "", "sent": now_iso()})
         out = {"show": running.id, "space": running.space, "tab": running.tab, "title": item["title"]}
         if into is None:
@@ -656,7 +661,10 @@ def discuss(home: Path, queue: Path, id: str, herdr, spool, into: Optional[Tuple
             for other in visitors(herdr, *into):
                 if other != running.id:
                     send_back(herdr, other, sleep, clock)
-            why = move_beside(herdr, running.id, *into, sleep=sleep, clock=clock)
+            if running.tab_id == into[1] and not herdr.labels_of(running.id).get("attention.tab"):
+                herdr.do("pane.focus", {"terminal": running.id})       # in this tab already: stays
+                return {"here": running.id, "space": running.space, "tab": running.tab, "title": item["title"]}
+            why = move_below(herdr, running.id, *into, pane=below, sleep=sleep, clock=clock)
         except HerdrError as exc:
             why = f"Herdr: {exc}"
         if why:
@@ -683,29 +691,35 @@ def discuss(home: Path, queue: Path, id: str, herdr, spool, into: Optional[Tuple
     if env:
         argv = ["env"] + [f"{k}={v}" for k, v in env.items()] + argv
     try:
-        if into is not None:                     # the pane right of the item is the resumed one's
+        if into is not None:                     # the place below the item is the resumed one's
             send_all_back(herdr, *into, sleep=sleep, clock=clock)
-        out = herdr.do("terminal.open", {"argv": argv, "folder": str(folder), "place": "right",
+        if below:
+            herdr.do("pane.focus", {"pane": below})
+        out = herdr.do("terminal.open", {"argv": argv, "folder": str(folder), "place": "down" if below else "right",
                                          "name": f"discuss: {item['title']}"[:60]})
+        address = out.get("terminal", "")
+        if address and into is not None:         # it ends with the discussion
+            herdr.label(address, {RESUMED: into[1]})
     except HerdrError as exc:
         return {"error": f"Herdr: {exc}"}
-    address = out.get("terminal", "")
     if address and hub.CHANNELS in argv:         # pass the channels warning, without holding the panel
         subprocess.Popen([sys.executable, str(Path(hub.__file__)), "confirm", address],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     return {"opened": address, "argv": argv, "folder": str(folder)}
 
 
-# --- Discuss as a split: the agent's terminal beside the item, and back ------------------------------
+# --- Discuss as a split: the agent's terminal below the item, and back ------------------------------
 #
-# Herdr shows a terminal in the tab its labels name (herdr.space, herdr.tab) when it has no pane. So
-# a running agent moves beside the item by `terminal.park` (its pane goes, it keeps running), then
-# those two labels set to the Attention tab's: Herdr gives it a pane there, right of the item. Back
-# is the same with its own space and tab: Herdr remakes a tab that closed with the same id, last in
-# its space, so it is renamed and moved to where it was. Where it was is kept on the terminal
-# (HOME_LABELS), so it can go back from any process, after a restart too.
+# A running agent moves below the Attention pane by `terminal.park` (its pane goes, it keeps running;
+# a tab left empty closes), then `terminal.keep` "down" of that pane, focused first. Back is park
+# again, then its own space and tab named in its labels (herdr.space, herdr.tab): Herdr shows a
+# terminal without a pane in the tab those name, and remakes a tab that closed with the same id,
+# last in its space, so it is renamed and moved to where it was. Where it was is kept on the
+# terminal (HOME_LABELS), so it can go back from any process, after a restart too. A conversation
+# Discuss resumed (RESUMED, the tab it was opened in) has no home: it is closed instead.
 
 HOME_LABELS = ("attention.space", "attention.tab", "attention.index", "attention.name")
+RESUMED = "attention.resumed"
 PANE_WARNING = "closing ends it; End sends it back"
 MOVE_WAIT = 8.0                         # s: how long a park or an adoption may take
 
@@ -719,6 +733,12 @@ def locate(spaces: List[dict], terminal: str) -> Optional[Tuple[dict, dict, int]
     return None
 
 
+def pane_of(herdr, terminal: str) -> Optional[str]:
+    found = locate(herdr.snapshot().spaces, terminal)
+    return next((t.get("pane") for t in (found or ({}, {}, 0))[1].get("terminals", [])
+                 if t.get("terminal") == terminal), None)
+
+
 def _wait(test, sleep, clock, what: str) -> None:
     deadline = clock() + MOVE_WAIT
     while not test():
@@ -728,23 +748,25 @@ def _wait(test, sleep, clock, what: str) -> None:
         sleep(0.2)
 
 
-def _put(herdr, terminal: str, space: str, tab: str, sleep, clock) -> None:
-    """Park the terminal if it has a pane, then name its new place in its labels; wait until it is there."""
+def _park(herdr, terminal: str, sleep, clock) -> None:
+    """Take the terminal's pane away, if it has one; wait until Herdr has let go of it."""
     if locate(herdr.snapshot().spaces, terminal):
         herdr.do("terminal.park", {"terminal": terminal})
         _wait(lambda: "herdr.tab" not in herdr.labels_of(terminal), sleep, clock, f"parking {terminal}")
-    herdr.label(terminal, {"herdr.space": space, "herdr.tab": tab})
 
+
+def _arrived(herdr, terminal: str, tab: str, sleep, clock) -> None:
     def there() -> bool:
         found = locate(herdr.snapshot().spaces, terminal)
         return bool(found) and found[1].get("id") == tab
     _wait(there, sleep, clock, f"showing {terminal} in its new tab")
 
 
-def move_beside(herdr, terminal: str, space: str, tab: str, sleep=time.sleep, clock=time.monotonic) -> str:
-    """Move a running terminal into the tab `tab` of space `space` (Herdr splits it in right of what
-    is there), keeping where it was on the terminal, and name its new pane with a warning. "" when
-    it is there, else why not."""
+def move_below(herdr, terminal: str, space: str, tab: str, pane: str = "", sleep=time.sleep,
+               clock=time.monotonic) -> str:
+    """Move a running terminal into the tab `tab` of space `space`, below `pane` (below the focused
+    pane without one), keeping where it was on the terminal; name its new pane with a warning and
+    focus it. "" when it is there, else why not."""
     from herdr import HerdrError
     snap = herdr.snapshot()
     if terminal not in snap.live:
@@ -759,21 +781,34 @@ def move_beside(herdr, terminal: str, space: str, tab: str, sleep=time.sleep, cl
         name = home_tab.get("name") or ""
         herdr.label(terminal, {"attention.space": home_space.get("id", ""), "attention.tab": home_tab.get("id", ""),
                                "attention.index": str(index), "attention.name": "" if name == str(index) else name})
-    _put(herdr, terminal, space, tab, sleep, clock)
-    pane = next((t.get("pane") for t in (locate(herdr.snapshot().spaces, terminal) or ({}, {}, 0))[1].get("terminals", [])
-                 if t.get("terminal") == terminal), None)
-    if pane:                       # its header says what closing it does: nothing can stop that
+    _park(herdr, terminal, sleep, clock)
+    if pane:
+        herdr.do("pane.focus", {"pane": pane})
+    herdr.do("terminal.keep", {"terminal": terminal, "place": "down"})
+    _arrived(herdr, terminal, tab, sleep, clock)
+    mine = pane_of(herdr, terminal)
+    if mine:                       # its header says what closing it does: nothing can stop that
         try:
-            herdr.do("pane.rename", {"pane": pane, "name": f"{home_tab.get('name') or terminal} · {PANE_WARNING}"})
+            herdr.do("pane.rename", {"pane": mine, "name": f"{home_tab.get('name') or terminal} · {PANE_WARNING}"})
+            herdr.do("pane.focus", {"pane": mine})
         except HerdrError:
             pass
     return ""
 
 
 def send_back(herdr, terminal: str, sleep=time.sleep, clock=time.monotonic) -> str:
-    """Return a terminal Discuss moved to its own tab, with its name and place; then forget the
-    move. "" when it is home (or was never moved), else why not."""
+    """Return a terminal Discuss moved to its own tab, with its name and place, then forget the
+    move; close one Discuss resumed. "" when it is home (or was never moved), else why not."""
     labels = herdr.labels_of(terminal)
+    if labels.get(RESUMED):
+        snap = herdr.snapshot()
+        if terminal in snap.live:
+            pane = pane_of(herdr, terminal)
+            if pane:
+                herdr.do("pane.close", {"pane": pane})
+            else:
+                herdr.do("terminal.kill", {"terminal": terminal})
+        return ""
     space, tab = labels.get("attention.space", ""), labels.get("attention.tab", "")
     if not tab:
         return ""
@@ -781,7 +816,9 @@ def send_back(herdr, terminal: str, sleep=time.sleep, clock=time.monotonic) -> s
     if terminal in snap.live:
         found = locate(snap.spaces, terminal)
         if found is None or found[1].get("id") != tab:
-            _put(herdr, terminal, space, tab, sleep, clock)
+            _park(herdr, terminal, sleep, clock)
+            herdr.label(terminal, {"herdr.space": space, "herdr.tab": tab})
+            _arrived(herdr, terminal, tab, sleep, clock)
         found = locate(herdr.snapshot().spaces, terminal)
         name = labels.get("attention.name", "")
         if found and name and found[1].get("name") != name:
@@ -797,20 +834,21 @@ def send_back(herdr, terminal: str, sleep=time.sleep, clock=time.monotonic) -> s
 
 
 def visitors(herdr, space: str, tab: str) -> List[str]:
-    """The terminals Discuss moved into this tab (the Attention tab): they have a home elsewhere."""
+    """The terminals Discuss put in this tab: moved here from a home elsewhere, or resumed here."""
     found = next((t for s in herdr.snapshot().spaces if s.get("id") == space
                   for t in s.get("tabs", []) if t.get("id") == tab), None)
     out = []
     for term in (found or {}).get("terminals", []):
         address = term.get("terminal") or ""
-        home = herdr.labels_of(address).get("attention.tab") if address else ""
-        if home and home != tab:
+        labels = herdr.labels_of(address) if address else {}
+        home = labels.get("attention.tab")
+        if (home and home != tab) or labels.get(RESUMED):
             out.append(address)
     return out
 
 
 def send_all_back(herdr, space: str, tab: str, sleep=time.sleep, clock=time.monotonic) -> List[str]:
-    """Return every agent Discuss moved into this tab; the ones that went back."""
+    """Return every agent Discuss moved into this tab, and close what it resumed there; which went."""
     gone = []
     for address in visitors(herdr, space, tab):
         send_back(herdr, address, sleep, clock)

@@ -1,30 +1,34 @@
 // Attention: the things that need the owner, from chief-of-staff's queue (docs/design/attention.md).
 //
 // Three faces, by props:
-//   {part: "button"}    the top-right button (the `attention` layout, core/bin/attention.py
-//                       install-layout): "Attention" and how many; a click shows the Attention tab,
-//                       and again goes back to the tab and space shown before (the tab stays open)
-//   (none)              the Attention tab: the list on the left, the selected item on the right,
-//                       answered with Submit, talked over with Discuss, put away with Drop
+//   {part: "sidebar"}   the sidebar's Attention section (the `attention` layout, core/bin/attention.py
+//                       install-layout): "Attention" and how many, then the items grouped by
+//                       initiative (each group folds, remembered); a click shows that item in the
+//                       Attention pane
+//   (none)              the Attention pane: one item, answered with Submit, talked over with
+//                       Discuss, put away with Drop. It opens in the tab shown, right of the focused
+//                       pane; never a tab of its own, and one at a time: one open in another tab is
+//                       closed first. A click on another item switches it (shared SHOWN)
 //   {part: "titlebar"}  the bar of the window Discuss falls back to when it can't move the agent
-// {queue: "<folder>"} reads another queue (tests, trying it out). The first release's right column,
-// {part: "panel"} (or "summary"), draws nothing: install-layout takes it out of the layout.
+// {queue: "<folder>"} reads another queue (tests, trying it out). Earlier releases' faces,
+// {part: "button"}, {part: "panel"} (or "summary"), draw nothing: install-layout takes them out.
 //
-// The tab shows every item, in every space; the button counts them all. Below the tab's heading, a
-// row of the initiatives that have items filters to one when clicked (again: all). The filter is
-// never set by itself, and is remembered (localStorage). Each item carries its initiative as a badge
-// in that initiative's space's sidebar colour (cos's mapping: initiative.toml `space`, else its name;
+// Every item, in every space; the section counts them all. Each item's group is its initiative, in
+// that initiative's space's sidebar colour (cos's mapping: initiative.toml `space`, else its name;
 // shared "space.colors"), or a colour of its own from the name.
 // Key commands (keys.json, "<key>": "attention:<command>", or `herdr-app do attention.<command>`):
-// next, prev, discuss, drop, open (the tab), close (ends Discuss: the agent goes back to its tab).
+// toggle (the palette's entry: the pane on the newest item, or closed), open, next, prev, discuss,
+// drop, close (ends Discuss: the agent goes back to its tab).
 //
-// Discuss moves a running agent's terminal into this tab, right of the item (the CLI's `discuss
-// --into`: park it, relabel it); switching items, answering, dropping, `close` or "End" sends it
-// back to its own tab, with its name and place (`back --from`), and so does hiding the tab (another
-// tab or space shown). The tab sends back any agent left in it when it starts (after a restart,
-// say). Closing the tab, or the agent's pane, while it is here ends the agent, as closing its own
-// tab would: Herdr ends the terminals before a mod's close() runs (tried), so nothing can stop it.
-// The pane's name and the bar say so.
+// Discuss moves a running agent's terminal below the item, in the pane's tab (the CLI's `discuss
+// --into --below`: park it, keep it "down" of the pane); "End", `close`, answering or dropping that
+// item, another item's Discuss, or closing the pane sends it back to its own tab, with its name and
+// place (`back --from`). An agent already in this tab stays where it is and is focused. An ended one
+// is resumed below the item, and that terminal is closed when the discussion ends. The pane sends
+// back any agent left in its tab when it starts (after a restart, say). Closing the agent's pane, or
+// the tab, while it is here ends the agent, as closing its own tab would: its pane's name says so.
+// While Discuss is open the agent may raise the item again with the same key: the queue is watched,
+// and the item shown is read again, keeping what was picked and typed.
 //
 // The mod draws only: every read and write is core/bin/attention.py, found from where this mod's
 // folder links to (bin/manager links ~/.config/herdr-app/mods/attention to the home's
@@ -36,16 +40,20 @@
 // words. While it shows "unknown" (that, a failing CLI, an unreadable queue) it writes
 // <home>/attention/.health.json, and "ok" again once it works, for the manager's watch
 // (core/sources/attention_health.py). A face given {queue} is a trial and writes none.
-import { View, div } from "gpui-kit";
+import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextView, Editor, EditorState } from "gpui-base";
 import { exec, appHome, props, theme, settings, spaces, panes, run, watchFolder, openOverlay,
-  closeOverlay, window, checking, nextCommand, shared, layout, readTextFile,
-  writeTextFile } from "herdr";
+  closeOverlay, window, checking, nextCommand, shared, setShared, layout, readTextFile,
+  writeTextFile, focused } from "herdr";
 
-const PROTOCOL = 2;             // what this mod needs of the CLI: core/lib/attention.py PROTOCOL, raised together
+const PROTOCOL = 3;             // what this mod needs of the CLI: core/lib/attention.py PROTOCOL, raised together
+const NAME = "attention";       // this mod's folder in mods/ (a trial copy under another name says its own)
+const SHOWN = `${NAME}.shown`;  // shared: the id of the item the pane shows
+const SECTION = "attention-section";   // the sidebar block's id in the layout (install-layout)
 const REFRESH_MS = 30000;
-const GUARD_MS = 700;           // how often the tab looks whether it is still shown, while an agent is in it
-const TAB_ROW = 35;             // the tab bar's tabs sit in its bottom 35 px (sheet-tabs): the button too
+const WIDTH = 0.45;             // a new pane's share of the pane it split (then resizable)
+const FRESH_MS = 15000;         // a pane opened this recently is new: it sizes itself
+const NARROW = 160;             // a sidebar narrower than this is a rail (sheet-side)
 const MANAGER_SPACE = "👑 manager";
 const PALETTE = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];   // the sidebar's space colours
 const KIND_COLOR = { review: "ansi4", approve: "ansi2", merge: "ansi5", error: "blocked", question: "ansi3",
@@ -90,12 +98,30 @@ function shownTab() {
   return (activeSpace()?.tabs || []).find((t) => t.active)?.id || null;
 }
 
+// The space a tab is in.
+function spaceOf(tab) {
+  return spaces().find((s) => (s.tabs || []).some((t) => t.id === tab))?.id || null;
+}
+
+// Every Attention pane (one at most, but an earlier release's Attention tab may still be open).
+function attentionPanes() {
+  return panes().filter((p) => p.mod === NAME && !p.terminal);
+}
+
+function stored(key) {
+  try { return JSON.parse(localStorage.getItem(key)); } catch { return null; }
+}
+
+function store(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* fine: not remembered */ }
+}
+
 export default class Attention extends View {
   init(_props, cx) {
     const p = props() || {};
-    this.part = p.part || "tab";
+    this.part = p.part || "pane";
     this.queueArgs = p.queue ? ["--queue", p.queue] : [];
-    if (!["tab", "button", "titlebar"].includes(this.part)) return;     // a retired face: nothing to do
+    if (!["pane", "sidebar", "titlebar"].includes(this.part)) return;     // a retired face: nothing to do
     if (this.part === "titlebar") {            // `attention.close` closes the Discuss window too
       cx.spawn(async () => { for (;;) { if (await nextCommand() === "close") closeOverlay(p.overlay); } });
       return;
@@ -103,22 +129,23 @@ export default class Attention extends View {
     this.items = null;          // the open items; null until the first read
     this.unknown = null;        // why the queue can't be read
     this.cli = null;
-    this.selected = this.part === "tab" ? (this.stored() || null) : null;
+    this.selected = null;       // the pane: the item shown
+    this.followed = undefined;  // the pane: the last SHOWN it followed
     this.detail = null;         // the selected item, from `show`
     this.flash = null;          // {text, error}
     this.busy = false;
-    this.origin = null;         // the tab's top left, in window px (for the Discuss window)
+    this.origin = null;         // the pane's top left, in window px (for the Discuss window)
     this.size = null;
-    this.discussing = null;     // {terminal, item}: the agent moved beside the item
-    this.only = this.part === "tab" ? (this.remembered("only") || "") : "";   // the filter: "" is all
-    this.before = null;         // the button: where the owner was before the Attention tab ({space, tab})
+    this.discussing = null;     // {terminal, item, here, resumed}: the agent Discuss put below the item
+    this.folded = new Set(this.part === "sidebar" ? (stored("sidebar.folded") || []) : []);
     this.spaceNames = {};       // initiative → its space's name (from the CLI)
+    this.fresh = Date.now() - (Number(p.opened) || 0) < FRESH_MS;     // just opened, not restarted
     this.reset();
     if (checking()) return;
-    this.mine = null;           // the tab this copy is in: learnt while it is drawn (render)
+    this.mine = null;           // the pane: {space, tab, pane} it is, learnt while it is drawn (render)
     cx.spawn(async (cx) => {
       try {
-        const r = await exec("readlink", ["-f", `${appHome()}/mods/attention`]);
+        const r = await exec("readlink", ["-f", `${appHome()}/mods/${NAME}`]);
         const dir = r.stdout.trim();
         if (!/\/core\/herdr\/attention$/.test(dir)) {
           throw new Error("this mod isn't linked from a chief-of-staff home (run core/bin/attention.py install-mod there)");
@@ -132,10 +159,8 @@ export default class Attention extends View {
       }
       await this.versionProblem();          // the first refresh says it, if there is one
       await this.refresh(cx);
-      if (this.selected) this.load(this.selected, cx);
     });
     cx.timer.every(REFRESH_MS, (cx) => { if (window()?.visible !== false) this.refresh(cx); });
-    if (this.part === "tab") cx.timer.every(GUARD_MS, (cx) => this.guard(cx));
     cx.spawn(async (cx) => {
       for (;;) {
         const c = await nextCommand();
@@ -145,38 +170,26 @@ export default class Attention extends View {
     });
   }
 
-  stored() {
-    try { return localStorage.getItem("selected"); } catch { return null; }
-  }
-
-  remembered(name) {
-    try { return localStorage.getItem(`${this.part}.${name}`); } catch { return null; }
-  }
-
-  // The items this face lists: all, or the filter's initiative's.
-  visible() {
-    const items = this.items || [];
-    return this.only ? items.filter((i) => (where(i) || "other") === this.only) : items;
-  }
-
-  filter(name, cx) {
-    this.only = this.only === name ? "" : name;
-    try { this.only ? localStorage.setItem(`${this.part}.only`, this.only) : localStorage.removeItem(`${this.part}.only`); }
-    catch { /* fine: not remembered */ }
-    cx.notify();
+  // The pane closes (its × or Herdr's): an agent Discuss put below it goes home first.
+  async close(_cx) {
+    if (this.part !== "pane" || !this.mine || !this.cli) return;
+    try { await this.cli_json(["back", "--from", `${this.mine.space}:${this.mine.tab}`]); } catch { /* nothing more to do */ }
   }
 
   command(c, cx) {
-    if (c === "open") {            // every face hears it: the button opens the tab, or the tab without one
-      if ((this.part === "button") === Boolean(findNode(layout(), "attention-button"))) this.openTab();
+    // The section answers the palette when the layout has it; else the pane in the tab shown closes.
+    const sectionHere = Boolean(findNode(layout(), SECTION));
+    if (c === "toggle" || c === "open") {
+      if (this.part === "sidebar" && sectionHere) this.toggle(c === "open");
+      else if (this.part === "pane" && !sectionHere && c === "toggle" && this.mine?.tab === shownTab()) this.closePane(cx);
       return;
     }
-    if (this.part !== "tab") return;
-    const items = this.visible();
+    if (this.part !== "pane") return;
+    const items = this.items || [];
     const at = items.findIndex((i) => i.id === this.selected);
     if (c === "next" || c === "prev") {
       const n = items.length ? (at < 0 ? 0 : (at + (c === "next" ? 1 : items.length - 1)) % items.length) : -1;
-      if (n >= 0) this.select(items[n].id, cx);
+      if (n >= 0) this.show(items[n].id);
     } else if (c === "discuss") {
       this.discuss(cx);
     } else if (c === "drop") {
@@ -252,8 +265,9 @@ export default class Attention extends View {
     } catch { /* another face wrote first, or the disk refused: the next refresh tries again */ }
   }
 
-  async refresh(cx) {
-    if (this.reading) { this.again = true; return; }
+  // The list again; `changed`: the queue changed (the watch), so the pane reads its item again too.
+  async refresh(cx, changed) {
+    if (this.reading) { this.again = true; this.againChanged = this.againChanged || Boolean(changed); return; }
     this.reading = true;
     try {
       if (this.differ && await this.versionProblem()) throw Object.assign(new Error(this.differ), { plain: true });
@@ -262,10 +276,15 @@ export default class Attention extends View {
       this.spaceNames = out.spaces || {};
       this.unknown = null;
       if (out.queue && out.queue !== this.watching) this.watch(out.queue, cx);
-      if (this.selected && !this.items.some((i) => i.id === this.selected)) {
-        this.selected = null;
-        this.detail = null;
-        this.reset();
+      if (this.part === "pane" && this.selected) {
+        const listed = this.items.find((i) => i.id === this.selected);
+        if (!listed) {
+          this.selected = null;
+          this.detail = null;
+          this.reset();
+        } else if (changed || (this.detail && listed.updated !== this.detail.updated)) {
+          this.load(this.selected, cx, true);           // updated in place (raised again): read it again
+        }
       }
     } catch (e) {
       this.unknown = e?.plain ? e.message : `the queue can't be read. ${String(e?.message ?? e)}`;
@@ -273,7 +292,11 @@ export default class Attention extends View {
       this.reading = false;
       this.report();
       cx.notify();
-      if (this.again) { this.again = false; this.refresh(cx); }
+      if (this.again) {
+        const c = this.againChanged;
+        this.again = this.againChanged = false;
+        this.refresh(cx, c);
+      }
     }
   }
 
@@ -285,23 +308,37 @@ export default class Attention extends View {
         try { changed = await watchFolder(folder); } catch { return; }      // the timer still refreshes
         if (this.watching !== folder) return;
         if (changed?.length && changed.every((p) => String(p).endsWith(".health.json"))) continue;   // ours
-        await this.refresh(cx);
+        await this.refresh(cx, true);
       }
     });
   }
 
-  load(id, cx) {
+  // Read an item for the pane. `keep`: the same item again (it changed): what was picked stays where
+  // it still fits, and the boxes being typed in stay.
+  load(id, cx, keep) {
     cx.spawn(async (cx) => {
       try {
         const item = await this.cli_json(["show", id, "--json"]);
         if (this.selected !== id) return;
+        const again = Boolean(keep && this.detail?.id === id);
+        if (again && JSON.stringify(item) === JSON.stringify(this.detail)) return;   // nothing new
+        const was = again ? { choice: this.choice, answers: this.answers, note: this.note, free: this.free } : null;
+        if (again) {                            // keep the boxes from reset(); release the ones it lost
+          for (const [qid, s] of Object.entries(this.free)) {
+            if (!(item.questions || []).some((q) => q.id === qid && q.free)) s.release?.();
+          }
+          this.note = null;
+          this.free = {};
+        }
         this.reset();
         this.detail = item;
-        this.note = InputState.new({ placeholder: (item.options?.length || item.questions?.length)
-          ? "A note for the agent (optional)" : "Your answer" });
+        const choices = item.options?.length || item.questions?.length;
+        this.note = was?.note || InputState.new({ placeholder: choices ? "A note for the agent (optional)" : "Your answer" });
         for (const q of item.questions || []) {
-          if (q.free) this.free[q.id] = InputState.new({ placeholder: q.options.length ? "…or type an answer" : "Your answer" });
+          if (q.free) this.free[q.id] = was?.free[q.id] || InputState.new({ placeholder: q.options.length ? "…or type an answer" : "Your answer" });
+          if (was && q.options.includes(was.answers[q.id])) this.answers[q.id] = was.answers[q.id];
         }
+        if (was && (item.options || []).includes(was.choice)) this.choice = was.choice;
         const pv = item.preview || {};
         if (pv.type === "code" || pv.type === "html") {
           const t = theme();
@@ -309,6 +346,7 @@ export default class Attention extends View {
             syntax: { keyword: t.ansi5, string: t.ansi2, comment: t.dim, function: t.ansi4, type: t.ansi3,
               number: t.ansi1, constant: t.ansi6 } });
         }
+        if (again) this.flash = { text: "The item changed: this is the new version.", error: false };
       } catch (e) {
         this.flash = { text: String(e?.message ?? e), error: true };
       }
@@ -316,17 +354,180 @@ export default class Attention extends View {
     });
   }
 
+  // The pane: show this item (it follows SHOWN).
   select(id, cx) {
-    if (this.discussing && this.discussing.item !== id) this.sendBack(cx);
     this.selected = id;
     this.flash = null;
     this.detail = null;
-    try { id ? localStorage.setItem("selected", id) : localStorage.removeItem("selected"); } catch { /* fine */ }
+    this.reset();
     if (id) this.load(id, cx);
     cx.notify();
   }
 
-  // --- acting --------------------------------------------------------------------------------------
+  // Any face: the item the pane shows, for every copy (the pane follows it, the section marks it).
+  show(id) {
+    setShared(SHOWN, id || null);
+  }
+
+  // --- the pane: where it is, opening and closing ----------------------------------------------------
+
+  // The pane this copy is, {space, tab, pane}. Props carry no pane id, and Herdr draws only the shown
+  // tab's panes: while render() runs, the shown tab is this copy's, and it has one Attention pane.
+  findMine() {
+    const space = activeSpace(), tab = shownTab();
+    const pane = tab && attentionPanes().find((p) => p.tab === tab);
+    return space && pane ? { space: space.id, tab, pane: pane.pane } : null;
+  }
+
+  // This pane's space and tab ids ("space:tab"), for the CLI's --into and --from.
+  here() {
+    const m = this.mine;
+    return m && spaces().some((s) => s.id === m.space && (s.tabs || []).some((t) => t.id === m.tab))
+      ? `${m.space}:${m.tab}` : null;
+  }
+
+  // Close an Attention pane: an agent Discuss put in its tab goes home first (closing the pane
+  // doesn't end it, but it would stay in a tab that isn't its own).
+  async closeOne(pane) {
+    const space = spaceOf(pane.tab);
+    if (space && this.cli) {
+      try { await this.cli_json(["back", "--from", `${space}:${pane.tab}`]); } catch { /* closed all the same */ }
+    }
+    run("pane.close", { pane: pane.pane });
+  }
+
+  // The section (or the palette): the pane in the tab shown, on this item; any other one closed
+  // first. Open there already: it shows the item.
+  async openPane(id) {
+    if (id !== undefined) this.show(id);
+    const tab = shownTab();
+    if (!tab) return;
+    const open = attentionPanes();
+    if (open.some((p) => p.tab === tab)) return;
+    for (const p of open) await this.closeOne(p);
+    const f = focused();
+    const target = (f && f.tab === tab && f.pane) || panes().find((p) => p.tab === tab && p.terminal)?.pane
+      || panes().find((p) => p.tab === tab)?.pane;
+    const q = props() || {};
+    run("pane.split", { direction: "right", ...(target ? { pane: target } : {}), mod: NAME,
+      props: { ...(q.queue ? { queue: q.queue } : {}), opened: Date.now() } });
+  }
+
+  // The palette's toggle: the pane in this tab closes; else it opens, on the item shown last if it
+  // is still open, else the newest. `open`: never closes.
+  toggle(open) {
+    const here = attentionPanes().find((p) => p.tab === shownTab());
+    if (here) { if (!open) this.closeOne(here); return; }
+    const items = this.items || [];
+    const last = shared(SHOWN);
+    this.openPane(items.some((i) => i.id === last) ? last : (items[0]?.id ?? null));
+  }
+
+  // The pane's ×.
+  async closePane(cx) {
+    if (!this.mine) return;
+    await this.sendBack(cx, true);
+    run("pane.close", { pane: this.mine.pane });
+  }
+
+  // A pane just opened is WIDTH of what it split (Herdr splits in half), once: its left border moves
+  // right by the difference.
+  fit(size) {
+    if (this.fitted || !this.fresh || !this.mine) return;
+    this.fitted = true;
+    const px = Math.round(size.width * 2 * (0.5 - WIDTH));
+    if (px > 0) run("pane.resize", { direction: "right", pane: this.mine.pane, px });
+  }
+
+  // --- the pane: Discuss -----------------------------------------------------------------------------
+
+  // One move at a time: a quick switch of items must not park the same terminal twice.
+  serial(job) {
+    const run = (this.moving || Promise.resolve()).then(job, job);
+    this.moving = run.catch(() => {});
+    return run;
+  }
+
+  // Every agent Discuss put in this pane's tab, back to its own (quiet: when nobody asked).
+  async sendBack(cx, quiet) {
+    const here = this.here();
+    const was = this.discussing;
+    this.discussing = null;
+    if (!here || !this.cli) return;
+    if (!quiet) { this.flash = { text: "Sending the agent back to its tab…", error: false }; cx.notify(); }
+    try {
+      const out = await this.serial(() => this.cli_json(["back", "--from", here]));
+      if (!quiet || out.back?.length) {
+        this.flash = { text: !out.back?.length ? "" : was?.resumed ? "Closed the resumed conversation."
+          : `${out.back.join(", ")} is back in its own tab.`, error: false };
+      }
+    } catch (e) {
+      this.flash = { text: `Couldn't send ${was?.terminal || "the agent"} back: ${String(e?.message ?? e)}`, error: true };
+    }
+    cx.notify();
+  }
+
+  discuss(cx) {
+    const id = this.selected;
+    if (!id || this.busy) return;
+    if (this.discussing?.item === id && !this.discussing.here) { this.sendBack(cx); return; }   // the button reads "End"
+    this.busy = true;
+    this.flash = { text: "Opening the conversation…", error: false };
+    cx.notify();
+    cx.spawn(async (cx) => {
+      try {
+        const here = this.here();
+        const r = await this.serial(() => exec("python3", [this.cli, ...this.queueArgs, "discuss", id,
+          ...(here ? ["--into", here, "--below", this.mine.pane] : [])], { timeout: 60000 }));
+        let out = null;
+        try { out = JSON.parse(r.stdout); } catch { /* below */ }
+        if (!out) throw new Error(r.stderr.trim().split("\n").pop() || `exit ${r.code}`);
+        if (out.error) throw new Error(out.error);
+        if (out.moved) {
+          this.discussing = { terminal: out.moved, item: id };
+          this.flash = { text: `${out.moved} (${out.space} / ${out.tab}) is below. End sends it back to its tab; closing its pane would end it.`, error: false };
+        } else if (out.here) {
+          this.discussing = { terminal: out.here, item: id, here: true };
+          this.flash = { text: `${out.here} is in this tab already: it stays where it is, focused.`, error: false };
+        } else if (out.show) {
+          this.discussing = null;
+          this.showAgent(out);
+          this.flash = { text: `${out.show} (${out.space} / ${out.tab}) is beside the item, in a window`
+            + (out.why ? ` (it couldn't move: ${out.why})` : "") + ".", error: false };
+        } else {
+          this.discussing = { terminal: out.opened, item: id, resumed: true };
+          this.flash = { text: "Its conversation is resumed below. End closes it.", error: false };
+        }
+      } catch (e) {
+        this.flash = { text: String(e?.message ?? e), error: true };
+      } finally {
+        this.busy = false;
+        cx.notify();
+      }
+    });
+  }
+
+  // The running agent in a window over the bottom of this pane: its terminal stays where it is.
+  showAgent(out) {
+    const zoom = settings()?.zoom || 1;
+    const w = this.size ? Math.round(this.size.width * zoom) - 8 : 0.45;
+    const h = this.size ? Math.round(this.size.height * zoom * 0.55) : 0.55;
+    const spec = { kind: "window", key: "attention-discuss", width: w, height: h,
+      layout: { type: "column", children: [
+        { type: "block", size: { px: 32 }, content: { mod: NAME, props: { part: "titlebar",
+          title: out.title, terminal: out.show, where: `${out.space} / ${out.tab}` } } },
+        { type: "block", content: { terminal: out.show } }] } };
+    if (this.origin && this.size) {
+      spec.at = { x: Math.round(this.origin.x + 4), y: Math.round(this.origin.y + this.size.height * zoom - h - 4) };
+    }
+    try {
+      openOverlay(spec);
+    } catch {
+      run("agent.focus", { terminal: out.show });          // no window: go to its tab instead
+    }
+  }
+
+  // --- the pane: answering ---------------------------------------------------------------------------
 
   payload() {
     const answers = { ...this.answers };
@@ -362,175 +563,11 @@ export default class Attention extends View {
     const args = drop ? ["drop", id, "--note", this.note ? this.note.value().trim() : ""]
       : ["answer", id, "--data", JSON.stringify(this.payload())];
     this.act(drop ? "Dropping" : "Sending", args, cx, (_out, cx) => {
-      if (this.discussing) this.sendBack(cx);
+      if (this.discussing?.item === id) this.sendBack(cx, true);
       this.items = (this.items || []).filter((i) => i.id !== id);
-      this.selected = null;
-      this.detail = null;
-      this.reset();
-      const rest = this.visible();
-      if (rest.length) this.select(rest[0].id, cx);
+      this.show(this.items[0]?.id ?? null);
       this.refresh(cx);
     });
-  }
-
-  // The tab this copy is in, {space, tab}. Props carry no pane id, and Herdr draws only the shown
-  // tab's panes: while render() runs, the shown tab is this copy's. Never asked anywhere else: with
-  // two Attention tabs, a hidden copy would take the other one's.
-  findMine() {
-    const space = activeSpace(), tab = shownTab();
-    if (!space || !tab || !panes().some((p) => p.tab === tab && p.mod === "attention" && !p.terminal)) return null;
-    return { space: space.id, tab };
-  }
-
-  // This tab's space and tab ids ("space:tab"), for the CLI's --into and --from.
-  here() {
-    const m = this.mine;
-    return m && spaces().some((s) => s.id === m.space && (s.tabs || []).some((t) => t.id === m.tab))
-      ? `${m.space}:${m.tab}` : null;
-  }
-
-  // One move at a time: a quick switch of items must not park the same terminal twice.
-  serial(job) {
-    const run = (this.moving || Promise.resolve()).then(job, job);
-    this.moving = run.catch(() => {});
-    return run;
-  }
-
-  // Every agent Discuss moved into this tab, back to its own (quiet: at start, when nothing showed).
-  async sendBack(cx, quiet) {
-    const here = this.here();
-    const was = this.discussing;
-    this.discussing = null;
-    if (!here || !this.cli) return;
-    if (!quiet) { this.flash = { text: "Sending the agent back to its tab…", error: false }; cx.notify(); }
-    try {
-      const out = await this.serial(() => this.cli_json(["back", "--from", here]));
-      if (!quiet || out.back?.length) {
-        this.flash = { text: out.back?.length ? `${out.back.join(", ")} is back in its own tab.` : "", error: false };
-      }
-    } catch (e) {
-      this.flash = { text: `Couldn't send ${was?.terminal || "the agent"} back: ${String(e?.message ?? e)}`, error: true };
-    }
-    cx.notify();
-  }
-
-  // While an agent is in this tab: hidden (another tab or space shown) sends it home. Timers run
-  // in a hidden tab's copy (tried).
-  guard(cx) {
-    if (!this.mine || !this.cli) return;
-    const terminals = panes().filter((p) => p.tab === this.mine.tab && p.terminal).map((p) => p.terminal);
-    const key = terminals.join(" ");
-    if (key !== this.terminalsKey) {           // which of them Discuss moved: their labels say
-      this.terminalsKey = key;
-      if (!terminals.length) this.visitors = [];
-      else this.cli_json(["visitors", "--from", `${this.mine.space}:${this.mine.tab}`])
-        .then((out) => { if (this.terminalsKey === key) this.visitors = out.visitors || []; }).catch(() => {});
-    }
-    const shown = shownTab() === this.mine.tab;
-    if (shown || !(this.visitors?.length || this.discussing) || this.leaving) return;
-    this.leaving = true;              // once per hiding: back only moves the ones Discuss moved
-    this.sendBack(cx, !this.discussing).finally(() => { this.leaving = shownTab() !== this.mine?.tab; });
-  }
-
-  discuss(cx) {
-    const id = this.selected;
-    if (!id || this.busy) return;
-    if (this.discussing?.item === id) { this.sendBack(cx); return; }        // the button reads "End"
-    this.busy = true;
-    this.flash = { text: "Opening the conversation…", error: false };
-    cx.notify();
-    cx.spawn(async (cx) => {
-      try {
-        const here = this.here();
-        const r = await this.serial(() => exec("python3", [this.cli, ...this.queueArgs, "discuss", id,
-          ...(here ? ["--into", here] : [])], { timeout: 60000 }));
-        let out = null;
-        try { out = JSON.parse(r.stdout); } catch { /* below */ }
-        if (!out) throw new Error(r.stderr.trim().split("\n").pop() || `exit ${r.code}`);
-        if (out.error) throw new Error(out.error);
-        if (out.moved) {
-          this.discussing = { terminal: out.moved, item: id };
-          this.flash = { text: `${out.moved} (${out.space} / ${out.tab}) is on the right. End sends it back to its tab; closing its pane would end it.`, error: false };
-        } else if (out.show) {
-          this.showAgent(out);
-          this.flash = { text: `${out.show} (${out.space} / ${out.tab}) is beside the item, in a window`
-            + (out.why ? ` (it couldn't move: ${out.why})` : "") + ".", error: false };
-        } else {
-          this.flash = { text: `Resumed its conversation in ${out.opened || "a new pane"}, to the right.`, error: false };
-        }
-      } catch (e) {
-        this.flash = { text: String(e?.message ?? e), error: true };
-      } finally {
-        this.busy = false;
-        cx.notify();
-      }
-    });
-  }
-
-  // The running agent in a window over the right of this tab: its terminal stays where it is.
-  showAgent(out) {
-    const zoom = settings()?.zoom || 1;
-    const w = this.size ? Math.round(this.size.width * zoom * 0.5) : 0.45;
-    const h = this.size ? Math.round(this.size.height * zoom) - 8 : 0.85;
-    const spec = { kind: "window", key: "attention-discuss", width: w, height: h,
-      layout: { type: "column", children: [
-        { type: "block", size: { px: 32 }, content: { mod: "attention", props: { part: "titlebar",
-          title: out.title, terminal: out.show, where: `${out.space} / ${out.tab}` } } },
-        { type: "block", content: { terminal: out.show } }] } };
-    if (this.origin && this.size) {
-      spec.at = { x: Math.round(this.origin.x + this.size.width * zoom - w - 4), y: Math.round(this.origin.y + 4) };
-    }
-    try {
-      openOverlay(spec);
-    } catch {
-      run("agent.focus", { terminal: out.show });          // no window: go to its tab instead
-    }
-  }
-
-  // The open Attention tab's id: the one in the manager's space (anywhere, without that space), or null.
-  attentionTab() {
-    const space = spaces().find((s) => s.name === MANAGER_SPACE);
-    const ids = new Set((space?.tabs || []).map((t) => t.id));
-    return panes().find((p) => p.mod === "attention" && !p.terminal && (space ? ids.has(p.tab) : true))?.tab || null;
-  }
-
-  // The Attention tab, in the manager's space: shown if it is open, else made. Never two.
-  openTab() {
-    const space = spaces().find((s) => s.name === MANAGER_SPACE);
-    const tab = this.attentionTab();
-    if (tab) {
-      if (space) run("space.select", { id: space.id });
-      run("tab.select", { id: tab });
-      return;
-    }
-    const p = props() || {};
-    run("tab.new", { name: "Attention", mod: "attention", props: p.queue ? { queue: p.queue } : {},
-      ...(space ? { space: space.id } : {}) });
-  }
-
-  // The button: the Attention tab when it isn't shown; when it is, back to where the owner was (the
-  // last tab shown that wasn't it), or else the tab beside it. Hiding leaves the tab open, so it keeps
-  // its item, its filter and its Discuss state (an agent there goes home: guard()); closing the tab
-  // would also end an agent Discuss moved into it.
-  toggle() {
-    const tab = this.attentionTab();
-    if (!tab || shownTab() !== tab) { this.openTab(); return; }
-    const was = this.before && spaces().find((s) => s.id === this.before.space
-      && (s.tabs || []).some((t) => t.id === this.before.tab));
-    if (was) {
-      run("space.select", { id: was.id });
-      run("tab.select", { id: this.before.tab });
-      return;
-    }
-    const other = (activeSpace()?.tabs || []).find((t) => t.id !== tab);
-    if (other) run("tab.select", { id: other.id });
-  }
-
-  // Where the button goes back to, by name ("space / tab"), or null.
-  beforeName() {
-    const space = this.before && spaces().find((s) => s.id === this.before.space);
-    const tab = (space?.tabs || []).find((t) => t.id === this.before.tab);
-    return tab ? `${space.name} / ${tab.name}` : null;
   }
 
   // --- drawing -------------------------------------------------------------------------------------
@@ -538,23 +575,27 @@ export default class Attention extends View {
   render(cx) {
     const t = theme();
     if (this.part === "titlebar") return this.titlebar(t);
-    if (this.part === "button") return this.button(t);
-    if (this.part !== "tab") return div();
+    if (this.part === "sidebar") return this.sidebar(t);
+    if (this.part !== "pane") return div();
     const mine = this.findMine();
-    if (mine && (mine.tab !== this.mine?.tab || mine.space !== this.mine?.space)) {
+    if (mine && (mine.pane !== this.mine?.pane || mine.tab !== this.mine?.tab || mine.space !== this.mine?.space)) {
       const first = !this.mine;
       this.mine = mine;
-      if (first && this.cli) {        // an agent left here (a restart): home
+      if (first && !this.fresh) {              // restarted: an agent left below it goes home
         cx.timer.after(0, (cx) => this.sendBack(cx, true));
       }
     }
-    return h_flex().id("attention").size_full().min_h(0).items_start().bg(t.background).text_color(t.foreground).text_size(13)
-      .on_size_change((size, cx) => { this.size = size; })
+    const want = shared(SHOWN) ?? null;
+    if (want !== this.followed) {              // a click in the section, next, prev, an answer
+      this.followed = want;
+      if (want !== this.selected) cx.timer.after(0, (cx) => this.select(want, cx));
+    }
+    return v_flex().id("attention").size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13)
+      .on_size_change((size) => { this.size = size; this.fit(size); })
       .on_mouse_move((e) => { if (e?.position && e?.local_position) {
         this.origin = { x: e.position.x - e.local_position.x, y: e.position.y - e.local_position.y }; } })
-      .child(this.list(t))
-      .child(v_flex().id("attention-item").flex_1().h_full().min_w(0).min_h(0).border_l(1).border_color(t.border)
-        .child(this.item(t)));
+      .child(this.bar(t))
+      .child(v_flex().id("attention-item").flex_1().min_h(0).child(this.item(t)));
   }
 
   // The colour of an initiative: its space's in the sidebar (shared "space.colors"), else one of the
@@ -577,125 +618,114 @@ export default class Attention extends View {
       .child(div().min_w(0).truncate().child(name));
   }
 
-  // The badges of a row: kind, initiative; then `extra`, the age.
-  badges(item, t, extra) {
-    const b = this.badge(item, t);
-    return h_flex().gap(6).items_center()
-      .child(this.kind(item.kind, t))
-      .when(Boolean(b), (el) => el.child(b))
-      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(extra || ""))
-      .child(div().flex_none().text_size(11).text_color(t.dim).child(ago(item.updated)));
-  }
-
-  // The filter: one chip per initiative with items (and the filter's own, if it has none left),
-  // with how many; a click shows only that initiative's, again shows all. Only when there is a choice.
-  filters(t) {
-    const counts = {};
-    for (const i of this.items || []) { const w = where(i) || "other"; counts[w] = (counts[w] || 0) + 1; }
-    if (this.only && !(this.only in counts)) counts[this.only] = 0;
-    const names = Object.keys(counts).sort();
-    if (names.length < 2 && !this.only) return null;
-    return h_flex().id(`attention-filters-${this.part}`).flex_none().flex_wrap().px(10).py(6).gap(5)
-      .border_b(1).border_color(t.border)
-      .children(names.map((name) => {
-        const on = this.only === name, color = this.color(name, t);
-        return h_flex().id(`f-${name}`).flex_none().h(20).px(6).gap(5).items_center().rounded(4).border_1()
-          .border_color(on ? color : t.border).when(on, (el) => el.bg(t.selected)).cursor_pointer()
-          .text_size(10.5).text_color(on || !this.only ? t.foreground : t.muted).hover((s) => s.bg(t.hover))
-          .tooltip(on ? "Show every initiative's items" : `Only ${name}'s items`)
-          .on_click((_e, cx) => { cx.stop_propagation(); this.filter(name, cx); })
-          .child(div().flex_none().w(6).h(6).rounded(3).bg(color))
-          .child(div().min_w(0).truncate().child(name))
-          .child(div().flex_none().text_color(t.dim).child(String(counts[name])));
-      }));
-  }
-
-  kind(kind, t) {
+  kind(kind, t, small) {
     const color = t[KIND_COLOR[kind]] ?? t.muted;
-    return div().flex_none().px(6).py(1).rounded(4).border_1().border_color(color).text_color(color)
-      .text_size(10.5).font_medium().child(kind || "?");
+    return div().flex_none().px(small ? 4 : 6).py(small ? 0 : 1).rounded(4).border_1().border_color(color)
+      .text_color(color).text_size(small ? 10 : 10.5).font_medium().child(kind || "?");
   }
 
-  // The top-right button: the count, always; a click shows the Attention tab, or goes back. Drawn
-  // again whenever a space or tab is shown, so it learns where the owner was before the tab.
-  button(t) {
+  icon(t, id, glyph, tip, action) {
+    return h_flex().id(id).size(24).flex_none().items_center().justify_center().rounded(6).text_color(t.dim)
+      .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip)
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => { cx.stop_propagation(); action(cx); }).child(glyph);
+  }
+
+  // --- the sidebar section --------------------------------------------------------------------------
+
+  // "Attention 3", red while any are open, then the items by initiative (the group with the newest
+  // item first), each group folding like Agents' sections. Narrow (a rail): the dot and the count.
+  sidebar(t) {
     const items = this.items || [];
     const n = this.unknown ? "?" : this.items === null ? "…" : String(items.length);
-    const hot = this.unknown || items.length > 0;
-    const shown = shownTab();
-    const open = Boolean(shown) && shown === this.attentionTab();
-    if (shown && !open) this.before = { space: activeSpace().id, tab: shown };
-    const back = open ? this.beforeName() : null;
-    return h_flex().id("attention-button-row").size_full().items_end().justify_end().pr(10)
-      .child(h_flex().h(TAB_ROW).flex_none().items_center().child(h_flex().id("attention-button").h(28).px(10).gap(7).flex_none().items_center().rounded(7)
-        .text_size(12.5).cursor_pointer().when(open, (el) => el.bg(t.selected))
-        .text_color(open ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .tooltip(this.unknown ? `Attention is unknown: ${this.unknown}`
-          : open ? (back ? `Back to ${back}` : "Hide Attention") : "Show Attention")
-        .on_click(() => this.toggle())
-        .child(div().flex_none().w(7).h(7).rounded(4).bg(hot ? t.blocked : t.idle))
-        .child("Attention")
-        .child(div().flex_none().px(5).rounded(4).border_1().border_color(hot ? t.blocked : t.border)
-          .text_size(11).text_color(hot ? t.blocked : t.muted).child(n))));
+    const hot = Boolean(this.unknown) || items.length > 0;
+    const width = findNode(layout(), "sidebar")?.size?.px ?? 268;
+    const dot = div().flex_none().size(7).rounded_full().bg(hot ? t.blocked : t.idle);
+    if (width < NARROW) {
+      return h_flex().id("attention-rail").size_full().justify_center().items_start().pt(8)
+        .child(h_flex().id("attention-rail-button").h(26).px(6).gap(5).rounded(6).items_center().cursor_pointer()
+          .hover((s) => s.bg(t.hover)).tooltip(this.unknown ? `Attention is unknown: ${this.unknown}` : "Attention")
+          .on_click(() => this.toggle(false))
+          .child(dot).child(div().text_size(11.5).text_color(hot ? t.blocked : t.dim).child(n)));
+    }
+    const heading = h_flex().h(30).flex_none().mx(8).mt(6).px(8).gap(6).items_center()
+      .text_size(11.5).font_medium().text_color(t.dim)
+      .tooltip(this.unknown ? `Attention is unknown: ${this.unknown}` : "What needs you: click one to open it beside this tab")
+      .child(dot).child("Attention")
+      .child(div().text_color(hot ? t.blocked : t.dim).opacity(hot ? 1 : 0.8).child(n))
+      .child(div().flex_1())
+      .child(this.icon(t, "attention-refresh", "↻", "Read the queue again", (cx) => this.refresh(cx)));
+    const section = v_flex().id("attention-section").size_full().min_h(0).text_size(13).child(heading);
+    if (this.unknown) {
+      return section.child(div().px(16).text_size(12).line_height("18px").text_color(t.blocked).child(`Unknown: ${this.unknown}`));
+    }
+    if (this.items !== null && !items.length) {
+      return section.child(div().px(16).text_size(12).text_color(t.dim).child("Nothing needs you."));
+    }
+    const groups = [];
+    for (const i of items) {
+      const name = where(i) || "other";
+      const g = groups.find((g) => g.name === name);
+      if (g) g.items.push(i); else groups.push({ name, items: [i] });
+    }
+    const showing = attentionPanes().length ? shared(SHOWN) : null;
+    return section.child(v_flex().id("attention-rows").flex_1().min_h(0).px(8).overflow_y_scrollbar().mode("hover")
+      .children(groups.flatMap((g) => this.group(g, showing, t))));
   }
 
-  titlebar(t) {
-    const p = props() || {};
-    const button = (id, label, tip, action) => div().id(id).h(22).px(8).flex_none().flex().items_center()
-      .rounded(5).text_size(12).text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .tooltip(tip).on_click(action).child(label);
-    return h_flex().id("attention-titlebar").size_full().px(10).gap(8).items_center().bg(t.chrome)
-      .border_b(1).border_color(t.border).text_color(t.foreground).text_size(12.5)
-      .child(div().flex_none().text_color(t.accent).child("Discuss"))
-      .child(div().flex_1().min_w(0).truncate().font_medium().child(p.title || ""))
-      .child(div().flex_none().text_size(11).text_color(t.dim).child(p.where || ""))
-      .child(button("attention-go", "Its tab", "Show the agent's own tab", () => {
-        run("agent.focus", { terminal: p.terminal });
-        closeOverlay(p.overlay);
-      }))
-      .child(button("attention-close", "×", "Close (the agent keeps running)", () => closeOverlay(p.overlay)));
+  group(g, showing, t) {
+    const open = !this.folded.has(g.name);
+    const color = this.color(g.name, t);
+    const header = h_flex().id(`attention-group-${g.name}`).mt(4).h(26).px(8).gap(7).flex_none().items_center()
+      .rounded(7).text_size(11.5).text_color(t.dim).hover((s) => s.bg(t.hover)).cursor_pointer()
+      .on_click((_e, cx) => {
+        if (open) this.folded.add(g.name); else this.folded.delete(g.name);
+        store("sidebar.folded", [...this.folded]);
+        cx.notify();
+      })
+      .child(div().flex_none().size(7).rounded_full().bg(color))
+      .child(div().min_w(0).font_medium().truncate().child(g.name))
+      .when(!open, (el) => el.child(div().child(String(g.items.length))))
+      .child(div().flex_1())
+      .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(13).text_color(t.dim));
+    return [header, ...(open ? g.items.map((i) => this.row(i, showing, t)) : [])];
   }
 
-  list(t) {
+  row(i, showing, t) {
+    const on = i.id === showing;
+    return h_flex().id(`row-${i.id}`).h(30).px(8).gap(7).flex_none().items_center().rounded(7).cursor_pointer()
+      .when(on, (el) => el.bg(t.selected)).hover((s) => s.bg(on ? t.selected : t.hover))
+      .tooltip([i.title, i.raised_by_desc].filter(Boolean).join(" · "))
+      .on_click(() => this.openPane(i.id))
+      .child(this.kind(i.kind, t, true))
+      .child(div().flex_1().min_w(0).truncate().text_color(i.error ? t.blocked : t.foreground)
+        .child(i.error ? `unreadable: ${i.error}` : i.title))
+      .child(div().flex_none().text_size(11.5).text_color(t.dim).child(ago(i.updated)));
+  }
+
+  // --- the pane --------------------------------------------------------------------------------------
+
+  // Its top: which of how many, back and forth, and × (closes it; an agent below goes home).
+  bar(t) {
     const items = this.items || [];
-    return v_flex().id("attention-list").w(380).h_full().flex_none().min_h(0).bg(t.background)
-      .child(h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
-        .child(div().flex_none().font_semibold().child("Attention"))
-        .when(this.items !== null && !this.unknown, (el) => el.child(div().flex_none().px(5).py(1).rounded(4).border_1()
-          .border_color(t.border).text_size(10.5).text_color(t.muted).child(String(items.length))))
-        .child(div().flex_1())
-        .child(div().id("attention-refresh").px(6).rounded(5).text_color(t.muted).cursor_pointer()
-          .hover((s) => s.bg(t.hover)).tooltip("Read the queue again")
-          .on_click((_e, cx) => this.refresh(cx)).child("↻")))
-      .when(Boolean(this.unknown), (el) => el.child(div().px(14).py(8).text_size(12).text_color(t.blocked)
-        .child(`Unknown: ${this.unknown}`)))
-      .when(!this.unknown && this.items !== null, (el) => { const f = this.filters(t); return f ? el.child(f) : el; })
-      .child(v_flex().id("attention-rows").flex_1().min_h(0).overflow_y_scrollbar().p(6).gap(2)
-        .when(this.items === null && !this.unknown, (el) => el.child(div().p(8).text_color(t.dim).child("Reading…")))
-        .when(this.items !== null && !items.length && !this.unknown, (el) => el.child(div().p(8)
-          .text_color(t.dim).child("Nothing needs you.")))
-        .when(this.items !== null && items.length > 0 && !this.visible().length, (el) => el.child(div().p(8)
-          .text_color(t.dim).child(`Nothing for ${this.only}.`)))
-        .children(this.visible().map((i) => this.row(i, t))));
-  }
-
-  row(i, t) {
-    const on = i.id === this.selected;
-    const by = i.raised_by_desc && !i.raised_by_desc.startsWith("initiative manager") ? (i.raised_by || "") : "";
-    return v_flex().id(`row-${i.id}`).flex_none().px(10).py(7).gap(4).rounded(7).cursor_pointer()
-      .when(on, (el) => el.bg(t.selected))
-      .hover((s) => s.bg(on ? t.selected : t.hover))
-      .on_click((_e, cx) => this.select(i.id, cx))
-      .child(this.badges(i, t, by))
-      .child(div().truncate().font_medium().text_color(i.error ? t.blocked : t.foreground)
-        .child(i.error ? `unreadable: ${i.error}` : i.title));
+    const at = items.findIndex((i) => i.id === this.selected);
+    const count = this.unknown ? "unknown" : this.items === null ? "…"
+      : !items.length ? "nothing needs you" : at < 0 ? `${items.length} open` : `${at + 1} of ${items.length}`;
+    return h_flex().h(34).flex_none().px(10).gap(4).items_center().border_b(1).border_color(t.border).bg(t.chrome)
+      .child(div().flex_none().font_semibold().text_size(12.5).child("Attention"))
+      .child(div().flex_none().pl(4).text_size(11.5).text_color(this.unknown ? t.blocked : t.dim).child(count))
+      .child(div().flex_1())
+      .when(items.length > 1, (el) => el
+        .child(this.icon(t, "attention-prev", "‹", "The item before", (cx) => this.command("prev", cx)))
+        .child(this.icon(t, "attention-next", "›", "The next item", (cx) => this.command("next", cx))))
+      .child(this.icon(t, "attention-close", "×", this.discussing && !this.discussing.here
+        ? "Close Attention (the agent below goes back to its tab)" : "Close Attention", (cx) => this.closePane(cx)));
   }
 
   item(t) {
+    if (this.unknown) return div().p(24).text_color(t.blocked).child(`Unknown: ${this.unknown}`);
     if (!this.selected) {
-      return div().p(24).text_color(t.dim).child((this.items || []).length ? "Pick an item on the left." : "");
+      return div().p(24).text_color(t.dim).child((this.items || []).length ? "Pick an item in the sidebar." : "Nothing needs you.");
     }
     const d = this.detail;
     if (!d) {
@@ -705,6 +735,7 @@ export default class Attention extends View {
     const who = [d.raised_by_desc || d.raised_by, ago(d.created) && `raised ${ago(d.created)} ago`]
       .filter(Boolean).join(" · ");
     const badge = this.badge(d, t);
+    const v = d.updated || "";
     return v_flex().size_full().min_h(0)
       .child(v_flex().id("attention-detail").flex_1().min_h(0).overflow_y_scrollbar().px(22).py(16)
        .child(v_flex().w_full().max_w(980).gap(14)
@@ -713,19 +744,20 @@ export default class Attention extends View {
           .when(Boolean(badge), (el) => el.child(badge))
           .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.dim).child(who)))
         .child(div().text_size(18).font_semibold().child(d.title))
-        .child(this.section("About", d.about, t))
-        .child(this.section("To decide", d.decide, t))
-        .when(Boolean(d.recommendation), (el) => el.child(this.section("Recommendation", d.recommendation, t, true)))
+        .child(this.section("About", d.about, t, false, v))
+        .child(this.section("To decide", d.decide, t, false, v))
+        .when(Boolean(d.recommendation), (el) => el.child(this.section("Recommendation", d.recommendation, t, true, v)))
         .child(this.controls(d, t))
         .when(Boolean(d.body), (el) => el.child(v_flex().gap(6).pt(6).border_t(1).border_color(t.border)
-          .child(this.markdown(`body-${d.id}`, d.body))))
+          .child(this.markdown(`body-${d.id}-${v}`, d.body))))
         .when(Boolean(d.preview?.path), (el) => el.child(this.preview(d.preview, t)))))
       .child(this.actions(t));
   }
 
   // The item's Markdown, selectable, its links live: a web address opens in the browser (with
   // TextView's own opening, a click did nothing); anything else, a file path say, does nothing. The
-  // CLI's `show` has made bare addresses links already.
+  // CLI's `show` has made bare addresses links already. The ids carry the item's version: a view
+  // keeps its text by id, so a changed item gets new ones.
   markdown(id, text) {
     return TextView.markdown(id, text).selectable(true).on_link_click((url, cx) => {
       if (!/^https?:\/\/[^/\s]/i.test(url)) return;
@@ -733,10 +765,10 @@ export default class Attention extends View {
     });
   }
 
-  section(title, text, t, accent) {
+  section(title, text, t, accent, version) {
     return v_flex().gap(4)
       .child(div().text_size(11.5).font_medium().text_color(accent ? t.accent : t.dim).child(title))
-      .child(this.markdown(`s-${title}-${this.selected}`, text || ""));
+      .child(this.markdown(`s-${title}-${this.selected}-${version}`, text || ""));
   }
 
   pill(id, label, on, t, action) {
@@ -776,18 +808,41 @@ export default class Attention extends View {
       .when(!solid, (el) => el.border_1().border_color(t.input).text_color(t.foreground).hover((s) => s.bg(t.hover)))
       .when(this.busy, (el) => el.opacity(0.5))
       .tooltip(tip).on_click(action).child(label);
-    return h_flex().flex_none().px(22).py(10).gap(8).items_center().border_t(1).border_color(t.border).bg(t.chrome)
-      .child(button("attention-submit", "Submit", true, "Send the answer to the agent that raised it",
-        (_e, cx) => this.submit(cx, false)))
-      .child(this.discussing?.item === this.selected
-        ? button("attention-discuss", "End", false, "Send the agent back to its own tab (closing its pane here would end it)",
-          (_e, cx) => this.discuss(cx))
-        : button("attention-discuss", "Discuss", false, "Talk it over with the agent that raised it, beside the item",
-          (_e, cx) => this.discuss(cx)))
-      .child(button("attention-drop", "Drop", false, "Take it off the list; the agent is told",
-        (_e, cx) => this.submit(cx, true)))
-      .child(div().flex_1().min_w(0).truncate().text_size(12)
-        .text_color(this.flash?.error ? t.blocked : t.muted).child(this.flash?.text || ""));
+    const d = this.discussing;
+    const endable = Boolean(d && !d.here);
+    return v_flex().flex_none().border_t(1).border_color(t.border).bg(t.chrome)
+      .child(h_flex().px(22).pt(10).pb(this.flash?.text ? 4 : 10).gap(8).items_center().flex_wrap()
+        .child(button("attention-submit", "Submit", true, "Send the answer to the agent that raised it",
+          (_e, cx) => this.submit(cx, false)))
+        .child(endable && d.item === this.selected
+          ? button("attention-discuss", "End", false, d.resumed ? "Close the resumed conversation below"
+            : "Send the agent back to its own tab (closing its pane here would end it)", (_e, cx) => this.discuss(cx))
+          : button("attention-discuss", "Discuss", false, "Talk it over with the agent that raised it, below the item",
+            (_e, cx) => this.discuss(cx)))
+        .child(button("attention-drop", "Drop", false, "Take it off the list; the agent is told",
+          (_e, cx) => this.submit(cx, true)))
+        .when(endable && d.item !== this.selected, (el) => el.child(button("attention-end", "End discussion",
+          false, "Send the agent below back to its own tab", (_e, cx) => this.sendBack(cx)))))
+      .when(Boolean(this.flash?.text), (el) => el.child(div().px(22).pb(10).text_size(12)
+        .text_color(this.flash.error ? t.blocked : t.muted).child(this.flash.text)));
+  }
+
+  titlebar(t) {
+    const p = props() || {};
+    const button = (id, label, tip, action) => div().id(id).h(22).px(8).flex_none().flex().items_center()
+      .rounded(5).text_size(12).text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .tooltip(tip).on_click(action).child(label);
+    return h_flex().id("attention-titlebar").size_full().px(10).gap(8).items_center().bg(t.chrome)
+      .border_b(1).border_color(t.border).text_color(t.foreground).text_size(12.5)
+      .child(div().flex_none().text_color(t.accent).child("Discuss"))
+      .child(div().flex_1().min_w(0).truncate().font_medium().child(p.title || ""))
+      .child(div().flex_none().text_size(11).text_color(t.dim).child(p.where || ""))
+      .child(button("attention-go", "Its tab", "Show the agent's own tab", () => {
+        run("agent.focus", { terminal: p.terminal });
+        closeOverlay(p.overlay);
+      }))
+      .child(button("attention-close", "×", "Close (the agent keeps running)", () => closeOverlay(p.overlay)));
   }
 
   preview(pv, t) {
@@ -802,7 +857,7 @@ export default class Attention extends View {
       return box.child(div().text_size(12).text_color(t.dim).child(pv.type === "missing" ? "It isn't there any more." : "A binary file: no preview."));
     }
     if (pv.same_as_body) return box.child(div().text_size(12).text_color(t.dim).child("Its text is the body above."));
-    if (pv.type === "markdown") return box.child(this.markdown(`file-${this.selected}`, pv.text));
+    if (pv.type === "markdown") return box.child(this.markdown(`file-${this.selected}-${this.detail?.updated || ""}`, pv.text));
     if (pv.type === "log") {
       const marks = new Set(pv.marks || []);
       return box.child(v_flex().p(8).rounded(8).bg(t.surface).font_family(settings()?.font_family)
