@@ -170,10 +170,14 @@ link_cos() {
 # Link the Attention panel (core/herdr/attention) into Herdr's mods, the same way: never over a folder,
 # or a link to something else; another clone's is repointed (core/bin/attention.py install-mod). Herdr
 # doesn't see edits through a link, so install-mod also touches it: that reloads the panel after a pull.
+# An `attention` layout the owner made already is brought up to date (install-layout takes out the first
+# release's column); one is never made here.
 link_attention() {
     local mods="${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods"
     [ -d "$(dirname "$mods")" ] || return 0      # Herdr has never run here
     python3 "$HOME_DIR/core/bin/attention.py" install-mod >/dev/null || return 0
+    [ -f "$(dirname "$mods")/layouts/attention.json" ] || return 0
+    python3 "$HOME_DIR/core/bin/attention.py" install-layout >/dev/null 2>&1 || return 0
 }
 
 # --- the Herdr GUI -----------------------------------------------------------------------------

@@ -38,10 +38,10 @@ refuses to read a list there (no `manager.toml`), so a mod linked to it shows "u
   (raise items into it with `python3 core/bin/attention.py --queue /tmp/q raise`). That tab runs
   the code the link points to, so to try your own code, link the mod to your clone with
   `python3 core/bin/attention.py install-mod` there (it links and reloads) only while you look:
-  the owner's panel and button say "unknown" meanwhile.
+  the owner's button and Attention tab say "unknown" meanwhile.
 - Before you stop, link it back from the manager's home, `python3 <manager home>/core/bin/attention.py
   install-mod` (it relinks and reloads), then check `install-mod --check` there, `herdr-app status`
-  (no errors) and `herdr-app shot` (the panel shows the list).
+  (no errors) and `herdr-app shot` (the button shows the count).
 - Never remove a clone or worktree that the mod still links into: Herdr keeps running the old
   code until something reloads it, then the panel is gone. The `attention_health` source tells the
   manager about a link outside its home.
