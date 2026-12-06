@@ -41,6 +41,8 @@ UP_TIMEOUT = 10          # seconds an `up` check may take
 TAB_TIMEOUT = 15         # seconds a new tab's program has to show up live
 STOP_WAIT = 30           # seconds `up` has to fail after `stop`
 CONFIRM_WAIT = 30        # seconds an initiative manager's tab has to show the hub's channels warning
+FIRST_SETTLE = 3         # seconds the manager's tab must stay first before cos stops watching the order
+FIRST_TIMEOUT = 30       # seconds cos keeps moving it back to the front
 RUNNING, STOPPED, UNKNOWN = "running", "stopped", "unknown"
 
 
@@ -254,13 +256,13 @@ class Cos:
                          f"after {TAB_TIMEOUT} s (look at the tab)")
                 return False
             self.sleep(self.poll)
-        if part.name == ini_lib.MANAGER and space is not None:
-            self.herdr.do("tab.move", {"id": tab["id"], "index": 1})
         if any(a == hub.CHANNELS for a in spec["argv"]):      # the hub's channel: pass its startup warning
             address = snap.live_terminals(tab)[0]["terminal"]
             if pass_channels_warning(self.herdr, address, CONFIRM_WAIT, self.sleep, self.clock,
                                      self.poll) == "trust":
                 self.say(f"{label}: tab {part.tab} asks whether to trust {part.folder}: the owner answers that")
+        if part.name == ini_lib.MANAGER and space is not None:
+            self.keep_first(ini, tab["id"], label)
         self.say(f"{label}: running (tab {part.tab})")
         return True
 
@@ -277,6 +279,29 @@ class Cos:
                      f"makes no second space {ini.space}. If a stack CLI builds it, set "
                      f'space = "{twin.get("name")}" and space_by = "{by}" in initiative.toml')
         return twin
+
+    def keep_first(self, ini: Initiative, tab_id: str, label: str) -> None:
+        """Move the manager's tab to the front, and keep it there until the order has held for
+        FIRST_SETTLE s. A stack CLI's tabs can join the space a moment after one move, in front
+        of it, so one `tab.move` is not enough."""
+        deadline, held_since = self.clock() + FIRST_TIMEOUT, None
+        while True:
+            space = self.herdr.snapshot().space(ini.space)
+            ids = [t.get("id") for t in (space or {}).get("tabs", [])]
+            if tab_id not in ids:
+                return                                    # gone: start_tab's caller sees that
+            if ids[0] == tab_id:
+                held_since = self.clock() if held_since is None else held_since
+                if self.clock() - held_since >= FIRST_SETTLE:
+                    return
+            else:
+                held_since = None
+                if self.clock() >= deadline:
+                    self.say(f"{label}: could not keep its tab first ({FIRST_TIMEOUT} s); "
+                             f"move it by hand")
+                    return
+                self.herdr.do("tab.move", {"id": tab_id, "index": 1})
+            self.sleep(self.poll)
 
     def space_from_maker(self, ini: Initiative, label: str) -> Optional[dict]:
         """The space, built by the `space_by` part's command (started if it isn't running). cos never

@@ -510,6 +510,35 @@ class Run(StackBase):
         self.assertEqual(self.herdr.tabs("shop"), ["agents", "agent"])
         self.assertIn("no space shop yet; services builds it", self.output())
 
+    def test_the_manager_tab_stays_first_when_the_clis_tabs_join_late(self) -> None:
+        self.manager_toml()
+        self.space_by()
+        self.write((self.home / "initiatives/shop/initiative.toml").read_text().replace(
+            'agent = { task = "Hello." }', 'manager = {}'))
+        real, late = self.herdr.do, ["stack", "term"]
+
+        def do(command, args):        # the CLI's tabs join the space after cos's moves, in front
+            out = real(command, args)
+            if command == "tab.move" and late:
+                self.herdr.spaces[0]["tabs"].insert(0, self.herdr._tab(late.pop(0)))
+            return out
+
+        self.herdr.do = do
+        self.assertEqual(self.cos.run("shop", ["manager"]), 0)
+        self.assertEqual(self.herdr.tabs("shop")[0], "manager")
+        self.assertEqual(sorted(self.herdr.tabs("shop")), ["agents", "manager", "stack", "term"])
+        self.assertEqual([c for c, _ in self.herdr.calls].count("tab.move"), 3)
+
+    def test_a_manager_tab_that_wont_stay_first_is_left_to_the_owner(self) -> None:
+        self.manager_toml()
+        self.write('launcher = "sh"\n[parts]\nmanager = {}\n')
+        self.herdr.add_space("shop", "stack")
+        self.herdr.do = lambda command, args: {"ok": True} if command == "tab.move" else \
+            FakeHerdr.do(self.herdr, command, args)
+        self.assertEqual(self.cos.run("shop", ["manager"]), 0)
+        self.assertEqual(self.herdr.tabs("shop"), ["stack", "manager"])
+        self.assertIn("could not keep its tab first", self.output())
+
     def test_space_by_already_running_is_not_started_again(self) -> None:
         self.space_by()
         (self.folder / "up").touch()

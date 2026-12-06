@@ -127,6 +127,10 @@ what `run` and `stop` use with no words; an initiative with no `default` needs w
   isn't open, cos starts the `space_by` part (if it isn't running) and joins the space it builds;
   if none appears, the tab part fails. Reason: a stack CLI looks its space up its own way, may not
   see one that `space.new` made, and builds a second one with the same name beside it.
+- **The manager's tab is first.** In a space that already exists, cos moves it to the front
+  (`tab.move`, index 1) and watches the order until it has held for 3 s, moving it back each time
+  a tab lands in front (for up to 30 s, then it says so). Reason: a stack CLI's tabs can join the
+  space a moment after a single move, and push the manager's tab back.
 - **No second space.** Before `space.new`, cos looks for a space open on the initiative's folder
   under another name. If there is one, it makes nothing, fails the tab part, and says what to set
   (`space = "<that name>"`, `space_by = "<the part>"`). Reason: a stack CLI that names its space its
