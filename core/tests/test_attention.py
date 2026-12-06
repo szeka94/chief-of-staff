@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import attention  # noqa: E402
 import hub  # noqa: E402
 import instance  # noqa: E402
+from test_cos import Clock, FakeHerdr  # noqa: E402
 from test_cos_mcp import OLD, Base  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("attention_cli", ROOT / "core" / "bin" / "attention.py")
@@ -281,6 +282,184 @@ class Discuss(AttentionBase):
         self.assertIn("no session id", out["error"])
 
 
+class MovingHerdr(FakeHerdr):
+    """FakeHerdr with Herdr's park and adoption: `terminal.park` takes a terminal's pane away (a tab
+    left with nothing closes, unless a mod pane holds it: `mod_tabs`); setting herdr.space and
+    herdr.tab on a terminal without a pane shows it there, in a tab remade with that id, last and
+    unnamed, when it is gone. `stuck`: parking never finishes."""
+
+    mod_tabs = ()
+    stuck = False
+
+    def where(self, address):
+        for s in self.spaces:
+            for t in s["tabs"]:
+                for term in t["terminals"]:
+                    if term["terminal"] == address:
+                        return s, t, term
+        return None
+
+    def labels_of(self, address):
+        out = dict(self.labels.get(address, {}))
+        found = self.where(address)
+        if found:
+            out.update({"herdr.space": found[0]["id"], "herdr.tab": found[1]["id"]})
+        return out
+
+    def do(self, command, args):
+        if command == "terminal.park":
+            self.calls.append((command, args))
+            found = None if self.stuck else self.where(args["terminal"])
+            if found:
+                s, t, term = found
+                t["terminals"].remove(term)
+                self.parked[args["terminal"]] = term
+                if not t["terminals"] and t["id"] not in self.mod_tabs:
+                    s["tabs"].remove(t)
+            return {"pending": True}
+        if command == "tab.rename":
+            self.calls.append((command, args))
+            next(t for s in self.spaces for t in s["tabs"] if t["id"] == args["id"])["name"] = args["name"]
+            return {"ok": True}
+        return super().do(command, args)
+
+    def label(self, address, labels):
+        place = {k: labels.pop(k) for k in ("herdr.space", "herdr.tab") if k in labels}
+        super().label(address, labels)
+        if place and address in self.parked:
+            space = next(s for s in self.spaces if s["id"] == place["herdr.space"])
+            tab = next((t for t in space["tabs"] if t["id"] == place["herdr.tab"]), None)
+            if tab is None:
+                tab = {"id": place["herdr.tab"], "name": str(len(space["tabs"]) + 1), "terminals": []}
+                space["tabs"].append(tab)
+            tab["terminals"].append({**self.parked.pop(address), "pane": f"adopt:p:{address}"})
+        return {"ok": True}
+
+
+class DiscussSplit(AttentionBase):
+    """Discuss with the Attention tab's ids: the running agent's terminal moves there, and back."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.herdr.__class__ = MovingHerdr
+        self.herdr.parked = {}
+        self.herdr.mod_tabs = ("tb-att",)
+        self.manager_space = next(s for s in self.herdr.spaces if s["name"] == hub.MANAGER_SPACE)
+        self.manager_space["tabs"].append({"id": "tb-att", "name": "Attention", "terminals": []})
+        self.into = (self.manager_space["id"], "tb-att")
+        self.clock = Clock()
+        self.raise_as("t3")
+
+    def discuss(self):
+        return attention.discuss(self.home, self.queue, "shop.pricing-page", self.herdr, self.spool,
+                                 into=self.into, sleep=self.clock.sleep, clock=self.clock)
+
+    def tabs(self, space: str):
+        s = next(s for s in self.herdr.spaces if s["name"] == space)
+        return [(t["name"], [x["terminal"] for x in t["terminals"]]) for t in s["tabs"]]
+
+    def test_the_agent_moves_beside_the_item_and_comes_back_where_it_was(self) -> None:
+        review = self.tab_id("review")
+        out = self.discuss()
+        self.assertEqual(out["moved"], "t3")
+        self.assertEqual(self.tabs(hub.MANAGER_SPACE), [("manager", ["t1"]), ("Attention", ["t3"])])
+        self.assertEqual(self.tabs("shop"), [("im", ["t2"]), ("web", ["t4"])])
+        self.assertEqual(self.herdr.labels["t3"]["attention.tab"], review)
+        self.assertEqual(self.herdr.labels["t3"]["attention.index"], "2")
+        self.assertIn("discussing", self.messages("t3")[-1]["title"])
+        rename = [a for c, a in self.herdr.calls if c == "pane.rename"]
+        self.assertEqual(rename[-1]["name"], f"review · {attention.PANE_WARNING}")      # its header warns
+
+        self.assertEqual(attention.send_all_back(self.herdr, *self.into, sleep=self.clock.sleep, clock=self.clock),
+                         ["t3"])
+        self.assertEqual(self.tabs("shop"), [("im", ["t2"]), ("review", ["t3"]), ("web", ["t4"])])
+        self.assertEqual(self.tab_id("review"), review)                  # the same tab id
+        self.assertEqual(self.tabs(hub.MANAGER_SPACE), [("manager", ["t1"]), ("Attention", [])])
+        labels = self.herdr.labels["t3"]
+        self.assertFalse([k for k in labels if k.startswith("attention.")])
+        self.assertEqual((labels["cos"], labels["cos.role"]), ("1", hub.AGENT))    # its hub labels stay
+
+    def test_an_agent_already_there_goes_home_first(self) -> None:
+        self.assertEqual(attention.move_beside(self.herdr, "t5", *self.into, sleep=self.clock.sleep,
+                                               clock=self.clock), "")
+        self.assertEqual(self.tabs("blog"), [])
+        self.assertEqual(self.discuss()["moved"], "t3")
+        self.assertEqual(self.tabs("blog"), [("draft", ["t5"])])
+        self.assertEqual(self.tabs(hub.MANAGER_SPACE)[1], ("Attention", ["t3"]))
+
+    def test_a_second_move_keeps_the_first_home(self) -> None:
+        review = self.tab_id("review")
+        self.discuss()
+        self.assertEqual(self.discuss()["moved"], "t3")                  # already there: stays
+        self.assertEqual(self.herdr.labels["t3"]["attention.tab"], review)
+        attention.send_all_back(self.herdr, *self.into, sleep=self.clock.sleep, clock=self.clock)
+        self.assertEqual(self.tabs("shop")[1], ("review", ["t3"]))
+
+    def test_an_unnamed_tab_stays_unnamed(self) -> None:
+        shop = next(s for s in self.herdr.spaces if s["name"] == "shop")
+        shop["tabs"][1]["name"] = "2"                                     # Herdr calls it by its place
+        self.discuss()
+        self.assertNotIn("attention.name", self.herdr.labels["t3"])      # no name to give back
+        attention.send_all_back(self.herdr, *self.into, sleep=self.clock.sleep, clock=self.clock)
+        self.assertNotIn("tab.rename", [c for c, _ in self.herdr.calls])
+        self.assertEqual(self.tabs("shop")[1][1], ["t3"])
+
+    def test_a_tab_with_other_panes_stays_and_takes_it_back(self) -> None:
+        shop = next(s for s in self.herdr.spaces if s["name"] == "shop")
+        shop["tabs"][1]["terminals"].append({"terminal": "t9", "status": None})
+        self.discuss()
+        self.assertEqual(self.tabs("shop")[1], ("review", ["t9"]))
+        attention.send_all_back(self.herdr, *self.into, sleep=self.clock.sleep, clock=self.clock)
+        self.assertEqual(self.tabs("shop")[1], ("review", ["t9", "t3"]))
+        self.assertNotIn("tab.move", [c for c, _ in self.herdr.calls])
+
+    def test_when_it_can_not_move_the_window_shows_it(self) -> None:
+        self.herdr.stuck = True
+        out = self.discuss()
+        self.assertEqual(out["show"], "t3")
+        self.assertIn("still not done", out["why"])
+
+    def test_without_the_tab_it_is_only_shown(self) -> None:
+        out = attention.discuss(self.home, self.queue, "shop.pricing-page", self.herdr, self.spool)
+        self.assertEqual(out["show"], "t3")
+        self.assertNotIn("terminal.park", [c for c, _ in self.herdr.calls])
+
+
+class Scope(AttentionBase):
+    """An initiative's space shows its items; any other space, all of them."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.raise_as("t3")                                                 # shop
+        self.raise_as("t5", opened_by="", key="draft")                     # blog
+        self.hub(self.home, "t1").call("raise", item(key="budget"))         # the manager's
+
+    def listed(self, *args: str) -> dict:
+        out = io.StringIO()
+        with redirect_stdout(out), mock.patch.dict(os.environ, {"MANAGER_HOME": str(self.home)}):
+            self.assertEqual(cli.main(["list", "--json", *args]), 0)
+        return json.loads(out.getvalue())
+
+    def test_an_initiative_s_space_shows_its_items(self) -> None:
+        out = self.listed("--space", "shop")
+        self.assertEqual(([i["id"] for i in out["items"]], out["scope"], out["total"]), (["shop.pricing-page"], "shop", 3))
+        out = self.listed("--space", "shop", "--all")
+        self.assertEqual((len(out["items"]), out["scope"], out["all"]), (3, "shop", True))
+
+    def test_any_other_space_shows_all(self) -> None:
+        for space in (hub.MANAGER_SPACE, "misc", ""):
+            out = self.listed("--space", space) if space else self.listed()
+            self.assertEqual((len(out["items"]), out["scope"]), (3, ""))
+
+    def test_the_space_is_cos_s(self) -> None:
+        (self.shop / "initiative.toml").write_text(
+            'space = "Shop HQ"\n' + (self.shop / "initiative.toml").read_text(), encoding="utf-8")
+        self.assertEqual(attention.scope_of_space(self.home, "Shop HQ"), "shop")
+        self.assertEqual(attention.scope_of_space(self.home, "shop"), "")
+        self.assertEqual(self.listed("--space", "x")["spaces"]["shop"], "Shop HQ")
+        self.assertEqual(attention.spaces_of(self.home)["blog"], "blog")
+
+
 class Decisions(AttentionBase):
     """An initiative manager's decision in its outbox is also an item, made once."""
 
@@ -316,6 +495,27 @@ class Decisions(AttentionBase):
         self.assertEqual(attention.items(self.queue), [])
         self.assertEqual([m["kind"] for m in self.messages("t2")], ["answer"])     # to its initiative manager
 
+    def test_the_about_is_the_entry_s_first_paragraph_and_the_text_shows_once(self) -> None:
+        path = instance.write_entry(self.shop / "outbox", "decision", "shop", "Which provider?",
+                                    "Stripe costs less; Adyen has the local methods.\n- A: Stripe\n- B: Adyen\n")
+        os.utime(path, (time_now() - 60, time_now() - 60))
+        self.source().poll({})
+        [it] = attention.items(self.queue)
+        self.assertEqual(it["about"], "Stripe costs less; Adyen has the local methods.")
+        out = io.StringIO()
+        with redirect_stdout(out), mock.patch.dict(os.environ, {"MANAGER_HOME": str(self.home)}):
+            cli.main(["--queue", str(self.queue), "show", it["id"], "--json"])
+        shown = json.loads(out.getvalue())
+        self.assertFalse(shown["body"].startswith("---"))
+        self.assertEqual((shown["preview"]["same_as_body"], shown["preview"]["text"]), (True, ""))
+        self.assertEqual(shown["preview"]["path"], str(path))                 # its "open" link stays
+
+    def test_an_entry_that_starts_with_a_list_keeps_the_plain_about(self) -> None:
+        path = instance.write_entry(self.shop / "outbox", "decision", "shop", "Which?", "- A\n- B\n")
+        os.utime(path, (time_now() - 60, time_now() - 60))
+        self.source().poll({})
+        self.assertEqual(attention.items(self.queue)[0]["about"], "shop's initiative manager asks for a decision.")
+
     def test_old_entries_are_not_news_on_the_first_poll(self) -> None:
         path = self.entry("decision", "Old question")
         os.utime(path, (OLD, OLD))
@@ -350,6 +550,17 @@ class Files(unittest.TestCase):
         text = (self.queue / "acme.pricing-page.md").read_text()
         self.assertIn('options: ["Ship it", "Wait a week"]\n', text)
         self.assertIn('created: "2030-03-10T14:05:00"\n', text)
+
+    def test_a_markdown_file_s_front_matter_is_not_shown(self) -> None:
+        md = self.root / "entry.md"
+        md.write_text("---\nkind: decision\ninitiative: shop\ntitle: Which?\n---\nThe question.\n")
+        self.assertEqual(attention.preview(str(md))["text"], "The question.\n")
+        self.assertEqual(attention.strip_front_matter("Text\n---\nmore\n---\n"), "Text\n---\nmore\n---\n")
+
+    def test_first_paragraph(self) -> None:
+        self.assertEqual(attention.first_paragraph("## Why\n\nOne line\nand two.\n\nNext."), "One line and two.")
+        self.assertEqual(attention.first_paragraph("- a list\n"), "")
+        self.assertTrue(attention.first_paragraph("word " * 300).endswith(" …"))
 
     def test_preview_by_type(self) -> None:
         md, log, code, html = (self.root / n for n in ("a.md", "run.log", "x.py", "p.html"))
@@ -412,6 +623,100 @@ class Cli(unittest.TestCase):
         target.mkdir()
         with self.assertRaises(SystemExit):
             cli.install_mod(target)
+
+
+MAIN = {"id": "root", "type": "row", "children": [
+    {"id": "sidebar", "type": "column", "children": []},
+    {"id": "work", "type": "column", "children": [
+        {"id": "tabs", "type": "block", "size": {"px": 46}, "window_drag": True, "content": {"mod": "sheet-tabs"}},
+        {"id": "work-body", "type": "row", "children": [
+            {"id": "sheet", "type": "row", "children": [
+                {"id": "main", "type": "block", "content": {"tab": "active"}},
+                {"id": "panel", "type": "column", "hidden": True, "children": [
+                    {"id": "panel-body", "type": "stack", "active": "files", "children": []}]}]}]}]}]}
+
+
+class InstallLayout(unittest.TestCase):
+    """core/bin/attention.py install-layout, in a Herdr home of its own."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.herdr = Path(self.tmp.name) / "herdr-app"
+        self.layouts = self.herdr / "layouts"
+        self.layouts.mkdir(parents=True)
+        (self.layouts / "main.json").write_text(json.dumps(MAIN), encoding="utf-8")
+        (self.layouts / "mine.json").write_text('{"id": "root", "type": "row", "children": []}', encoding="utf-8")
+        (self.herdr / "shared.json").write_text('{"layout": "mine"}', encoding="utf-8")
+        self.before = {p.name: p.read_bytes() for p in self.layouts.iterdir()}
+        self.calls = []
+
+    def others_untouched(self) -> None:
+        self.assertEqual({n: (self.layouts / n).read_bytes() for n in self.before}, self.before)
+
+    def layout(self) -> dict:
+        return json.loads((self.layouts / "attention.json").read_text(encoding="utf-8"))
+
+    def fake_do(self, command, args):
+        """Herdr's layout.clone: the file, copied, and the clone shown."""
+        self.calls.append((command, args))
+        if command == "layout.clone":
+            (self.layouts / f"{args['as']}.json").write_bytes((self.layouts / f"{args['name']}.json").read_bytes())
+        return {"ok": True}
+
+    def test_main_is_copied_once_with_the_button_and_the_panel(self) -> None:
+        self.assertIn("made", cli.install_layout(self.herdr))
+        tree = self.layout()
+        button, row = cli.find_node(tree, "attention-button")
+        self.assertEqual(row["id"], "attention-tab-row")
+        self.assertEqual([c["id"] for c in row["children"]], ["tabs", "attention-button"])
+        self.assertEqual(row["size"], {"px": 46})
+        self.assertEqual(button["content"], {"mod": "attention", "props": {"part": "button"}})
+        column, sheet = cli.find_node(tree, "attention-panel")
+        self.assertEqual([c["id"] for c in sheet["children"]], ["main", "panel", "attention-panel"])
+        self.assertFalse(column.get("hidden"))
+        self.assertEqual(column["children"][0]["content"]["props"], {"part": "panel"})
+        self.others_untouched()
+        made = (self.layouts / "attention.json").read_bytes()
+        self.assertIn("already", cli.install_layout(self.herdr))           # again: nothing changes
+        self.assertEqual((self.layouts / "attention.json").read_bytes(), made)
+        self.others_untouched()
+
+    def test_with_herdr_running_it_clones_and_shows_what_was_shown(self) -> None:
+        cli.install_layout(self.herdr, do=self.fake_do)
+        self.assertEqual(self.calls, [("layout.clone", {"name": "main", "as": "attention"}),
+                                      ("layout.switch", {"name": "mine"})])
+        self.assertTrue(cli.has_attention(self.layout()))
+        self.others_untouched()
+        self.calls.clear()
+        cli.install_layout(self.herdr, do=self.fake_do, switch=True)
+        self.assertEqual(self.calls, [("layout.switch", {"name": "attention"})])
+
+    def test_a_layout_of_that_name_without_attention_is_left_alone(self) -> None:
+        (self.layouts / "attention.json").write_text('{"id": "root", "type": "row", "children": []}', encoding="utf-8")
+        with self.assertRaises(SystemExit):
+            cli.install_layout(self.herdr)
+        self.assertEqual(json.loads((self.layouts / "attention.json").read_text())["children"], [])
+
+    def test_a_main_of_another_shape_changes_nothing(self) -> None:
+        (self.layouts / "main.json").write_text('{"id": "root", "type": "row", "children": []}', encoding="utf-8")
+        with self.assertRaises(ValueError):
+            cli.install_layout(self.herdr, do=self.fake_do)
+        self.assertEqual(self.calls, [])                                   # checked before cloning
+        self.assertFalse((self.layouts / "attention.json").exists())
+
+    def test_the_cli_reads_herdr_app_home(self) -> None:
+        out = io.StringIO()
+        with redirect_stdout(out), mock.patch.dict(os.environ, {"HERDR_APP_HOME": str(self.herdr)}), \
+                mock.patch.object(cli, "running", return_value=False):
+            self.assertEqual(cli.main(["install-layout"]), 0)
+        self.assertIn("made", out.getvalue())
+        self.assertTrue((self.layouts / "attention.json").is_file())
+
+    def test_tab_ids(self) -> None:
+        self.assertEqual(cli.tab_ids("sp1:tb2"), ("sp1", "tb2"))
+        with self.assertRaises(ValueError):
+            cli.tab_ids("sp1")
 
 
 if __name__ == "__main__":

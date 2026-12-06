@@ -24,6 +24,7 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -256,6 +257,56 @@ def raise_item(queue: Path, fields: dict, raiser: dict,
     return id, new
 
 
+# --- Markdown helpers ---------------------------------------------------------------------------------
+
+FRONT_MATTER = re.compile(r"\A\ufeff?---[ \t]*\r?\n.*?^---[ \t]*\r?$\n?", re.S | re.M)
+
+
+def strip_front_matter(text: str) -> str:
+    """Markdown without a leading `---` block: rendered, it would be a setext heading of its fields."""
+    return FRONT_MATTER.sub("", text, count=1)
+
+
+def first_paragraph(body: str, limit: int = 600) -> str:
+    """The first paragraph of prose: its lines up to a blank line, a list item or a heading."""
+    lines: List[str] = []
+    for line in body.splitlines():
+        bare = line.strip()
+        if not bare or re.match(r"([-*+]|\d+[.)]|#{1,6}|>|```)(\s|$)", bare):
+            if lines:
+                break
+            if bare.startswith("#") or not bare:
+                continue
+            return ""                            # it starts with a list or a quote: no paragraph
+        lines.append(bare)
+    text = " ".join(lines)
+    return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + " …"
+
+
+# --- where an initiative's items show ------------------------------------------------------------------
+
+def spaces_of(home: Path) -> Dict[str, str]:
+    """initiative → its Herdr space, as cos names it: initiative.toml's `space`, else its name."""
+    import initiative as ini_lib
+    out: Dict[str, str] = {}
+    for name in ini_lib.names(home):
+        try:
+            out[name] = ini_lib.load(home, name).space or name
+        except (OSError, ValueError):
+            out[name] = name
+    try:
+        for name in instance.initiative_managers(home):
+            out.setdefault(name, name)
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+def scope_of_space(home: Path, space: str) -> str:
+    """The initiative whose space this is, or "" (the manager's space, or no initiative's): all items."""
+    return next((name for name, s in sorted(spaces_of(home).items()) if s == space), "") if space else ""
+
+
 # --- decisions in an initiative manager's outbox ---------------------------------------------------
 
 def from_decision(queue: Path, entry_path: Path, initiative: str, meta: Dict[str, str],
@@ -266,9 +317,9 @@ def from_decision(queue: Path, entry_path: Path, initiative: str, meta: Dict[str
     id = item_id(initiative, key)
     if path_of(queue, id).exists() or any((queue / CLOSED).glob(f"{id}-*.md")):
         return None
-    body = entry_path.read_text(encoding="utf-8").split("---", 2)[-1].strip()
+    body = strip_front_matter(entry_path.read_text(encoding="utf-8")).strip()
     raise_item(queue, {"key": key, "kind": "decision", "title": meta["title"][:TITLE_MAX],
-                       "about": f"{initiative}'s initiative manager asks for a decision.",
+                       "about": first_paragraph(body) or f"{initiative}'s initiative manager asks for a decision.",
                        "decide": meta["title"], "body": body, "file": str(entry_path)},
                {"initiative": initiative, "role": "initiative-manager",
                 "raised_by_desc": f"initiative manager of {initiative}", "source": str(entry_path)}, now)
@@ -422,10 +473,14 @@ def route(home: Path, item: dict, herdr):
 
 # --- discuss ----------------------------------------------------------------------------------------
 
-def discuss(home: Path, queue: Path, id: str, herdr, spool) -> dict:
-    """What Discuss does. The agent that raised it still runs: {"show": its id, ...}, and it is told
-    the owner opened the item. It has ended: its conversation is resumed in a pane right of the
-    focused one (the panel), {"opened": the new terminal}. Neither: {"error": why}."""
+def discuss(home: Path, queue: Path, id: str, herdr, spool, into: Optional[Tuple[str, str]] = None,
+            sleep=time.sleep, clock=time.monotonic) -> dict:
+    """What Discuss does. The agent that raised it still runs: it is told the owner opened the item,
+    and, given `into` (the Attention tab's space and tab ids), its terminal moves there, right of the
+    item: {"moved": its id, ...}; any other agent still there goes home first. Without `into`, or
+    when the move fails: {"show": its id, ...} (the panel shows it in a window; "why" says why it
+    didn't move). It has ended: its conversation is resumed in a pane right of the focused one
+    (the panel), {"opened": the new terminal}. Neither: {"error": why}."""
     import hub
     import initiative as ini_lib
     from herdr import HerdrError
@@ -445,7 +500,19 @@ def discuss(home: Path, queue: Path, id: str, herdr, spool) -> dict:
                      f"beside it, to talk it over with you. The item: {item['path']}\nWhen they decide, record "
                      f"it with the hub's answer tool (id {id}), or they submit it in the panel."),
             "file": "", "sent": now_iso()})
-        return {"show": running.id, "space": running.space, "tab": running.tab, "title": item["title"]}
+        out = {"show": running.id, "space": running.space, "tab": running.tab, "title": item["title"]}
+        if into is None:
+            return out
+        try:
+            for other in visitors(herdr, *into):
+                if other != running.id:
+                    send_back(herdr, other, sleep, clock)
+            why = move_beside(herdr, running.id, *into, sleep=sleep, clock=clock)
+        except HerdrError as exc:
+            why = f"Herdr: {exc}"
+        if why:
+            return {**out, "why": why}
+        return {"moved": running.id, "space": running.space, "tab": running.tab, "title": item["title"]}
     if not item.get("session"):
         return {"error": f"{item.get('raised_by') or 'the agent that raised it'} has ended, and the item "
                          "has no session id to resume (it was made from a file, or raised without the hub)"}
@@ -467,6 +534,8 @@ def discuss(home: Path, queue: Path, id: str, herdr, spool) -> dict:
     if env:
         argv = ["env"] + [f"{k}={v}" for k, v in env.items()] + argv
     try:
+        if into is not None:                     # the pane right of the item is the resumed one's
+            send_all_back(herdr, *into, sleep=sleep, clock=clock)
         out = herdr.do("terminal.open", {"argv": argv, "folder": str(folder), "place": "right",
                                          "name": f"discuss: {item['title']}"[:60]})
     except HerdrError as exc:
@@ -476,6 +545,128 @@ def discuss(home: Path, queue: Path, id: str, herdr, spool) -> dict:
         subprocess.Popen([sys.executable, str(Path(hub.__file__)), "confirm", address],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     return {"opened": address, "argv": argv, "folder": str(folder)}
+
+
+# --- Discuss as a split: the agent's terminal beside the item, and back ------------------------------
+#
+# Herdr shows a terminal in the tab its labels name (herdr.space, herdr.tab) when it has no pane. So
+# a running agent moves beside the item by `terminal.park` (its pane goes, it keeps running), then
+# those two labels set to the Attention tab's: Herdr gives it a pane there, right of the item. Back
+# is the same with its own space and tab: Herdr remakes a tab that closed with the same id, last in
+# its space, so it is renamed and moved to where it was. Where it was is kept on the terminal
+# (HOME_LABELS), so it can go back from any process, after a restart too.
+
+HOME_LABELS = ("attention.space", "attention.tab", "attention.index", "attention.name")
+PANE_WARNING = "closing ends it; End sends it back"
+MOVE_WAIT = 8.0                         # s: how long a park or an adoption may take
+
+
+def locate(spaces: List[dict], terminal: str) -> Optional[Tuple[dict, dict, int]]:
+    """The space and tab showing a terminal, and the tab's place in its space (1 = first)."""
+    for space in spaces:
+        for n, tab in enumerate(space.get("tabs", []), 1):
+            if any(t.get("terminal") == terminal for t in tab.get("terminals", [])):
+                return space, tab, n
+    return None
+
+
+def _wait(test, sleep, clock, what: str) -> None:
+    deadline = clock() + MOVE_WAIT
+    while not test():
+        if clock() >= deadline:
+            from herdr import HerdrError
+            raise HerdrError(f"{what}: still not done after {MOVE_WAIT:.0f} s")
+        sleep(0.2)
+
+
+def _put(herdr, terminal: str, space: str, tab: str, sleep, clock) -> None:
+    """Park the terminal if it has a pane, then name its new place in its labels; wait until it is there."""
+    if locate(herdr.snapshot().spaces, terminal):
+        herdr.do("terminal.park", {"terminal": terminal})
+        _wait(lambda: "herdr.tab" not in herdr.labels_of(terminal), sleep, clock, f"parking {terminal}")
+    herdr.label(terminal, {"herdr.space": space, "herdr.tab": tab})
+
+    def there() -> bool:
+        found = locate(herdr.snapshot().spaces, terminal)
+        return bool(found) and found[1].get("id") == tab
+    _wait(there, sleep, clock, f"showing {terminal} in its new tab")
+
+
+def move_beside(herdr, terminal: str, space: str, tab: str, sleep=time.sleep, clock=time.monotonic) -> str:
+    """Move a running terminal into the tab `tab` of space `space` (Herdr splits it in right of what
+    is there), keeping where it was on the terminal, and name its new pane with a warning. "" when
+    it is there, else why not."""
+    from herdr import HerdrError
+    snap = herdr.snapshot()
+    if terminal not in snap.live:
+        return f"{terminal} isn't running"
+    found = locate(snap.spaces, terminal)
+    if found is None:
+        return f"{terminal} has no pane in any tab"
+    home_space, home_tab, index = found
+    if home_tab.get("id") == tab:
+        return ""
+    if not herdr.labels_of(terminal).get("attention.tab"):        # a second move keeps the first home
+        name = home_tab.get("name") or ""
+        herdr.label(terminal, {"attention.space": home_space.get("id", ""), "attention.tab": home_tab.get("id", ""),
+                               "attention.index": str(index), "attention.name": "" if name == str(index) else name})
+    _put(herdr, terminal, space, tab, sleep, clock)
+    pane = next((t.get("pane") for t in (locate(herdr.snapshot().spaces, terminal) or ({}, {}, 0))[1].get("terminals", [])
+                 if t.get("terminal") == terminal), None)
+    if pane:                       # its header says what closing it does: nothing can stop that
+        try:
+            herdr.do("pane.rename", {"pane": pane, "name": f"{home_tab.get('name') or terminal} · {PANE_WARNING}"})
+        except HerdrError:
+            pass
+    return ""
+
+
+def send_back(herdr, terminal: str, sleep=time.sleep, clock=time.monotonic) -> str:
+    """Return a terminal Discuss moved to its own tab, with its name and place; then forget the
+    move. "" when it is home (or was never moved), else why not."""
+    labels = herdr.labels_of(terminal)
+    space, tab = labels.get("attention.space", ""), labels.get("attention.tab", "")
+    if not tab:
+        return ""
+    snap = herdr.snapshot()
+    if terminal in snap.live:
+        found = locate(snap.spaces, terminal)
+        if found is None or found[1].get("id") != tab:
+            _put(herdr, terminal, space, tab, sleep, clock)
+        found = locate(herdr.snapshot().spaces, terminal)
+        name = labels.get("attention.name", "")
+        if found and name and found[1].get("name") != name:
+            herdr.do("tab.rename", {"id": tab, "name": name})
+        try:
+            index = int(labels.get("attention.index") or 0)
+        except ValueError:
+            index = 0
+        if found and index and found[2] != index:
+            herdr.do("tab.move", {"id": tab, "index": min(index, len(found[0].get("tabs", [])))})
+    herdr.label(terminal, {k: "" for k in HOME_LABELS})
+    return ""
+
+
+def visitors(herdr, space: str, tab: str) -> List[str]:
+    """The terminals Discuss moved into this tab (the Attention tab): they have a home elsewhere."""
+    found = next((t for s in herdr.snapshot().spaces if s.get("id") == space
+                  for t in s.get("tabs", []) if t.get("id") == tab), None)
+    out = []
+    for term in (found or {}).get("terminals", []):
+        address = term.get("terminal") or ""
+        home = herdr.labels_of(address).get("attention.tab") if address else ""
+        if home and home != tab:
+            out.append(address)
+    return out
+
+
+def send_all_back(herdr, space: str, tab: str, sleep=time.sleep, clock=time.monotonic) -> List[str]:
+    """Return every agent Discuss moved into this tab; the ones that went back."""
+    gone = []
+    for address in visitors(herdr, space, tab):
+        send_back(herdr, address, sleep, clock)
+        gone.append(address)
+    return gone
 
 
 # --- what the panel shows ---------------------------------------------------------------------------
@@ -508,7 +699,7 @@ def preview(file: str) -> dict:
         text = raw[:PREVIEW_BYTES].decode("utf-8", errors="ignore")
     out["truncated"] = truncated
     if ext in (".md", ".markdown"):
-        out.update(type="markdown", text=text)
+        out.update(type="markdown", text=strip_front_matter(text))
     elif ext in (".html", ".htm"):
         out.update(type="html", text=text, language="html")
     elif ext in CODE:

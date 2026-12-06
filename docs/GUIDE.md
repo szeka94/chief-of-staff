@@ -615,25 +615,30 @@ a question. **Attention** is one list of them, in Herdr. The design record is
   again updates the item. An agent never writes the file itself.
 - **A decision an initiative manager sends you is an item too**, made by the `attention_decisions`
   source from its outbox entry, once. Its answer goes back to that initiative manager.
-- **You see it** in the Attention tab (the command palette's "Attention", or the summary block at
-  the top of the right column, when your layout has it): the list on the left, the item on the
-  right, with the file it points at (Markdown rendered, code highlighted, a log's lines that
-  matter marked).
+- **You see it** always, in the `attention` layout (`python3 core/bin/attention.py install-layout
+  --switch` makes it from Herdr's main, once; `layout.switch main` goes back): a button at the top
+  right with how many are open, and a column at the right with every open item, live, each with
+  its kind and its initiative as badges (in its space's sidebar colour). In an initiative's space
+  they show that initiative's items ("all" shows every one); elsewhere, all. A row, or the command
+  palette's "Attention", opens the Attention tab: the list on the left, the item on the right,
+  with the file it points at (Markdown rendered, code highlighted, a log's lines that matter
+  marked).
 - **You answer** with the buttons and Submit, or Drop it. Or you answer in chat, and the agent
   records it with the hub's `answer`. Either way the same checks run, the answer is written into
   the item, the item moves to `attention/closed/`, and the answer goes through the hub to the
   agent that raised it, from `owner` (to its initiative manager when that agent has ended, or into
   that one's inbox when it isn't running either).
-- **Discuss** opens the conversation beside the item: the agent that raised it, in a window over
-  the right of the tab, if it still runs (it stays in its own tab, and is told you opened the
-  item); if it has ended, its conversation resumed where it stopped, in a pane to the right
+- **Discuss** opens the conversation beside the item, as a split: the agent that raised it, if it
+  still runs, moved into a pane right of the item (and told you opened it); End, another item,
+  Submit, Drop, or showing another tab or space send it back to its own tab, in its place. Closing
+  the Attention tab or its pane while it is there ends it (nothing can stop that), so use End. If it has ended, its conversation is resumed where it stopped, in a pane to the right
   (`<launcher> --resume <session>`, with the hub).
 - **The briefing lists what is open** (`python3 core/bin/attention.py list`), so an item nobody
   opened in Herdr is still seen.
 
 The panel is the Herdr mod in `core/herdr/attention/`; `bin/manager` links it into Herdr's mods
 on every run (`python3 core/bin/attention.py install-mod`). It only draws: every read and write is
-`core/bin/attention.py` (`list`, `show`, `answer`, `drop`, `discuss`, `raise`). Key commands for
-`keys.json`: `attention:next`, `attention:prev`, `attention:discuss`, `attention:drop`,
-`attention:open`.
+`core/bin/attention.py` (`list`, `show`, `answer`, `drop`, `discuss`, `back`, `visitors`, `raise`). Key commands
+for `keys.json`: `attention:next`, `attention:prev`, `attention:discuss`, `attention:drop`,
+`attention:open`, `attention:close` (ends Discuss).
 

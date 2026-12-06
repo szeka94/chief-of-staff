@@ -1,13 +1,20 @@
 #!/usr/bin/env python3
 """Attention from a shell: what the Herdr panel (core/herdr/attention/) calls, and a way to try it.
 
-    attention.py list [--json]              the open items, newest first
+    attention.py list [--json] [--space S [--all]]
+                                            the open items, newest first (S: a Herdr space's name: an
+                                            initiative's shows only its items, unless --all; any other, all)
     attention.py show <id> [--json]         one item, with its file as the panel shows it
     attention.py answer <id> [--data JSON]  the answer, {choice, answers, note} (default: JSON on stdin)
     attention.py drop <id> [--note TEXT]
-    attention.py discuss <id>               show the agent that raised it, or resume it (JSON out)
+    attention.py discuss <id> [--into S:T]  the agent that raised it beside the item (moved into the
+                                            Attention tab T of space S), or resumed (JSON out)
+    attention.py back --from S:T            every agent Discuss moved into that tab, back to its own
+    attention.py visitors --from S:T        the terminals Discuss moved into that tab (JSON)
     attention.py raise [--data JSON]        an item (the hub's `raise` fields; default: JSON on stdin)
     attention.py install-mod                link the panel into Herdr (bin/manager does it on every run)
+    attention.py install-layout [--switch]  a Herdr layout of our own: main, with Attention in the top
+                                            right (a button) and a right column (the panel)
 
 `--queue <folder>` (before the command) reads another queue: the tests, and trying the panel. The
 default is the manager home's attention/. With --json, a failure is {"error": "..."} and exit 1.
@@ -30,6 +37,7 @@ sys.path.insert(0, str(CODE / "core" / "lib"))
 
 import attention  # noqa: E402
 import instance  # noqa: E402
+from herdr import HerdrError, clean_env  # noqa: E402
 
 MOD = CODE / "core" / "herdr" / "attention"
 
@@ -58,6 +66,123 @@ def install_mod(target: Optional[Path] = None) -> str:
     return f"linked {target} -> {MOD}"
 
 
+# --- the layout ---------------------------------------------------------------------------------------
+#
+# Herdr's own layouts are read-only, and its tab bar (sheet-tabs) has buttons for Files and Changes
+# only, and hides the right panel's stack on every space switch unless its child is one of those.
+# So Attention gets places of its own in a clone of `main`: a button right of the tab bar, and a
+# column right of the panel, shown by default. `main` and every other layout stay as they are.
+
+LAYOUT = "attention"
+BUTTON_PX = 132
+PANEL_PX = 340
+
+
+def find_node(node: dict, id: str):
+    """(the node with this id, its parent), or (None, None)."""
+    for child in node.get("children", []) or []:
+        if child.get("id") == id:
+            return child, node
+        found = find_node(child, id)
+        if found[0] is not None:
+            return found
+    return (node, None) if node.get("id") == id else (None, None)
+
+
+def add_attention(tree: dict) -> dict:
+    """`main`'s tree with Attention's two places added; ValueError when `main` isn't shaped as expected."""
+    tabs, work = find_node(tree, "tabs")
+    panel, sheet = find_node(tree, "panel")
+    if tabs is None or work is None or panel is None or sheet is None:
+        raise ValueError("main has no `tabs` block or `panel` column (a newer Herdr?): "
+                         "the layout can't be made; nothing was changed")
+    bar = {"id": "attention-tab-row", "type": "row", "size": tabs.get("size") or {"px": 46}, "resizable": False,
+           "children": [{k: v for k, v in tabs.items() if k != "size"},
+                        {"id": "attention-button", "type": "block", "size": {"px": BUTTON_PX}, "window_drag": True,
+                         "content": {"mod": "attention", "props": {"part": "button"}}}]}
+    work["children"][work["children"].index(tabs)] = bar
+    column = {"id": "attention-panel", "type": "column", "size": {"px": PANEL_PX}, "min": 260, "max": 640,
+              "padding": [1, 0], "children": [
+                  {"id": "attention", "type": "block", "content": {"mod": "attention", "props": {"part": "panel"}}}]}
+    sheet["children"].insert(sheet["children"].index(panel) + 1, column)
+    tree["title"] = "Herdr + Attention"
+    return tree
+
+
+def has_attention(tree: dict) -> bool:
+    return find_node(tree, "attention-panel")[0] is not None
+
+
+def running() -> bool:
+    """A Herdr window answers (layout.clone needs one; without, the file is copied)."""
+    import shutil
+    import subprocess
+    if not shutil.which("herdr-app"):
+        return False
+    try:
+        return subprocess.run(["herdr-app", "status"], capture_output=True, timeout=10, env=clean_env()).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def herdr_do(command: str, args: dict) -> dict:
+    from herdr import Herdr
+    return Herdr().do(command, args)
+
+
+def install_layout(home: Optional[Path] = None, do=None, name: str = LAYOUT, switch: bool = False,
+                   wait: float = 10.0) -> str:
+    """Make layouts/<name>.json from `main` once: with Herdr running, by `layout.clone` (it copies the
+    owner's clicks too, the theme and the sidebar's width; then the shown layout is switched back),
+    else by copying the file. Never writes main or any other layout; again, it does nothing."""
+    import time
+    layouts = (home or herdr_home()) / "layouts"
+    target = layouts / f"{name}.json"
+    said = []
+    if target.exists():
+        tree = json.loads(target.read_text(encoding="utf-8"))
+        if not has_attention(tree):
+            raise SystemExit(f"attention: {target} is a layout without Attention; left it alone")
+        said.append(f"{target} has Attention already")
+    else:
+        source = layouts / "main.json"
+        if not source.is_file():
+            return f"no Herdr main layout at {source}: nothing to do"
+        tree = add_attention(json.loads(source.read_text(encoding="utf-8")))     # checked before cloning
+        if do is not None:
+            shown = (json.loads((layouts.parent / "shared.json").read_text(encoding="utf-8")).get("layout")
+                     if (layouts.parent / "shared.json").is_file() else None) or "main"
+            do("layout.clone", {"name": "main", "as": name})
+            deadline = time.monotonic() + wait
+            while not target.is_file():
+                if time.monotonic() >= deadline:
+                    raise SystemExit(f"attention: Herdr didn't write {target}")
+                time.sleep(0.2)
+            tree = add_attention(json.loads(target.read_text(encoding="utf-8")))
+        else:
+            tree.setdefault("cloned_from", {"name": "main"})
+        tmp = target.with_name(f".{target.name}.tmp")
+        tmp.write_text(json.dumps(tree, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.replace(tmp, target)
+        said.append(f"made {target} from main")
+        if do is not None and not switch and shown != name:
+            do("layout.switch", {"name": shown})
+    if switch:
+        if do is None:
+            said.append("Herdr isn't running: switch with ctrl-shift-l when it is")
+        else:
+            do("layout.switch", {"name": name})
+            said.append(f"switched to {name} (back: herdr-app do layout.switch '{{\"name\": \"main\"}}')")
+    return "; ".join(said)
+
+
+def tab_ids(value: str):
+    space, sep, tab = (value or "").partition(":")
+    if not (sep and space and tab):
+        raise ValueError(f"{value!r} is not SPACE:TAB")
+    return space, tab
+
+
 def ago(stamp: str) -> str:
     import datetime
     try:
@@ -83,6 +208,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub = ap.add_subparsers(dest="command", required=True)
     p = sub.add_parser("list")
     p.add_argument("--json", action="store_true")
+    p.add_argument("--space", default="", help="the Herdr space it is shown in: an initiative's shows its items only")
+    p.add_argument("--all", action="store_true", help="every item, in an initiative's space too")
     p = sub.add_parser("show")
     p.add_argument("id")
     p.add_argument("--json", action="store_true")
@@ -94,13 +221,20 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--note", default="")
     p = sub.add_parser("discuss")
     p.add_argument("id")
+    p.add_argument("--into", help="SPACE:TAB, the Attention tab's ids: move a running agent there")
+    p = sub.add_parser("back")
+    p.add_argument("--from", dest="source", required=True, help="SPACE:TAB, the Attention tab's ids")
     p = sub.add_parser("raise")
     p.add_argument("--data", help="the item as JSON (default: read from stdin)")
+    p = sub.add_parser("visitors")
+    p.add_argument("--from", dest="source", required=True, help="SPACE:TAB, the Attention tab's ids")
     sub.add_parser("install-mod")
+    p = sub.add_parser("install-layout")
+    p.add_argument("--switch", action="store_true", help="switch to it afterwards")
     args = ap.parse_args(argv)
     home = instance.default_home()
     queue = Path(os.path.expanduser(args.queue)).resolve() if args.queue else attention.queue_dir(home)
-    as_json = getattr(args, "json", False) or args.command in ("answer", "drop", "discuss", "raise")
+    as_json = getattr(args, "json", False) or args.command in ("answer", "drop", "discuss", "raise", "back", "visitors")
 
     def fail(why: str) -> int:
         if as_json:
@@ -113,12 +247,20 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.command == "install-mod":
             print(install_mod())
             return 0
+        if args.command == "install-layout":
+            print(install_layout(do=herdr_do if running() else None, switch=args.switch))
+            return 0
         if args.command == "list":
             found = attention.items(queue)
+            spaces = attention.spaces_of(home)
+            scope = attention.scope_of_space(home, args.space)
+            total = len(found)
+            if scope and not args.all:
+                found = [i for i in found if i.get("initiative") == scope]
             if args.json:
                 queue.mkdir(parents=True, exist_ok=True)     # the panel watches it
-            if args.json:
-                print(json.dumps({"queue": str(queue), "items": found}, ensure_ascii=False))
+                print(json.dumps({"queue": str(queue), "items": found, "scope": scope, "all": bool(args.all),
+                                  "total": total, "spaces": spaces}, ensure_ascii=False))
             elif not found:
                 print(f"nothing needs you ({queue})")
             else:
@@ -129,8 +271,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0
         if args.command == "show":
             item, body = attention.load(queue, args.id)
-            item["body"] = body
+            item["body"] = body = attention.strip_front_matter(body)
             item["preview"] = attention.preview(item.get("file", ""))
+            if item["preview"].get("type") == "markdown" and body and item["preview"]["text"].strip() == body.strip():
+                item["preview"].update(text="", same_as_body=True)     # shown once, as the body
             if args.json:
                 print(json.dumps(item, ensure_ascii=False))
             else:
@@ -145,8 +289,16 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(json.dumps({"id": id, "new": new}))
             return 0
         herdr, spool = hub_parts()
+        if args.command == "visitors":
+            print(json.dumps({"visitors": attention.visitors(herdr, *tab_ids(args.source))}))
+            return 0
+        if args.command == "back":
+            gone = attention.send_all_back(herdr, *tab_ids(args.source))
+            print(json.dumps({"ok": f"{len(gone)} back in their own tabs", "back": gone}))
+            return 0
         if args.command == "discuss":
-            out = attention.discuss(home, queue, args.id, herdr, spool)
+            into = tab_ids(args.into) if args.into else None
+            out = attention.discuss(home, queue, args.id, herdr, spool, into=into)
             print(json.dumps(out, ensure_ascii=False))
             return 1 if "error" in out else 0
         if args.command == "answer":
@@ -156,7 +308,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             text = attention.respond(home, queue, args.id, {"note": args.note}, True, "panel", herdr, spool)
         print(json.dumps({"ok": text}, ensure_ascii=False))
         return 0
-    except (ValueError, OSError, UnicodeDecodeError) as exc:
+    except (ValueError, OSError, UnicodeDecodeError, HerdrError) as exc:
         return fail(str(exc))
 
 

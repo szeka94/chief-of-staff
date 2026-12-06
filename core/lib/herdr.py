@@ -1,4 +1,5 @@
-"""The Herdr calls `cos` makes: read the window's spaces and tabs, open and close tabs.
+"""The Herdr calls `cos` makes: read the window's spaces and tabs, open and close tabs, and move a
+terminal between them (park, then relabel: core/lib/attention.py).
 
 Two tools, as everywhere in this core: `herdr-app` for the window (`ls`, `do space.new | tab.new |
 tab.move | tab.close`) and `hc` for the terminals (`hc ls --json`: which ones are live; `hc read |
@@ -122,13 +123,17 @@ class Herdr:
         """Set a terminal's labels; an empty value removes one."""
         return self._call("hc", "label", address, *[f"{k}={v}" for k, v in labels.items()], "--json")
 
+    def labels_of(self, address: str) -> Dict[str, str]:
+        """One terminal's labels."""
+        return dict(self._call("hc", "get", address, "--json").get("labels") or {})
+
     def labeled(self) -> Dict[str, Dict[str, str]]:
         """The live terminals the hub registered (label cos=1): address → their labels."""
         out = {}
         for t in self._call("hc", "ls", "--json", "--label", "cos=1").get("terminals", []):
             address = t.get("address")
             if address and t.get("state", "live") == "live":
-                out[address] = dict(self._call("hc", "get", address, "--json").get("labels") or {})
+                out[address] = self.labels_of(address)
         return out
 
 
