@@ -237,6 +237,8 @@ class Cos:
             if space is None:
                 return False
         if space is None:
+            if self.twin_space(ini, snap) is not None:
+                return False
             self.say(f"{label}: starting in a new space {ini.space}, tab {part.tab}")
             self.herdr.do("space.new", {**{k: v for k, v in spec.items() if k != "name"},
                                         "name": ini.space, "tab": part.tab})
@@ -263,6 +265,20 @@ class Cos:
             self.keep_first(ini, tab["id"], label)
         self.say(f"{label}: running (tab {part.tab})")
         return True
+
+    def twin_space(self, ini: Initiative, snap: Snapshot) -> Optional[dict]:
+        """A space open on the initiative's folder under another name: most likely a stack CLI
+        built it. cos then makes no second space beside it, and says what to set instead."""
+        mine = os.path.realpath(ini.folder)
+        twin = next((s for s in snap.spaces if s.get("name") != ini.space and s.get("folder")
+                     and os.path.realpath(s["folder"]) == mine), None)
+        if twin is not None:
+            makers = [p.name for p in ini.parts.values() if not p.in_tab]
+            by = makers[0] if len(makers) == 1 else "<the part whose command builds it>"
+            self.say(f"{ini.name}: space {twin.get('name')} is already open on {ini.folder}, so cos "
+                     f"makes no second space {ini.space}. If a stack CLI builds it, set "
+                     f'space = "{twin.get("name")}" and space_by = "{by}" in initiative.toml')
+        return twin
 
     def keep_first(self, ini: Initiative, tab_id: str, label: str) -> None:
         """Move the manager's tab to the front, and keep it there until the order has held for

@@ -54,8 +54,9 @@ class FakeHerdr:
         return {"id": f"tb{self.n}", "name": name, "argv": argv,
                 "terminals": [{"terminal": f"t{self.n}", "status": None}]}
 
-    def add_space(self, name, *tabs):
-        self.spaces.append({"id": f"sp-{name}", "name": name, "tabs": [self._tab(t) for t in tabs]})
+    def add_space(self, name, *tabs, folder=None):
+        self.spaces.append({"id": f"sp-{name}", "name": name, "folder": folder,
+                            "tabs": [self._tab(t) for t in tabs]})
 
     def snapshot(self) -> Snapshot:
         live = {}
@@ -71,6 +72,7 @@ class FakeHerdr:
         self.calls.append((command, args))
         if command == "space.new":
             self.spaces.append({"id": f"sp-{args['name']}", "name": args["name"],
+                                "folder": args.get("folder"),
                                 "tabs": [self._tab(args.get("tab") or "1", args.get("argv"))]})
         elif command == "tab.new":
             space = next(s for s in self.spaces if s["id"] == args["space"])
@@ -550,6 +552,27 @@ class Run(StackBase):
         self.assertEqual(self.cos.run("shop", ["agent"]), 1)
         self.assertEqual(self.herdr.spaces, [])
         self.assertIn("services runs, but there is no space shop", self.output())
+
+    def test_a_space_the_cli_built_under_another_name_gets_no_twin(self) -> None:
+        self.stack()
+        real = self.cos.start_command
+
+        def stack_cli(name, part):                    # builds "shop-local", and no space_by says so
+            ok = real(name, part)
+            self.herdr.add_space("shop-local", "agents", folder=str(self.folder))
+            return ok
+
+        self.cos.start_command = stack_cli
+        self.assertEqual(self.cos.run("shop", ["agent"]), 1)
+        self.assertEqual([s["name"] for s in self.herdr.spaces], ["shop-local"])
+        self.assertNotIn("space.new", [c for c, _ in self.herdr.calls])
+        self.assertIn('set space = "shop-local" and space_by = "services"', self.output())
+
+    def test_a_space_on_another_folder_is_no_twin(self) -> None:
+        self.stack()
+        self.herdr.add_space("blog", "term", folder=str(self.home))
+        self.assertEqual(self.cos.run("shop", ["worker"]), 0)
+        self.assertEqual(sorted(s["name"] for s in self.herdr.spaces), ["blog", "shop"])
 
     def test_space_by_must_name_a_command_part_with_up(self) -> None:
         for value, problem in (("nope", "space_by: no part 'nope'"),
