@@ -207,10 +207,13 @@ export default class Attention extends View {
     }
     if (this.part !== "pane") return;
     const items = this.items || [];
-    const at = items.findIndex((i) => i.id === this.selected);
+    const at = items.findIndex((i) => i.id === (shared(SHOWN) ?? this.selected));
     if (c === "next" || c === "prev") {
       const n = items.length ? (at < 0 ? 0 : (at + (c === "next" ? 1 : items.length - 1)) % items.length) : -1;
-      if (n >= 0) this.show(items[n].id);
+      if (n >= 0) {
+        this.show(items[n].id);
+        if (items[n].id !== this.selected) this.select(items[n].id, cx);   // not only when drawn (follow)
+      }
     } else if (c === "discuss") {
       this.discuss(cx);
     } else if (c === "drop") {
@@ -387,6 +390,18 @@ export default class Attention extends View {
     setShared(SHOWN, id || null);
   }
 
+  // The pane, before it acts: SHOWN is the item the owner sees, and render() follows it only while
+  // Herdr draws the window. A hidden one (behind another, minimized, on another workspace) isn't
+  // drawn, so a command or a key binding sent to it (next, prev, open) can have
+  // moved SHOWN on without the pane: it catches up first, never acting on the item shown before.
+  // Whether it had to.
+  follow(cx) {
+    const want = shared(SHOWN) ?? null;
+    if (want === this.selected) return false;
+    this.select(want, cx);
+    return true;
+  }
+
   // The pane after a read. The item shown is still open: read again if it changed. It left the list
   // (answered in chat, dropped elsewhere, decided by the dispatcher), or none is shown: on to the
   // next one, or the pane closes when nothing is left. Not while an answer is on its way (Submit
@@ -396,7 +411,7 @@ export default class Attention extends View {
     const id = shared(SHOWN) ?? this.selected ?? null;    // a click the pane hasn't followed yet wins
     const listed = id && this.items.find((i) => i.id === id);
     if (listed) {
-      if (id !== this.selected) return;                   // drawing selects it
+      if (id !== this.selected) { this.select(id, cx); return; }    // just opened, or clicked: drawn or not
       const failed = !this.detail && this.flash?.error;    // its read failed: try again
       if (this.gone?.id === id || changed || failed || (this.detail && listed.updated !== this.detail.updated)) {
         this.gone = null;
@@ -442,8 +457,13 @@ export default class Attention extends View {
     return space && pane ? { space: space.id, tab, pane: pane.pane } : null;
   }
 
-  // This pane's space and tab ids ("space:tab"), for the CLI's --into and --from.
+  // This pane's space and tab ids ("space:tab"), for the CLI's --into and --from. Not drawn yet (opened
+  // in a hidden window), the only Attention pane there is must be this one.
   here() {
+    if (!this.mine) {
+      const all = attentionPanes(), space = all.length === 1 ? spaceOf(all[0].tab) : null;
+      if (space) this.mine = { space, tab: all[0].tab, pane: all[0].pane };
+    }
     const m = this.mine;
     return m && spaces().some((s) => s.id === m.space && (s.tabs || []).some((t) => t.id === m.tab))
       ? `${m.space}:${m.tab}` : null;
@@ -536,6 +556,7 @@ export default class Attention extends View {
   }
 
   discuss(cx) {
+    this.follow(cx);
     const id = this.selected;
     if (!id || this.busy || this.gone?.id === id) return;
     if (this.discussing?.item === id && !this.discussing.here) { this.sendBack(cx); return; }   // the button reads "End"
@@ -634,6 +655,10 @@ export default class Attention extends View {
   }
 
   submit(cx, drop) {
+    if (this.follow(cx) && !drop && this.selected) {       // what was picked was for another item
+      this.flash = { text: "This is the item shown now: nothing was sent. Pick its answer, then Submit.", error: false };   // load() keeps it
+      return;
+    }
     const id = this.selected;
     if (!id || this.gone?.id === id) return;
     const args = drop ? ["drop", id, "--note", this.note ? this.note.value().trim() : ""]

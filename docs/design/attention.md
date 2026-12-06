@@ -498,5 +498,11 @@ an agent of the item's initiative whose one job is to talk the item over with th
   item was picked. The calls now wait for it. An error is about the last attempt only: a read
   that works clears it, and a failed read of the item shown is tried again at the next read of the
   list.
+- **Commands act on the item shown, drawn or not.** The pane took the item shown (`attention.shown`)
+  only while it drew itself, and Herdr doesn't draw a hidden window (behind another, minimized, on
+  another workspace): there `next` then `discuss` discussed the item shown before, and `open` then
+  `discuss` did nothing. Next, prev and a pane just opened now select the item themselves, and
+  Discuss, Drop and Submit catch up with the item shown before they act. Submit, whose answer was
+  picked for the item before, sends nothing then and says so.
 - **Items made automatically (agents Herdr shows as waiting), TODO.md, remote machines and a browser
   page are out of scope.**
