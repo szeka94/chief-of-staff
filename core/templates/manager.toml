@@ -17,6 +17,11 @@ repo = ""
 # before initiative_silent (core/sources/initiative_watchdog.py)
 initiative_silent_after = 7200
 
+[attention]
+# The decision dispatcher every Attention item passes before it reaches you (core/lib/dispatch.py):
+# passthrough (every item to you), or the name of a file of your own, dispatchers/<name>.py.
+dispatcher = "passthrough"
+
 [secrets]
 # Where the manager and its agents read secrets from: infisical | 1password | doppler | bitwarden | none
 provider = "{{provider}}"
