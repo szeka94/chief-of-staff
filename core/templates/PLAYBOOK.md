@@ -81,6 +81,24 @@ raises no line.
   why not with the hub's `send`. Journal what became of it.
 - **Reaches {{owner}}:** through `send` to the manager, when it needs them.
 
+## attention_down (important) · attention_up (info) · attention_mod_link (info)
+Sent by `core/sources/attention_health.py` (a core default, manager's home only). {{owner}}'s
+Attention panel runs in Herdr, where no agent sees it; when it can't show the list it says
+"unknown" there and writes `attention/.health.json`. `attention_down`: it has said so for two
+minutes (the line gives its reason: the panel and the CLI are from different releases, the CLI
+fails, the queue can't be read). `attention_up`: it works again. `attention_mod_link`: Herdr's
+`mods/attention` links outside this home (a checkout someone is working on) or to a folder that
+is gone.
+- **Do:** what the line's action says. `python3 core/bin/attention.py install-mod --check` shows
+  where the mod links, whether the versions agree and what the panel last said. Versions that
+  differ: pull this home, then `python3 core/bin/attention.py install-mod` (it relinks and reloads
+  the panel). A link elsewhere: the same `install-mod`, unless an agent has told you it is trying
+  the panel right now (a link into a checkout should last only that long). Anything else:
+  `python3 core/bin/attention.py list --json` shows the CLI's own error.
+- **Reaches {{owner}}:** `attention_down` at once, in one line ("your Attention list isn't showing:
+  <reason>; fixing it" or what they must do), and the open items from `attention.py list` in the
+  meantime. `attention_up` and `attention_mod_link` only in the briefing, if at all.
+
 ## news (info)
 Sent by `core/sources/news.py` (a core default, in the manager's home and in every initiative
 manager's) once for each release note in `core/news/` that is for this home: a release changed how

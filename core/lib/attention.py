@@ -61,6 +61,76 @@ def queue_dir(home: Optional[Path] = None) -> Path:
     return (home or instance.default_home()) / FOLDER
 
 
+# --- the panel and the CLI agree ---------------------------------------------------------------------
+#
+# The mod (core/herdr/attention/main.js) runs in Herdr from memory, the CLI from the home it is linked
+# to: after a pull without a reload, or a link moved without one, the two can be from different
+# releases. PROTOCOL says which; the mod has its own copy and compares them (`attention.py version`).
+# Raise both together whenever one side needs something new of the other. 1 was the first release,
+# which had no `version` command.
+
+PROTOCOL = 2
+HEALTH = ".health.json"                  # in the queue: what the panel last saw (written by the mod)
+MOD_PROTOCOL = re.compile(r"^const PROTOCOL = (\d+);", re.M)
+
+
+def check_home(home: Path) -> None:
+    """Raise ValueError unless `home` is a manager's home: a checkout to work on has no manager.toml,
+    and an empty attention/ there would read as "nothing needs you"."""
+    if not (home / "manager.toml").is_file():
+        raise ValueError(f"{home} is not a manager's home (no manager.toml), so its list is not the owner's: "
+                         "run core/bin/attention.py install-mod in the manager's home, which links the panel there")
+    if instance.load(home).kind != "manager":
+        raise ValueError(f"{home} is an initiative manager's home; the list is in the manager's home")
+
+
+def health_path(home: Path) -> Path:
+    return queue_dir(home) / HEALTH
+
+
+def read_health(home: Path) -> Optional[dict]:
+    """What the panel last wrote, {state, reason, since, mod, cli}; None when it never has. A file
+    that isn't such JSON is itself a fault: state "unknown", saying so."""
+    path = health_path(home)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        return {"state": "unknown", "reason": f"{path} can't be read: {exc}", "since": ""}
+    if not isinstance(data, dict) or data.get("state") not in ("ok", "unknown"):
+        return {"state": "unknown", "reason": f"{path} is not the panel's health file", "since": ""}
+    return data
+
+
+def herdr_home() -> Path:
+    return Path(os.environ.get("HERDR_APP_HOME") or Path.home() / ".config" / "herdr-app")
+
+
+def mod_protocol(folder: Path) -> Optional[int]:
+    """The PROTOCOL the mod in `folder` expects; None when it has none (the first release) or no main.js."""
+    try:
+        m = MOD_PROTOCOL.search((folder / "main.js").read_text(encoding="utf-8"))
+    except OSError:
+        return None
+    return int(m.group(1)) if m else None
+
+
+def mod_link(home: Path, herdr: Optional[Path] = None) -> dict:
+    """Where Herdr's attention mod comes from: {link, installed, target, exists, ours}. `ours` is
+    true when it is `home`'s own core/herdr/attention."""
+    link = (herdr or herdr_home()) / "mods" / "attention"
+    out = {"link": str(link), "installed": link.is_symlink() or link.exists(), "target": "",
+           "exists": False, "ours": False}
+    if not out["installed"]:
+        return out
+    out["target"] = os.path.normpath(os.path.join(link.parent, os.readlink(link))) if link.is_symlink() else str(link)
+    out["exists"] = link.is_dir()
+    mine = home / "core" / "herdr" / "attention"
+    out["ours"] = out["exists"] and link.resolve() == mine.resolve()
+    return out
+
+
 def now_iso(now: Optional[datetime.datetime] = None) -> str:
     return (now or datetime.datetime.now()).isoformat(timespec="seconds")
 
@@ -358,10 +428,11 @@ def first_paragraph(body: str, limit: int = 600) -> str:
     return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + " …"
 
 
-# --- where an initiative's items show ------------------------------------------------------------------
+# --- an initiative's space -----------------------------------------------------------------------------
 
 def spaces_of(home: Path) -> Dict[str, str]:
-    """initiative → its Herdr space, as cos names it: initiative.toml's `space`, else its name."""
+    """initiative → its Herdr space, as cos names it: initiative.toml's `space`, else its name (the
+    panel gives an initiative's badge its space's colour)."""
     import initiative as ini_lib
     out: Dict[str, str] = {}
     for name in ini_lib.names(home):
@@ -375,11 +446,6 @@ def spaces_of(home: Path) -> Dict[str, str]:
     except (OSError, ValueError):
         pass
     return out
-
-
-def scope_of_space(home: Path, space: str) -> str:
-    """The initiative whose space this is, or "" (the manager's space, or no initiative's): all items."""
-    return next((name for name, s in sorted(spaces_of(home).items()) if s == space), "") if space else ""
 
 
 # --- decisions in an initiative manager's outbox ---------------------------------------------------

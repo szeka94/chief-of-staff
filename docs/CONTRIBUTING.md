@@ -27,6 +27,29 @@ that has one is someone's installed manager). How the system works: [GUIDE.md](G
   Claude sessions. It costs a few dollars and takes minutes: run it only when asked.
 - `DEBUG=1 ./bin/manager` rehearses the setup in a throwaway sandbox outside your HOME.
 
+## Trying a Herdr mod live
+
+The Attention panel (`core/herdr/attention/`) runs in the owner's Herdr window, from memory, with
+the CLI of the home its link points to. A clone you work in is not a manager's home: its CLI
+refuses to read a list there (no `manager.toml`), so a mod linked to it shows "unknown".
+
+- `herdr-app check core/herdr/attention` first: it loads and draws the mod without the window.
+- Try it in a tab of your own with a test queue, which leaves the link alone:
+  `herdr-app do tab.new '{"name": "Attention test", "mod": "attention", "props": {"queue": "/tmp/q"}}'`
+  (raise items into it with `python3 core/bin/attention.py --queue /tmp/q raise`). That tab runs
+  the code the link points to, so to try your own code, link the mod to your clone with
+  `python3 core/bin/attention.py install-mod` there (it links and reloads) only while you look:
+  the owner's panel and button say "unknown" meanwhile.
+- Before you stop, link it back from the manager's home, `python3 <manager home>/core/bin/attention.py
+  install-mod` (it relinks and reloads), then check `install-mod --check` there, `herdr-app status`
+  (no errors) and `herdr-app shot` (the panel shows the list).
+- Never remove a clone or worktree that the mod still links into: Herdr keeps running the old
+  code until something reloads it, then the panel is gone. The `attention_health` source tells the
+  manager about a link outside its home.
+- Changed what the mod needs of the CLI (a new command, a new field)? Raise `PROTOCOL` in
+  `core/lib/attention.py` and in `main.js` together (a test checks they match): a panel and a CLI
+  from different releases then say so in plain words instead of failing on an argument.
+
 ## Public repo
 
 Anything you write here is public. Use made-up names only: the owner "Ann", initiatives "shop",

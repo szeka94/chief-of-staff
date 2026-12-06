@@ -19,17 +19,19 @@ the agent that raised it.
    (kind, initiative, title, age), live. A row opens the Attention tab on that item (or shows the
    tab, selecting it, when it is open already); the column's heading opens the tab. The command
    palette has the entry "Attention" too.
-2. **Scoped by space.** In an initiative's space (cos's mapping: `initiative.toml`'s `space`, else
-   the initiative's name) the button, the panel and the tab show that initiative's items only, and
-   the heading says so: "Attention · shop 3", with "all 8" beside it to see every item there too
-   ("only shop" goes back). In the manager's space, and any space that is no initiative's, they
-   show everything. The panel and the button follow the shown space; a tab, the space it is in.
+2. **Every item, everywhere.** The button, the panel and the tab show every open item in every
+   space; the heading counts them all. Below the heading of the panel and the tab, when items come
+   from more than one initiative, a row of chips (initiative, how many) filters to one initiative
+   when clicked, and back to all when clicked again. The filter is off by default, is never set
+   from the space shown, and each face remembers its own (localStorage). (A release scoped the
+   views to the shown initiative's space; the owner wanted to see everything, with filters only
+   when asked for. `list` still accepts that release's `--space`/`--all` and ignores them, so a
+   panel of that release running from memory keeps working until it is reloaded.)
 3. **Badges.** Each row, and the item's header, shows the kind and the initiative as two badges.
    The initiative's colour is its space's in the sidebar (Herdr's shared `space.colors`), so they
    match; an initiative with no open space gets one of the same six colours from its name.
 4. **The Attention tab.** The list on the left (kind, initiative, title, age), the selected item on
-   the right; the list stays visible. From a scoped panel it opens in that initiative's space,
-   scoped the same; otherwise in the 👑 manager space.
+   the right; the list stays visible. It opens in the 👑 manager space.
 5. **The item.** A header (kind, initiative, who raised it, how long ago); what it is about, what to
    decide, the recommendation; the options and questions as buttons (one row per question) and a
    free-text box where the item allows one; the item's Markdown body, rendered; the file it points
@@ -180,8 +182,7 @@ owner's.)
 ## The CLI
 
 ```
-python3 core/bin/attention.py list [--json] [--space S [--all]]   the open items (S: the Herdr space it is
-                                                      shown in; an initiative's shows only its items, unless --all)
+python3 core/bin/attention.py list [--json]           every open item (and, with --json, each initiative's space)
 python3 core/bin/attention.py show <id> --json        one item, and its file's content for the panel
 python3 core/bin/attention.py answer <id>             the answer as JSON on stdin
 python3 core/bin/attention.py drop <id> [--note …]
@@ -191,12 +192,15 @@ python3 core/bin/attention.py back --from S:T         every agent Discuss moved 
 python3 core/bin/attention.py visitors --from S:T     which terminals in that tab Discuss moved there
 python3 core/bin/attention.py raise                   an item as JSON on stdin (from a shell, without the hub),
                                                       then the decision dispatcher
-python3 core/bin/attention.py install-mod             link the mod into Herdr (bin/manager runs it)
+python3 core/bin/attention.py version [--json]        the protocol it speaks (the mod checks it against its own)
+python3 core/bin/attention.py install-mod [--check]   link the mod into Herdr and reload it (bin/manager runs it);
+                                                      --check: where it links, versions, what the panel last said
 python3 core/bin/attention.py install-layout [--switch]   the `attention` layout, once
 ```
 
 `--queue <folder>` points any of them at another queue (the tests, and trying the panel); the
-default is `<home>/attention`.
+default is `<home>/attention`, and a home that isn't a manager's (no `manager.toml`: a clone to work
+on) is refused rather than read as an empty list.
 
 ## The Herdr mod
 
@@ -217,6 +221,35 @@ updates it, and Herdr reloads it. The mod finds the CLI from where its link poin
 
 The mod draws only; every read and write is the CLI, and so is every move of a terminal. It
 re-reads when the queue folder changes (`watchFolder`) and every 30 s while the window is visible.
+
+### Failures are loud
+
+The panel fails closed: when it can't read the list it says "unknown", never "nothing needs you".
+That alone is not enough, because only the owner sees it. The first time it happened, Herdr was
+running a newer mod from memory (loaded from a worktree) against an older CLI (the link had been
+moved back without a reload): "unrecognized arguments: --space", and no agent knew. So:
+
+- **The mod and the CLI agree on a version.** `PROTOCOL` in `core/lib/attention.py`, a copy in
+  `main.js`, raised together (a test checks they match). The mod asks `attention.py version --json`
+  when it starts and whenever a call fails; a CLI without `version` is the first release, v1. A
+  mismatch reads "The panel and <home> differ (mod v2, CLI v1): pull <home>, then reload the mod
+  (…install-mod)" in the panel, the button's tooltip and the tab, instead of an argparse error.
+- **A failure is reported, not only shown.** While a face shows "unknown" it writes
+  `<home>/attention/.health.json` (`state`, `reason`, `since` in epoch seconds, `mod` and `cli`
+  versions, `home`), and `state: ok` once it works again; it writes only when that changes, and
+  ignores its own write when the folder watch fires. It writes only in a manager's home (one with
+  `manager.toml`) and never from a face given `{queue}` (a trial).
+- **The manager's watch reads it.** `core/sources/attention_health.py`: `attention_down`
+  (important) after two minutes of "unknown", once per episode; `attention_up` (info) when it
+  works again; `attention_mod_link` (info) when `mods/attention` links outside the home or to a
+  folder that is gone, once per target.
+- **`install-mod` reloads, and checks.** It touches the link (`touch -h`: Herdr reads a mod again
+  only when its own folder entry changes), every time. `install-mod --check` changes nothing and
+  says where the link points, whether that is this home, whether the versions agree, and what the
+  panel last reported; it exits 1 when anything is off.
+
+How to try the mod without breaking the owner's panel: `docs/CONTRIBUTING.md`, "Trying a Herdr mod
+live".
 
 A tab's copy of the mod learns which tab it is in while it is drawn: props carry no pane id, and
 Herdr draws only the shown tab's panes (and starts a tab's copy when the tab is first shown).
