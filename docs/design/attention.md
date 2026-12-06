@@ -19,17 +19,19 @@ the agent that raised it.
    (kind, initiative, title, age), live. A row opens the Attention tab on that item (or shows the
    tab, selecting it, when it is open already); the column's heading opens the tab. The command
    palette has the entry "Attention" too.
-2. **Scoped by space.** In an initiative's space (cos's mapping: `initiative.toml`'s `space`, else
-   the initiative's name) the button, the panel and the tab show that initiative's items only, and
-   the heading says so: "Attention · shop 3", with "all 8" beside it to see every item there too
-   ("only shop" goes back). In the manager's space, and any space that is no initiative's, they
-   show everything. The panel and the button follow the shown space; a tab, the space it is in.
+2. **Every item, everywhere.** The button, the panel and the tab show every open item in every
+   space; the heading counts them all. Below the heading of the panel and the tab, when items come
+   from more than one initiative, a row of chips (initiative, how many) filters to one initiative
+   when clicked, and back to all when clicked again. The filter is off by default, is never set
+   from the space shown, and each face remembers its own (localStorage). (A release scoped the
+   views to the shown initiative's space; the owner wanted to see everything, with filters only
+   when asked for. `list` still accepts that release's `--space`/`--all` and ignores them, so a
+   panel of that release running from memory keeps working until it is reloaded.)
 3. **Badges.** Each row, and the item's header, shows the kind and the initiative as two badges.
    The initiative's colour is its space's in the sidebar (Herdr's shared `space.colors`), so they
    match; an initiative with no open space gets one of the same six colours from its name.
 4. **The Attention tab.** The list on the left (kind, initiative, title, age), the selected item on
-   the right; the list stays visible. From a scoped panel it opens in that initiative's space,
-   scoped the same; otherwise in the 👑 manager space.
+   the right; the list stays visible. It opens in the 👑 manager space.
 5. **The item.** A header (kind, initiative, who raised it, how long ago); what it is about, what to
    decide, the recommendation; the options and questions as buttons (one row per question) and a
    free-text box where the item allows one; the item's Markdown body, rendered; the file it points
@@ -155,8 +157,7 @@ the agent that recorded it) and `sent_to`; the status is `answered` or `dropped`
 ## The CLI
 
 ```
-python3 core/bin/attention.py list [--json] [--space S [--all]]   the open items (S: the Herdr space it is
-                                                      shown in; an initiative's shows only its items, unless --all)
+python3 core/bin/attention.py list [--json]           every open item (and, with --json, each initiative's space)
 python3 core/bin/attention.py show <id> --json        one item, and its file's content for the panel
 python3 core/bin/attention.py answer <id>             the answer as JSON on stdin
 python3 core/bin/attention.py drop <id> [--note …]

@@ -427,8 +427,8 @@ class DiscussSplit(AttentionBase):
         self.assertNotIn("terminal.park", [c for c, _ in self.herdr.calls])
 
 
-class Scope(AttentionBase):
-    """An initiative's space shows its items; any other space, all of them."""
+class Listing(AttentionBase):
+    """Every view lists every item, whatever space it is in; each initiative comes with its space."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -442,23 +442,18 @@ class Scope(AttentionBase):
             self.assertEqual(cli.main(["list", "--json", *args]), 0)
         return json.loads(out.getvalue())
 
-    def test_an_initiative_s_space_shows_its_items(self) -> None:
-        out = self.listed("--space", "shop")
-        self.assertEqual(([i["id"] for i in out["items"]], out["scope"], out["total"]), (["shop.pricing-page"], "shop", 3))
-        out = self.listed("--space", "shop", "--all")
-        self.assertEqual((len(out["items"]), out["scope"], out["all"]), (3, "shop", True))
+    def test_every_item_always(self) -> None:
+        out = self.listed()
+        self.assertEqual(sorted(i.get("initiative", "") for i in out["items"]), ["", "blog", "shop"])
+        self.assertNotIn("scope", out)
 
-    def test_any_other_space_shows_all(self) -> None:
-        for space in (hub.MANAGER_SPACE, "misc", ""):
-            out = self.listed("--space", space) if space else self.listed()
-            self.assertEqual((len(out["items"]), out["scope"]), (3, ""))
+    def test_an_older_panel_s_space_is_ignored(self) -> None:
+        self.assertEqual(len(self.listed("--space", "shop", "--all")["items"]), 3)
 
     def test_the_space_is_cos_s(self) -> None:
         (self.shop / "initiative.toml").write_text(
             'space = "Shop HQ"\n' + (self.shop / "initiative.toml").read_text(), encoding="utf-8")
-        self.assertEqual(attention.scope_of_space(self.home, "Shop HQ"), "shop")
-        self.assertEqual(attention.scope_of_space(self.home, "shop"), "")
-        self.assertEqual(self.listed("--space", "x")["spaces"]["shop"], "Shop HQ")
+        self.assertEqual(self.listed()["spaces"]["shop"], "Shop HQ")
         self.assertEqual(attention.spaces_of(self.home)["blog"], "blog")
 
 

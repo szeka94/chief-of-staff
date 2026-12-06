@@ -10,10 +10,11 @@
 //   {part: "titlebar"}  the bar of the window Discuss falls back to when it can't move the agent
 // {queue: "<folder>"} reads another queue (tests, trying it out); {select: "<id>"} opens on that item.
 //
-// Scope: in an initiative's space (cos's mapping: initiative.toml `space`, else its name) the tab,
-// the panel and the button show that initiative's items only; anywhere else, all. "all" in the
-// heading shows everything there too. Each item carries its initiative as a badge in that space's
-// sidebar colour (shared "space.colors"), or a colour of its own from the name.
+// Every face shows every item, in every space; the button counts them all. Below the heading of the
+// tab and the panel, a row of the initiatives that have items filters to one when clicked (again:
+// all). The filter is never set by itself, and each face remembers its own (localStorage). Each item
+// carries its initiative as a badge in that initiative's space's sidebar colour (cos's mapping:
+// initiative.toml `space`, else its name; shared "space.colors"), or a colour of its own from the name.
 // Key commands (keys.json, "<key>": "attention:<command>", or `herdr-app do attention.<command>`):
 // next, prev, discuss, drop, open (the tab), close (ends Discuss: the agent goes back to its tab).
 //
@@ -109,9 +110,7 @@ export default class Attention extends View {
     this.origin = null;         // the tab's top left, in window px (for the Discuss window)
     this.size = null;
     this.discussing = null;     // {terminal, item}: the agent moved beside the item
-    this.all = false;           // in an initiative's space: show every item anyway
-    this.scope = "";            // the initiative this face shows ("": all)
-    this.total = null;          // every open item, whatever the scope
+    this.only = this.part === "button" ? "" : (this.remembered("only") || "");   // the filter: "" is all
     this.spaceNames = {};       // initiative → its space's name (from the CLI)
     this.reset();
     if (checking()) return;
@@ -149,13 +148,30 @@ export default class Attention extends View {
     try { return localStorage.getItem("selected"); } catch { return null; }
   }
 
+  remembered(name) {
+    try { return localStorage.getItem(`${this.part}.${name}`); } catch { return null; }
+  }
+
+  // The items this face lists: all, or the filter's initiative's.
+  visible() {
+    const items = this.items || [];
+    return this.only ? items.filter((i) => (where(i) || "other") === this.only) : items;
+  }
+
+  filter(name, cx) {
+    this.only = this.only === name ? "" : name;
+    try { this.only ? localStorage.setItem(`${this.part}.only`, this.only) : localStorage.removeItem(`${this.part}.only`); }
+    catch { /* fine: not remembered */ }
+    cx.notify();
+  }
+
   command(c, cx) {
     if (c === "open") {            // every face hears it: one of them opens the tab
       if (this.part !== "panel" || !findNode(layout(), "attention-button")) this.openTab();
       return;
     }
     if (this.part !== "tab") return;
-    const items = this.items || [];
+    const items = this.visible();
     const at = items.findIndex((i) => i.id === this.selected);
     if (c === "next" || c === "prev") {
       const n = items.length ? (at < 0 ? 0 : (at + (c === "next" ? 1 : items.length - 1)) % items.length) : -1;
@@ -240,12 +256,8 @@ export default class Attention extends View {
     this.reading = true;
     try {
       if (this.differ && await this.versionProblem()) throw Object.assign(new Error(this.differ), { plain: true });
-      const space = this.spaceName();
-      const out = await this.cli_json(["list", "--json", ...(space ? ["--space", space] : []),
-        ...(this.all ? ["--all"] : [])]);
+      const out = await this.cli_json(["list", "--json"]);
       this.items = out.items;
-      this.scope = out.scope || "";
-      this.total = out.total ?? null;
       this.spaceNames = out.spaces || {};
       this.unknown = null;
       if (out.queue && out.queue !== this.watching) this.watch(out.queue, cx);
@@ -350,11 +362,11 @@ export default class Attention extends View {
       : ["answer", id, "--data", JSON.stringify(this.payload())];
     this.act(drop ? "Dropping" : "Sending", args, cx, (_out, cx) => {
       if (this.discussing) this.sendBack(cx);
-      const rest = (this.items || []).filter((i) => i.id !== id);
-      this.items = rest;
+      this.items = (this.items || []).filter((i) => i.id !== id);
       this.selected = null;
       this.detail = null;
       this.reset();
+      const rest = this.visible();
       if (rest.length) this.select(rest[0].id, cx);
       this.refresh(cx);
     });
@@ -367,13 +379,6 @@ export default class Attention extends View {
     const space = activeSpace(), tab = shownTab();
     if (!space || !tab || !panes().some((p) => p.tab === tab && p.mod === "attention" && !p.terminal)) return null;
     return { space: space.id, tab };
-  }
-
-  // The space this face is about: the tab's own; the panel's and the button's, the shown one.
-  spaceName() {
-    if (this.part !== "tab") return activeSpace()?.name || "";
-    const id = this.mine?.space;
-    return (id && spaces().find((s) => s.id === id)?.name) || "";
   }
 
   // This tab's space and tab ids ("space:tab"), for the CLI's --into and --from.
@@ -481,10 +486,9 @@ export default class Attention extends View {
     }
   }
 
-  // The Attention tab, scoped as this face is: in this initiative's space when it shows only that
-  // initiative's items, else in the manager's space. Shown if it is open (on item `id`), else made.
+  // The Attention tab, in the manager's space: shown if it is open (on item `id`), else made.
   openTab(id) {
-    const space = this.scope && !this.all ? activeSpace() : spaces().find((s) => s.name === MANAGER_SPACE);
+    const space = spaces().find((s) => s.name === MANAGER_SPACE);
     const ids = new Set((space?.tabs || []).map((t) => t.id));
     const tab = panes().find((p) => p.mod === "attention" && !p.terminal && (space ? ids.has(p.tab) : true));
     if (tab) {
@@ -504,22 +508,14 @@ export default class Attention extends View {
   render(cx) {
     const t = theme();
     if (this.part === "titlebar") return this.titlebar(t);
-    if (this.part !== "tab") {                // the panel and the button follow the shown space
-      const space = this.spaceName();
-      if (space !== this.lastSpace) {
-        this.lastSpace = space;
-        this.all = false;
-        if (this.cli) cx.timer.after(0, (cx) => this.refresh(cx));
-      }
-    }
     if (this.part === "panel") return this.panel(t);
     if (this.part === "button") return this.button(t);
     const mine = this.findMine();
     if (mine && (mine.tab !== this.mine?.tab || mine.space !== this.mine?.space)) {
       const first = !this.mine;
       this.mine = mine;
-      if (first && this.cli) {        // now its scope is known; an agent left here (a restart): home
-        cx.timer.after(0, (cx) => { this.refresh(cx); this.sendBack(cx, true); });
+      if (first && this.cli) {        // an agent left here (a restart): home
+        cx.timer.after(0, (cx) => this.sendBack(cx, true));
       }
     }
     const asked = shared("attention.select");          // the panel asked this tab for an item
@@ -566,17 +562,27 @@ export default class Attention extends View {
       .child(div().flex_none().text_size(11).text_color(t.dim).child(ago(item.updated)));
   }
 
-  // In an initiative's space: "· shop" after the heading, and a link to every item (or back).
-  scopeLabel(t) {
-    return this.scope ? div().min_w(0).truncate().text_size(11.5).text_color(t.muted).child(`· ${this.all ? "all" : this.scope}`) : null;
-  }
-
-  scopeLink(t) {
-    if (!this.scope) return null;
-    const flip = (_e, cx) => { cx.stop_propagation(); this.all = !this.all; this.refresh(cx); };
-    return div().id("attention-scope").flex_none().px(5).rounded(4).text_size(11.5).text_color(t.accent).cursor_pointer()
-      .hover((s) => s.bg(t.hover)).tooltip(this.all ? `Only ${this.scope}'s items` : "Every initiative's items")
-      .on_click(flip).child(this.all ? `only ${this.scope}` : `all ${this.total ?? ""}`.trim());
+  // The filter: one chip per initiative with items (and the filter's own, if it has none left),
+  // with how many; a click shows only that initiative's, again shows all. Only when there is a choice.
+  filters(t) {
+    const counts = {};
+    for (const i of this.items || []) { const w = where(i) || "other"; counts[w] = (counts[w] || 0) + 1; }
+    if (this.only && !(this.only in counts)) counts[this.only] = 0;
+    const names = Object.keys(counts).sort();
+    if (names.length < 2 && !this.only) return null;
+    return h_flex().id(`attention-filters-${this.part}`).flex_none().flex_wrap().px(10).py(6).gap(5)
+      .border_b(1).border_color(t.border)
+      .children(names.map((name) => {
+        const on = this.only === name, color = this.color(name, t);
+        return h_flex().id(`f-${name}`).flex_none().h(20).px(6).gap(5).items_center().rounded(4).border_1()
+          .border_color(on ? color : t.border).when(on, (el) => el.bg(t.selected)).cursor_pointer()
+          .text_size(10.5).text_color(on || !this.only ? t.foreground : t.muted).hover((s) => s.bg(t.hover))
+          .tooltip(on ? "Show every initiative's items" : `Only ${name}'s items`)
+          .on_click((_e, cx) => { cx.stop_propagation(); this.filter(name, cx); })
+          .child(div().flex_none().w(6).h(6).rounded(3).bg(color))
+          .child(div().min_w(0).truncate().child(name))
+          .child(div().flex_none().text_color(t.dim).child(String(counts[name])));
+      }));
   }
 
   kind(kind, t) {
@@ -609,26 +615,28 @@ export default class Attention extends View {
   // The right column: every open item as a compact row; a click opens it in the Attention tab.
   panel(t) {
     const items = this.items || [];
+    const shown = this.visible();
     const head = this.unknown ? "unknown" : this.items === null ? "…" : String(items.length);
     return v_flex().id("attention-panel").size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(12.5)
       .child(h_flex().id("attention-panel-head").h(32).flex_none().px(12).gap(8).items_center().cursor_pointer()
         .hover((s) => s.bg(t.hover)).tooltip("Open the Attention tab").on_click(() => this.openTab())
         .child(div().flex_none().font_semibold().child("Attention"))
-        .when(Boolean(this.scope), (el) => el.child(this.scopeLabel(t)))
         .child(div().flex_none().px(5).rounded(4).border_1().border_color(this.unknown || items.length ? t.blocked : t.border)
           .text_size(10.5).text_color(this.unknown || items.length ? t.blocked : t.muted).child(head))
         .child(div().flex_1())
-        .when(Boolean(this.scope), (el) => el.child(this.scopeLink(t)))
         .child(div().id("attention-panel-refresh").px(6).rounded(5).text_color(t.muted).cursor_pointer()
           .hover((s) => s.bg(t.hover)).tooltip("Read the queue again")
           .on_click((_e, cx) => { cx.stop_propagation(); this.refresh(cx); }).child("↻")))
       .when(Boolean(this.unknown), (el) => el.child(div().px(12).py(6).text_size(12).text_color(t.blocked)
         .child(`Unknown: ${this.unknown}`)))
+      .when(!this.unknown && this.items !== null, (el) => { const f = this.filters(t); return f ? el.child(f) : el; })
       .child(v_flex().id("attention-panel-rows").flex_1().min_h(0).overflow_y_scrollbar().px(6).pb(6).gap(1)
         .when(this.items === null && !this.unknown, (el) => el.child(div().p(8).text_color(t.dim).child("Reading…")))
         .when(this.items !== null && !items.length && !this.unknown, (el) => el.child(div().p(8)
           .text_color(t.dim).child("Nothing needs you.")))
-        .children(items.map((i) => v_flex().id(`p-${i.id}`).flex_none().px(8).py(6).gap(3).rounded(6)
+        .when(this.items !== null && items.length > 0 && !shown.length, (el) => el.child(div().p(8)
+          .text_color(t.dim).child(`Nothing for ${this.only}.`)))
+        .children(shown.map((i) => v_flex().id(`p-${i.id}`).flex_none().px(8).py(6).gap(3).rounded(6)
           .cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(i.title || "")
           .on_click(() => this.openTab(i.id))
           .child(this.badges(i, t))
@@ -659,21 +667,22 @@ export default class Attention extends View {
     return v_flex().id("attention-list").w(380).h_full().flex_none().min_h(0).bg(t.background)
       .child(h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
         .child(div().flex_none().font_semibold().child("Attention"))
-        .when(Boolean(this.scope), (el) => el.child(this.scopeLabel(t)))
         .when(this.items !== null && !this.unknown, (el) => el.child(div().flex_none().px(5).py(1).rounded(4).border_1()
           .border_color(t.border).text_size(10.5).text_color(t.muted).child(String(items.length))))
         .child(div().flex_1())
-        .when(Boolean(this.scope), (el) => el.child(this.scopeLink(t)))
         .child(div().id("attention-refresh").px(6).rounded(5).text_color(t.muted).cursor_pointer()
           .hover((s) => s.bg(t.hover)).tooltip("Read the queue again")
           .on_click((_e, cx) => this.refresh(cx)).child("↻")))
       .when(Boolean(this.unknown), (el) => el.child(div().px(14).py(8).text_size(12).text_color(t.blocked)
         .child(`Unknown: ${this.unknown}`)))
+      .when(!this.unknown && this.items !== null, (el) => { const f = this.filters(t); return f ? el.child(f) : el; })
       .child(v_flex().id("attention-rows").flex_1().min_h(0).overflow_y_scrollbar().p(6).gap(2)
         .when(this.items === null && !this.unknown, (el) => el.child(div().p(8).text_color(t.dim).child("Reading…")))
         .when(this.items !== null && !items.length && !this.unknown, (el) => el.child(div().p(8)
           .text_color(t.dim).child("Nothing needs you.")))
-        .children(items.map((i) => this.row(i, t))));
+        .when(this.items !== null && items.length > 0 && !this.visible().length, (el) => el.child(div().p(8)
+          .text_color(t.dim).child(`Nothing for ${this.only}.`)))
+        .children(this.visible().map((i) => this.row(i, t))));
   }
 
   row(i, t) {

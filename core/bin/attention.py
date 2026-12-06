@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Attention from a shell: what the Herdr panel (core/herdr/attention/) calls, and a way to try it.
 
-    attention.py list [--json] [--space S [--all]]
-                                            the open items, newest first (S: a Herdr space's name: an
-                                            initiative's shows only its items, unless --all; any other, all)
+    attention.py list [--json]              every open item, newest first (the panel filters by initiative
+                                            itself, when the owner asks it to)
     attention.py show <id> [--json]         one item, with its file as the panel shows it
     attention.py answer <id> [--data JSON]  the answer, {choice, answers, note} (default: JSON on stdin)
     attention.py drop <id> [--note TEXT]
@@ -253,8 +252,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub = ap.add_subparsers(dest="command", required=True)
     p = sub.add_parser("list")
     p.add_argument("--json", action="store_true")
-    p.add_argument("--space", default="", help="the Herdr space it is shown in: an initiative's shows its items only")
-    p.add_argument("--all", action="store_true", help="every item, in an initiative's space too")
+    # Accepted and ignored: a panel of the release that scoped the list by space, still running from
+    # memory after a pull, passes them, and should keep working until it is reloaded.
+    p.add_argument("--space", default="", help=argparse.SUPPRESS)
+    p.add_argument("--all", action="store_true", help=argparse.SUPPRESS)
     p = sub.add_parser("show")
     p.add_argument("id")
     p.add_argument("--json", action="store_true")
@@ -310,15 +311,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             attention.check_home(home)
         if args.command == "list":
             found = attention.items(queue)
-            spaces = attention.spaces_of(home)
-            scope = attention.scope_of_space(home, args.space)
-            total = len(found)
-            if scope and not args.all:
-                found = [i for i in found if i.get("initiative") == scope]
             if args.json:
                 queue.mkdir(parents=True, exist_ok=True)     # the panel watches it
-                print(json.dumps({"queue": str(queue), "items": found, "scope": scope, "all": bool(args.all),
-                                  "total": total, "spaces": spaces}, ensure_ascii=False))
+                print(json.dumps({"queue": str(queue), "items": found, "spaces": attention.spaces_of(home)},
+                                 ensure_ascii=False))
             elif not found:
                 print(f"nothing needs you ({queue})")
             else:

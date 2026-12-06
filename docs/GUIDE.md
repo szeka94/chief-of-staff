@@ -618,8 +618,9 @@ a question. **Attention** is one list of them, in Herdr. The design record is
 - **You see it** always, in the `attention` layout (`python3 core/bin/attention.py install-layout
   --switch` makes it from Herdr's main, once; `layout.switch main` goes back): a button at the top
   right with how many are open, and a column at the right with every open item, live, each with
-  its kind and its initiative as badges (in its space's sidebar colour). In an initiative's space
-  they show that initiative's items ("all" shows every one); elsewhere, all. A row, or the command
+  its kind and its initiative as badges (in its space's sidebar colour). Every view shows every
+  item, in every space; a row of initiative chips under the heading filters to one when you click
+  it (and back to all). A row, or the command
   palette's "Attention", opens the Attention tab: the list on the left, the item on the right,
   with the file it points at (Markdown rendered, code highlighted, a log's lines that matter
   marked).

@@ -353,10 +353,11 @@ def first_paragraph(body: str, limit: int = 600) -> str:
     return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + " …"
 
 
-# --- where an initiative's items show ------------------------------------------------------------------
+# --- an initiative's space -----------------------------------------------------------------------------
 
 def spaces_of(home: Path) -> Dict[str, str]:
-    """initiative → its Herdr space, as cos names it: initiative.toml's `space`, else its name."""
+    """initiative → its Herdr space, as cos names it: initiative.toml's `space`, else its name (the
+    panel gives an initiative's badge its space's colour)."""
     import initiative as ini_lib
     out: Dict[str, str] = {}
     for name in ini_lib.names(home):
@@ -370,11 +371,6 @@ def spaces_of(home: Path) -> Dict[str, str]:
     except (OSError, ValueError):
         pass
     return out
-
-
-def scope_of_space(home: Path, space: str) -> str:
-    """The initiative whose space this is, or "" (the manager's space, or no initiative's): all items."""
-    return next((name for name, s in sorted(spaces_of(home).items()) if s == space), "") if space else ""
 
 
 # --- decisions in an initiative manager's outbox ---------------------------------------------------
