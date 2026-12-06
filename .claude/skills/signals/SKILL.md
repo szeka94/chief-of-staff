@@ -36,7 +36,8 @@ to do and what reaches the owner. Core's own kinds have a skill: `owner_command`
 `command-for-owner` skill; `ask_owner`, `ask_owner_due`, `ask_owner_closed` and
 `secrets_no_session` the `ask-owner` skill; `initiative_report`, `initiative_silent`,
 `initiative_back` and `initiative_inbox` (initiative managers) are in `docs/GUIDE.md` section 12
-and the playbook. Then, for every line:
+and the playbook. `news` (a release changed how you work) is in `core/news/README.md`: read the
+note the line names and follow it; a note that brings a hub tool says how to restart. Then, for every line:
 
 1. **Act** if it's yours (the playbook, and the mission's authority test, decide).
 2. **Keep it for the briefing** otherwise. Only an outage or work that has stopped interrupts the

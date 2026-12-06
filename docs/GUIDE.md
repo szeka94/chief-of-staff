@@ -259,9 +259,15 @@ others are mapped to their CLIs and less tested.
   every wake.
 - **A source** is one Python file in `sources/`: a class with `every` (seconds between polls) and
   `poll(memory)`, returning only what's new. The watch saves `memory` for it.
-- **Default sources** ship in `core/sources/` and run in every fork (`ask_owner`, `recommend`, and the
-  initiative-manager ones of section 12, which do nothing until there is one). A file of the same name in
-  `sources/` replaces one; an empty file turns it off.
+- **Default sources** ship in `core/sources/` and run in every fork (`ask_owner`, `recommend`,
+  `news`, and the initiative-manager ones of section 12, which do nothing until there is one). A file
+  of the same name in `sources/` replaces one; an empty file turns it off.
+- **Release notes for agents:** `news` passes each note in `core/news/` to the homes it is for (the
+  manager's, initiative managers', or both), once per home: `INFO news: <title> → read <the note>
+  and follow it`. A release that changes how agents work brings one, so a manager that has run all
+  day hears about it after a pull, without a restart (the watch is a fresh process on every wake).
+  A fresh install doesn't get the notes from before it was made. The format:
+  `core/news/README.md`.
 - **The wait is the interface.** A source never decides when the manager wakes; it says how long
   each event may wait (`level`, or `within=<seconds>`). Production down: now. An email: an hour.
   The first due line wakes the manager and flushes everything, so one wake carries the whole
@@ -402,6 +408,12 @@ skills it needs into the home's `.claude/skills`: `initiative-manager`, `signals
 `open-agent`, `command-for-owner`, `ask-owner`. Those skills name paths in the home (`core/…`,
 `sources/…`); for an initiative manager they are under `$MANAGER_HOME`.
 
+**Release notes and restarts.** An initiative manager runs the `news` source too, and gets the
+notes meant for initiative managers. A note may bring a hub tool, which it has only after a
+restart: then it restarts itself with `cos restart <i> manager` (from its shell, or the hub's
+`restart`), at a quiet moment (no worker waiting on it, nothing mid-flight), journaling first, as
+the last thing in its turn. It comes back on the same conversation (section 13).
+
 **Git.** The folder is inside the manager's repo. The initiative manager commits only paths inside
 its own folder, each staged by name; the manager never commits its files for it.
 
@@ -455,6 +467,8 @@ cos run shop                   # the default profile; only what isn't running, n
 cos run shop agent             # one part (and what it needs)
 cos run shop full              # a profile: a named list of parts
 cos stop shop apps             # the same words in reverse
+cos restart shop manager       # shop's initiative manager, back on the same conversation
+cos restart --manager          # the manager's own tab (only after you say yes)
 cos status [shop]              # what runs
 cos new <i> [--folder F]       # initiatives/<i>/: charter, state, initiative.toml, and its space
 cos check [<i>]                # validate initiative.toml
@@ -467,6 +481,13 @@ and its **profiles** (`default` and any others). The manager edits the file dire
 `cos check` after. The schema and the reasons are in [design/cos-cli.md](design/cos-cli.md).
 `cos stop` touches only the parts it names: never a tab no part names, and an agent that is
 working only with `--force`.
+
+`cos restart` closes an initiative manager's tab (or, with `--manager`, the manager's) and opens it
+again with `--resume`, on the same conversation, so the session gets new hub tools and the current
+skills and keeps its context. The session id is the one its hub registered. Run from inside that
+session (the hub's `restart`, or its own shell), it waits until the session's turn has ended, then
+restarts it from a process of its own. An initiative manager restarts itself only at a quiet moment;
+the manager only after you say yes. Design: [design/cos-cli.md](design/cos-cli.md).
 
 ## 14. The hub: how agents talk to each other, and start agents
 
@@ -497,11 +518,13 @@ agents are listed: the shells and servers in a space (`term`, `services`) are no
 | `list_agents` | every agent with the hub | Whom you may message: id, role, tab, status, and whether a message is pushed or typed. |
 | `read_messages` | the managers | The newest mailbox entries sent to this session, whole. |
 | `status`, `start`, `stop`, `check` | the managers | `cos status`, `cos run`, `cos stop`, `cos check` (section 13). |
+| `restart` | the managers | `cos restart` (section 13): yourself, once your turn has ended; the manager also an initiative manager. |
 | `new_initiative` | the manager | `cos new`. |
 | `open_agent` | the managers | A new tab in an initiative's space, through the initiative's launcher, with the hub and a first message; it returns the new agent's id. |
 | `read_agent`, `close_agent` | the managers | An agent's screen; its tab closed when its work has landed (never a manager's, never a part's). |
 
-An initiative manager's hub acts on its own initiative only, and doesn't stop itself. An agent
+An initiative manager's hub acts on its own initiative only, and doesn't stop itself (it restarts
+itself with `restart`). An agent
 without the hub's tools (a ticket agent) uses the same thing from its shell:
 `python3 <this repo>/core/bin/cos-mcp.py send <id> "<text>"` (and `agents`); every message typed
 into it says so.

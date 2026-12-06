@@ -41,3 +41,6 @@ in code, tests, docs or commit messages.
 - A change an owner must act on to benefit (a source to turn on, a setting, a skill) also gets a
   file in `core/recommendations/`, in the same pull request: see its README. A fix that works as
   soon as it is pulled needs none.
+- A change to how the agents should work (a new hub tool, a new or changed skill, a new way to do
+  something) also gets a note in `core/news/`, in the same pull request, so running managers and
+  initiative managers hear about it: see its README.

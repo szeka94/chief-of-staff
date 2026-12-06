@@ -78,6 +78,16 @@ raises no line.
   why not with the hub's `send`. Journal what became of it.
 - **Reaches {{owner}}:** through `send` to the manager, when it needs them.
 
+## news (info)
+Sent by `core/sources/news.py` (a core default, in the manager's home and in every initiative
+manager's) once for each release note in `core/news/` that is for this home: a release changed how
+you work (a new hub tool, a new skill, a new way to do something). The line names the note.
+- **Do:** read the note and follow it: it says what's new, when to use it, how to start, and what to
+  journal. A note that brings a hub tool needs `cos restart`; its rules are in the note (an
+  initiative manager at a quiet moment, journaling first; the manager only after {{owner}} says yes).
+- **Reaches {{owner}}:** only what the note says to tell them, in the briefing; a restart of the
+  manager, as a one-line question first.
+
 <!-- Copy this block for each kind:
 
 ## <kind> (<level>)
