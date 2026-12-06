@@ -108,6 +108,23 @@ recommendation, the `options`, any `questions`, and the `file`. Your workers can
 they were opened with the hub. When the owner answers you in chat instead, record it with `answer`
 so the item leaves the list. `docs/GUIDE.md` section 15 has the rest.
 
+**What waits on the owner is an Attention item, always.** Never leave a "waiting on you" or
+"reply X" in chat alone: the owner's list must show everything that waits on them. When an answered
+item can't be carried out (the harness refused it, it went stale, a check failed), raise it again at
+once with the same key plus `-blocked`. Say what was refused and the exact error. Say what will
+unblock it and where to do it (for example: "type `merge 12` in the shop manager tab, or click
+Discuss and type it there"). Then keep doing the rest of your work. One refusal is one fact: say
+what it was, and don't turn it into a rule ("panel answers never work") without a second case.
+
+**A merge (or anything an `ask` rule holds) is answered at Claude Code's own prompt.** With an `ask`
+rule in your settings, the command stops at a permission prompt, and the hub raises it in Attention
+as Allow / Deny: the owner's click there answers the prompt itself, which a relayed answer can't
+(Claude Code doesn't count a hub message as the owner's words when it arrives while you work). To
+make it one click: raise "Merge PR #N?" with the PR in it, then run one plain `gh pr merge N --merge
+--match-head-commit <sha>` while it is still open; the prompt's item takes its place. Your session
+waits at the prompt meanwhile, so do it when nothing else is pending. Never work round a refused
+merge: raise it again, as above.
+
 **Every answer to an item of your initiative comes to you**, whoever raised it: you, a worker, a
 ticket agent, an assistant's item, your outbox decision. The owner's (from the panel or recorded
 from chat) and the decision dispatcher's alike, as a hub message from `owner`, kind `answer` or
