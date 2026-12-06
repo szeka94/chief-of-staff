@@ -405,7 +405,8 @@ class NewInitiativeManagerTest(unittest.TestCase):
         self.assertEqual(settings["agent"], "initiative-manager")
         self.assertEqual(settings["env"]["MANAGER_HOME"], str(self.home))
         self.assertEqual(settings["permissions"]["ask"], [f"Edit(/{self.home}/mission.md)"])
-        for skill in ("initiative-manager", "signals", "records", "open-agent", "command-for-owner", "ask-owner"):
+        for skill in ("initiative-manager", "signals", "records", "open-agent", "command-for-owner", "ask-owner",
+                      "attention-answer"):
             link = self.home / ".claude" / "skills" / skill
             self.assertEqual(os.readlink(link), f"../../../../.claude/skills/{skill}")
             self.assertTrue((link / "SKILL.md").is_file(), skill)
@@ -470,6 +471,14 @@ class NewInitiativeManagerTest(unittest.TestCase):
         self.assertIn("added: initiatives/shop/journal.md\n", r.stdout)
         self.assertIn("kept as they were:", r.stdout)
         self.assertEqual((self.home / "mission.md").read_text(), "edited by the owner\n")
+
+    def test_a_second_run_links_a_skill_a_release_added(self) -> None:
+        self.assertEqual(self.make().returncode, 0)
+        (self.home / ".claude" / "skills" / "attention-answer").unlink()     # a home made before it existed
+        r = self.make()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("added: initiatives/shop/.claude/skills/attention-answer\n", r.stdout)
+        self.assertTrue((self.home / ".claude" / "skills" / "attention-answer" / "SKILL.md").is_file())
 
     def test_its_watch_runs_in_its_folder(self) -> None:
         self.assertEqual(self.make().returncode, 0)

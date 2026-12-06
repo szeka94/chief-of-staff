@@ -118,11 +118,11 @@ class Passthrough(DispatchBase):
 
 
 class Deciding(DispatchBase):
-    def test_a_decided_item_is_answered_to_the_raiser_with_who_decided(self) -> None:
+    def test_a_decided_item_goes_through_the_initiative_manager_with_who_decided(self) -> None:
         self.use("autopilot", DECIDES)
         out = self.raise_as("t3")
         self.assertIn("raised shop.pricing-page, and decided by manager (dispatcher autopilot)", out)
-        self.assertIn("Sent to t3", out)
+        self.assertIn("Sent to t2 (initiative manager of shop), which relays it to t3", out)
         self.assertEqual(attention.items(self.queue), [])                    # never in the owner's list
         it, body = self.closed()
         self.assertEqual((it["status"], it["decided_by"], it["answered_via"]),
@@ -130,11 +130,13 @@ class Deciding(DispatchBase):
         self.assertEqual(it["answer"], {"choice": "Ship it", "answers": {"price": "$9", "who": "Ann"},
                                         "note": "Standing rule: tiers ship."})
         self.assertIn("## Decided by manager", body)
-        to, text = self.herdr.sent[-1]                                       # t3 has no channel: typed in
-        self.assertEqual(to, "t3")
-        self.assertIn("answer from owner (manager, for the owner, through Attention's decision dispatcher)", text)
-        self.assertIn("manager (Attention's decision dispatcher, for the owner) answered", text)
-        self.assertIn("Choice: Ship it", text)
+        self.assertEqual((self.herdr.sent, self.queued("t3")), ([], []))     # never straight to the raiser
+        [msg] = [json.loads(p.read_text()) for p in self.queued("t2")]       # t2 listens: its hub pushes it
+        self.assertEqual((msg["from"], msg["kind"]), ("owner", "answer"))
+        self.assertEqual(msg["from_desc"], "manager, for the owner, through Attention's decision dispatcher")
+        self.assertIn("manager (Attention's decision dispatcher, for the owner) answered", msg["body"])
+        self.assertIn("Choice: Ship it", msg["body"])
+        self.assertIn("Raised by: t3", msg["body"])
         self.assertEqual(self.signals(), [])
 
     def test_what_it_leaves_reaches_the_owner(self) -> None:

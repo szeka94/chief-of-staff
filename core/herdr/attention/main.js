@@ -823,7 +823,7 @@ export default class Attention extends View {
     const endable = Boolean(d && !d.here);
     return v_flex().flex_none().border_t(1).border_color(t.border).bg(t.chrome)
       .child(h_flex().px(22).pt(10).pb(this.flash?.text ? 4 : 10).gap(8).items_center().flex_wrap()
-        .child(button("attention-submit", "Submit", true, "Send the answer to the agent that raised it",
+        .child(button("attention-submit", "Submit", true, "Send the answer to its initiative manager (or the manager), which relays it",
           (_e, cx) => this.submit(cx, false)))
         .child(endable && d.item === this.selected
           ? button("attention-discuss", "End", false, d.assistant ? "Close the assistant below (Discuss resumes it)"
