@@ -24,12 +24,15 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+import initiative as ini_lib
 import instance
 
 KINDS = ("review", "approve", "merge", "error", "question", "decision")
@@ -45,7 +48,10 @@ OWNER = "owner"                         # the sender of an answer, in the hub
 FIELDS = ("key", "title", "kind", "status", "initiative", "raised_by", "raised_by_desc", "role",
           "folder", "session", "hub_home", "opened_by", "created", "updated", "about", "decide",
           "recommendation", "options", "questions", "file", "source", "answered", "answer",
-          "answered_via", "decided_by", "sent_to")
+          "answered_via", "decided_by", "sent_to", "assistant", "assistant_session", "assistant_brief")
+RAISER = ("initiative", "raised_by", "raised_by_desc", "role", "folder", "session", "hub_home", "opened_by",
+          "source")
+ASSISTANT = ("assistant", "assistant_session", "assistant_brief")    # Discuss's, when nobody else could talk
 CLOSED_NAME = re.compile(r"(.+)-\d{8}-\d{6}(?:-\d+)?")     # closed/<id>-<time>[-n].md
 PREVIEW_BYTES = 256 * 1024              # the panel shows at most this much of an item's file
 LOG_LINES = 200                         # a log: its last lines
@@ -381,25 +387,34 @@ def scope_of(raiser: dict) -> str:
 def raise_item(queue: Path, fields: dict, raiser: dict,
                now: Optional[datetime.datetime] = None) -> Tuple[str, bool]:
     """Write an item (raiser: raised_by, raised_by_desc, role, initiative, folder, session, hub_home,
-    opened_by). The same scope and key updates the open item. Returns (its id, whether it is new)."""
+    opened_by). The same scope and key updates the open item. Returns (its id, whether it is new).
+    The assistant Discuss started for an item updates it without becoming its raiser: the answer
+    still goes where it went (its raiser, else the initiative manager), and Discuss finds both."""
     clean = check(fields)
     body = clean.pop("body")
     id = item_id(scope_of(raiser), clean["key"])
     path = path_of(queue, id)
     stamp = now_iso(now)
-    created, new = stamp, True
+    created, new, old = stamp, True, {}
     if path.is_file():
         try:
             old, _ = loads(path.read_text(encoding="utf-8"))
             created, new = old.get("created") or stamp, False
         except (ValueError, UnicodeDecodeError):
             new = False                         # a broken file of the same id: replaced
+    if is_assistant(old, raiser):
+        raiser = old
     item = {**clean, "status": OPEN, "created": created, "updated": stamp,
-            **{k: raiser.get(k, "") for k in ("initiative", "raised_by", "raised_by_desc", "role",
-                                              "folder", "session", "hub_home", "opened_by", "source")
-               if raiser.get(k)}}
+            **{k: raiser.get(k, "") for k in RAISER if raiser.get(k)},
+            **{k: old[k] for k in ASSISTANT if old.get(k)}}
     write(path, item, body)
     return id, new
+
+
+def is_assistant(item: dict, raiser: dict) -> bool:
+    """The raiser is the item's assistant: its terminal, or its conversation resumed in another."""
+    return bool((item.get("assistant") and raiser.get("raised_by") == item["assistant"])
+                or (item.get("assistant_session") and raiser.get("session") == item["assistant_session"]))
 
 
 # --- Markdown helpers ---------------------------------------------------------------------------------
@@ -557,45 +572,51 @@ def respond(home: Path, queue: Path, id: str, payload: dict, drop: bool, via: st
     """The one way an answer comes back, from the panel, from chat, or from the decision dispatcher.
     `recorder` is the agent that records an answer given in chat ("" from the panel): it isn't sent
     its own answer. `decided_by` is who decided: the owner, or what a dispatcher names."""
-    import hub                                   # here: the panel's list and show never need Herdr
-    from herdr import HerdrError
     item, body = load(queue, id)
     answer = check_answer(item, payload, drop)
     status = DROPPED if drop else ANSWERED
     target, why = route(home, item, herdr)
     if target is not None and target.id == recorder:
-        sent_to, deliver = f"{target.id} (recorded it)", None
+        sent_to, to = f"{target.id} (recorded it)", None
     elif target is not None:
-        sent_to, deliver = f"{target.id} ({target.describe()})", target
+        sent_to, to = f"{target.id} ({target.describe()})", target
     else:
-        sent_to, deliver = why, None
+        sent_to, to = why, None
     closed = close(queue, item, body, status, answer, via, sent_to, now, decided_by)
     words = answer_text(item, answer, status)
     owner = decided_by == OWNER
     who = "The owner" if owner else f"{decided_by} (Attention's decision dispatcher, for the owner)"
     text = (f"{who} {'dropped' if drop else 'answered'} “{item['title']}” in Attention.\n\n{words}"
             f"\n\nThe item: {closed}")
-    if deliver is None:
+    if to is None:
         if target is None and item.get("initiative") in instance.initiative_managers(home):
             folder = instance.initiative_managers(home)[item["initiative"]]
             title = f"{'Owner' if owner else decided_by} {'dropped' if drop else 'answered'}: {item['title']}"
             entry = instance.write_entry(folder / "inbox", "task", item["initiative"], title, text)
             return f"{status}: {closed}. Nobody running to tell: filed in {entry}"
         return f"{status}: {closed}" + ("" if target is not None else f". Not sent: {why}")
-    msg = {"from": OWNER, "to": deliver.id,
+    msg = {"from": OWNER, "to": to.id,
            "from_desc": "the owner, through Attention" if owner else
            f"{decided_by}, for the owner, through Attention's decision dispatcher",
            "kind": "dropped" if drop else "answer", "title": item["title"], "body": text, "file": "",
            "sent": now_iso()}
-    path = spool.put(deliver.id, msg)
-    if not deliver.listens:
+    deliver(home, herdr, spool, to, msg)
+    return f"{status}: {closed}. Sent to {sent_to}"
+
+
+def deliver(home: Path, herdr, spool, agent, msg: dict) -> None:
+    """Queue a message for an agent; one that doesn't listen on a channel has it typed in now, when
+    it is the first waiting (else a hub server types it in later, in order)."""
+    import hub
+    from herdr import HerdrError
+    path = spool.put(agent.id, msg)
+    if not agent.listens:
         box = sorted(p for p in path.parent.iterdir() if p.suffix == ".json" and not p.name.startswith("."))
         if box and box[0] == path:
             try:
-                hub.Dispatcher(herdr, home, spool).type_out({deliver.id: [path]}, hub.discover(herdr, home))
+                hub.Dispatcher(herdr, home, spool).type_out({agent.id: [path]}, hub.discover(herdr, home))
             except HerdrError:
                 pass                             # left in the spool: a hub server types it in later
-    return f"{status}: {closed}. Sent to {sent_to}"
 
 
 def route(home: Path, item: dict, herdr):
@@ -631,9 +652,12 @@ def discuss(home: Path, queue: Path, id: str, herdr, spool, into: Optional[Tuple
     is focused, {"here": its id, ...}. Without `into`, or when the move fails: {"show": its id, ...}
     (the panel shows it in a window; "why" says why it didn't move). It has ended: its conversation
     is resumed below the pane (right of the focused one without `below`), {"opened": the new
-    terminal}, and closed when the discussion ends. Neither: {"error": why}."""
+    terminal}, and closed when the discussion ends. Neither (the item was made from a file or an
+    outbox decision, raised without the hub, or its agent ended without a session id): an assistant
+    is started in the item's initiative, briefed on it, in the same place, {"opened": ...,
+    "assistant": "new"}; the next Discuss resumes it ("resumed"), or brings it while it runs
+    ("running"). What can't work: {"error": what to do}."""
     import hub
-    import initiative as ini_lib
     from herdr import HerdrError
     item, _ = load(queue, id)
     if not herdr.available():
@@ -644,35 +668,14 @@ def discuss(home: Path, queue: Path, id: str, herdr, spool, into: Optional[Tuple
         return {"error": f"Herdr: {exc}"}
     running = d.get(item["raised_by"]) if item.get("raised_by") else None
     if running is not None:
-        key = item.get("key") or id.partition(".")[2]
-        spool.put(running.id, {
-            "from": OWNER, "from_desc": "the owner, through Attention", "to": running.id, "kind": "fyi",
-            "title": f"discussing: {item['title']}",
-            "body": (f"The owner opened your Attention item “{item['title']}” (id {id}, key {key}) and is "
-                     f"talking it over with you in this conversation, the item above you. When they ask "
-                     f"you to change it, raise it again with the hub's raise and the same key ({key}): the "
-                     f"item they see changes at once. Don't answer it for them (no answer tool): they "
-                     f"submit it in the panel. The item: {item['path']}"),
-            "file": "", "sent": now_iso()})
-        out = {"show": running.id, "space": running.space, "tab": running.tab, "title": item["title"]}
-        if into is None:
-            return out
-        try:
-            for other in visitors(herdr, *into):
-                if other != running.id:
-                    send_back(herdr, other, sleep, clock)
-            if running.tab_id == into[1] and not herdr.labels_of(running.id).get("attention.tab"):
-                herdr.do("pane.focus", {"terminal": running.id})       # in this tab already: stays
-                return {"here": running.id, "space": running.space, "tab": running.tab, "title": item["title"]}
-            why = move_below(herdr, running.id, *into, pane=below, sleep=sleep, clock=clock)
-        except HerdrError as exc:
-            why = f"Herdr: {exc}"
-        if why:
-            return {**out, "why": why}
-        return {"moved": running.id, "space": running.space, "tab": running.tab, "title": item["title"]}
+        if herdr.labels_of(running.id).get(TOLD) != id:
+            tell_raiser(spool, herdr, running, item)
+        return bring(herdr, running, item["title"], into, below, sleep, clock)
+    helper = d.get(item["assistant"]) if item.get("assistant") else None
+    if helper is not None and herdr.labels_of(helper.id).get(ASSISTANT_LABEL) == id:
+        return {**bring(herdr, helper, item["title"], into, below, sleep, clock), "assistant": "running"}
     if not item.get("session"):
-        return {"error": f"{item.get('raised_by') or 'the agent that raised it'} has ended, and the item "
-                         "has no session id to resume (it was made from a file, or raised without the hub)"}
+        return assistant(home, queue, item, d, herdr, spool, into, below, sleep, clock)
     folder = Path(item.get("folder") or home)
     if not folder.is_dir():
         return {"error": f"{folder}, where it ran, isn't a folder any more"}
@@ -691,21 +694,196 @@ def discuss(home: Path, queue: Path, id: str, herdr, spool, into: Optional[Tuple
     if env:
         argv = ["env"] + [f"{k}={v}" for k, v in env.items()] + argv
     try:
-        if into is not None:                     # the place below the item is the resumed one's
-            send_all_back(herdr, *into, sleep=sleep, clock=clock)
-        if below:
-            herdr.do("pane.focus", {"pane": below})
-        out = herdr.do("terminal.open", {"argv": argv, "folder": str(folder), "place": "down" if below else "right",
-                                         "name": f"discuss: {item['title']}"[:60]})
-        address = out.get("terminal", "")
-        if address and into is not None:         # it ends with the discussion
-            herdr.label(address, {RESUMED: into[1]})
+        address = open_below(herdr, argv, folder, f"discuss: {item['title']}", into, below, sleep, clock)
     except HerdrError as exc:
         return {"error": f"Herdr: {exc}"}
+    return {"opened": address, "argv": argv, "folder": str(folder)}
+
+
+def tell_raiser(spool, herdr, agent, item: dict) -> None:
+    """Tell the running raiser which item the owner is discussing with it, once: its terminal keeps
+    the id it was last told about (TOLD), so Discuss again on that item (a second click, the agent
+    already below) sends nothing. Sending it back forgets it: the next discussion tells it again."""
+    from herdr import HerdrError
+    id, key = item["id"], item.get("key") or item["id"].partition(".")[2]
+    spool.put(agent.id, {
+        "from": OWNER, "from_desc": "the owner, through Attention", "to": agent.id, "kind": "fyi",
+        "title": f"discussing: {item['title']}",
+        "body": (f"The owner opened your Attention item “{item['title']}” (id {id}, key {key}) and is "
+                 f"talking it over with you in this conversation, the item above you. When they ask "
+                 f"you to change it, raise it again with the hub's raise and the same key ({key}): the "
+                 f"item they see changes at once. Don't answer it for them (no answer tool): they "
+                 f"submit it in the panel. The item: {item['path']}"),
+        "file": "", "sent": now_iso()})
+    try:
+        herdr.label(agent.id, {TOLD: id})
+    except HerdrError:
+        pass                                     # then it is told again next time
+
+
+def bring(herdr, agent, title: str, into: Optional[Tuple[str, str]], below: str, sleep, clock) -> dict:
+    """A running agent below the Attention pane (Discuss's first case): moved, here, or shown."""
+    from herdr import HerdrError
+    out = {"show": agent.id, "space": agent.space, "tab": agent.tab, "title": title}
+    if into is None:
+        return out
+    try:
+        for other in visitors(herdr, *into):
+            if other != agent.id:
+                send_back(herdr, other, sleep, clock)
+        if agent.tab_id == into[1] and not herdr.labels_of(agent.id).get("attention.tab"):
+            herdr.do("pane.focus", {"terminal": agent.id})          # in this tab already: stays
+            return {"here": agent.id, "space": agent.space, "tab": agent.tab, "title": title}
+        why = move_below(herdr, agent.id, *into, pane=below, sleep=sleep, clock=clock)
+    except HerdrError as exc:
+        why = f"Herdr: {exc}"
+    if why:
+        return {**out, "why": why}
+    return {"moved": agent.id, "space": agent.space, "tab": agent.tab, "title": title}
+
+
+def open_below(herdr, argv: List[str], folder: Path, name: str, into: Optional[Tuple[str, str]], below: str,
+               sleep, clock, labels: Optional[Dict[str, str]] = None) -> str:
+    """Open a conversation below the Attention pane (right of the focused pane without one), after
+    sending back whatever Discuss put there; labelled to close when the discussion ends. Its id."""
+    import hub
+    if into is not None:                         # the place below the item is the new one's
+        send_all_back(herdr, *into, sleep=sleep, clock=clock)
+    if below:
+        herdr.do("pane.focus", {"pane": below})
+    out = herdr.do("terminal.open", {"argv": argv, "folder": str(folder), "place": "down" if below else "right",
+                                     "name": name[:60]})
+    address = out.get("terminal", "")
+    marks = {**({RESUMED: into[1]} if into is not None else {}), **(labels or {})}
+    if address and marks:                        # it ends with the discussion
+        herdr.label(address, marks)
     if address and hub.CHANNELS in argv:         # pass the channels warning, without holding the panel
         subprocess.Popen([sys.executable, str(Path(hub.__file__)), "confirm", address],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-    return {"opened": address, "argv": argv, "folder": str(folder)}
+    return address
+
+
+# --- the assistant: Discuss when nobody that raised it can be reached -------------------------------
+#
+# Started like an agent `open_agent` opens: the initiative's launcher (its env flag is on that line,
+# as `cos run` and open_agent use it), its env, its folder, and the hub as an agent of that initiative
+# (`--initiative`: it sits in the owner's tab, whose space says nothing of it). A fixed session id
+# (`--session-id`, made here) is recorded on the item before it starts, so the next Discuss resumes
+# it. Its updates (`raise`, same key) keep the item its raiser's (raise_item).
+
+ASSISTANT_LABEL = "attention.assistant"         # on its terminal: the item it is for
+TEMPLATE = Path(__file__).resolve().parents[1] / "templates" / "attention-assistant.md"
+
+
+def assistant(home: Path, queue: Path, item: dict, d, herdr, spool, into: Optional[Tuple[str, str]],
+              below: str, sleep, clock) -> dict:
+    """Start, or resume, the item's assistant below the Attention pane; {"error": …} when it can't."""
+    import hub
+    from herdr import HerdrError
+    gone = (f"{item['raised_by']} has ended without a session id to resume" if item.get("raised_by") else
+            "Nobody that raised it can be resumed")
+    name = item.get("initiative") or ""
+    if not name:      # the manager's home would make a second manager; a scratch folder, a raise elsewhere
+        return {"error": f"{gone}, and it belongs to no initiative, so there is nowhere to start an assistant: "
+                         "answer it here, or ask the manager about it in its chat"}
+    toml = ini_lib.notes_folder(home, name) / ini_lib.FILE
+    if not toml.is_file():
+        return {"error": f"{gone}. An assistant starts in {name} through its launcher, and {name} has no "
+                         f"initiative.toml: add {toml} with a launcher (plain \"claude\" is fine), then Discuss again"}
+    ini = ini_lib.load(home, name)
+    if not ini.launcher:
+        return {"error": f"{gone}. An assistant starts in {name} through its launcher, and {toml} has none: "
+                         "add `launcher` (plain \"claude\" is fine), then Discuss again"}
+    try:
+        launcher = shlex.split(ini.launcher)
+    except ValueError as exc:
+        return {"error": f"{gone}. {name}'s launcher in {toml} can't be read ({exc}): fix it (cos check {name})"}
+    search = os.pathsep.join([os.path.expanduser("~/.local/bin"),            # as herdr.clean_env
+                              ini.env.get("PATH") or os.environ.get("PATH", "")])
+    if not shutil.which(launcher[0], path=search):
+        return {"error": f"{gone}. {name}'s launcher, {launcher[0]}, is not on PATH: fix `launcher` in {toml}"}
+    if not ini.folder.is_dir():
+        return {"error": f"{gone}. {name}'s folder, {ini.folder}, isn't a folder: fix `folder` in {toml}"}
+    session = item.get("assistant_session") or ""
+    if session:
+        brief, tail = Path(item.get("assistant_brief") or ""), ["--resume", session]
+    else:
+        session = str(uuid.uuid4())
+        try:
+            brief = write_brief(home, ini, item)
+        except OSError as exc:
+            return {"error": f"the assistant's brief can't be written: {exc}"}
+        tail = ["--session-id", session]
+    argv = launcher + tail + hub.claude_args(home, opened_by="", initiative=name)
+    if tail[0] == "--session-id":
+        argv.append(f"Read {brief} and follow it.")
+    if ini.env:
+        argv = ["env"] + [f"{k}={v}" for k, v in ini.env.items()] + argv
+    try:
+        address = open_below(herdr, argv, ini.folder, f"assistant: {item['title']}", into, below, sleep,
+                             clock, labels={ASSISTANT_LABEL: item["id"]})
+    except HerdrError as exc:
+        return {"error": f"Herdr: {exc}"}
+    record(queue, item["id"], {"assistant": address, "assistant_session": session, "assistant_brief": str(brief)})
+    out = {"opened": address, "assistant": "resumed" if tail[0] == "--resume" else "new", "initiative": name,
+           "brief": str(brief), "argv": argv, "folder": str(ini.folder)}
+    if out["assistant"] == "new":
+        out["told"] = tell_manager(home, herdr, spool, d, item, address, brief)
+    return out
+
+
+def write_brief(home: Path, ini, item: dict, now: Optional[datetime.datetime] = None) -> Path:
+    """The assistant's brief, from core/templates/attention-assistant.md, in the initiative's home:
+    briefs/attention-<key>.md (written again for each new assistant)."""
+    text = Path(item["path"]).read_text(encoding="utf-8").strip()
+    runs = re.findall(r"`{3,}", text)
+    fence = "`" * (max(map(len, runs)) + 1 if runs else 3)
+    raiser = item.get("raised_by") or ""
+    desc = item.get("raised_by_desc") or ""
+    by = (f"{desc} ({raiser}), which has ended" if desc and raiser else raiser or desc or "nobody known")
+    if item.get("source"):
+        by += f", from {item['source']}"
+    has_manager = ini.name in instance.initiative_managers(home)
+    answer_to = (f"{ini.name}'s initiative manager" + (f" (or {raiser}, if it runs again)" if raiser else "")
+                 if has_manager else (f"{raiser}, if it runs again; else nobody running: it" if raiser else "nobody "
+                                      "running: it") + " is kept in the item's record")
+    values = {"date": (now or datetime.datetime.now()).date().isoformat(), "initiative": ini.name,
+              "id": item["id"], "key": item.get("key") or item["id"].partition(".")[2],
+              "kind": item.get("kind", ""), "title": item.get("title", ""), "raised_by": by,
+              "item_path": item["path"], "file": item.get("file") or "none", "fence": fence,
+              "item_text": text, "folder": str(ini.folder), "notes": str(ini.notes), "answer_to": answer_to}
+    brief = re.sub(r"\{\{([a-z_]+)\}\}", lambda m: values.get(m.group(1), m.group(0)),
+                   TEMPLATE.read_text(encoding="utf-8"))
+    path = ini.notes / "briefs" / f"attention-{values['key']}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(brief, encoding="utf-8")
+    return path
+
+
+def record(queue: Path, id: str, fields: Dict[str, str]) -> None:
+    """Set fields on an open item as it is now, without touching `updated` (its place in the list)."""
+    item, body = load(queue, id)
+    write(Path(item["path"]), {**{k: v for k, v in item.items() if k in FIELDS}, **fields}, body)
+
+
+def tell_manager(home: Path, herdr, spool, d, item: dict, address: str, brief: Path) -> str:
+    """One fyi to the initiative manager: the owner is discussing its item with an assistant. Whom it
+    went to, or why nobody."""
+    name = item["initiative"]
+    im = d.initiative_manager(name)
+    if im is None:
+        return f"nobody: {name}'s initiative manager isn't running"
+    raiser = item.get("raised_by") or "the agent that raised it"
+    deliver(home, herdr, spool, im, {
+        "from": OWNER, "from_desc": "the owner, through Attention", "to": im.id, "kind": "fyi",
+        "title": f"assistant on: {item['title']}",
+        "body": (f"The owner is discussing {name}'s Attention item “{item['title']}” (id {item['id']}) with an "
+                 f"assistant that Discuss started below it (terminal {address}), because {raiser} can't be "
+                 f"reached. Its brief: {brief}. It may change the item (raise, the same key) and tell you "
+                 f"what it changed or learned; it answers nothing for the owner. Their answer, when they "
+                 f"submit it, comes to you as before. The item: {item['path']}"),
+        "file": "", "sent": now_iso()})
+    return im.id
 
 
 # --- Discuss as a split: the agent's terminal below the item, and back ------------------------------
@@ -720,6 +898,7 @@ def discuss(home: Path, queue: Path, id: str, herdr, spool, into: Optional[Tuple
 
 HOME_LABELS = ("attention.space", "attention.tab", "attention.index", "attention.name")
 RESUMED = "attention.resumed"
+TOLD = "attention.told"                 # the item a running raiser was last told it is discussing
 PANE_WARNING = "closing ends it; End sends it back"
 MOVE_WAIT = 8.0                         # s: how long a park or an adoption may take
 
@@ -829,7 +1008,7 @@ def send_back(herdr, terminal: str, sleep=time.sleep, clock=time.monotonic) -> s
             index = 0
         if found and index and found[2] != index:
             herdr.do("tab.move", {"id": tab, "index": min(index, len(found[0].get("tabs", [])))})
-    herdr.label(terminal, {k: "" for k in HOME_LABELS})
+    herdr.label(terminal, {k: "" for k in HOME_LABELS + (TOLD,)})
     return ""
 
 

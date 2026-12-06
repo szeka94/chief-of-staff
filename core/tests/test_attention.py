@@ -26,7 +26,7 @@ import attention  # noqa: E402
 import hub  # noqa: E402
 import instance  # noqa: E402
 from test_cos import Clock, FakeHerdr  # noqa: E402
-from test_cos_mcp import OLD, Base  # noqa: E402
+from test_cos_mcp import OLD, Base, cos_mcp  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("attention_cli", ROOT / "core" / "bin" / "attention.py")
 cli = importlib.util.module_from_spec(_spec)
@@ -363,13 +363,13 @@ class Discuss(AttentionBase):
         self.assertEqual(cfg["mcpServers"]["cos"]["args"][-2:], ["--opened-by", "t2"])
         self.assertEqual(out["argv"], argv)
 
-    def test_without_a_session_id_it_says_why(self) -> None:
-        self.herdr.dead.add(self.tab_id("review"))
+    def test_without_a_session_id_an_assistant_starts_instead(self) -> None:
         with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": ""}):
             self.raise_as("t5", opened_by="", key="other")
         self.herdr.dead.add(self.tab_id("draft"))
         out = attention.discuss(self.home, self.queue, "blog.other", self.herdr, self.spool)
-        self.assertIn("no session id", out["error"])
+        self.assertEqual(out["assistant"], "new")
+        self.assertEqual(self.herdr.calls[-1][0], "terminal.open")
 
 
 class MovingHerdr(FakeHerdr):
@@ -456,9 +456,8 @@ class MovingHerdr(FakeHerdr):
         return {"ok": True}
 
 
-class DiscussSplit(AttentionBase):
-    """Discuss with the Attention pane's tab and id: the running agent's terminal moves below the
-    pane, and back."""
+class SplitBase(AttentionBase):
+    """The Attention pane (p-att) in the owner's tab (desk, in the manager's space), and t3's item."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -483,6 +482,12 @@ class DiscussSplit(AttentionBase):
         s = next(s for s in self.herdr.spaces if s["name"] == space)
         return [(t["name"], [x["terminal"] for x in t["terminals"]]) for t in s["tabs"]]
 
+
+
+class DiscussSplit(SplitBase):
+    """Discuss with the Attention pane's tab and id: the running agent's terminal moves below the
+    pane, and back."""
+
     def test_the_agent_moves_below_the_item_and_comes_back_where_it_was(self) -> None:
         review = self.tab_id("review")
         out = self.discuss()
@@ -505,6 +510,20 @@ class DiscussSplit(AttentionBase):
         labels = self.herdr.labels["t3"]
         self.assertFalse([k for k in labels if k.startswith("attention.")])
         self.assertEqual((labels["cos"], labels["cos.role"]), ("1", hub.AGENT))    # its hub labels stay
+
+    def test_the_agent_is_told_once_per_discussion(self) -> None:
+        for _ in range(4):                                                # clicked again, already below
+            self.assertEqual(self.discuss()["moved"], "t3")
+        self.assertEqual(len([m for m in self.messages("t3") if m["title"].startswith("discussing:")]), 1)
+        self.back()                                                        # ended: the next one tells again
+        self.discuss()
+        self.assertEqual(len([m for m in self.messages("t3") if m["title"].startswith("discussing:")]), 2)
+
+    def test_an_agent_in_its_own_tab_is_told_once_too(self) -> None:
+        shop = next(s for s in self.herdr.spaces if s["name"] == "shop")
+        for _ in range(3):
+            self.assertEqual(self.discuss(into=(shop["id"], self.tab_id("review")))["here"], "t3")
+        self.assertEqual(len(self.messages("t3")), 1)
 
     def test_the_first_message_says_which_item_and_how_to_change_it(self) -> None:
         self.discuss()
@@ -1236,3 +1255,155 @@ GRACE_S = 120
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Assistant(SplitBase):
+    """Discuss when nobody that raised the item can be reached: an assistant in its initiative, briefed
+    from core/templates/attention-assistant.md, below the item; resumed by the next Discuss."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": ""}):
+            self.raise_as("t3")                                   # raised again, without a session id
+        self.herdr.dead.add(self.tab_id("review"))                # and its agent has ended
+
+    def opened(self):
+        return [a for c, a in self.herdr.calls if c == "terminal.open"]
+
+    def mcp_args(self, argv):
+        cfg = json.loads(next(a for a in argv if a.startswith("--mcp-config="))[len("--mcp-config="):])
+        return cfg["mcpServers"]["cos"]["args"]
+
+    def test_an_assistant_starts_in_the_initiative_below_the_item(self) -> None:
+        out = self.discuss()
+        self.assertEqual((out["assistant"], out["initiative"]), ("new", "shop"))
+        (args,) = self.opened()
+        self.assertEqual((args["folder"], args["place"]), (str(self.folder), "down"))     # shop's folder
+        argv = args["argv"]
+        session = argv[argv.index("--session-id") + 1]
+        self.assertEqual(argv[:4], ["sh", "-l", "--session-id", session])                 # shop's launcher
+        self.assertEqual(argv[-2:], [hub.CHANNELS, f"Read {out['brief']} and follow it."])
+        cos = self.mcp_args(argv)
+        self.assertEqual(cos[cos.index("--home") + 1], str(self.home))
+        self.assertIn("--agent", cos)
+        self.assertEqual(cos[-2:], ["--initiative", "shop"])                              # its place won't say
+        self.assertNotIn("--opened-by", cos)
+        address = out["opened"]
+        self.assertEqual(self.tabs(hub.MANAGER_SPACE)[1], ("desk", [address]))
+        self.assertEqual(self.herdr.labels[address][attention.RESUMED], "tb-desk")       # ends with it
+        self.assertEqual(self.herdr.labels[address][attention.ASSISTANT_LABEL], "shop.pricing-page")
+        item, _ = attention.load(self.queue, "shop.pricing-page")
+        self.assertEqual((item["assistant"], item["assistant_session"], item["assistant_brief"]),
+                         (address, session, out["brief"]))
+        self.assertEqual(item["raised_by"], "t3")
+
+    def test_the_launcher_s_env_goes_first(self) -> None:
+        toml = self.shop / "initiative.toml"
+        toml.write_text(toml.read_text().replace('launcher = "sh -l"', 'launcher = "sh -l"\nenv = { SHOP_ENV = "local" }'))
+        argv = self.opened()[0]["argv"] if self.discuss() else None
+        self.assertEqual(argv[:4], ["env", "SHOP_ENV=local", "sh", "-l"])
+
+    def test_the_brief_holds_the_item_and_the_limits(self) -> None:
+        brief = Path(self.discuss()["brief"])
+        self.assertEqual(brief, self.shop / "briefs" / "attention-pricing-page.md")
+        text = brief.read_text()
+        self.assertNotIn("{{", text)
+        item_path = str(self.queue / "shop.pricing-page.md")
+        for want in ("in shop", "id `shop.pricing-page`, key `pricing-page`", item_path, "## Details",
+                     "The numbers.", 'title: "Pricing page: ship the new tiers?"', str(self.folder),
+                     "the same key, `pricing-page`", "shop's initiative manager (or t3, if it runs again)",
+                     "Merge, deploy", "the charter"):
+            self.assertIn(want, text)
+
+    def test_its_initiative_manager_hears_of_it_once(self) -> None:
+        out = self.discuss()
+        self.assertEqual(out["told"], "t2")
+        (msg,) = self.messages("t2")
+        self.assertEqual((msg["from"], msg["kind"]), ("owner", "fyi"))
+        self.assertIn(out["opened"], msg["body"])
+        self.assertIn(out["brief"], msg["body"])
+        self.back()
+        self.discuss()                                                    # resumed: not news
+        self.assertEqual(len(self.messages("t2")), 1)
+
+    def test_the_next_discuss_resumes_it(self) -> None:
+        first = self.discuss()
+        session = first["argv"][first["argv"].index("--session-id") + 1]
+        self.assertEqual(self.back(), [first["opened"]])                  # End closes it
+        self.assertEqual(self.tabs(hub.MANAGER_SPACE)[1], ("desk", []))
+        again = self.discuss()
+        self.assertEqual(again["assistant"], "resumed")
+        argv = self.opened()[-1]["argv"]
+        self.assertEqual(argv[:4], ["sh", "-l", "--resume", session])
+        self.assertEqual(argv[-1], hub.CHANNELS)                          # no first message: it has its brief
+        self.assertEqual(self.mcp_args(argv)[-2:], ["--initiative", "shop"])
+        item, _ = attention.load(self.queue, "shop.pricing-page")
+        self.assertEqual((item["assistant"], item["assistant_session"]), (again["opened"], session))
+
+    def test_a_running_assistant_is_used_not_another(self) -> None:
+        first = self.discuss()
+        hub.register(self.herdr, first["opened"], hub.AGENT, channel=True, initiative="shop")
+        again = self.discuss()
+        self.assertEqual((again["here"], again["assistant"]), (first["opened"], "running"))
+        self.assertEqual(len(self.opened()), 1)
+
+    def test_its_raise_changes_the_item_and_keeps_the_raiser(self) -> None:
+        out = self.discuss()
+        address = out["opened"]
+        session = out["argv"][out["argv"].index("--session-id") + 1]
+        hub.register(self.herdr, address, hub.AGENT, channel=False, initiative="shop", session=session)
+        h = cos_mcp.Hub.session(self.home, True, herdr=self.herdr, me=address, channel=False,
+                                initiative="shop", spool=self.spool, sleep=self.clock.sleep, clock=self.clock)
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": session}):
+            said = h.call("raise", item(title="Pricing page: ship the new tiers on Monday?"))
+        self.assertIn("updated shop.pricing-page", said)
+        updated, _ = attention.load(self.queue, "shop.pricing-page")
+        self.assertEqual(updated["title"], "Pricing page: ship the new tiers on Monday?")
+        self.assertEqual((updated["raised_by"], updated["role"]), ("t3", hub.AGENT))     # still t3's
+        self.assertEqual((updated["assistant"], updated["assistant_session"]), (address, session))
+        self.assertIn("t2", [a.id for a in h.directory().visible_to(h.whoami(h.directory()))])   # may tell it
+
+    def test_the_raiser_s_own_update_keeps_the_assistant(self) -> None:
+        out = self.discuss()
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": ""}):
+            self.raise_as("t3", title="Pricing: still?")
+        updated, _ = attention.load(self.queue, "shop.pricing-page")
+        self.assertEqual(updated["assistant"], out["opened"])
+
+    def test_an_item_of_no_initiative_is_refused_with_what_to_do(self) -> None:
+        attention.raise_item(self.queue, item(key="loose"), {"role": "other", "raised_by_desc": "a shell"})
+        out = self.discuss("other.loose")
+        self.assertIn("belongs to no initiative", out["error"])
+        self.assertIn("answer it here", out["error"])
+        self.assertEqual(self.opened(), [])
+
+    def test_an_initiative_it_can_not_start_in_says_what_to_fix(self) -> None:
+        attention.raise_item(self.queue, item(key="a"), {"role": "agent", "initiative": "acme"})
+        self.assertIn("no initiative.toml", self.discuss("acme.a")["error"])
+        (self.shop / "initiative.toml").write_text(f'folder = "{self.folder}"\n')
+        self.assertIn("add `launcher`", self.discuss()["error"])
+        (self.shop / "initiative.toml").write_text(f'folder = "{self.folder}"\nlauncher = "no-such-launcher-x"\n')
+        self.assertIn("not on PATH", self.discuss()["error"])
+        self.assertEqual(self.opened(), [])
+
+    def test_a_decision_from_the_outbox_gets_one(self) -> None:
+        entry = self.shop / "outbox" / "2026-12-06-1200-pick-a-host.md"
+        entry.parent.mkdir()
+        entry.write_text("---\nkind: decision\n---\nWhich host?\n", encoding="utf-8")
+        id = attention.from_decision(self.queue, entry, "shop", {"title": "Pick a host"})
+        out = self.discuss(id)
+        self.assertEqual(out["assistant"], "new")
+        self.assertIn(f"from {entry}", Path(out["brief"]).read_text())
+
+
+class HubInitiative(Base):
+    """`--initiative`: an agent whose place doesn't say its initiative (an Attention assistant)."""
+
+    def test_claude_args_pass_it_to_an_agent_only(self) -> None:
+        cfg = lambda args: json.loads(args[0][len("--mcp-config="):])["mcpServers"]["cos"]["args"]
+        self.assertEqual(cfg(hub.claude_args(self.home, opened_by="", initiative="shop"))[-2:], ["--initiative", "shop"])
+        self.assertNotIn("--initiative", cfg(hub.claude_args(self.home)))
+
+    def test_whoami_takes_it_without_herdr(self) -> None:
+        h = cos_mcp.Hub.session(self.home, True, herdr=self.herdr, me="", initiative="shop", spool=self.spool)
+        self.assertEqual(h.me_or_role().initiative, "shop")

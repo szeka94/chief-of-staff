@@ -72,7 +72,7 @@ WORDS = {"type": "array", "items": S, "description": "parts or profiles from its
 class Hub:
     def __init__(self, home: Path, herdr=None, notify: Optional[Callable[[str, Dict[str, str]], None]] = None,
                  sleep=time.sleep, clock=time.monotonic, poll: float = 1.0, me: str = "",
-                 role: Optional[str] = None, channel: bool = False, opened_by: str = "",
+                 role: Optional[str] = None, channel: bool = False, opened_by: str = "", initiative: str = "",
                  spool: Optional["hub.Spool"] = None, now: Callable[[], float] = time.time) -> None:
         self.inst = instance.load(home)
         self.manager_home = home if self.inst.kind == "manager" else self.inst.parent
@@ -80,6 +80,7 @@ class Hub:
         self.notify = notify or (lambda content, meta: None)
         self.sleep, self.clock, self.poll, self.now = sleep, clock, poll, now
         self.me, self.channel, self.opened_by = me, channel, opened_by
+        self.initiative = initiative  # an agent's, given at its start (an Attention assistant's)
         self.role = role
         self.spool = spool or hub.Spool(hub.default_spool())
         self.dispatch = hub.Dispatcher(self.herdr, self.manager_home, self.spool, me,
@@ -110,7 +111,7 @@ class Hub:
         if role is None:
             raise Refused("this isn't a Herdr terminal (no HC_TERMINAL_ID): the hub can't tell who you are")
         initiative = (self.inst.initiative if self.inst.kind == "initiative"
-                      else "" if role == MANAGER else (found.initiative if found else ""))
+                      else "" if role == MANAGER else self.initiative or (found.initiative if found else ""))
         return Agent(self.me, role, initiative, found.space if found else "", found.tab if found else "",
                      found.status if found else "", "channel" if self.channel else "",
                      os.getpid(), self.opened_by or (found.opened_by if found else ""))
@@ -367,8 +368,8 @@ class Hub:
         except Refused:
             if self.role is None:
                 raise
-            return Agent(self.me, self.role, self.inst.initiative if self.inst.kind == "initiative" else "",
-                         opened_by=self.opened_by)
+            return Agent(self.me, self.role, self.inst.initiative if self.inst.kind == "initiative"
+                         else self.initiative, opened_by=self.opened_by)
 
     def raise_item(self, **fields) -> str:
         me = self.me_or_role()
@@ -746,11 +747,14 @@ def main(argv=None) -> int:
     ap.add_argument("--channel", action="store_true", help="the session listens on the channel")
     ap.add_argument("--agent", action="store_true", help="an agent opened through the hub")
     ap.add_argument("--opened-by", default="", help="the id of the agent that opened it")
+    ap.add_argument("--initiative", default="", help="an agent's initiative, when its place doesn't say it "
+                    "(an Attention assistant, in the owner's tab)")
     args = ap.parse_args(argv)
     me = os.environ.get("HC_TERMINAL_ID", "")
     try:
         h = Hub.session(Path(os.path.expanduser(args.home)).resolve(), args.agent, me=me,
-                        channel=args.channel, opened_by=args.opened_by)
+                        channel=args.channel, opened_by=args.opened_by,
+                        initiative=args.initiative if args.agent else "")
     except (OSError, ValueError) as exc:
         print(f"cos-mcp: {exc}", file=sys.stderr)
         return 1
@@ -759,7 +763,7 @@ def main(argv=None) -> int:
     if me and h.herdr.available():
         try:
             hub.register(h.herdr, me, h.role, args.channel, args.opened_by,
-                         h.inst.initiative if h.role == INITIATIVE_MANAGER else "",
+                         h.inst.initiative if h.role == INITIATIVE_MANAGER else h.initiative,
                          os.environ.get("CLAUDE_CODE_SESSION_ID", ""))   # what `cos restart` resumes
             registered = True
         except HerdrError as exc:

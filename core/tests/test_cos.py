@@ -115,6 +115,9 @@ class FakeHerdr:
                 mine.pop(k, None)
         return {"ok": True}
 
+    def labels_of(self, address):
+        return dict(self.labels.get(address, {}))
+
     def labeled(self):
         live = self.snapshot().live
         return {a: dict(l) for a, l in self.labels.items() if l.get("cos") == "1" and a in live}
