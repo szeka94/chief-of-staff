@@ -18,3 +18,5 @@ The charter's hard limits that apply, and anything {{owner}} said.
 
 Write for {{owner}}: plain words, outcomes first. Blockers and milestones go, with the hub's
 `send`, to whoever opened you (or the initiative's initiative manager, when it has one).
+Something only {{owner}} can decide goes in their Attention list with the hub's `raise`; their
+answer comes back relayed by the initiative's initiative manager (or the manager), with `send`.

@@ -3,13 +3,16 @@
 An agent raises an item through the hub (`raise`, core/bin/cos-mcp.py); the owner sees the list in
 Herdr (the attention mod, core/herdr/attention/), opens one, and answers it there, or in chat (the
 hub's `answer`). Either way the answer goes through `respond()` here: the same checks, written into
-the item, the item moved to closed/, and the answer sent through the hub to the agent that raised
-it (to its initiative manager when that agent has ended). docs/design/attention.md has the design.
-Every item raised or updated passes the decision dispatcher (core/lib/dispatch.py) before it is
-left for the owner; one it decides is answered through `respond()` too, with who decided.
+the item, the item moved to closed/, and the answer sent through the hub to the item's initiative
+manager (the manager, for an item of no initiative), naming the agent that raised it: that manager
+relays it (the attention-answer skill). When that manager isn't running, the answer waits in
+pending/ and its hub delivers it when its session starts (`take_pending`). docs/design/attention.md
+has the design. Every item raised or updated passes the decision dispatcher (core/lib/dispatch.py)
+before it is left for the owner; one it decides is answered through `respond()` too, with who decided.
 
     <home>/attention/<scope>.<key>.md           an open item
     <home>/attention/closed/<id>-<time>.md      answered or dropped: kept
+    <home>/attention/pending/<n>-<closed>.json  an answer waiting for its manager to start
 
 An item file is front matter, one `name: <JSON>` line per field (so it is YAML too), then the
 agent's Markdown body. `scope` is the raiser's initiative, `manager`, or `other`.
@@ -43,12 +46,14 @@ MAX_OPTIONS = 8
 MAX_QUESTIONS = 10
 FOLDER = "attention"
 CLOSED = "closed"
+PENDING = "pending"                     # answers waiting for their manager's session to start
 OPEN, ANSWERED, DROPPED = "open", "answered", "dropped"
 OWNER = "owner"                         # the sender of an answer, in the hub
 FIELDS = ("key", "title", "kind", "status", "initiative", "raised_by", "raised_by_desc", "role",
           "folder", "session", "hub_home", "opened_by", "created", "updated", "about", "decide",
           "recommendation", "options", "questions", "file", "source", "answered", "answer",
-          "answered_via", "decided_by", "sent_to", "assistant", "assistant_session", "assistant_brief")
+          "answered_via", "decided_by", "recorded_by", "sent_to", "delivered", "assistant", "assistant_session",
+          "assistant_brief")
 RAISER = ("initiative", "raised_by", "raised_by_desc", "role", "folder", "session", "hub_home", "opened_by",
           "source")
 ASSISTANT = ("assistant", "assistant_session", "assistant_brief")    # Discuss's, when nobody else could talk
@@ -389,7 +394,7 @@ def raise_item(queue: Path, fields: dict, raiser: dict,
     """Write an item (raiser: raised_by, raised_by_desc, role, initiative, folder, session, hub_home,
     opened_by). The same scope and key updates the open item. Returns (its id, whether it is new).
     The assistant Discuss started for an item updates it without becoming its raiser: the answer
-    still goes where it went (its raiser, else the initiative manager), and Discuss finds both."""
+    still names the raiser to its initiative manager, and Discuss finds both."""
     clean = check(fields)
     body = clean.pop("body")
     id = item_id(scope_of(raiser), clean["key"])
@@ -545,13 +550,17 @@ def answer_text(item: dict, answer: dict, status: str) -> str:
 
 
 def close(queue: Path, item: dict, body: str, status: str, answer: dict, via: str, sent_to: str,
-          now: Optional[datetime.datetime] = None, decided_by: str = OWNER) -> Path:
-    """Write the answer, and who decided, into the item and move it to closed/; returns where it is
-    now. closed/ is the history a decision dispatcher learns from: it keeps both."""
+          now: Optional[datetime.datetime] = None, decided_by: str = OWNER, recorded_by: str = "",
+          delivered: bool = True) -> Path:
+    """Write the answer, who decided and whom it went to into the item and move it to closed/;
+    returns where it is now. closed/ is the history a decision dispatcher learns from: it keeps
+    both. `delivered` is when the answer reached its manager ("" while it waits in pending/)."""
     stamp = now or datetime.datetime.now()
     rec = {k: v for k, v in item.items() if k in FIELDS}
     rec.update({"status": status, "answered": now_iso(stamp), "answer": answer, "answered_via": via,
-                "decided_by": decided_by, "sent_to": sent_to})
+                "decided_by": decided_by, "sent_to": sent_to, "delivered": now_iso(stamp) if delivered else ""})
+    if recorded_by:
+        rec["recorded_by"] = recorded_by
     heading = ("Dropped" if status == DROPPED else "Answer" if decided_by == OWNER
                else f"Decided by {decided_by}")
     body = (body.rstrip() + "\n\n" if body.strip() else "") + \
@@ -567,41 +576,142 @@ def close(queue: Path, item: dict, body: str, status: str, answer: dict, via: st
     return dest
 
 
+# --- where an answer goes: always through a manager -------------------------------------------------
+#
+# Every answer (the panel's, one recorded from chat, a dispatcher's) goes to the item's initiative
+# manager, or to the manager for an item of no initiative (or of an initiative without one), never
+# straight to the agent that raised it. The message names that agent, whether it runs, its session
+# and the item, so the manager relays the answer, resumes it, or briefs a worker (the
+# attention-answer skill). A manager that isn't running gets it when its session starts: the answer
+# waits in pending/, and that session's hub (cos-mcp) puts it in, oldest first, once. The
+# attention_pending source tells the manager of one that has waited too long.
+
+MANAGER_ROLE, IM_ROLE = "manager", "initiative-manager"     # hub.MANAGER, hub.INITIATIVE_MANAGER
+SKILL = "attention-answer"
+
+
+def manager_for(home: Path, item: dict) -> Tuple[str, str]:
+    """The manager an item's answer goes to: (role, initiative). Its initiative's initiative manager
+    when the initiative has one (initiatives/<i>/manager.toml); else the manager."""
+    ini = item.get("initiative") or ""
+    if ini and ini in instance.initiative_managers(home):
+        return IM_ROLE, ini
+    return MANAGER_ROLE, ""
+
+
+def whose(role: str, initiative: str) -> str:
+    return f"{initiative}'s initiative manager" if role == IM_ROLE else "the manager"
+
+
+def route(home: Path, item: dict, herdr):
+    """Whom the answer goes to, now: (the running manager it is for, or None; the live agents, or
+    None without Herdr; why nobody, or "")."""
+    import hub
+    from herdr import HerdrError
+    role, ini = manager_for(home, item)
+    if not herdr.available():
+        return None, None, "Herdr isn't on PATH"
+    try:
+        d = hub.discover(herdr, home)
+    except (HerdrError, OSError, ValueError) as exc:
+        return None, None, f"Herdr: {exc}"
+    target = d.initiative_manager(ini) if role == IM_ROLE else d.manager()
+    return target, d, "" if target is not None else f"{whose(role, ini)} isn't running"
+
+
+def raised_by_it(item: dict, role: str, initiative: str, to: str) -> bool:
+    """The manager the answer goes to raised the item itself: by its id, or by its role and
+    initiative (an outbox decision; an item it raised in a session it has restarted since)."""
+    if item.get("raised_by") and item["raised_by"] == to:
+        return True
+    return item.get("role") == role and (item.get("initiative") or "") == initiative
+
+
+def open_id(record: dict) -> str:
+    """The id a closed record had while it was open."""
+    m = CLOSED_NAME.fullmatch(record.get("id", ""))
+    return m.group(1) if m else record.get("id", "")
+
+
+def answer_message(record: dict, to: str, role: str, initiative: str, d=None) -> dict:
+    """The hub message that takes an answer (a closed record, with its `id` and `path`) to the
+    manager it is for: the answer, who raised the item (running now or not, its session), and
+    what to do with it. `d`, the live agents, says who runs; None when Herdr can't tell."""
+    status = record.get("status", ANSWERED)
+    drop = status == DROPPED
+    decided_by = record.get("decided_by") or OWNER
+    owner = decided_by == OWNER
+    who = "The owner" if owner else f"{decided_by} (Attention's decision dispatcher, for the owner)"
+    raiser = record.get("raised_by") or ""
+    desc = record.get("raised_by_desc") or ""
+    session = record.get("session") or ""
+    mine = raised_by_it(record, role, initiative, to)
+    if mine:
+        by = "you."
+        todo = "You raised it: act on it, within what it asked (the attention-answer skill)."
+    elif raiser:
+        live = d.get(raiser) if d is not None else None
+        state = ("running now" if live is not None else "which has ended" if d is not None
+                 else "running or not: Herdr can't tell")
+        by = f"{raiser} ({live.describe() if live is not None else desc or 'an agent'}), {state}"
+        by += f"; its session {session}" if session else "; no session id, so it can't be resumed"
+        if record.get("recorded_by") == raiser:
+            todo = (f"{raiser} recorded this answer itself, from the owner's chat with it: it has it. "
+                    "Nothing to relay; take it into your records.")
+        else:
+            todo = (f"Load the {SKILL} skill and follow it: relay this answer to {raiser} with send (kind "
+                    "answer) while it runs; if it has ended, resume it, brief a worker, or do it yourself. "
+                    "Never change the answer.")
+    else:
+        by = "no agent that is running: " + (desc or "it was raised without the hub")
+        if record.get("source"):
+            by += f", from {record['source']}"
+        todo = (f"Load the {SKILL} skill and follow it: nobody waits for this answer, so brief a worker "
+                "or do it yourself, within what the item asked.")
+    words = answer_text(record, record.get("answer") or {"choice": "", "answers": {}, "note": ""}, status)
+    key = record.get("key") or open_id(record).partition(".")[2]
+    body = (f"{who} {'dropped' if drop else 'answered'} “{record.get('title', '')}” in Attention.\n\n{words}\n\n"
+            f"Raised by: {by}\nThe item: {open_id(record)} (key {key}), answered in {record['path']}\n\n{todo}")
+    return {"from": OWNER, "to": to,
+            "from_desc": "the owner, through Attention" if owner else
+            f"{decided_by}, for the owner, through Attention's decision dispatcher",
+            "kind": "dropped" if drop else "answer", "title": record.get("title", ""), "body": body, "file": "",
+            "sent": now_iso()}
+
+
 def respond(home: Path, queue: Path, id: str, payload: dict, drop: bool, via: str, herdr, spool,
             recorder: str = "", now: Optional[datetime.datetime] = None, decided_by: str = OWNER) -> str:
     """The one way an answer comes back, from the panel, from chat, or from the decision dispatcher.
-    `recorder` is the agent that records an answer given in chat ("" from the panel): it isn't sent
-    its own answer. `decided_by` is who decided: the owner, or what a dispatcher names."""
+    It goes to the item's manager (manager_for), never straight to the raiser. `recorder` is the
+    agent that records an answer given in chat ("" from the panel): it isn't sent its own answer.
+    `decided_by` is who decided: the owner, or what a dispatcher names."""
     item, body = load(queue, id)
     answer = check_answer(item, payload, drop)
     status = DROPPED if drop else ANSWERED
-    target, why = route(home, item, herdr)
-    if target is not None and target.id == recorder:
-        sent_to, to = f"{target.id} (recorded it)", None
+    role, ini = manager_for(home, item)
+    target, d, why = route(home, item, herdr)
+    if target is not None and recorder and target.id == recorder:
+        sent_to, send = f"{target.id} ({target.describe()}, recorded it)", False
     elif target is not None:
-        sent_to, to = f"{target.id} ({target.describe()})", target
+        sent_to, send = f"{target.id} ({target.describe()})", True
     else:
-        sent_to, to = why, None
-    closed = close(queue, item, body, status, answer, via, sent_to, now, decided_by)
-    words = answer_text(item, answer, status)
-    owner = decided_by == OWNER
-    who = "The owner" if owner else f"{decided_by} (Attention's decision dispatcher, for the owner)"
-    text = (f"{who} {'dropped' if drop else 'answered'} “{item['title']}” in Attention.\n\n{words}"
-            f"\n\nThe item: {closed}")
-    if to is None:
-        if target is None and item.get("initiative") in instance.initiative_managers(home):
-            folder = instance.initiative_managers(home)[item["initiative"]]
-            title = f"{'Owner' if owner else decided_by} {'dropped' if drop else 'answered'}: {item['title']}"
-            entry = instance.write_entry(folder / "inbox", "task", item["initiative"], title, text)
-            return f"{status}: {closed}. Nobody running to tell: filed in {entry}"
-        return f"{status}: {closed}" + ("" if target is not None else f". Not sent: {why}")
-    msg = {"from": OWNER, "to": to.id,
-           "from_desc": "the owner, through Attention" if owner else
-           f"{decided_by}, for the owner, through Attention's decision dispatcher",
-           "kind": "dropped" if drop else "answer", "title": item["title"], "body": text, "file": "",
-           "sent": now_iso()}
-    deliver(home, herdr, spool, to, msg)
-    return f"{status}: {closed}. Sent to {sent_to}"
+        sent_to, send = f"{whose(role, ini)}, pending ({why}): it gets it when it starts", False
+    closed = close(queue, item, body, status, answer, via, sent_to, now, decided_by, recorder,
+                   delivered=target is not None)
+    record, _ = loads(closed.read_text(encoding="utf-8"))
+    record["id"], record["path"] = closed.stem, str(closed)
+    raiser = item.get("raised_by") or ""
+    if raiser and (raiser == recorder or raised_by_it(item, role, ini, target.id if target is not None else "")):
+        raiser = ""                              # nobody to relay it to
+    if target is None:
+        path = keep_pending(queue, closed, role, ini)
+        return (f"{status}: {closed}. {whose(role, ini)} isn't running ({why}): the answer waits in {path}, "
+                "and its hub delivers it when its session starts")
+    if not send:
+        relay = f"; relay it to {raiser}, which raised it (the {SKILL} skill)" if raiser else ""
+        return f"{status}: {closed}. Not sent: you are {whose(role, ini)} and recorded it{relay}"
+    deliver(home, herdr, spool, target, answer_message(record, target.id, role, ini, d))
+    return f"{status}: {closed}. Sent to {sent_to}" + (f", which relays it to {raiser}" if raiser else "")
 
 
 def deliver(home: Path, herdr, spool, agent, msg: dict) -> None:
@@ -619,26 +729,80 @@ def deliver(home: Path, herdr, spool, agent, msg: dict) -> None:
                 pass                             # left in the spool: a hub server types it in later
 
 
-def route(home: Path, item: dict, herdr):
-    """Who gets the answer: the agent that raised it if it still runs, else its initiative manager,
-    else (an item of the manager's) the manager. (agent, "") or (None, why nobody)."""
-    import hub
-    from herdr import HerdrError
-    if not herdr.available():
-        return None, "Herdr isn't on PATH"
-    try:
-        d = hub.discover(herdr, home)
-    except (HerdrError, OSError, ValueError) as exc:
-        return None, f"Herdr: {exc}"
-    raiser = d.get(item.get("raised_by") or "") if item.get("raised_by") else None
-    if raiser is not None:
-        return raiser, ""
-    ini = item.get("initiative") or ""
-    other = d.initiative_manager(ini) if ini else d.manager()
-    if other is not None:
-        return other, ""
-    return None, (f"{item.get('raised_by') or 'its agent'} has ended and "
-                  + (f"{ini}'s initiative manager isn't running" if ini else "the manager isn't running"))
+# --- pending: an answer whose manager wasn't running -------------------------------------------------
+
+def pending_dir(queue: Path) -> Path:
+    return queue / PENDING
+
+
+def keep_pending(queue: Path, closed: Path, role: str, initiative: str) -> Path:
+    """Keep an answer for its manager until its session starts: one small file, named so that the
+    names sort oldest first."""
+    folder = pending_dir(queue)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{time.time_ns()}-{closed.stem}.json"
+    tmp = folder / f".tmp-{path.name}"
+    tmp.write_text(json.dumps({"for": role, "initiative": initiative, "item": str(closed), "queued": now_iso()},
+                              ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
+    return path
+
+
+def pending(queue: Path) -> List[dict]:
+    """The answers waiting, oldest first: each {for, initiative, item, queued, name, path}. A file
+    that can't be read is listed with its `error`."""
+    folder = pending_dir(queue)
+    if not folder.is_dir():
+        return []
+    out = []
+    for path in sorted(folder.glob("*.json")):
+        if path.name.startswith("."):
+            continue
+        try:
+            entry = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(entry, dict) or entry.get("for") not in (MANAGER_ROLE, IM_ROLE) or not entry.get("item"):
+                raise ValueError("not a pending answer")
+        except (OSError, ValueError) as exc:
+            entry = {"error": str(exc)}
+        entry.update(name=path.name, path=str(path))
+        out.append(entry)
+    return out
+
+
+def take_pending(home: Path, role: str, initiative: str, me: str, spool, d=None,
+                 now: Optional[datetime.datetime] = None) -> List[str]:
+    """Put the answers kept for this manager (role, initiative) into its own mailbox in the spool,
+    oldest first, each once (its hub then pushes them into the session), and note in each item whom
+    it reached. `me` is the manager's terminal; `d`, the live agents, if known. The items' paths."""
+    queue = queue_dir(home)
+    mine = [p for p in pending(queue) if not p.get("error") and p["for"] == role
+            and (p.get("initiative") or "") == (initiative if role == IM_ROLE else "")]
+    done = []
+    for entry in mine:
+        path = Path(entry["path"])
+        claimed = path.with_name(f".claim-{os.getpid()}-{path.name}")
+        try:
+            os.rename(path, claimed)            # another session of the same manager may race us
+        except FileNotFoundError:
+            continue
+        closed = Path(entry["item"])
+        try:
+            record, body = loads(closed.read_text(encoding="utf-8"))
+        except (OSError, ValueError, UnicodeDecodeError) as exc:
+            print(f"attention: pending answer {path.name}: {closed} can't be read ({exc}); dropped",
+                  file=sys.stderr)
+            claimed.unlink()
+            continue
+        record.update(id=closed.stem, path=str(closed))
+        if spool.mark(f"attention-pending:{path.name}"):
+            spool.put(me, answer_message(record, me, role, initiative, d))
+            what = f"{me} ({whose(role, initiative)})" if d is None or d.get(me) is None else \
+                f"{me} ({d.get(me).describe()})"
+            write(closed, {**{k: v for k, v in record.items() if k in FIELDS},
+                           "sent_to": f"{what}, when it started", "delivered": now_iso(now)}, body)
+            done.append(str(closed))
+        claimed.unlink()
+    return done
 
 
 # --- discuss ----------------------------------------------------------------------------------------
@@ -676,9 +840,27 @@ def discuss(home: Path, queue: Path, id: str, herdr, spool, into: Optional[Tuple
         return {**bring(herdr, helper, item["title"], into, below, sleep, clock), "assistant": "running"}
     if not item.get("session"):
         return assistant(home, queue, item, d, herdr, spool, into, below, sleep, clock)
+    try:
+        argv, folder = resume_argv(home, item)
+    except ValueError as exc:
+        return {"error": str(exc)}
+    try:
+        address = open_below(herdr, argv, folder, f"discuss: {item['title']}", into, below, sleep, clock)
+    except HerdrError as exc:
+        return {"error": f"Herdr: {exc}"}
+    return {"opened": address, "argv": argv, "folder": str(folder)}
+
+
+def resume_argv(home: Path, item: dict) -> Tuple[List[str], Path]:
+    """How to resume the conversation that raised an item, where it ran: (argv, folder). Its
+    initiative's launcher and env, `--resume <session>`, and the hub it had. ValueError when it
+    can't be resumed."""
+    import hub
+    if not item.get("session"):
+        raise ValueError(f"{item.get('raised_by') or 'its agent'} left no session id: it can't be resumed")
     folder = Path(item.get("folder") or home)
     if not folder.is_dir():
-        return {"error": f"{folder}, where it ran, isn't a folder any more"}
+        raise ValueError(f"{folder}, where it ran, isn't a folder any more")
     launcher, env = "claude", {}
     ini_name = item.get("initiative") or ""
     if ini_name and (ini_lib.notes_folder(home, ini_name) / ini_lib.FILE).is_file():
@@ -693,11 +875,61 @@ def discuss(home: Path, queue: Path, id: str, herdr, spool, into: Optional[Tuple
                                 if item.get("role") == hub.AGENT else None)
     if env:
         argv = ["env"] + [f"{k}={v}" for k, v in env.items()] + argv
+    return argv, folder
+
+
+def resume(home: Path, queue: Path, id: str, herdr, sleep=time.sleep, clock=time.monotonic) -> dict:
+    """Resume the agent that raised an answered item, in a new tab of its initiative's space (the
+    attention-answer skill: it has ended and the work needs its context). {"opened": its terminal,
+    "space", "tab", ...}, or {"error": why not}."""
+    import hub
+    from herdr import HerdrError
+    item, _ = find(queue, id)
+    if not herdr.available():
+        return {"error": "Herdr isn't on PATH"}
     try:
-        address = open_below(herdr, argv, folder, f"discuss: {item['title']}", into, below, sleep, clock)
+        d = hub.discover(herdr, home)
+    except (HerdrError, OSError, ValueError) as exc:
+        return {"error": f"Herdr: {exc}"}
+    if item.get("raised_by") and d.get(item["raised_by"]) is not None:
+        return {"error": f"{item['raised_by']} is running: send it the answer instead"}
+    try:
+        argv, folder = resume_argv(home, item)
+    except ValueError as exc:
+        return {"error": str(exc)}
+    name = item.get("initiative") or ""
+    space = (ini_lib.load(home, name).space or name) if name and (ini_lib.notes_folder(home, name) /
+                                                                   ini_lib.FILE).is_file() else name
+    if not space:
+        return {"error": "it belongs to no initiative, so it has no space to resume in: brief a new agent "
+                         "(open-agent) or do it yourself"}
+    tab = f"resumed: {item.get('key') or open_id(item).partition('.')[2]}"[:60]
+    try:
+        snap = herdr.snapshot()
+        where = snap.space(space)
+        if snap.is_live(snap.tab(space, tab)):
+            return {"error": f"{space} has a tab {tab!r} running already: send to it"}
+        spec = {"name": tab, "folder": str(folder), "argv": argv, "focus": False}
+        if where is None:
+            herdr.do("space.new", {**{k: v for k, v in spec.items() if k != "name"}, "name": space, "tab": tab})
+        else:
+            herdr.do("tab.new", {**spec, "space": where["id"]})
+        deadline = clock() + MOVE_WAIT
+        while True:
+            snap = herdr.snapshot()
+            live = snap.live_terminals(snap.tab(space, tab)) if snap.tab(space, tab) else []
+            if live or clock() >= deadline:
+                break
+            sleep(0.2)
     except HerdrError as exc:
         return {"error": f"Herdr: {exc}"}
-    return {"opened": address, "argv": argv, "folder": str(folder)}
+    if not live:
+        return {"error": f"the tab {tab!r} opened in {space}, but its program isn't running: look at it"}
+    address = live[0]["terminal"]
+    if hub.CHANNELS in argv:                     # pass the channels warning, in the background
+        subprocess.Popen([sys.executable, str(Path(hub.__file__)), "confirm", address],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    return {"opened": address, "space": space, "tab": tab, "argv": argv, "folder": str(folder)}
 
 
 def tell_raiser(spool, herdr, agent, item: dict) -> None:
@@ -843,10 +1075,9 @@ def write_brief(home: Path, ini, item: dict, now: Optional[datetime.datetime] = 
     by = (f"{desc} ({raiser}), which has ended" if desc and raiser else raiser or desc or "nobody known")
     if item.get("source"):
         by += f", from {item['source']}"
-    has_manager = ini.name in instance.initiative_managers(home)
-    answer_to = (f"{ini.name}'s initiative manager" + (f" (or {raiser}, if it runs again)" if raiser else "")
-                 if has_manager else (f"{raiser}, if it runs again; else nobody running: it" if raiser else "nobody "
-                                      "running: it") + " is kept in the item's record")
+    role, _ = manager_for(home, item)
+    answer_to = whose(role, ini.name) + (f", which relays it to {raiser}" if raiser else "") + \
+        " (kept for it until it runs, if it isn't)"
     values = {"date": (now or datetime.datetime.now()).date().isoformat(), "initiative": ini.name,
               "id": item["id"], "key": item.get("key") or item["id"].partition(".")[2],
               "kind": item.get("kind", ""), "title": item.get("title", ""), "raised_by": by,
@@ -881,7 +1112,7 @@ def tell_manager(home: Path, herdr, spool, d, item: dict, address: str, brief: P
                  f"assistant that Discuss started below it (terminal {address}), because {raiser} can't be "
                  f"reached. Its brief: {brief}. It may change the item (raise, the same key) and tell you "
                  f"what it changed or learned; it answers nothing for the owner. Their answer, when they "
-                 f"submit it, comes to you as before. The item: {item['path']}"),
+                 f"submit it, comes to you, naming who raised it. The item: {item['path']}"),
         "file": "", "sent": now_iso()})
     return im.id
 

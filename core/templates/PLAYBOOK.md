@@ -99,6 +99,17 @@ is gone.
   <reason>; fixing it" or what they must do), and the open items from `attention.py list` in the
   meantime. `attention_up` and `attention_mod_link` only in the briefing, if at all.
 
+## attention_pending (important)
+Sent by `core/sources/attention_pending.py` (a core default, manager's home only). Every answer
+{{owner}} gives in Attention goes to the item's initiative manager (to you, for an item of no
+initiative); when that one isn't running, the answer waits in `attention/pending/` until its
+session starts. This line says one has waited 15 minutes: the item, for whom, and whether it runs.
+- **Do:** what the line's action says. Not running: start it (the hub's `start <i>` with
+  `["manager"]`); its hub delivers the answer as it starts. It can't start, or it runs and hasn't
+  taken it: follow the `attention-answer` skill yourself for that answer, then delete the pending
+  file the line names.
+- **Reaches {{owner}}:** only if the answer can't be acted on (in the briefing, one line).
+
 ## news (info)
 Sent by `core/sources/news.py` (a core default, in the manager's home and in every initiative
 manager's) once for each release note in `core/news/` that is for this home: a release changed how

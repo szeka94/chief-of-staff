@@ -130,5 +130,6 @@ tab per agent. There is one manager: you.
 - `signals`: every wake; `sources/PLAYBOOK.md` says what each kind means.
 - `route-work`: how big a piece of work is and how to start it.
 - `open-agent`, `command-for-owner`, `ask-owner`, `file-ticket`, `initiative-interview`.
+- `attention-answer`: an answer from Attention (kind `answer` or `dropped`, from `owner`): relay it.
 - `records` (journal, TODO, IDEAS, briefings, the daily note, reports) and `memory-routing`: before
   writing anything durable.

@@ -410,8 +410,10 @@ and stays short: who it is, the scope, what it owns, how it reports, the hard li
 procedure is in the core skill `initiative-manager`, which it loads at the start of every session
 and after a compaction. Because nothing is inherited from the manager, the script links the core
 skills it needs into the home's `.claude/skills`: `initiative-manager`, `signals`, `records`,
-`open-agent`, `command-for-owner`, `ask-owner`. Those skills name paths in the home (`core/…`,
-`sources/…`); for an initiative manager they are under `$MANAGER_HOME`.
+`open-agent`, `command-for-owner`, `ask-owner`, `attention-answer`. Those skills name paths in the
+home (`core/…`, `sources/…`); for an initiative manager they are under `$MANAGER_HOME`. A release
+that adds a core skill to that list reaches an initiative manager made earlier when the script runs
+again for it (it adds only what is missing, here the new link).
 
 **Release notes and restarts.** An initiative manager runs the `news` source too, and gets the
 notes meant for initiative managers. A note may bring a hub tool, which it has only after a
@@ -535,8 +537,8 @@ agents are listed: the shells and servers in a space (`term`, `services`) are no
 |---|---|---|
 | `send` | every agent with the hub | A message to an id (or `"manager"`, or an initiative's name for its initiative manager). Between the manager and an initiative manager, a mailbox kind is also filed in the mailbox of section 12 (`task`, `ticket` down; `report`, `escalation`, `decision` up), and a `task` or `ticket` for an initiative manager that isn't running starts it; any other kind (`question`, `fyi`) is only delivered. A `report` to the manager is the exception: low priority, it is filed and queued, never pushed (section 12). |
 | `list_agents` | every agent with the hub | Whom you may message: id, role, tab, status, and whether a message is pushed or typed. |
-| `raise` | every agent with the hub | An item in the owner's Attention list (section 15); the same key updates it. |
-| `answer` | every agent with the hub | Records an answer the owner gave in chat to an Attention item: the manager any item, an initiative manager its initiative's, an agent the ones it raised. |
+| `raise` | every agent with the hub | An item in the owner's Attention list (section 15); the same key updates it. The answer comes to the item's initiative manager (or the manager), which relays it. |
+| `answer` | every agent with the hub | Records an answer the owner gave in chat to an Attention item: the manager any item, an initiative manager its initiative's, an agent the ones it raised. It goes on like a panel answer, to the item's manager, but not back to the one that recorded it. |
 | `attention` | every agent with the hub | Lists the Attention items it may see, with the same scope as `answer`: open (default), answered (the history: the answer and who decided) or all; one item in full by id. |
 | `read_messages` | the managers | The newest mailbox entries sent to this session, whole. |
 | `status`, `start`, `stop`, `check` | the managers | `cos status`, `cos run`, `cos stop`, `cos check` (section 13). |
@@ -635,9 +637,19 @@ a question. **Attention** is one list of them, in Herdr. The design record is
   closes it.
 - **You answer** with the buttons and Submit, or Drop it. Or you answer in chat, and the agent
   records it with the hub's `answer`. Either way the same checks run, the answer is written into
-  the item, the item moves to `attention/closed/`, and the answer goes through the hub to the
-  agent that raised it, from `owner` (to its initiative manager when that agent has ended, or into
-  that one's inbox when it isn't running either).
+  the item, and the item moves to `attention/closed/`.
+- **Every answer goes through a manager**, never straight to the agent that raised the item: to
+  the item's initiative manager, or to the manager for an item of no initiative (or of an
+  initiative without an initiative manager). It is a hub message from `owner` (kind `answer` or
+  `dropped`), pushed into that manager's session, which wakes it; it names the agent that raised
+  the item, whether it runs, its session and the item. That manager follows the `attention-answer`
+  skill: it relays the answer to the agent with `send` while it runs, resumes it (`python3
+  core/bin/attention.py resume <id>`) or briefs a new worker when it has ended, acts on it when it
+  raised the item itself, and journals it. So it always knows what you decided. An answer it
+  recorded itself from your chat isn't sent back to it. When that manager isn't running, the
+  answer waits in `attention/pending/` and its hub delivers it when its session starts, oldest
+  first, once; the `attention_pending` source tells the manager of one that has waited 15 minutes.
+  The item's record says whom it went to (`sent_to`) and when it reached it (`delivered`).
 - **Discuss** opens the conversation below the item, so the item is on top and the agent below
   it, and the pane you were in stays as it was. The agent that raised it, if it still runs, is
   moved there and focused, so you type to it at once; it is told which item it is, to change the
@@ -653,7 +665,8 @@ a question. **Attention** is one list of them, in Herdr. The design record is
   hub), briefed on the item from `core/templates/attention-assistant.md`. It answers your
   questions, changes the item when you ask, and tells its initiative manager what it changed; it
   never answers the item for you. End closes it; the next Discuss resumes it. An item of no
-  initiative gets none: answer it, or ask the manager.
+  initiative gets none: answer it, or ask the manager. Your answer goes to the initiative manager,
+  as always.
 - **The briefing lists what is open** (`python3 core/bin/attention.py list`), so an item nobody
   opened in Herdr is still seen.
 - **Agents can read the list** with the hub's `attention`, scoped by the hub: the manager sees
@@ -663,7 +676,7 @@ a question. **Attention** is one list of them, in Herdr. The design record is
 - **Every item passes the decision dispatcher first** (`core/lib/dispatch.py`), chosen in
   `manager.toml`: `[attention] dispatcher = "passthrough"`, the default, leaves every item to you.
   A dispatcher of your own (`dispatchers/<name>.py`) can decide an item instead: the answer goes
-  to the agent as yours would, and its record says who decided. A dispatcher that is unknown or
+  the same way as yours, through the manager, and its record says who decided. A dispatcher that is unknown or
   fails leaves every item to you and says so (an `attention_dispatcher` signal line). It is the
   first step to taking you out of the loop for what you would always answer the same way: the
   design and what comes later are `docs/design/attention-dispatch.md`.
@@ -671,7 +684,7 @@ a question. **Attention** is one list of them, in Herdr. The design record is
 The panel is the Herdr mod in `core/herdr/attention/`; `bin/manager` links it into Herdr's mods
 on every run (`python3 core/bin/attention.py install-mod`, which also reloads it). It only draws:
 every read and write is `core/bin/attention.py` (`list`, `show`, `answer`, `drop`, `discuss`,
-`back`, `visitors`, `raise`). When it can't show the list it says "unknown", in plain words (a
+`back`, `visitors`, `raise`; `resume` is the managers'). When it can't show the list it says "unknown", in plain words (a
 panel and a CLI from different releases say so), and the `attention_health` source tells the
 manager; `python3 core/bin/attention.py install-mod --check` says what is wrong. Key commands
 for `keys.json`: `attention:toggle` (what the palette does), `attention:open`, `attention:next`,
