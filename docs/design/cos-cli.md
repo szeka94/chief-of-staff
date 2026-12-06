@@ -112,6 +112,7 @@ relative paths are from this notes folder, as for `folder`. `cos check` says whe
 | `folder` | where it runs (default: the top-level `folder`) | where the agent starts |
 | `env` | extra environment (merged over the top-level `env`) | same, set with `env K=V` before the launcher |
 | `needs` | parts to have running first | same |
+| `resume` | — | `false` when its launcher refuses `--resume` (it always starts a new session): `cos restart` then starts it afresh, with its first message, instead of trying. Default `true` |
 
 A plain string is a command part: `worker = "npm run worker"` is `{ run = "npm run worker" }`.
 `manager` must be an agent part, and needs `initiatives/<i>/manager.toml` to say
@@ -200,15 +201,35 @@ How a session hears that it should restart: the `news` source (`core/news/README
 - **The session id.** Claude Code gives a session's MCP servers its id in
   `CLAUDE_CODE_SESSION_ID`. Each hub server labels its terminal with it (`cos.session`, beside
   `cos.role`), so `cos restart` reads the id of the session it is about to close. A session whose
-  hub started before this existed has no label: `cos restart` refuses (nothing to resume) and says
-  how else to do it. `--session <id>` gives one by hand. `--continue` is never used: workers run in
-  the same folder as their initiative manager, so "the newest conversation here" may be theirs.
+  hub started before this existed has no label: cos then reads the id from its hub's process, the
+  `cos-mcp.py` whose environment has that terminal's `HC_TERMINAL_ID` (Herdr gives it to every
+  process in the terminal) and a `CLAUDE_CODE_SESSION_ID` (`/proc/<pid>/environ`, so Linux only).
+  Two different ids there, no such process, or no `/proc`: it refuses and says why. `--session <id>`
+  gives one by hand. `--continue` is never used: workers run in the same folder as their initiative
+  manager, so "the newest conversation here" may be theirs.
 - **The tab comes back as `cos run` makes it** (same launcher, `--add-dir`, `--settings`, hub
   arguments, the channels warning passed, the initiative manager's tab moved first), plus
   `--resume=<id>`. Its first message tells it to arm its signal watch again and journal the
   restart. A home with no `.claude/settings.json` (no `MANAGER_HOME` for its session) gets only
   "carry on": told to arm "the" watch, a session with no home of its own goes looking for one, and
-  can find the live manager's. If the resumed session doesn't come up, cos starts it afresh.
+  can find the live manager's.
+- **Up means Claude Code, not a live tab.** A Herdr tab is a shell that runs the argv: a launcher
+  that exits leaves the shell, and the tab still counts as running. So after opening it, cos waits
+  (up to 60 s from the open) until `hc ls` says its terminal's `agent` is `claude-code`. A Herdr that
+  reports no `agent` can't tell, and the live tab is taken as up.
+- **A launcher that won't resume.** Some launchers refuse `--resume` (they always start a new
+  session). `resume = false` on the part says so: cos doesn't try, and starts it afresh with its
+  first message (the part's `task` or `prompt`), saying in its output (and so in the restart log)
+  that it came back fresh, not on its conversation. Without the key, the resumed tab that runs no
+  Claude Code is seen as above; cos says what the tab showed, starts it afresh the same way, and
+  says to set the key. Both, because the key costs a minute less and leaves no refused tab, and the
+  check is needed anyway (below), so a launcher nobody marked still comes back.
+- **A failed restart is loud.** If the fresh start runs no Claude Code either, the part is down: cos
+  says so and drops a `restart_failed` line (important) into the manager's signal watch
+  (`.signals/inbox/`), with the initiative, the part, why, the tab's last lines and the command
+  that starts it again (`cos run <i> manager`). The restart that waited for a session's turn to
+  end runs detached, with no one reading its output, so the line is the only way the manager hears.
+  The tab is left as it is, to show what went wrong.
 - **Restarting yourself.** Run from inside the session it restarts (`HC_TERMINAL_ID` is the tab's
   terminal: the hub's `restart`, or `cos restart` in that session's shell), closing the tab would
   kill the caller mid-call. So cos starts a copy of itself in a session of its own

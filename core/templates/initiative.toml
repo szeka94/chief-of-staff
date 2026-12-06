@@ -17,6 +17,7 @@
 # agent = { needs = ["services"], prompt = "agents/agent.md" }
 # The initiative manager, if it has one (initiatives/{{name}}/manager.toml); always tab 1.
 # manager = { launcher = "...", task = "Load the initiative-manager skill and follow its Starting part." }
+# Add resume = false to it if the launcher refuses --resume: cos restart then starts it afresh.
 
 [profiles]
 # default = ["services", "agent"]

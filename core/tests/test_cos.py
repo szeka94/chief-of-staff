@@ -33,7 +33,9 @@ except ImportError:          # Python < 3.11: the comparison tests are skipped
 
 class FakeHerdr:
     """Spaces and tabs in memory. A tab's program is live unless its name is in `dead`;
-    `working` names tabs whose agent is working. `calls` records every do()."""
+    `working` names tabs whose agent is working. `calls` records every do(). A tab opened with an
+    argv runs Claude Code (hc's `agent`), unless its id is in `shell` (its program exited, and the
+    tab's shell is left); one opened without runs a shell."""
 
     def __init__(self) -> None:
         self.spaces = []
@@ -48,6 +50,7 @@ class FakeHerdr:
         self.labels = {}             # terminal → its labels (the hub's registry)
         self.blocked = set()         # terminals whose agent waits on a dialog: send() fails
         self.cwd = {}                # terminal → its working folder (hc ls reports it)
+        self.shell = set()           # tab ids whose program exited back to the tab's shell
 
     def available(self) -> bool:
         return True
@@ -68,8 +71,9 @@ class FakeHerdr:
                 for term in t["terminals"]:
                     term["status"] = "working" if t["name"] in self.working else "idle"
                     if t["id"] not in self.dead and t["name"] not in self.never:
+                        agent = "claude-code" if t.get("argv") and t["id"] not in self.shell else "zsh"
                         live[term["terminal"]] = {"address": term["terminal"], "state": "live",
-                                                  "cwd": self.cwd.get(term["terminal"])}
+                                                  "cwd": self.cwd.get(term["terminal"]), "agent": agent}
         return Snapshot(json.loads(json.dumps(self.spaces)), live)
 
     def do(self, command, args):
@@ -311,6 +315,8 @@ class Load(Base):
             "[parts]": "no parts yet",
             "[parts\n": "initiative.toml: line 1",
             '[parts]\na = { run = "x", env = { "1A" = "x" } }': "variable name",
+            '[parts]\na = { launcher = "sh", resume = "no" }': "resume must be true or false",
+            '[parts]\na = { run = "x", resume = false }': "an agent part's key",
         }
         for text, why in cases.items():
             with self.subTest(text=text):
@@ -329,6 +335,11 @@ class Load(Base):
     def test_manager_with_an_initiative_manager(self) -> None:
         self.manager_toml()
         self.assertEqual(self.problems('[parts]\nmanager = { launcher = "sh" }'), "")
+
+    def test_resume_says_whether_the_launcher_takes_it(self) -> None:
+        self.write('[parts]\na = { launcher = "sh" }\nb = { launcher = "sh", resume = false }')
+        ini = self.load()
+        self.assertEqual((ini.problems, ini.parts["a"].resume, ini.parts["b"].resume), ([], True, False))
 
     def test_words(self) -> None:
         self.write("""\
@@ -718,8 +729,37 @@ class Restart(StackBase):
         self.herdr.labels[self.im] = {"cos": "1", "cos.session": "s-1"}
         self.spawned = []
         self.cos.spawn = lambda cmd, env, log: self.spawned.append((cmd, env, log))
+        self.proc = Path(self.tmp.name) / "proc"           # never the machine's own processes
+        self.proc.mkdir()
+        self.cos.proc = self.proc
         self.herdr.calls.clear()
         self.out.truncate(0)
+
+    def process(self, pid: int, cmdline: list, env: dict) -> None:
+        """A process in the fake /proc, as Linux shows it: NUL-separated cmdline and environ."""
+        folder = self.proc / str(pid)
+        folder.mkdir()
+        (folder / "cmdline").write_bytes(b"\0".join(a.encode() for a in cmdline) + b"\0")
+        (folder / "environ").write_bytes(b"".join(f"{k}={v}".encode() + b"\0" for k, v in env.items()))
+
+    def refuse_resume(self) -> None:
+        """The launcher refuses --resume: it prints why and exits, and the tab's shell is left."""
+        real = self.herdr.do
+
+        def do(command, args):
+            out = real(command, args)
+            if command == "tab.new" and any(a.startswith("--resume") for a in args["argv"]):
+                tab = self.herdr.spaces[0]["tabs"][-1]
+                self.herdr.shell.add(tab["id"])
+                self.herdr.screens[tab["terminals"][0]["terminal"]] = (
+                    "$ launcher --resume=s-1\nlauncher: --resume refused: always a new session\n$ ")
+            return out
+
+        self.herdr.do = do
+
+    def signals(self) -> list:
+        inbox = self.home / ".signals" / "inbox"
+        return [json.loads(f.read_text()) for f in sorted(inbox.glob("*.json"))] if inbox.is_dir() else []
 
     def live(self, space: str, tab: str) -> str:
         snap = self.herdr.snapshot()
@@ -809,6 +849,14 @@ class Restart(StackBase):
         self.assertNotIn("CLAUDE_CODE_SESSION_ID", env)
         self.assertIn("End your turn now", self.output())
 
+    def test_from_inside_it_a_launcher_that_wont_resume_is_told_it_comes_back_afresh(self) -> None:
+        self.write('folder = "FOLDER"\nlauncher = "sh"\n[parts]\nmanager = { task = "Start.", resume = false }\n')
+        self.cos.me = self.im
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "s-own"}):
+            self.assertEqual(self.cos.restart("shop", ["manager"]), 0)
+        self.assertIn("AFRESH", self.output())
+        self.assertIn("Journal what the next session needs", self.output())
+
     def test_no_registered_session_is_refused(self) -> None:
         self.herdr.labels[self.im] = {"cos": "1"}
         self.assertEqual(self.cos.restart("shop", []), 1)
@@ -829,6 +877,115 @@ class Restart(StackBase):
         self.assertIn("starting it afresh", self.output())
         self.assertFalse(any(a.startswith("--resume") for a in self.herdr.tab_argv("shop", "manager")))
         self.assertEqual(self.opened()["task"], "Start.")
+
+    def test_a_launcher_that_wont_resume_by_its_key_starts_afresh_at_once(self) -> None:
+        self.write('folder = "FOLDER"\nlauncher = "sh"\n[parts]\nmanager = { task = "Start.", resume = false }\n')
+        self.assertEqual(self.cos.restart("shop", []), 0)
+        self.assertEqual([c for c, _ in self.herdr.calls].count("tab.new"), 1)     # no try at --resume
+        argv = self.herdr.tab_argv("shop", "manager")
+        self.assertFalse(any(a.startswith("--resume") for a in argv))
+        self.assertTrue(any(a.startswith("--mcp-config=") for a in argv))         # otherwise as cos run
+        self.assertEqual(self.opened()["task"], "Start.")                          # its first message
+        self.assertIn("resume = false", self.output())
+        self.assertIn("came back fresh, not resumed", self.output())
+        self.assertEqual(self.signals(), [])
+
+    def test_a_launcher_that_refuses_resume_is_seen_and_it_starts_afresh(self) -> None:
+        self.refuse_resume()
+        self.assertEqual(self.cos.restart("shop", []), 0)
+        self.assertGreaterEqual(self.clock.t, cos.CLAUDE_WAIT)                   # it waited for Claude Code
+        self.assertEqual(self.herdr.tabs("shop"), ["manager", "term"])            # the shell's tab replaced
+        self.assertFalse(any(a.startswith("--resume") for a in self.herdr.tab_argv("shop", "manager")))
+        self.assertEqual(self.opened()["task"], "Start.")
+        out = self.output()
+        self.assertIn("its terminal runs zsh, not Claude Code", out)
+        self.assertIn("--resume refused", out)                                    # what the tab said
+        self.assertIn("set resume = false on parts.manager", out)
+        self.assertIn("came back fresh, not resumed", out)
+        self.assertEqual(self.signals(), [])
+
+    def test_a_restart_that_leaves_no_claude_is_loud(self) -> None:
+        self.refuse_resume()
+        real = self.herdr.do
+
+        def do(command, args):                    # the fresh start fails too: the launcher is broken
+            out = real(command, args)
+            if command == "tab.new":
+                self.herdr.shell.add(self.herdr.spaces[0]["tabs"][-1]["id"])
+            return out
+
+        self.herdr.do = do
+        self.assertEqual(self.cos.restart("shop", [], when_idle=True), 1)        # as the detached copy runs
+        [line] = self.signals()
+        self.assertEqual((line["kind"], line["level"], line["tag"], line["action"]),
+                         ("restart_failed", "important", "shop", "cos run shop manager"))
+        self.assertIn("without a Claude session", line["text"])
+        self.assertIn("its terminal runs zsh", line["text"])
+        self.assertIn("the restart failed, it is down", self.output())
+        self.assertIn("told the manager's signal watch", self.output())
+
+    def test_the_managers_own_failed_restart_says_how_to_start_it(self) -> None:
+        self.herdr.add_space(cos.hub.MANAGER_SPACE, "manager")
+        self.herdr.labels[self.live(cos.hub.MANAGER_SPACE, "manager")] = {"cos": "1", "cos.session": "s-m"}
+        real = self.herdr.do
+
+        def do(command, args):                    # neither the resume nor the fresh start runs Claude
+            out = real(command, args)
+            self.herdr.shell.update(t["id"] for sp in self.herdr.spaces for t in sp["tabs"] if t["argv"])
+            return out
+
+        self.herdr.do = do
+        self.assertEqual(self.cos.restart(None, [], when_idle=True), 1)
+        [line] = self.signals()
+        self.assertEqual((line["kind"], line["tag"]), ("restart_failed", ""))
+        self.assertIn("bin/manager", line["action"])
+
+    def test_the_managers_fresh_start_after_a_refused_resume_gets_a_space_again(self) -> None:
+        # its tab is its space's only one: closing it takes the space, so the fresh start makes it anew
+        self.herdr.add_space(cos.hub.MANAGER_SPACE, "manager")
+        self.herdr.labels[self.live(cos.hub.MANAGER_SPACE, "manager")] = {"cos": "1", "cos.session": "s-m"}
+        real = self.herdr.do
+
+        def do(command, args):
+            out = real(command, args)
+            if any(a.startswith("--resume") for a in args.get("argv") or []):
+                self.herdr.shell.update(t["id"] for sp in self.herdr.spaces for t in sp["tabs"] if t["argv"])
+            return out
+
+        self.herdr.do = do
+        self.assertEqual(self.cos.restart(None, []), 0)
+        self.assertEqual([c for c, _ in self.herdr.calls].count("space.new"), 2)
+        self.assertEqual(self.herdr.tabs(cos.hub.MANAGER_SPACE), ["manager"])
+        self.assertEqual(self.opened()["task"], cos.MANAGER_TASK)
+        self.assertNotIn("--resume=s-m", self.opened()["argv"])
+
+    def test_a_session_from_before_the_label_is_found_from_its_hub_process(self) -> None:
+        self.herdr.labels[self.im] = {"cos": "1"}                                 # no cos.session
+        hub = ["python3", "/x/core/bin/cos-mcp.py", "--home", "/x"]
+        self.process(101, hub, {"HC_TERMINAL_ID": self.im, "CLAUDE_CODE_SESSION_ID": "s-old"})
+        self.process(102, ["zsh"], {"HC_TERMINAL_ID": self.im, "CLAUDE_CODE_SESSION_ID": "s-shell"})
+        self.process(103, hub, {"HC_TERMINAL_ID": "t-other", "CLAUDE_CODE_SESSION_ID": "s-other"})
+        self.process(104, hub, {"HC_TERMINAL_ID": self.im})                       # no session: skipped
+        (self.proc / "self").mkdir()
+        self.assertEqual(self.cos.restart("shop", []), 0)
+        self.assertEqual(self.herdr.tab_argv("shop", "manager")[-1], "--resume=s-old")
+        self.assertIn("its cos-mcp process says s-old", self.output())
+
+    def test_two_sessions_in_one_terminal_are_not_guessed_between(self) -> None:
+        self.herdr.labels[self.im] = {"cos": "1"}
+        hub = ["python3", "/x/core/bin/cos-mcp.py"]
+        self.process(101, hub, {"HC_TERMINAL_ID": self.im, "CLAUDE_CODE_SESSION_ID": "s-a"})
+        self.process(102, hub, {"HC_TERMINAL_ID": self.im, "CLAUDE_CODE_SESSION_ID": "s-b"})
+        self.assertEqual(self.cos.restart("shop", []), 1)
+        self.assertIn("2 sessions (s-a, s-b)", self.output())
+        self.assertEqual(self.herdr.calls, [])
+
+    def test_without_proc_the_lookup_says_so(self) -> None:
+        self.herdr.labels[self.im] = {"cos": "1"}
+        self.cos.proc = Path(self.tmp.name) / "no-proc"
+        self.assertEqual(self.cos.restart("shop", []), 1)
+        self.assertIn("has no", self.output())
+        self.assertIn("--session <id>", self.output())
 
     def test_not_running_with_a_session_resumes_it(self) -> None:
         self.cos.stop("shop", ["manager"])

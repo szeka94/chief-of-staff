@@ -41,6 +41,7 @@ sys.path.insert(0, str(CODE / "core" / "lib"))
 import hub  # noqa: E402
 import initiative as ini_lib  # noqa: E402
 import instance  # noqa: E402
+import watch  # noqa: E402
 from herdr import Herdr, HerdrError, Snapshot, clean_env, pass_channels_warning  # noqa: E402
 from initiative import Initiative, Part  # noqa: E402
 
@@ -52,6 +53,9 @@ FIRST_SETTLE = 3         # seconds the manager's tab must stay first before cos 
 FIRST_TIMEOUT = 30       # seconds cos keeps moving it back to the front
 IDLE_WAIT = 300          # seconds `restart --when-idle` waits for the agent's turn to end
 IDLE_SETTLE = 2          # polls in a row the agent must be seen not working
+CLAUDE_WAIT = 60         # seconds a restarted tab has to run Claude Code (hc ls: its agent)
+CLAUDE = "claude-code"   # what hc calls a terminal running Claude Code; a shell is "zsh", "bash"…
+SCREEN_LINES = 3         # the tab's last lines a failed restart reports
 RESUMED = ("cos restart: this session was closed and opened again on the same conversation, so it "
            "has the hub's tools and the skills as they are now. Arm the signal watch again (the "
            "signals skill), journal the restart, and carry on where you left off.")
@@ -62,10 +66,12 @@ RUNNING, STOPPED, UNKNOWN = "running", "stopped", "unknown"
 
 class Cos:
     def __init__(self, home: Path, herdr=None, out=None, child_out=None, sleep=time.sleep,
-                 clock=time.monotonic, poll: float = 1.0, me: str = "", spawn=None) -> None:
+                 clock=time.monotonic, poll: float = 1.0, me: str = "", spawn=None,
+                 proc: Path = Path("/proc")) -> None:
         self.home, self.herdr = home, herdr if herdr is not None else Herdr()
         self.me = me                         # the Herdr terminal cos runs in, if any (HC_TERMINAL_ID)
         self.spawn = spawn or detach         # starts the restart that outlives this session
+        self.proc = proc                     # where the session lookup reads processes (Linux)
         self.out = out or sys.stdout
         self.child_out = child_out           # where commands print (None: this terminal)
         self.sleep, self.clock, self.poll = sleep, clock, poll
@@ -245,6 +251,7 @@ class Cos:
         old = snap.tab(ini.space, part.tab)
         if old is not None:                       # its program ended: the tab is ours, by name
             self.herdr.do("tab.close", {"id": old["id"], "confirmed": True})
+            snap = self.herdr.snapshot()          # its space is gone too if that was its last tab
         spec = {"name": part.tab, "folder": str(part.folder), "argv": argv or self.argv(ini, part), "focus": False}
         task = part.first_message() if task is None else task
         if task:
@@ -372,17 +379,27 @@ class Cos:
             cmd += [name, *words] if name else ["--manager"]
             log = instance.hub_dir() / "restart" / f"{name or ini_lib.MANAGER}.log"
             self.spawn(cmd + ["--session", session, "--when-idle"], clean_env({"MANAGER_HOME": str(self.home)}), log)
-            self.say(f"{label}: restarting once this turn has ended, on this conversation ({session}). "
-                     f"End your turn now: in a few seconds the tab opens again, with a message saying "
-                     f"so. Log: {log}")
+            if part.resume:
+                self.say(f"{label}: restarting once this turn has ended, on this conversation ({session}). "
+                         f"End your turn now: in a few seconds the tab opens again, with a message saying "
+                         f"so. Log: {log}")
+            else:
+                self.say(f"{label}: restarting once this turn has ended, AFRESH: its launcher won't resume "
+                         f"(resume = false), so it comes back as a new session with its first message, "
+                         f"without this conversation. Journal what the next session needs, then end your "
+                         f"turn. Log: {log}")
             return 0
         if term and not session:
             session = self.herdr.labeled().get(term, {}).get("cos.session", "")
+        if term and not session:              # its hub started before it registered one
+            session, why = session_from_proc(term, self.proc)
             if not session:
                 self.say(f"{label}: its hub registered no session id (it started before cos restart "
-                         f"existed), so cos can't resume it. From inside it, `cos restart` knows its "
-                         f"own; or `cos stop` and `cos run` start it afresh")
+                         f"existed), and {why}, so cos can't resume it. From inside it, `cos restart` "
+                         f"knows its own; --session <id> gives one; or `cos stop` and `cos run` start "
+                         f"it afresh")
                 return 1
+            self.say(f"{label}: its hub registered no session id; its cos-mcp process says {session}")
         if term and when_idle:
             self.wait_quiet(ini, part, label)
         elif term and snap.working(tab) and not force:
@@ -396,15 +413,66 @@ class Cos:
         self.end_old_watch(home, label)
         if not session:
             self.say(f"{label}: not running; starting it afresh")
-            return 0 if self.start_tab(ini, part, self.herdr.snapshot(), argv) else 1
-        self.say(f"{label}: resuming conversation {session}")
-        # Arming the watch and journaling are for a session whose home says where it is (its settings
-        # set MANAGER_HOME). One without would look for a home and find the wrong one.
-        resumed = RESUMED if (home / ".claude" / "settings.json").is_file() else RESUMED_PLAIN
-        if self.start_tab(ini, part, self.herdr.snapshot(), argv + [f"--resume={session}"], resumed):
+        elif not part.resume:
+            self.say(f"{label}: its launcher won't resume a conversation (resume = false in "
+                     f"initiative.toml): starting it afresh, NOT on {session}, with its first message")
+        else:
+            self.say(f"{label}: resuming conversation {session}")
+            # Arming the watch and journaling are for a session whose home says where it is (its
+            # settings set MANAGER_HOME). One without would look for a home and find the wrong one.
+            resumed = RESUMED if (home / ".claude" / "settings.json").is_file() else RESUMED_PLAIN
+            ok, why = self.start_claude(ini, part, argv + [f"--resume={session}"], resumed)
+            if ok:
+                return 0
+            self.say(f"{label}: it didn't come back on its conversation ({why}); starting it afresh, "
+                     f"NOT on {session}, with its first message. If its launcher refuses --resume, "
+                     f"set resume = false on parts.{part.name} in initiative.toml")
+        ok, why = self.start_claude(ini, part, argv)
+        if ok:
+            if session:
+                self.say(f"{label}: came back fresh, not resumed: its old conversation is {session}")
             return 0
-        self.say(f"{label}: it didn't come back on its conversation; starting it afresh")
-        return 0 if self.start_tab(ini, part, self.herdr.snapshot(), argv) else 1
+        self.restart_failed(name, part, label, why)
+        return 1
+
+    def start_claude(self, ini: Initiative, part: Part, argv: List[str],
+                     task: Optional[str] = None) -> Tuple[bool, str]:
+        """Open the part's tab and wait until its terminal runs Claude Code: (True, "") or (False,
+        why). A launcher that exits (one that refuses --resume, say) leaves the tab's shell live,
+        which Herdr counts as running, so a live terminal is not enough."""
+        deadline = self.clock() + CLAUDE_WAIT
+        if not self.start_tab(ini, part, self.herdr.snapshot(), argv, task):
+            return False, f"its program isn't running after {TAB_TIMEOUT} s"
+        while True:
+            snap = self.herdr.snapshot()
+            terms = snap.live_terminals(snap.tab(ini.space, part.tab))
+            info = snap.live.get(terms[0]["terminal"], {}) if terms else {}
+            if terms and info.get("agent", CLAUDE) == CLAUDE:    # no `agent`: this Herdr can't tell
+                return True, ""
+            if self.clock() >= deadline:
+                break
+            self.sleep(self.poll)
+        if not terms:
+            return False, "its tab is gone or its program ended"
+        why = f"its terminal runs {info.get('agent') or 'no agent'}, not Claude Code"
+        try:
+            screen = [line.strip() for line in self.herdr.read(terms[0]["terminal"]).splitlines() if line.strip()]
+        except HerdrError:
+            screen = []
+        return False, why + (f"; it shows: {' / '.join(screen[-SCREEN_LINES:])}" if screen else "")
+
+    def restart_failed(self, name: Optional[str], part: Part, label: str, why: str) -> None:
+        """Say it, and leave a line for the manager's signal watch: whoever asked for the restart may
+        have ended its turn (the detached copy is nobody's), and the part is down until restarted."""
+        again = f"cos run {name} {part.name}" if name else "start it again: bin/manager in its home"
+        self.say(f"{label}: the restart failed, it is down ({why}). Start it with: {again}")
+        try:
+            watch.drop(self.home / ".signals", watch.Signal(
+                "restart_failed", f"{label}: cos restart left tab {part.tab} without a Claude session: {why}",
+                again, tag=name or "", level=watch.IMPORTANT))
+            self.say(f"{label}: told the manager's signal watch (restart_failed)")
+        except (OSError, ValueError) as exc:
+            self.say(f"{label}: could NOT tell the manager's signal watch: {exc}")
 
     def restart_target(self, name: Optional[str], words: List[str]):
         """(initiative, part, argv without --resume, the session's home) of what restart acts on;
@@ -639,6 +707,33 @@ def fill(path: Path, values: dict) -> str:
     """The template with the values it knows filled; the other {{…}} are left for the manager."""
     text = path.read_text(encoding="utf-8")
     return re.sub(r"\{\{([^}]*)\}\}", lambda m: values.get(m.group(1), m.group(0)), text)
+
+
+def session_from_proc(terminal: str, proc: Path) -> Tuple[str, str]:
+    """(the session id, "") of the Claude Code session in `terminal`, read from its hub's process,
+    or ("", why not). A hub that started before it labelled its terminal with `cos.session` still
+    has the id: Claude Code gives its MCP servers CLAUDE_CODE_SESSION_ID, and Herdr gives every
+    process in the terminal HC_TERMINAL_ID. Linux only (/proc)."""
+    if not proc.is_dir():
+        return "", f"this system has no {proc} to find it in"
+    found = set()
+    for pid in proc.iterdir():
+        if not pid.name.isdigit():
+            continue
+        try:
+            if b"cos-mcp.py" not in (pid / "cmdline").read_bytes():
+                continue
+            env = dict(item.split(b"=", 1) for item in (pid / "environ").read_bytes().split(b"\0")
+                       if b"=" in item)
+        except OSError:                       # gone, or not ours to read
+            continue
+        if env.get(b"HC_TERMINAL_ID", b"").decode() == terminal and env.get(b"CLAUDE_CODE_SESSION_ID"):
+            found.add(env[b"CLAUDE_CODE_SESSION_ID"].decode())
+    if len(found) == 1:
+        return found.pop(), ""
+    if found:
+        return "", f"its terminal's cos-mcp processes name {len(found)} sessions ({', '.join(sorted(found))})"
+    return "", f"no cos-mcp process of terminal {terminal} has a CLAUDE_CODE_SESSION_ID"
 
 
 def detach(cmd: List[str], env: dict, log: Path) -> None:

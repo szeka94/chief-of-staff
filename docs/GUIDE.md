@@ -492,7 +492,10 @@ again with `--resume`, on the same conversation, so the session gets new hub too
 skills and keeps its context. The session id is the one its hub registered. Run from inside that
 session (the hub's `restart`, or its own shell), it waits until the session's turn has ended, then
 restarts it from a process of its own. An initiative manager restarts itself only at a quiet moment;
-the manager only after you say yes. Design: [design/cos-cli.md](design/cos-cli.md).
+the manager only after you say yes. A launcher that refuses `--resume` gets `resume = false` on its
+part, and comes back fresh, with its first message; one that refuses without the key is seen (its tab
+runs no Claude Code) and started fresh too. A restart that leaves no Claude Code in the tab tells the
+manager (`restart_failed`). Design: [design/cos-cli.md](design/cos-cli.md).
 
 ## 14. The hub: how agents talk to each other, and start agents
 

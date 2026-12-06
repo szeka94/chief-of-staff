@@ -118,6 +118,17 @@ Every item goes to {{owner}} meanwhile (nothing is lost); said once until the pr
 - **Reaches {{owner}}:** in the briefing, in one line, if they chose that dispatcher: it is off
   until fixed, and their items come to them meanwhile.
 
+## restart_failed (important)
+Dropped by `cos restart` (`core/bin/cos.py`) when the tab it restarted runs no Claude Code a minute
+later, neither on its conversation nor started afresh: an initiative manager (tagged with its
+initiative) or the manager is down. The line says why and the tab's last lines.
+- **Do:** read its tab (`hc read <address>`) if the line's reason isn't enough, then run the action
+  once (`cos run <i> manager`). A launcher that only refuses `--resume` never gets here (cos already
+  started it afresh): this one failed a fresh start too, so if `cos run` fails as well the launcher
+  is broken: don't loop on it.
+- **Reaches {{owner}}:** in the briefing when `cos run` brought it back; at once, in one line with what
+  the tab shows, when it didn't (a broken launcher is theirs to fix).
+
 <!-- Copy this block for each kind:
 
 ## <kind> (<level>)
