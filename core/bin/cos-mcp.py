@@ -39,6 +39,7 @@ sys.path.insert(0, str(CODE / "core" / "lib"))
 import importlib.util  # noqa: E402
 
 import attention  # noqa: E402
+import dispatch  # noqa: E402
 import hub  # noqa: E402
 import initiative as ini_lib  # noqa: E402
 import instance  # noqa: E402
@@ -180,6 +181,18 @@ class Hub:
                       "note": S, "drop": {"type": "boolean", "default": False,
                                           "description": "the owner doesn't want to act on it"}},
                      ["id"]), self.answer),
+            ("attention", "The owner's Attention list as you may see it: the manager every item, an initiative "
+             "manager its initiative's, any other agent the items it raised. Each: id, kind, initiative, "
+             "title, who raised it, age, state; an answered or dropped one also the answer (choice, "
+             "answers, note) and who decided (the owner, or what the decision dispatcher names). With "
+             "id: that one item in full.",
+             _schema({"state": {**S, "enum": ["open", "answered", "all"], "default": "open",
+                                "description": "open (default); answered (answered or dropped: the history); all"},
+                      "initiative": {**S, "description": "only this initiative's (within what you may see)"},
+                      "limit": {"type": "integer", "minimum": 1, "maximum": 100, "default": 20},
+                      "id": {**S, "description": "one item in full: an open item's id, or an answered one's "
+                                                 "(as this lists it, or the id it had while open)"}},
+                     []), self.attention),
         ]
         if self.manages:
             out += [
@@ -363,13 +376,18 @@ class Hub:
                   "initiative": "" if me.role == MANAGER else me.initiative, "folder": os.getcwd(),
                   "session": os.environ.get("CLAUDE_CODE_SESSION_ID", ""), "hub_home": str(self.inst.home),
                   "opened_by": me.opened_by}
+        queue = attention.queue_dir(self.manager_home)
         try:
-            id, new = attention.raise_item(attention.queue_dir(self.manager_home), fields, raiser)
+            id, new = attention.raise_item(queue, fields, raiser)
         except ValueError as exc:
             raise Refused(str(exc)) from None
+        routed, said = dispatch.run(self.manager_home, queue, id, self.herdr, self.spool)
+        if routed == dispatch.DECIDED:
+            return f"{'raised' if new else 'updated'} {id}, and {said}"
         return (f"{'raised' if new else 'updated'} {id}: it is in the owner's Attention list. Their answer "
                 "comes back to you through the hub" + ("" if me.id else
-                                                       " (to your initiative manager: this session has no Herdr id)"))
+                                                       " (to your initiative manager: this session has no Herdr id)")
+                + (f"\n\n{said}" if said else ""))
 
     def answer(self, id: str, choice: str = "", answers: Optional[dict] = None, note: str = "",
                drop: bool = False) -> str:
@@ -379,17 +397,78 @@ class Hub:
             item, _ = attention.load(queue, id)
         except (ValueError, UnicodeDecodeError) as exc:
             raise Refused(str(exc)) from None
-        if me.role == INITIATIVE_MANAGER and item.get("initiative") != me.initiative:
-            raise Refused(f"{id} is not {me.initiative}'s")
-        if me.role not in (MANAGER, INITIATIVE_MANAGER) and item.get("raised_by") != me.id:
-            raise Refused(f"{id} was raised by {item.get('raised_by') or 'another agent'}: record answers "
-                          "to your own items only")
+        why = attention.may_see(me.role, me.initiative, me.id, item)
+        if why:
+            raise Refused(why)
         payload = {"choice": choice, "answers": answers or {}, "note": note}
         try:
             return attention.respond(self.manager_home, queue, id, payload, drop, f"chat, recorded by {me.id or me.role}",
                                      self.herdr, self.spool, recorder=me.id)
         except ValueError as exc:
             raise Refused(str(exc)) from None
+
+    def attention(self, state: str = "open", initiative: str = "", limit: int = 20, id: str = "") -> str:
+        me = self.me_or_role()
+        queue = attention.queue_dir(self.manager_home)
+        if id:
+            try:
+                item, _ = attention.find(queue, id)
+            except (ValueError, UnicodeDecodeError) as exc:
+                raise Refused(str(exc)) from None
+            why = attention.may_see(me.role, me.initiative, me.id, item)
+            if why:
+                raise Refused(why)
+            return f"{item['id']} ({item.get('status', '?')}): {item['path']}\n\n" + \
+                Path(item["path"]).read_text(encoding="utf-8").strip()
+        if state not in ("open", "answered", "all"):
+            raise Refused(f"state is open, answered or all, not {state!r}")
+        if me.role == INITIATIVE_MANAGER and initiative and initiative != me.initiative:
+            raise Refused(f"an initiative manager sees {me.initiative}'s items only")
+        try:
+            found = ((attention.items(queue) if state != "answered" else [])
+                     + (attention.closed_items(queue) if state != "open" else []))
+        except OSError as exc:
+            raise Refused(f"the Attention list can't be read: {exc}") from None
+        found = [i for i in found if not attention.may_see(me.role, me.initiative, me.id, i)
+                 and (not initiative or i.get("initiative") == initiative)]
+        found.sort(key=attention.last_change, reverse=True)
+        whose = (f"of {initiative}" if initiative else "in every initiative" if me.role == MANAGER
+                 else f"of {me.initiative}" if me.role == INITIATIVE_MANAGER else "you raised")
+        what = {"open": "open", "answered": "answered or dropped", "all": "open, answered or dropped"}[state]
+        if not found:
+            return f"no {what} items {whose}"
+        limit = max(1, min(int(limit or 20), 100))
+        lines = [f"{len(found)} {what} item{'s' if len(found) != 1 else ''} {whose}"
+                 + (f", the newest {limit}:" if len(found) > limit else ":")]
+        for i in found[:limit]:
+            lines += [""] + self.attention_lines(i)
+        return "\n".join(lines)
+
+    @staticmethod
+    def attention_lines(i: dict) -> List[str]:
+        """One item of the `attention` tool's list: its line, its title, and an answered one's answer."""
+        if i.get("error"):
+            return [f"{i['id']} · UNREADABLE: {i['error']}"]
+        where = i.get("initiative") or ("manager" if i.get("role") == MANAGER else "-")
+        raised = f"raised by {i.get('raised_by') or '-'}"
+        if i.get("raised_by_desc"):
+            raised += f" ({i['raised_by_desc']})"
+        status = i.get("status", "?")
+        if status == attention.OPEN:
+            head = [status, raised, f"{attention.ago(i.get('updated') or i.get('created', ''))} ago"]
+        else:
+            by = i.get("decided_by") or attention.OWNER          # closed before decided_by: the owner's
+            when = attention.ago(i.get("answered", ""))
+            head = [f"{status} by {by} ({i.get('answered_via', '?')}) {when} ago", raised]
+        out = [" · ".join([i["id"], i.get("kind", "?"), where] + head), f"  {i.get('title', '')}"]
+        answer = i.get("answer")
+        if status != attention.OPEN and isinstance(answer, dict):
+            try:
+                words = attention.answer_text(i, answer, status)
+            except (KeyError, TypeError):
+                words = json.dumps(answer, ensure_ascii=False)
+            out.append("  " + " · ".join(words.splitlines()))
+        return out
 
     # --- initiatives, through cos ------------------------------------------------------------
 

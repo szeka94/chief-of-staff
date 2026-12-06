@@ -54,10 +54,11 @@ wake or briefing (alone, a report waits 8 hours).
 - **Do:** read the file. `escalation`: act within your authority, or bring it to {{owner}}.
   `decision`: keep it for the briefing with the recommendation. It is in {{owner}}'s Attention list
   too (`attention_decisions`): when they answer there, it goes back by itself; when they answer you
-  in chat, record it with the hub's `answer` (the item's id, from `core/bin/attention.py list`),
-  which sends it back and takes it off the list. `report`: fold it into the picture (one journal line for the batch is
-  enough); act on one only when it changes what you'd do. The initiative manager keeps the
-  initiative's `state.md`. An unreadable entry: read it as it is, and say how to fix its format.
+  in chat, record it with the hub's `answer` (the item's id, from the hub's `attention`, which
+  lists every item, or `core/bin/attention.py list`), which sends it back and takes it off the
+  list. `report`: fold it into the picture (one journal line for the batch is enough); act on one
+  only when it changes what you'd do. The initiative manager keeps the initiative's `state.md`. An
+  unreadable entry: read it as it is, and say how to fix its format.
 - **Reaches {{owner}}:** escalations they must act on, at once; decisions in the briefing; reports
   only when they change {{owner}}'s plans.
 
@@ -89,6 +90,15 @@ you work (a new hub tool, a new skill, a new way to do something). The line name
   initiative manager at a quiet moment, journaling first; the manager only after {{owner}} says yes).
 - **Reaches {{owner}}:** only what the note says to tell them, in the briefing; a restart of the
   manager, as a one-line question first.
+
+## attention_dispatcher (important)
+Dropped by `core/lib/dispatch.py` when Attention's decision dispatcher (`manager.toml`'s
+`[attention] dispatcher`) is unknown, doesn't load, fails, or returns a routing that isn't valid.
+Every item goes to {{owner}} meanwhile (nothing is lost); said once until the problem changes.
+- **Do:** read the problem in the line. A name or file of yours: fix `manager.toml` or
+  `dispatchers/<name>.py` (`docs/design/attention-dispatch.md`), or set it back to `passthrough`.
+- **Reaches {{owner}}:** in the briefing, in one line, if they chose that dispatcher: it is off
+  until fixed, and their items come to them meanwhile.
 
 <!-- Copy this block for each kind:
 

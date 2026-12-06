@@ -11,7 +11,8 @@ that has one is someone's installed manager). How the system works: [GUIDE.md](G
 - **A fork's own files** are never shipped, so pulls stay clean: the list is `FORK_LOCAL` in
   `bin/manager` (`mission.md`, `state.md`, `journal.md`, `TODO.md`, `IDEAS.md`, `manager.toml`,
   `.claude/settings.json`, and `initiatives/`, `reports/`, `archive/`, `briefings/`, `sources/`,
-  `asks/`, `inbox/`, `overrides/`, `.signals/`). Don't add files under those names.
+  `dispatchers/`, `asks/`, `attention/`, `inbox/`, `overrides/`, `.signals/`). Don't add files
+  under those names.
 - A change to what an installed manager is made from goes in `core/templates/`; an existing fork
   doesn't get it by pulling (GUIDE section 11).
 

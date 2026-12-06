@@ -3,8 +3,9 @@ the owner's Attention list (core/lib/attention.py), without the initiative manag
 
 A default source, on the manager's side: it reads the outbox/ of every initiative that has an
 initiative manager, and makes one item for each entry of kind `decision`, keyed on the entry's file,
-so it is made once (an item answered or dropped is never made again). The answer goes back through
-the hub to that initiative manager, or into its inbox/ when it isn't running.
+so it is made once (an item answered or dropped is never made again), and passes the decision
+dispatcher (core/lib/dispatch.py) like any other item. The answer goes back through the hub to that
+initiative manager, or into its inbox/ when it isn't running.
 
 It makes no lines of its own: initiative_report already brings the decision in. An entry it can't
 read is initiative_report's to report. It never changes the outbox.
@@ -17,6 +18,7 @@ from pathlib import Path
 from typing import List, Optional
 
 import attention
+import dispatch
 import instance
 from watch import Signal, Source
 
@@ -24,6 +26,7 @@ from watch import Signal, Source
 class AttentionDecisions(Source):
     every = 120
     home: Optional[Path] = None   # the manager's home; default: $MANAGER_HOME or this repo
+    herdr = spool = None          # for an item the dispatcher decides; default: the real ones
 
     def poll(self, memory: dict) -> List[Signal]:
         inst = instance.load(self.home)
@@ -56,6 +59,8 @@ class AttentionDecisions(Source):
                 except (ValueError, UnicodeDecodeError):
                     continue
                 if meta["kind"] == "decision":
-                    attention.from_decision(queue, path, name, meta)
+                    id = attention.from_decision(queue, path, name, meta)
+                    if id:
+                        dispatch.run(inst.home, queue, id, self.herdr, self.spool)
         memory["made"] = sorted(made & names)
         return []

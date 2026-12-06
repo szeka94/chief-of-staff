@@ -77,11 +77,13 @@ a key whose item was answered opens a new one.
 
 ## How an answer comes back
 
-One code path, `core/lib/attention.py`'s `answer()` and `drop()`, used by:
+One code path, `core/lib/attention.py`'s `respond()`, used by:
 
 - the panel, through `core/bin/attention.py answer|drop <id>` (JSON on stdin);
 - the hub tool `answer`, for an agent recording an answer the owner gave in chat (the manager: any
-  item; an initiative manager: its initiative's; any other agent: the items it raised).
+  item; an initiative manager: its initiative's; any other agent: the items it raised);
+- the decision dispatcher, for an item it decides instead of the owner
+  ([attention-dispatch.md](attention-dispatch.md)).
 
 The same checks whichever way it comes: the choice is one of the options, each question is
 answered with one of its options or, where it allows one, typed text. Then:
@@ -94,6 +96,26 @@ answered with one of its options or, where it allows one, typed text. Then:
    goes to the manager. The item records whom it went to.
 
 The receiver gets the item's path, so it can read the whole thing again.
+
+## Before it reaches the owner: the decision dispatcher
+
+Every item raised or updated (the hub's `raise`, the CLI's `raise`, a decision from an outbox)
+passes the decision dispatcher first: `core/lib/dispatch.py`, chosen in `manager.toml`'s
+`[attention] dispatcher`. It either leaves the item for the owner or decides it, and an item it
+decides is answered through `respond()` with `decided_by` set, so it goes to the raiser exactly as
+the owner's answer would. The only dispatcher shipped, `passthrough` (the default), leaves
+everything to the owner. The design, and where it is going: [attention-dispatch.md](attention-dispatch.md).
+
+## What an agent can see: the hub's `attention`
+
+The list is readable through the hub as well as writable, scoped by role, by the hub (never by the
+caller), with the same rule as `answer` (`attention.may_see`): the manager sees every item, an
+initiative manager its initiative's, any other agent the items it raised. `state` is `open` (the
+default), `answered` (answered or dropped: the history in `closed/`) or `all`; `initiative` filters
+within what the role sees; `limit` (20, at most 100). Each item: id, kind, initiative, state, who
+raised it, how long ago, the title, and for an answered or dropped one the answer and who decided.
+`id` gives one item in full (its file): an open item's id, a closed one's file name, or the id it
+had while open (its newest answer).
 
 ## Decisions become items
 
@@ -149,8 +171,11 @@ The agent's Markdown body.
 
 Every front-matter value is one line of JSON (strings quoted, lists and objects inline), so the
 header is also valid YAML, and the reader never guesses at quoting. After an answer the header
-also has `answered` (time), `answer` (`{"choice", "answers", "note"}`), `answered_via` (panel or
-the agent that recorded it) and `sent_to`; the status is `answered` or `dropped`.
+also has `answered` (time), `answer` (`{"choice", "answers", "note"}`), `answered_via` (panel, the
+agent that recorded it, or `dispatcher <name>`), `decided_by` (`owner`, or who the dispatcher says
+decided) and `sent_to`; the status is `answered` or `dropped`. `closed/` keeps every one: it is the
+history a decision dispatcher learns from. (Items closed before `decided_by` existed were all the
+owner's.)
 
 ## The CLI
 
@@ -164,7 +189,8 @@ python3 core/bin/attention.py discuss <id> [--into S:T]   what Discuss should do
                                                       Attention tab's space and tab ids, it moves the agent there
 python3 core/bin/attention.py back --from S:T         every agent Discuss moved into that tab, back home
 python3 core/bin/attention.py visitors --from S:T     which terminals in that tab Discuss moved there
-python3 core/bin/attention.py raise                   an item as JSON on stdin (from a shell, without the hub)
+python3 core/bin/attention.py raise                   an item as JSON on stdin (from a shell, without the hub),
+                                                      then the decision dispatcher
 python3 core/bin/attention.py install-mod             link the mod into Herdr (bin/manager runs it)
 python3 core/bin/attention.py install-layout [--switch]   the `attention` layout, once
 ```
