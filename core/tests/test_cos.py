@@ -6,11 +6,13 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import os
 import sys
 import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "core" / "lib"))
@@ -693,12 +695,166 @@ class StatusCheckNew(StackBase):
         self.assertEqual(self.cos.new("../x", None), 1)
 
 
+class Restart(StackBase):
+    """shop's initiative manager runs in tab `manager` (its hub registered session s-1), beside a term."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.manager_toml()
+        self.write('folder = "FOLDER"\nlauncher = "sh"\n[parts]\nmanager = { task = "Start." }\n')
+        self.herdr.add_space("shop", "term")
+        self.assertEqual(self.cos.run("shop", ["manager"]), 0)
+        self.im = self.live("shop", "manager")
+        self.herdr.labels[self.im] = {"cos": "1", "cos.session": "s-1"}
+        self.spawned = []
+        self.cos.spawn = lambda cmd, env, log: self.spawned.append((cmd, env, log))
+        self.herdr.calls.clear()
+        self.out.truncate(0)
+
+    def live(self, space: str, tab: str) -> str:
+        snap = self.herdr.snapshot()
+        return snap.live_terminals(snap.tab(space, tab))[0]["terminal"]
+
+    def opened(self) -> dict:
+        return [a for c, a in self.herdr.calls if c in ("tab.new", "space.new")][-1]
+
+    def test_it_comes_back_on_its_conversation_first_in_its_space(self) -> None:
+        (self.home / "initiatives" / "shop" / ".claude").mkdir()
+        (self.home / "initiatives" / "shop" / ".claude" / "settings.json").write_text("{}")
+        self.assertEqual(self.cos.restart("shop", ["manager"]), 0)
+        self.assertEqual([c for c, _ in self.herdr.calls][:2], ["tab.close", "tab.new"])
+        self.assertEqual(self.herdr.tabs("shop"), ["manager", "term"])
+        argv = self.herdr.tab_argv("shop", "manager")
+        self.assertEqual(argv[-1], "--resume=s-1")
+        self.assertTrue(argv[1].startswith("--add-dir="))                # its home and the hub, as cos run
+        self.assertTrue(any(a.startswith("--mcp-config=") for a in argv))   # gives them
+        self.assertEqual(self.opened()["task"], cos.RESUMED)             # its home has its settings
+        self.assertNotEqual(self.live("shop", "manager"), self.im)
+        self.assertIn("resuming conversation s-1", self.output())
+
+    def test_a_session_whose_home_has_no_settings_is_only_told_to_carry_on(self) -> None:
+        # without them it has no MANAGER_HOME, and "arm the watch, journal" would send it looking for
+        # a home: the wrong one
+        self.assertEqual(self.cos.restart("shop", []), 0)
+        self.assertEqual(self.opened()["task"], cos.RESUMED_PLAIN)
+
+    def test_the_watch_its_old_session_left_running_is_ended(self) -> None:
+        state = self.home / "initiatives" / "shop" / ".signals"
+        state.mkdir()
+        fake = Path(self.tmp.name) / "signals.py"          # holds the lock as signals.py --wait does
+        fake.write_text(
+            "import fcntl, os, sys, time\n"
+            "lock = open(sys.argv[1], 'a+'); fcntl.flock(lock, fcntl.LOCK_EX)\n"
+            "lock.truncate(0); lock.write(f'{os.getpid()}\\n'); lock.flush()\n"
+            "print('held', flush=True); time.sleep(60)\n")
+        import subprocess
+        old = subprocess.Popen([sys.executable, str(fake), str(state / "watch.lock")], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(old.kill)
+        self.assertEqual(old.stdout.readline().strip(), "held")
+        self.assertEqual(self.cos.restart("shop", []), 0)
+        self.assertEqual(old.wait(timeout=10), -15)                      # SIGTERM
+        self.assertIn(f"ended the signal watch its old session left running (pid {old.pid})", self.output())
+
+    def test_a_lock_held_by_something_else_is_left_alone(self) -> None:
+        state = self.home / "initiatives" / "shop" / ".signals"
+        state.mkdir()
+        import fcntl
+        with open(state / "watch.lock", "a+") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            fh.write(f"{os.getpid()}\n")
+            fh.flush()
+            self.assertEqual(self.cos.restart("shop", []), 0)            # this test holds it: not killed
+        self.assertIn("isn't a signal watch; left it", self.output())
+
+    def test_a_working_one_needs_force(self) -> None:
+        self.herdr.working.add("manager")
+        self.assertEqual(self.cos.restart("shop", []), 1)
+        self.assertIn("is working", self.output())
+        self.assertEqual(self.herdr.calls, [])
+        self.assertEqual(self.cos.restart("shop", [], force=True), 0)
+
+    def test_when_idle_waits_until_its_turn_has_ended(self) -> None:
+        self.herdr.working.add("manager")
+        sleep = self.clock.sleep
+
+        def turn_ends(s: float) -> None:
+            sleep(s)
+            if self.clock.t >= 5:
+                self.herdr.working.discard("manager")
+
+        self.cos.sleep = turn_ends
+        self.assertEqual(self.cos.restart("shop", [], when_idle=True), 0)
+        closed_at = self.clock.t
+        self.assertGreaterEqual(closed_at, 5 + cos.IDLE_SETTLE - 1)
+        self.assertEqual(self.herdr.tab_argv("shop", "manager")[-1], "--resume=s-1")
+
+    def test_from_inside_it_the_restart_is_detached(self) -> None:
+        self.cos.me = self.im
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "s-own"}):
+            self.assertEqual(self.cos.restart("shop", ["manager"]), 0)
+        self.assertEqual(self.herdr.calls, [])                              # nothing closed: it would kill the caller
+        cmd, env, log = self.spawned[0]
+        self.assertEqual(cmd[2:], ["restart", "shop", "manager", "--session", "s-own", "--when-idle"])
+        self.assertEqual(env["MANAGER_HOME"], str(self.home))
+        self.assertNotIn("CLAUDE_CODE_SESSION_ID", env)
+        self.assertIn("End your turn now", self.output())
+
+    def test_no_registered_session_is_refused(self) -> None:
+        self.herdr.labels[self.im] = {"cos": "1"}
+        self.assertEqual(self.cos.restart("shop", []), 1)
+        self.assertIn("registered no session id", self.output())
+        self.assertEqual(self.herdr.calls, [])
+
+    def test_a_resume_that_fails_starts_it_afresh(self) -> None:
+        real = self.herdr.do
+
+        def do(command, args):
+            out = real(command, args)
+            if command == "tab.new" and any(a.startswith("--resume") for a in args["argv"]):
+                self.herdr.dead.add(self.herdr.spaces[0]["tabs"][-1]["id"])
+            return out
+
+        self.herdr.do = do
+        self.assertEqual(self.cos.restart("shop", []), 0)
+        self.assertIn("starting it afresh", self.output())
+        self.assertFalse(any(a.startswith("--resume") for a in self.herdr.tab_argv("shop", "manager")))
+        self.assertEqual(self.opened()["task"], "Start.")
+
+    def test_not_running_with_a_session_resumes_it(self) -> None:
+        self.cos.stop("shop", ["manager"])
+        self.assertEqual(self.cos.restart("shop", [], session="s-9"), 0)
+        self.assertEqual(self.herdr.tab_argv("shop", "manager")[-1], "--resume=s-9")
+
+    def test_the_manager_itself(self) -> None:
+        self.herdr.add_space(cos.hub.MANAGER_SPACE, "manager")
+        self.herdr.labels[self.live(cos.hub.MANAGER_SPACE, "manager")] = {"cos": "1", "cos.session": "s-m"}
+        self.assertEqual(self.cos.restart(None, []), 0)
+        opened = self.opened()
+        self.assertEqual((opened["name"], opened["tab"], opened["folder"]),
+                         (cos.hub.MANAGER_SPACE, "manager", str(self.home)))
+        self.assertEqual(opened["argv"][0], "claude")
+        self.assertEqual(opened["argv"][-2:], [cos.hub.CHANNELS, "--resume=s-m"])
+
+    def test_the_manager_outside_herdr_is_left_alone(self) -> None:
+        self.assertEqual(self.cos.restart(None, []), 1)
+        self.assertIn("not running in the", self.output())
+        self.assertEqual(self.herdr.calls, [])
+
+    def test_only_the_manager_part(self) -> None:
+        self.assertEqual(self.cos.restart("shop", ["term"]), 1)
+        self.assertIn("only the word manager", self.output())
+
+    def test_from_an_initiative_managers_shell_cos_finds_the_managers_home(self) -> None:
+        self.assertEqual(cos.manager_home(self.home / "initiatives" / "shop"), self.home)
+        self.assertEqual(cos.manager_home(self.home), self.home)
+
+
 class Cli(unittest.TestCase):
     def test_help_says_what_each_does(self) -> None:
         import subprocess
         out = subprocess.run([sys.executable, str(ROOT / "core" / "bin" / "cos.py"), "--help"],
                              capture_output=True, text=True).stdout
-        for cmd in ("run", "stop", "status", "new", "check"):
+        for cmd in ("run", "stop", "restart", "status", "new", "check"):
             self.assertRegex(out, rf"\n\s+{cmd}\s+\w")
 
 

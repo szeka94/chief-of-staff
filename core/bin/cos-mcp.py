@@ -83,6 +83,7 @@ class Hub:
         self.dispatch = hub.Dispatcher(self.herdr, self.manager_home, self.spool, me,
                                        push=(lambda c, m: self.notify(c, m)) if channel else None, now=now)
         self.lock = threading.Lock()
+        self.spawn = None             # cos's detach (tests pass a stand-in)
 
     @classmethod
     def session(cls, home: Path, agent: bool, **kw) -> "Hub":
@@ -144,6 +145,8 @@ class Hub:
              "message is pushed (it has the hub) or typed. Agents only: the shells and servers in a space are "
              "not listed.", _schema({}, []), self.list_agents),
         ]
+        restart_who = ("an initiative's name: restart its initiative manager; none: restart yourself"
+                       if manager else "yours, or none: restart yourself")
         if self.manages:
             out += [
                 ("read_messages", "The newest mailbox entries sent to you, whole, newest first (the record of "
@@ -157,6 +160,9 @@ class Hub:
                 ("stop", "Stop an initiative's parts (cos stop), last first; a working agent only with force"
                  + mine + ".", _schema({"initiative": S, "words": WORDS, "force": {"type": "boolean", "default": False}},
                                        ["initiative"]), self.stop),
+                ("restart", self.restart_text(),
+                 _schema({"initiative": {**S, "description": restart_who},
+                          "force": {"type": "boolean", "default": False}}, []), self.restart),
                 ("check", "Validate initiative.toml after you edit it (cos check)" + mine + ".",
                  _schema({"initiative": S}, []), self.check),
                 ("open_agent", "Open an agent in a new tab of an initiative's space, through the initiative's "
@@ -317,7 +323,8 @@ class Hub:
         out = io.StringIO()
         with tempfile.TemporaryFile("w+") as child:      # what the stack CLIs print; never our stdout
             c = cos_cli.Cos(self.manager_home, herdr=self.herdr, out=out, child_out=child,
-                            sleep=self.sleep, clock=self.clock, poll=self.poll)
+                            sleep=self.sleep, clock=self.clock, poll=self.poll, me=self.me,
+                            spawn=self.spawn)
             rc = run(c)
             text = out.getvalue().rstrip()
             if rc != 0:
@@ -343,6 +350,27 @@ class Hub:
         if self.inst.kind == "initiative" and ini_lib.MANAGER in self.load(name).words(list(words or [])):
             raise Refused("an initiative manager doesn't stop itself: ask the manager (send)")
         return self.cos(lambda c: c.stop(name, list(words or []), force))
+
+    def restart_text(self) -> str:
+        text = ("Close a tab and open it again on the same conversation (cos restart), so the session "
+                "comes back with the hub's new tools and the skills as they are now, and its context: "
+                "when a news note says a change needs a restart. ")
+        if self.role == MANAGER:
+            return text + ("With an initiative: its initiative manager (not while it is working, unless "
+                           "force; ask it to restart itself instead when it can choose the moment). "
+                           "Without: yourself, and only after the owner said yes (your tab closes for a "
+                           "few seconds): journal first, call it last in your turn, then end the turn; "
+                           "it happens once the turn has ended.")
+        return text + ("Yourself, at a quiet moment only: no worker waiting on you, nothing mid-flight. "
+                       "Journal first, call it last in your turn, then end the turn: it happens once the "
+                       "turn has ended, and you come back with a message saying so.")
+
+    def restart(self, initiative: str = "", force: bool = False) -> str:
+        if self.inst.kind == "initiative":
+            name: Optional[str] = self.mine(initiative or self.inst.initiative)
+        else:
+            name = self.mine(initiative) if initiative else None
+        return self.cos(lambda c: c.restart(name, [], force=force))
 
     def check(self, initiative: str = "") -> str:
         if self.inst.kind == "initiative":
@@ -569,7 +597,8 @@ def main(argv=None) -> int:
     if me and h.herdr.available():
         try:
             hub.register(h.herdr, me, h.role, args.channel, args.opened_by,
-                         h.inst.initiative if h.role == INITIATIVE_MANAGER else "")
+                         h.inst.initiative if h.role == INITIATIVE_MANAGER else "",
+                         os.environ.get("CLAUDE_CODE_SESSION_ID", ""))   # what `cos restart` resumes
             registered = True
         except HerdrError as exc:
             print(f"cos-mcp: registering {me}: {exc}", file=sys.stderr)
