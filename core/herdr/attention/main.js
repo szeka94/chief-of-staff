@@ -8,7 +8,9 @@
 //   (none)              the Attention pane: one item, answered with Submit, talked over with
 //                       Discuss, put away with Drop. It opens in the tab shown, right of the focused
 //                       pane; never a tab of its own, and one at a time: one open in another tab is
-//                       closed first. A click on another item switches it (shared SHOWN)
+//                       closed first. A click on another item switches it (shared SHOWN). When the
+//                       item leaves the list (answered here or elsewhere) it moves on to the next,
+//                       and closes when none is left, unless something typed would be lost
 //   {part: "titlebar"}  the bar of the window Discuss falls back to when it can't move the agent
 // {queue: "<folder>"} reads another queue (tests, trying it out). Earlier releases' faces,
 // {part: "button"}, {part: "panel"} (or "summary"), draw nothing: install-layout takes them out.
@@ -108,6 +110,15 @@ function spaceOf(tab) {
 // Every Attention pane (one at most, but an earlier release's Attention tab may still be open).
 function attentionPanes() {
   return panes().filter((p) => p.mod === NAME && !p.terminal);
+}
+
+// The item to show once `gone` has left the list: the next one after it in the order the list had
+// (`before`, ids; the CLI lists them in the sidebar's order) that is still open, else the first;
+// null when nothing is left.
+function following(before, gone, items) {
+  const open = new Set(items.map((i) => i.id));
+  const at = gone ? before.indexOf(gone) : -1;
+  return (at < 0 ? [] : before.slice(at + 1)).find((id) => open.has(id)) ?? items[0]?.id ?? null;
 }
 
 function stored(key) {
@@ -274,20 +285,12 @@ export default class Attention extends View {
     try {
       if (this.differ && await this.versionProblem()) throw Object.assign(new Error(this.differ), { plain: true });
       const out = await this.cli_json(["list", "--json"]);
+      const before = (this.items || []).map((i) => i.id);
       this.items = out.items;
       this.spaceNames = out.spaces || {};
       this.unknown = null;
       if (out.queue && out.queue !== this.watching) this.watch(out.queue, cx);
-      if (this.part === "pane" && this.selected) {
-        const listed = this.items.find((i) => i.id === this.selected);
-        if (!listed) {
-          this.selected = null;
-          this.detail = null;
-          this.reset();
-        } else if (changed || (this.detail && listed.updated !== this.detail.updated)) {
-          this.load(this.selected, cx, true);           // updated in place (raised again): read it again
-        }
-      }
+      if (this.part === "pane") this.settle(before, changed, cx);
     } catch (e) {
       this.unknown = e?.plain ? e.message : `the queue can't be read. ${String(e?.message ?? e)}`;
     } finally {
@@ -361,6 +364,7 @@ export default class Attention extends View {
   // The pane: show this item (it follows SHOWN).
   select(id, cx) {
     this.selected = id;
+    this.gone = null;
     this.flash = null;
     this.detail = null;
     this.reset();
@@ -371,6 +375,50 @@ export default class Attention extends View {
   // Any face: the item the pane shows, for every copy (the pane follows it, the section marks it).
   show(id) {
     setShared(SHOWN, id || null);
+  }
+
+  // The pane after a read. The item shown is still open: read again if it changed. It left the list
+  // (answered in chat, dropped elsewhere, decided by the dispatcher), or none is shown: on to the
+  // next one, or the pane closes when nothing is left. Not while an answer is on its way (Submit
+  // and Drop move on themselves), and never over something typed: the item stays, marked closed.
+  settle(before, changed, cx) {
+    if (!this.items || this.unknown || this.closing) return;
+    const id = shared(SHOWN) ?? this.selected ?? null;    // a click the pane hasn't followed yet wins
+    const listed = id && this.items.find((i) => i.id === id);
+    if (listed) {
+      if (id !== this.selected) return;                   // drawing selects it
+      if (this.gone?.id === id || changed || (this.detail && listed.updated !== this.detail.updated)) {
+        this.gone = null;
+        this.load(id, cx, true);                          // updated in place, or raised again: read it again
+      }
+      return;
+    }
+    if (this.busy || (id && this.gone?.id === id)) return;
+    if (id && id === this.selected && this.typed()) {
+      this.gone = { id, before };
+      this.flash = { text: "Answered elsewhere: this item is closed, and what you typed wasn't sent. "
+        + "Copy it if you need it, then move on.", error: false };
+      return;
+    }
+    this.moveOn(id, before, cx);
+  }
+
+  // Whether something typed would be lost: the note, or a typed answer to a question.
+  typed() {
+    return [this.note, ...Object.values(this.free)].some((s) => s && s.value().trim());
+  }
+
+  // On from `gone` (answered, dropped, closed elsewhere): the next item in the list's order, else
+  // the first; nothing left, the pane closes as its × would (an agent below goes home first).
+  moveOn(gone, before, cx) {
+    const next = following(before, gone, this.items || []);
+    if (!next) {
+      if (this.mine) { this.closing = true; this.closePane(cx); }   // not drawn yet: drawing settles it
+      return;
+    }
+    if (gone && this.discussing?.item === gone) this.sendBack(cx, true);
+    this.show(next);
+    this.select(next, cx);
   }
 
   // --- the pane: where it is, opening and closing ----------------------------------------------------
@@ -423,6 +471,7 @@ export default class Attention extends View {
     const here = attentionPanes().find((p) => p.tab === shownTab());
     if (here) { if (!open) this.closeOne(here); return; }
     const items = this.items || [];
+    if (this.items && !items.length && !this.unknown) return;     // nothing needs you: no empty pane
     const last = shared(SHOWN);
     this.openPane(items.some((i) => i.id === last) ? last : (items[0]?.id ?? null));
   }
@@ -474,7 +523,7 @@ export default class Attention extends View {
 
   discuss(cx) {
     const id = this.selected;
-    if (!id || this.busy) return;
+    if (!id || this.busy || this.gone?.id === id) return;
     if (this.discussing?.item === id && !this.discussing.here) { this.sendBack(cx); return; }   // the button reads "End"
     this.busy = true;
     this.flash = { text: "Opening the conversation…", error: false };
@@ -570,13 +619,14 @@ export default class Attention extends View {
 
   submit(cx, drop) {
     const id = this.selected;
-    if (!id) return;
+    if (!id || this.gone?.id === id) return;
     const args = drop ? ["drop", id, "--note", this.note ? this.note.value().trim() : ""]
       : ["answer", id, "--data", JSON.stringify(this.payload())];
     this.act(drop ? "Dropping" : "Sending", args, cx, (_out, cx) => {
-      if (this.discussing?.item === id) this.sendBack(cx, true);
+      const before = (this.items || []).map((i) => i.id), said = this.flash;
       this.items = (this.items || []).filter((i) => i.id !== id);
-      this.show(this.items[0]?.id ?? null);
+      this.moveOn(id, before, cx);
+      this.flash = said;                                  // what became of it, under the next one
       this.refresh(cx);
     });
   }
@@ -595,6 +645,7 @@ export default class Attention extends View {
       if (first && !this.fresh) {              // restarted: an agent left below it goes home
         cx.timer.after(0, (cx) => this.sendBack(cx, true));
       }
+      if (first) cx.timer.after(0, (cx) => this.settle([], false, cx));   // nothing left: it closes
     }
     const want = shared(SHOWN) ?? null;
     if (want !== this.followed) {              // a click in the section, next, prev, an answer
@@ -720,7 +771,7 @@ export default class Attention extends View {
   bar(t) {
     const items = this.items || [];
     const at = items.findIndex((i) => i.id === this.selected);
-    const count = this.unknown ? "unknown" : this.items === null ? "…"
+    const count = this.unknown ? "unknown" : this.items === null ? "…" : this.gone ? "answered elsewhere"
       : !items.length ? "nothing needs you" : at < 0 ? `${items.length} open` : `${at + 1} of ${items.length}`;
     return h_flex().h(34).flex_none().px(10).gap(4).items_center().border_b(1).border_color(t.border).bg(t.chrome)
       .child(div().flex_none().font_semibold().text_size(12.5).child("Attention"))
@@ -821,8 +872,14 @@ export default class Attention extends View {
       .tooltip(tip).on_click(action).child(label);
     const d = this.discussing;
     const endable = Boolean(d && !d.here);
-    return v_flex().flex_none().border_t(1).border_color(t.border).bg(t.chrome)
-      .child(h_flex().px(22).pt(10).pb(this.flash?.text ? 4 : 10).gap(8).items_center().flex_wrap()
+    const row = h_flex().px(22).pt(10).pb(this.flash?.text ? 4 : 10).gap(8).items_center().flex_wrap();
+    const gone = this.gone;                 // closed elsewhere, kept for what was typed: one way on
+    const more = Boolean(gone && this.items?.length);
+    const buttons = gone
+      ? row.child(button("attention-move-on", more ? "Next item" : "Close", true,
+        `${more ? "On to the next item" : "Close Attention"}: what you typed here goes`,
+        (_e, cx) => this.moveOn(gone.id, gone.before, cx)))
+      : row
         .child(button("attention-submit", "Submit", true, "Send the answer to the agent that raised it",
           (_e, cx) => this.submit(cx, false)))
         .child(endable && d.item === this.selected
@@ -834,7 +891,9 @@ export default class Attention extends View {
         .child(button("attention-drop", "Drop", false, "Take it off the list; the agent is told",
           (_e, cx) => this.submit(cx, true)))
         .when(endable && d.item !== this.selected, (el) => el.child(button("attention-end", "End discussion",
-          false, "Send the agent below back to its own tab", (_e, cx) => this.sendBack(cx)))))
+          false, "Send the agent below back to its own tab", (_e, cx) => this.sendBack(cx))));
+    return v_flex().flex_none().border_t(1).border_color(t.border).bg(t.chrome)
+      .child(buttons)
       .when(Boolean(this.flash?.text), (el) => el.child(div().px(22).pb(10).text_size(12)
         .text_color(this.flash.error ? t.blocked : t.muted).child(this.flash.text)));
   }

@@ -635,6 +635,10 @@ a question. **Attention** is one list of them, in Herdr. The design record is
   the item, the item moves to `attention/closed/`, and the answer goes through the hub to the
   agent that raised it, from `owner` (to its initiative manager when that agent has ended, or into
   that one's inbox when it isn't running either).
+- **It moves on by itself.** After Submit or Drop, or when the item it shows is answered or
+  dropped elsewhere, it shows the next item in the sidebar's order; when none is left, it closes
+  (an agent Discuss put below it goes home first). Not while you have typed something in it: then
+  the item stays, marked "answered elsewhere", until you move on.
 - **Discuss** opens the conversation below the item, so the item is on top and the agent below
   it, and the pane you were in stays as it was. The agent that raised it, if it still runs, is
   moved there and focused, so you type to it at once; it is told which item it is, to change the

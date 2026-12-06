@@ -34,8 +34,18 @@ the agent that raised it.
    focused pane, 45 % of its width (then resizable). Never a tab of its own, and one at a time: a
    pane open in another tab is closed first. With a pane open in the tab shown, a click shows that
    item in it instead. Its top bar says which item of how many, with ‹ › to go through them and ×
-   to close it. It shows one item; the list is the section's.
-5. **The item.** A header (kind, initiative, who raised it, how long ago); what it is about, what to
+   to close it. It shows one item; the list is the section's, and goes in the section's order
+   (`list` gives the items in it).
+5. **It moves on, and closes when nothing is left.** After Submit or Drop it shows the next item
+   in the section's order (the one after it that is still open, else the first). It does the same
+   when the item it shows leaves the list another way (answered in chat, dropped elsewhere, decided by
+   the dispatcher) while the pane is idle, or when none is shown. When nothing is left it closes,
+   as its × would: an agent Discuss put below goes home, a resumed one or an assistant is closed.
+   Never over something typed: when the note or a typed answer would be lost, the item stays,
+   marked "answered elsewhere", with one button to the next item (or Close). An empty queue never
+   leaves an empty pane: the palette's toggle doesn't open one, and a pane drawn with nothing to
+   show closes. "Nothing needs you" is the section's empty state.
+6. **The item.** A header (kind, initiative, who raised it, how long ago); what it is about, what to
    decide, the recommendation; the options and questions as buttons (one row per question) and a
    free-text box where the item allows one; the item's Markdown body, rendered; the file it points
    at, below (Markdown rendered, HTML as text, code highlighted, a log as its last lines with the
@@ -44,7 +54,7 @@ the agent that raised it.
    the file shows only its path and "open". A web address anywhere in the item opens in the
    browser when clicked (`show` makes a bare one a link; a link to anything else, a file path say,
    does nothing). Three buttons: **Submit**, **Discuss**, **Drop**.
-6. **Discuss** puts the conversation below the item, as a horizontal split inside the pane's
+7. **Discuss** puts the conversation below the item, as a horizontal split inside the pane's
    column: the item on top, the agent below, the pane on the left untouched. When the agent that
    raised it is still running, its terminal moves there, focused, so the owner types to it at once,
    and the hub tells it which item it is (id and key), that it changes the item by raising it again
@@ -60,10 +70,10 @@ the agent that raised it.
    move or resume (the item was made from a file or an outbox decision, raised without the hub,
    or its agent ended without a session id), an **assistant** briefed on the item starts there
    instead, in the item's initiative ("The assistant", below); the next Discuss resumes it.
-7. **The item changes as they talk.** The queue folder is watched: when the agent raises the item
+8. **The item changes as they talk.** The queue folder is watched: when the agent raises the item
    again, the pane reads it again at once and says so, keeping the choice, the answers and what
    was typed where they still fit.
-8. If the queue can't be read, the section and the pane say "unknown", never "all clear".
+9. If the queue can't be read, the section and the pane say "unknown", never "all clear".
 
 ## How an agent raises one
 
@@ -198,7 +208,8 @@ owner's.)
 ## The CLI
 
 ```
-python3 core/bin/attention.py list [--json]           every open item (and, with --json, each initiative's space)
+python3 core/bin/attention.py list [--json]           every open item, in the section's order (and, with --json,
+                                                      each initiative's space)
 python3 core/bin/attention.py show <id> --json        one item, and its file's content for the panel (bare
                                                       web addresses made links)
 python3 core/bin/attention.py answer <id>             the answer as JSON on stdin
@@ -439,5 +450,9 @@ an agent of the item's initiative whose one job is to talk the item over with th
   four times in a few minutes when the owner clicked Discuss again on the item it was already
   discussing. The terminal now keeps the item it was last told about (`attention.told`), and
   sending it back forgets it.
+- **The pane closes itself.** The owner closed it by hand after handling the last item, every
+  time, and "Nothing needs you" filled a whole pane until then. It goes on to the next item, and
+  closes when the queue is empty. What was typed is the one thing that keeps it: an item answered
+  in chat while the owner was writing its note would otherwise vanish with the note.
 - **Items made automatically (agents Herdr shows as waiting), TODO.md, remote machines and a browser
   page are out of scope.**
