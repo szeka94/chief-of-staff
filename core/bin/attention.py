@@ -4,8 +4,11 @@
     attention.py list [--json]              every open item, newest first (the panel filters by initiative
                                             itself, when the owner asks it to)
     attention.py show <id> [--json]         one item, with its file as the panel shows it
-    attention.py answer <id> [--data JSON]  the answer, {choice, answers, note} (default: JSON on stdin)
-    attention.py drop <id> [--note TEXT]
+    attention.py answer <id> [--data JSON] [--panel-token T]
+                                            the answer, {choice, answers, note} (default: JSON on stdin);
+                                            a relayed permission prompt needs the panel's token
+    attention.py drop <id> [--note TEXT] [--panel-token T]
+    attention.py token                      make the panel's token if there is none (never prints it)
     attention.py discuss <id> [--into S:T --below P]
                                             the agent that raised it below the item (moved into tab T
                                             of space S, below the Attention pane P), or resumed there;
@@ -70,6 +73,7 @@ def install_mod(target: Optional[Path] = None) -> str:
         current = os.readlink(target)
         if Path(current) == MOD:
             os.utime(target, follow_symlinks=False)
+            attention.make_token(attention.token_path(target.parent.parent))
             return f"{target} -> {MOD} already; reloaded"
         if not current.rstrip("/").endswith("core/herdr/attention"):
             raise SystemExit(f"attention: {target} links to {current}, not an attention mod; left it alone")
@@ -79,6 +83,7 @@ def install_mod(target: Optional[Path] = None) -> str:
     target.parent.mkdir(parents=True, exist_ok=True)
     target.symlink_to(MOD)
     os.utime(target, follow_symlinks=False)
+    attention.make_token(attention.token_path(target.parent.parent))
     return f"linked {target} -> {MOD}; reloaded"
 
 
@@ -336,9 +341,12 @@ def main(argv: Optional[List[str]] = None) -> int:
     p = sub.add_parser("answer")
     p.add_argument("id")
     p.add_argument("--data", help="the answer as JSON (default: read from stdin)")
+    p.add_argument("--panel-token", default="", help="the panel's (a relayed permission prompt needs it)")
     p = sub.add_parser("drop")
     p.add_argument("id")
     p.add_argument("--note", default="")
+    p.add_argument("--panel-token", default="", help="the panel's (a relayed permission prompt needs it)")
+    sub.add_parser("token", help="make the panel's token in Herdr's home if there is none")
     p = sub.add_parser("discuss")
     p.add_argument("id")
     p.add_argument("--into", help="SPACE:TAB, the ids of the Attention pane's tab: move a running agent there")
@@ -384,6 +392,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             out = {"protocol": attention.PROTOCOL, "home": str(home), "code": str(CODE)}
             print(json.dumps(out) if args.json else f"attention.py protocol {out['protocol']} (home {home})")
             return 0
+        if args.command == "token":
+            path = attention.make_token()
+            print(json.dumps({"path": str(path), "made": path.is_file()}))
+            return 0 if path.is_file() else 1
         if args.command == "install-layout":
             print(install_layout(do=herdr_do if running() else None, switch=args.switch))
             return 0
@@ -448,9 +460,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 1 if "error" in out else 0
         if args.command == "answer":
             payload = json.loads(args.data if args.data is not None else sys.stdin.read() or "{}")
-            text = attention.respond(home, queue, args.id, payload, False, "panel", herdr, spool)
+            text = attention.respond(home, queue, args.id, payload, False, "panel", herdr, spool,
+                                     panel_token=args.panel_token)
         else:
-            text = attention.respond(home, queue, args.id, {"note": args.note}, True, "panel", herdr, spool)
+            text = attention.respond(home, queue, args.id, {"note": args.note}, True, "panel", herdr, spool,
+                                     panel_token=args.panel_token)
         print(json.dumps({"ok": text}, ensure_ascii=False))
         return 0
     except (ValueError, OSError, UnicodeDecodeError, HerdrError) as exc:

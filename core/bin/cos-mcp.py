@@ -14,6 +14,8 @@ opened through the hub, `--opened-by` by whom; `--channel` says the session list
 
 What it registers, who may message whom, and how a message is delivered: core/lib/hub.py. Every
 session runs this same program on the same spool, so there is one hub and no daemon to keep up.
+A session on the channel also has its permission prompts relayed into Attention (Hub.relay_pass):
+the owner's click there answers the prompt.
 
 Python 3.9+, standard library only.
 """
@@ -21,6 +23,7 @@ Python 3.9+, standard library only.
 from __future__ import annotations
 
 import argparse
+import hmac
 import io
 import json
 import os
@@ -54,6 +57,7 @@ PROTOCOL = "2025-06-18"     # answered when the client names none
 POLL = 1.0                  # seconds between two passes over the spool
 READ_LINES = 40             # lines `read_agent` returns by default
 FOUND_WAIT = 30             # seconds an initiative manager just started has to show up in Herdr
+PERMISSION_REQUEST = "notifications/claude/channel/permission_request"
 
 
 class Refused(Exception):
@@ -87,6 +91,10 @@ class Hub:
                                        push=(lambda c, m: self.notify(c, m)) if channel else None, now=now)
         self.lock = threading.Lock()
         self.spawn = None             # cos's detach (tests pass a stand-in)
+        self.pid = os.getpid()        # whose verdicts this hub sends (attention.verdict_dir)
+        self.prompts: Dict[str, dict] = {}       # request id -> {id: the item, blocked, clear}
+        self.verdict: Callable[[str, str], None] = lambda request_id, behavior: None
+        self.swept = False
 
     @classmethod
     def session(cls, home: Path, agent: bool, **kw) -> "Hub":
@@ -497,6 +505,91 @@ class Hub:
             out.append("  " + " · ".join(words.splitlines()))
         return out
 
+    # --- Claude Code's permission prompts, relayed into Attention ------------------------------
+    #
+    # Claude Code sends a session's channel each permission request (notifications/claude/channel/
+    # permission_request). The hub raises it as an item; the owner's click in the panel leaves a
+    # verdict in the spool, which this hub, and only this one, sends back. Claude Code doesn't say
+    # when the prompt was answered in the terminal instead, so the hub watches its terminal in
+    # Herdr: blocked on the prompt, then not, means it was; the item goes. When the session ends,
+    # its items go too. core/lib/attention.py has the rest ("Claude Code's permission prompts").
+
+    CLEAR_PASSES = 2            # passes in a row not blocked, after it was: answered in the terminal
+
+    def permission_request(self, params: dict) -> str:
+        """Raise the item for one request; its id."""
+        me = self.me_or_role()
+        raiser = {"raised_by": me.id, "raised_by_desc": me.describe(), "role": me.role,
+                  "initiative": "" if me.role == MANAGER else me.initiative, "folder": os.getcwd(),
+                  "session": os.environ.get("CLAUDE_CODE_SESSION_ID", ""), "hub_home": str(self.inst.home),
+                  "opened_by": me.opened_by}
+        id, _ = attention.raise_relay(attention.queue_dir(self.manager_home), params, raiser, self.pid)
+        self.prompts[params["request_id"]] = {"id": id, "blocked": False, "clear": 0}
+        return id
+
+    def relay_pass(self) -> None:
+        """Send the owner's verdicts; drop the items of prompts answered in the terminal, and, once,
+        those of hubs that have ended."""
+        queue = attention.queue_dir(self.manager_home)
+        if not self.swept:
+            self.swept = True
+            for i in attention.items(queue):
+                pid = int((i.get("relay") or {}).get("pid") or 0)
+                if i.get("relay") and pid != self.pid and not hub.pid_alive(pid):
+                    attention.withdraw(queue, i["id"], "Its session ended before it was answered.")
+        folder = attention.verdict_dir(self.spool.root, self.pid)
+        for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+            claimed = self.spool.claim(path)
+            if claimed is None:
+                continue
+            try:
+                v = json.loads(claimed.read_text(encoding="utf-8"))
+                rid, behavior = v["request_id"], v["behavior"]
+                good = (rid in self.prompts and behavior in ("allow", "deny") and isinstance(v.get("mac"), str)
+                        and hmac.compare_digest(v["mac"], attention.verdict_mac(
+                            attention.read_token(), self.pid, rid, behavior)))
+            except (OSError, ValueError, KeyError, TypeError):
+                good = False
+            claimed.unlink()
+            if not good:
+                print(f"cos-mcp: {path.name}: not a verdict this hub sent for; ignored", file=sys.stderr)
+                continue
+            self.prompts.pop(rid)
+            self.verdict(rid, behavior)
+        if not self.prompts:
+            return
+        status = self.my_status()
+        for rid, p in list(self.prompts.items()):
+            if not attention.path_of(queue, p["id"]).is_file():
+                self.prompts.pop(rid)            # gone without a verdict for us (removed by hand)
+            elif status == "blocked":
+                p.update(blocked=True, clear=0)
+            elif p["blocked"] and status:
+                p["clear"] += 1
+                if p["clear"] >= self.CLEAR_PASSES:
+                    self.prompts.pop(rid)
+                    attention.withdraw(queue, p["id"], "Answered in the agent's terminal.")
+
+    def my_status(self) -> str:
+        """This session's terminal's status in Herdr ("blocked": waiting on a prompt); "" unknown."""
+        if not self.me or not self.herdr.available():
+            return ""
+        try:
+            for space in self.herdr.snapshot().spaces:
+                for tab in space.get("tabs", []):
+                    for term in tab.get("terminals", []):
+                        if term.get("terminal") == self.me:
+                            return term.get("status") or ""
+        except HerdrError:
+            pass
+        return ""
+
+    def withdraw_all(self, why: str) -> None:
+        queue = attention.queue_dir(self.manager_home)
+        for rid, p in list(self.prompts.items()):
+            attention.withdraw(queue, p["id"], why)
+            self.prompts.pop(rid)
+
     # --- initiatives, through cos ------------------------------------------------------------
 
     def mine(self, initiative: str) -> str:
@@ -653,6 +746,7 @@ class Server:
         self.write_lock = threading.Lock()
         self.ready = threading.Event()       # the session has started: what waits for it may go in
         hub.notify = self.channel
+        hub.verdict = self.permission
 
     def write(self, message: dict) -> None:
         with self.write_lock:
@@ -662,6 +756,11 @@ class Server:
     def channel(self, content: str, meta: Dict[str, str]) -> None:
         self.write({"jsonrpc": "2.0", "method": "notifications/claude/channel",
                     "params": {"content": content, "meta": meta}})
+
+    def permission(self, request_id: str, behavior: str) -> None:
+        """The owner's answer to a permission prompt, as Claude Code takes it."""
+        self.write({"jsonrpc": "2.0", "method": "notifications/claude/channel/permission",
+                    "params": {"request_id": request_id, "behavior": behavior}})
 
     def instructions(self) -> str:
         text = ("The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" "
@@ -682,13 +781,21 @@ class Server:
         method, mid = msg.get("method"), msg.get("id")
         if method in ("notifications/initialized", "tools/list"):
             self.ready.set()
+        if method == PERMISSION_REQUEST and self.hub.channel:
+            try:
+                with self.hub.lock:
+                    self.hub.permission_request(msg.get("params") or {})
+            except (Refused, ValueError, OSError, KeyError) as exc:   # the prompt stays in the terminal
+                print(f"cos-mcp: permission request: {exc}", file=sys.stderr)
+            return None
         if mid is None:                       # a notification: nothing to answer
             return None
         if method == "initialize":
             version = (msg.get("params") or {}).get("protocolVersion") or PROTOCOL
             return {"jsonrpc": "2.0", "id": mid, "result": {
                 "protocolVersion": version,
-                "capabilities": {"tools": {}, "experimental": {"claude/channel": {}}},
+                "capabilities": {"tools": {}, "experimental": {
+                    "claude/channel": {}, **({"claude/channel/permission": {}} if self.hub.channel else {})}},
                 "serverInfo": {"name": hub.SERVER, "version": "2"},
                 "instructions": self.instructions()}}
         if method == "ping":
@@ -723,6 +830,12 @@ class Server:
                     self.hub.dispatch.run_once()
             except Exception as exc:          # noqa: BLE001 - one bad message must not end the delivery
                 print(f"cos-mcp: delivering: {exc}", file=sys.stderr)
+            if self.hub.channel:
+                try:
+                    with self.hub.lock:
+                        self.hub.relay_pass()
+                except Exception as exc:      # noqa: BLE001 - never stops the delivery
+                    print(f"cos-mcp: permission prompts: {exc}", file=sys.stderr)
 
     def serve(self, lines) -> None:
         stop = threading.Event()
@@ -741,6 +854,12 @@ class Server:
                     self.write(reply)
         finally:
             stop.set()
+            if self.hub.channel:
+                try:
+                    with self.hub.lock:
+                        self.hub.withdraw_all("Its session ended before it was answered.")
+                except Exception as exc:      # noqa: BLE001 - ending anyway
+                    print(f"cos-mcp: permission prompts: {exc}", file=sys.stderr)
 
 
 def cli(argv: List[str]) -> int:

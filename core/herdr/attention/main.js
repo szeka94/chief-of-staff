@@ -48,7 +48,7 @@ import { exec, appHome, props, theme, settings, spaces, panes, run, watchFolder,
   closeOverlay, window, checking, nextCommand, shared, setShared, layout, readTextFile,
   writeTextFile, focused } from "herdr";
 
-const PROTOCOL = 3;             // what this mod needs of the CLI: core/lib/attention.py PROTOCOL, raised together
+const PROTOCOL = 4;             // what this mod needs of the CLI: core/lib/attention.py PROTOCOL, raised together
 const NAME = "attention";       // this mod's folder in mods/ (a trial copy under another name says its own)
 const SHOWN = `${NAME}.shown`;  // shared: the id of the item the pane shows
 const SECTION = "attention-section";   // the sidebar block's id in the layout (install-layout)
@@ -568,11 +568,26 @@ export default class Attention extends View {
     });
   }
 
-  submit(cx, drop) {
+  // The panel's token (attention.py TOKEN, in Herdr's home): it shows the CLI that the owner clicked
+  // here, which a relayed permission prompt needs. Made by install-mod; `token` makes it if missing.
+  async token() {
+    const path = `${appHome()}/cos-panel-token`;
+    let text = await readTextFile(path);
+    if (text === null && this.cli) {
+      try { await this.cli_json(["token"]); } catch { /* the answer says what is missing */ }
+      text = await readTextFile(path);
+    }
+    return (text || "").trim();
+  }
+
+  async submit(cx, drop) {
     const id = this.selected;
-    if (!id) return;
-    const args = drop ? ["drop", id, "--note", this.note ? this.note.value().trim() : ""]
-      : ["answer", id, "--data", JSON.stringify(this.payload())];
+    if (!id || this.busy) return;
+    let token = "";
+    try { token = await this.token(); } catch { /* without it, an ordinary item is answered all the same */ }
+    const pass = token ? ["--panel-token", token] : [];
+    const args = drop ? ["drop", id, "--note", this.note ? this.note.value().trim() : "", ...pass]
+      : ["answer", id, "--data", JSON.stringify(this.payload()), ...pass];
     this.act(drop ? "Dropping" : "Sending", args, cx, (_out, cx) => {
       if (this.discussing?.item === id) this.sendBack(cx, true);
       this.items = (this.items || []).filter((i) => i.id !== id);

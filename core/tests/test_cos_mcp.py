@@ -612,7 +612,7 @@ class Protocol(Base):
         r = self.replies(out)
         init = r[0]["result"]
         self.assertEqual(init["protocolVersion"], "2025-11-25")
-        self.assertEqual(init["capabilities"]["experimental"], {"claude/channel": {}})
+        self.assertEqual(init["capabilities"]["experimental"], {"claude/channel": {}, "claude/channel/permission": {}})
         self.assertIn("initiative_inbox", init["instructions"])
         names = [t["name"] for t in r[1]["result"]["tools"]]
         self.assertIn("list_agents", names)
