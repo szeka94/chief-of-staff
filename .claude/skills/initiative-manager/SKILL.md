@@ -42,6 +42,12 @@ Take every line as the `signals` skill says, with `$MANAGER_HOME/sources/PLAYBOO
 kind: act, journal, re-arm. Your sources watch only your initiative; the watch drops a line tagged
 for another one.
 
+A `news` line is a release note (`core/news/`): read the note it names and follow it. When it
+brings a hub tool, restart yourself to get it: at a quiet moment (no worker waiting on you, nothing
+mid-flight), journal first, then `cos restart <your initiative> manager` from your shell (or the
+hub's `restart`) as the last thing in your turn, and end the turn. You come back on this
+conversation a few seconds later; arm the watch again then.
+
 ## Records
 A restart or a compaction must lose nothing: what you did, decided or learned goes in the journal
 and the state (the `records` skill), not only in chat. There is no second TODO: the manager's

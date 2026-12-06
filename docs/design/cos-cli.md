@@ -16,6 +16,8 @@ for every initiative, and one file per initiative says what those words mean the
 ```
 cos run <i> [word…]     start the parts the words name; no words = the default profile
 cos stop <i> [word…]    stop them, in reverse order; no words = the default profile
+cos restart <i> [manager]   close <i>'s initiative manager's tab, open it again on its conversation
+cos restart --manager   the same for the manager's own tab (👑 manager)
 cos status [<i>]        what runs: every initiative, one line each, or one initiative part by part
 cos new <i> [--folder F] scaffold initiatives/<i>/ (charter, state, initiative.toml) and its space
 cos check [<i>]         validate initiative.toml (every initiative when no name)
@@ -29,6 +31,11 @@ cos check [<i>]         validate initiative.toml (every initiative when no name)
   and `run` exits 1.
 - **`stop` touches only what the words name**: never a part's `needs`, never a tab no part names,
   never the space itself. An agent tab whose agent is working is left alone unless `--force`.
+- **`restart` brings a running session back on its own conversation**, so it has the hub's new
+  tools (the `cos` server's tools are fixed when a session starts) and the skills as they are now,
+  and keeps its context. It closes the tab and opens it again with the same arguments plus
+  `--resume=<session id>`, and a first message that says it was restarted. It takes only the
+  `manager` part, or `--manager`; other parts restart with `stop` and `run`. Below.
 - **`status` reads, never changes anything.** Exit 0 always; `check` is the one that fails.
 - **No `cos add …` grammar.** The manager edits `initiative.toml` directly; `new` scaffolds it and
   `check` validates it.
@@ -176,6 +183,46 @@ The template `core/templates/initiative.toml` is what `cos new` writes.
   to a running stack: `cos run` says so and exits 1. The stack CLI can grow a way to add it.
 - **`up` checks** are whatever exits 0 when the part runs: a port probe works; a stack CLI's own
   "is it up" command is better.
+
+## `cos restart`
+
+Why: a release can add a hub tool, and a manager or initiative manager that runs all day would
+only get it at its next start. Stopping and starting it loses its context; `--resume` keeps it.
+How a session hears that it should restart: the `news` source (`core/news/README.md`).
+
+- **The session id.** Claude Code gives a session's MCP servers its id in
+  `CLAUDE_CODE_SESSION_ID`. Each hub server labels its terminal with it (`cos.session`, beside
+  `cos.role`), so `cos restart` reads the id of the session it is about to close. A session whose
+  hub started before this existed has no label: `cos restart` refuses (nothing to resume) and says
+  how else to do it. `--session <id>` gives one by hand. `--continue` is never used: workers run in
+  the same folder as their initiative manager, so "the newest conversation here" may be theirs.
+- **The tab comes back as `cos run` makes it** (same launcher, `--add-dir`, `--settings`, hub
+  arguments, the channels warning passed, the initiative manager's tab moved first), plus
+  `--resume=<id>`. Its first message tells it to arm its signal watch again and journal the
+  restart. A home with no `.claude/settings.json` (no `MANAGER_HOME` for its session) gets only
+  "carry on": told to arm "the" watch, a session with no home of its own goes looking for one, and
+  can find the live manager's. If the resumed session doesn't come up, cos starts it afresh.
+- **Restarting yourself.** Run from inside the session it restarts (`HC_TERMINAL_ID` is the tab's
+  terminal: the hub's `restart`, or `cos restart` in that session's shell), closing the tab would
+  kill the caller mid-call. So cos starts a copy of itself in a session of its own
+  (`start_new_session`, output in `$XDG_RUNTIME_DIR/cos-hub/restart/<i>.log`) with
+  `--session <its id> --when-idle`, and returns at once. The copy waits until Herdr has seen the
+  agent not working twice in a row (its turn has ended; at most 5 minutes, then it restarts anyway,
+  as asked), then restarts it. Checked in Herdr: a process started that way outlives the tab it
+  was started from; a plain child does not.
+- **A watch left behind.** A Claude Code session's background shells run in sessions of their own,
+  so its `signals.py --wait` may outlive the closed tab. It would keep the home's lock: the new
+  session's watch would exit 3 ("already running") and the old one would print its lines to nobody.
+  `signals.py --wait` writes its pid into `.signals/watch.lock`, and `cos restart` ends (SIGTERM)
+  the watch still holding that lock once the tab is closed. Only that home's session runs its
+  watch, so it can only be the old one. The queue was saved before the watch went to sleep, so
+  nothing is lost.
+- **Not while it works.** A restart from outside (the manager restarting an initiative manager)
+  leaves a working agent alone unless `--force`, as `stop` does; `--when-idle` waits instead.
+- **The rules** (the hub's tool description, the news notes, GUIDE section 13): an initiative
+  manager restarts itself at a quiet moment (no worker waiting on it, nothing mid-flight),
+  journaling first; the manager restarts only after the owner says yes, since its tab is gone for a
+  few seconds.
 
 ## The hub: `cos` as an MCP server
 

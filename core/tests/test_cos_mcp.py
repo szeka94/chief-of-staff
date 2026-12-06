@@ -129,6 +129,12 @@ class Registry(Base):
         self.assertEqual(self.herdr.labels["t6"], {})
         self.assertEqual(hub.discover(self.herdr, self.home).get("t6").role, "other")
 
+    def test_the_session_id_is_registered_for_cos_restart(self) -> None:
+        hub.register(self.herdr, "t6", hub.AGENT, channel=True, session="s-6")
+        self.assertEqual(self.herdr.labels["t6"]["cos.session"], "s-6")
+        hub.unregister(self.herdr, "t6")
+        self.assertNotIn("cos.session", self.herdr.labels["t6"])
+
     def test_a_dead_server_does_not_listen(self) -> None:
         self.herdr.labels["t2"]["cos.pid"] = "999999999"
         self.assertFalse(hub.discover(self.herdr, self.home).get("t2").listens)
@@ -414,6 +420,29 @@ class Agents(Base):
         with self.assertRaisesRegex(cos_mcp.Refused, "never closed from here"):
             manager.close_agent("t2")
 
+    def test_restart_yourself_is_detached_until_your_turn_ends(self) -> None:
+        for home, me, args in ((self.shop, "t2", ["shop"]), (self.home, "t1", ["--manager"])):
+            with self.subTest(me=me):
+                h = self.hub(home, me)
+                spawned = []
+                h.spawn = lambda cmd, env, log: spawned.append(cmd)
+                with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": f"s-{me}"}):
+                    out = h.restart()
+                self.assertIn("End your turn now", out)
+                self.assertEqual(spawned[0][2:], ["restart", *args, "--session", f"s-{me}", "--when-idle"])
+        self.assertEqual(self.herdr.calls, [])
+
+    def test_the_manager_restarts_an_initiative_manager_on_its_conversation(self) -> None:
+        self.herdr.labels["t2"]["cos.session"] = "s-2"
+        out = self.hub(self.home, "t1").restart("shop")
+        self.assertIn("resuming conversation s-2", out)
+        self.assertEqual(self.herdr.tab_argv("shop", "im")[-1], "--resume=s-2")
+        self.assertEqual(self.herdr.tabs("shop")[0], "im")
+
+    def test_an_initiative_manager_restarts_only_itself(self) -> None:
+        with self.assertRaisesRegex(cos_mcp.Refused, "its own initiative only"):
+            self.hub(self.shop, "t2").restart("blog")
+
     def test_no_launcher_no_agent(self) -> None:
         (self.shop / "initiative.toml").write_text(f'folder = "{self.folder}"\n[parts]\nweb = "npm start"\n',
                                                   encoding="utf-8")
@@ -464,6 +493,7 @@ class Protocol(Base):
             srv.serve([json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})])
             return [t["name"] for t in self.replies(out)[0]["result"]["tools"]]
         self.assertIn("new_initiative", names(*self.server(self.home, "t1")))
+        self.assertIn("restart", names(*self.server(self.shop, "t2")))
         self.assertEqual(names(*self.server(self.home, "t6", agent=True)), ["send", "list_agents", "raise", "answer"])
 
     def test_a_push_is_a_channel_notification(self) -> None:

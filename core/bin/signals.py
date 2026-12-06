@@ -84,12 +84,15 @@ def main() -> int:
         return 0
 
     state.mkdir(parents=True, exist_ok=True)
-    lock = open(state / "watch.lock", "w")
+    lock = open(state / "watch.lock", "a+")       # not "w": a second watch must not empty the holder's pid
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         print("signals: a watch is already running for this repo; nothing to do", file=sys.stderr)
         return 3
+    lock.truncate(0)
+    lock.write(f"{os.getpid()}\n")                # whose watch it is: `cos restart` ends one a closed session left
+    lock.flush()
 
     while True:
         watch.poll()
