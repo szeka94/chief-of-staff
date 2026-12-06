@@ -11,6 +11,9 @@
                                             of space S, below the Attention pane P), or resumed there;
                                             with neither, an assistant in the item's initiative,
                                             briefed on it (JSON out)
+    attention.py resume <id>                the agent that raised an answered item, which has ended,
+                                            resumed in a new tab of its initiative's space (JSON out:
+                                            its terminal); run from an initiative manager's home too
     attention.py back --from S:T            every agent Discuss moved into that tab, back to its own;
                                             a conversation it resumed there, closed
     attention.py visitors --from S:T        the terminals Discuss put in that tab (JSON)
@@ -340,6 +343,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("id")
     p.add_argument("--into", help="SPACE:TAB, the ids of the Attention pane's tab: move a running agent there")
     p.add_argument("--below", default="", help="the Attention pane's id: the agent goes below it")
+    p = sub.add_parser("resume", help="resume the agent that raised an answered item, in a new tab of its space")
+    p.add_argument("id", help="the item's id (open or answered)")
     p = sub.add_parser("back")
     p.add_argument("--from", dest="source", required=True, help="SPACE:TAB, the ids of the Attention pane's tab")
     p = sub.add_parser("raise")
@@ -354,8 +359,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--switch", action="store_true", help="switch to it afterwards")
     args = ap.parse_args(argv)
     home = instance.default_home()
+    if args.command == "resume" and instance.load(home).kind == "initiative":
+        home = instance.load(home).parent             # an initiative manager's: the list is its manager's
     queue = Path(os.path.expanduser(args.queue)).resolve() if args.queue else attention.queue_dir(home)
-    as_json = getattr(args, "json", False) or args.command in ("answer", "drop", "discuss", "raise", "back", "visitors")
+    as_json = getattr(args, "json", False) or args.command in ("answer", "drop", "discuss", "raise", "back", "visitors",
+                                                              "resume")
 
     def fail(why: str) -> int:
         if as_json:
@@ -429,6 +437,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             gone = attention.send_all_back(herdr, *tab_ids(args.source))
             print(json.dumps({"ok": f"{len(gone)} back in their own tabs", "back": gone}))
             return 0
+        if args.command == "resume":
+            out = attention.resume(home, queue, args.id, herdr)
+            print(json.dumps(out, ensure_ascii=False))
+            return 1 if "error" in out else 0
         if args.command == "discuss":
             into = tab_ids(args.into) if args.into else None
             out = attention.discuss(home, queue, args.id, herdr, spool, into=into, below=args.below)

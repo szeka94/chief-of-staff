@@ -15,7 +15,8 @@ Your mission says who you are, what you own and your limits. This skill is how y
   `briefs/`, `reports/`, and your own files: `mission.md`, `manager.toml`, `journal.md`, `inbox/`,
   `outbox/`, `sources/`, `overrides/`. `$MANAGER_HOME/core` links to the manager's core.
 - **Paths in the core skills are relative to the home.** `signals`, `records`, `open-agent`,
-  `command-for-owner` and `ask-owner` were written for the manager, which runs in its home. Where
+  `command-for-owner`, `ask-owner` and `attention-answer` were written for the manager, which runs
+  in its home. Where
   one says `core/…`, `sources/…`, `journal.md` or `overrides/…`, read `$MANAGER_HOME/` before it:
   `python3 "$MANAGER_HOME/core/bin/signals.py" --wait`. A command that needs the home as its
   folder runs in a subshell, `(cd "$MANAGER_HOME" && …)`, so your session stays in the repo.
@@ -23,7 +24,7 @@ Your mission says who you are, what you own and your limits. This skill is how y
   your home: a core skill's `docs/…`, `README.md` or `.claude/skills/…` is `<parent>/docs/…` and
   so on. How initiative managers work is `<parent>/docs/GUIDE.md`, sections 12 to 14.
 - **The manager's skills are not yours.** Its procedures (`session-start`, `install`,
-  `route-work`, …) don't load here; the six linked into `$MANAGER_HOME/.claude/skills` do. Your own
+  `route-work`, …) don't load here; the seven linked into `$MANAGER_HOME/.claude/skills` do. Your own
   rules for one of them go in `$MANAGER_HOME/overrides/<skill>.md`. The repo's own skills
   (`/design`, `/pm`, its ticket and release skills) are the initiative's: use them as they say.
 
@@ -101,11 +102,21 @@ What happened, the evidence, your recommendation, links.
 **A decision with options, several questions or a file to read: `raise` it** (the hub's tool),
 instead of a `decision` entry. The owner sees it in Attention with the options as buttons and the
 file beside it, and answers there or in chat; the answer comes back to you through the hub (kind
-`answer` or `dropped`, from `owner`), or into your `inbox/` as a task when you weren't running. Give
+`answer` or `dropped`, from `owner`). Give
 it a stable `key` (raising it again updates it), what it is about, what to decide, your
 recommendation, the `options`, any `questions`, and the `file`. Your workers can `raise` too, when
 they were opened with the hub. When the owner answers you in chat instead, record it with `answer`
 so the item leaves the list. `docs/GUIDE.md` section 15 has the rest.
+
+**Every answer to an item of your initiative comes to you**, whoever raised it: you, a worker, a
+ticket agent, an assistant's item, your outbox decision. The owner's (from the panel or recorded
+from chat) and the decision dispatcher's alike, as a hub message from `owner`, kind `answer` or
+`dropped`, saying who raised it, whether it runs, and its session. Load the `attention-answer`
+skill and follow it: act on your own; relay a worker's with `send` while it runs; resume it
+(`python3 "$MANAGER_HOME/core/bin/attention.py" resume <id>`) or brief a new worker when it has
+ended. Journal each in one line. When you weren't running, the hub kept the answers and delivers
+them, oldest first, when your session starts. An answer you recorded yourself with `answer` isn't
+sent back to you: relay it the same way.
 
 **What is already in Attention: the hub's `attention`.** It lists your initiative's items, only
 yours (the hub enforces it): the open ones by default, `state: answered` for the history (each with
@@ -128,7 +139,9 @@ worktree of its repository), so `list_agents`, `read_agent` and `close_agent` re
 its last tab closes its space. They, and the
 ticket agents your loop starts, message you through the hub (`<channel source="cos"
 sender="<id>">`, or typed in starting `[cos hub]`); answer with `send` to that id. A ticket agent
-reaches only you, so what the manager must hear from it goes up through you.
+reaches only you, so what the manager must hear from it goes up through you. A worker that `raise`s
+an item doesn't get the owner's answer from the hub: it comes to you, and you relay it (above), so
+a worker that waits on one is waiting on you.
 
 ## Git in the home
 The home is inside the manager's git repo. Commit only paths inside it, each staged by name:

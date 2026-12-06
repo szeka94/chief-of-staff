@@ -60,7 +60,8 @@ import instance  # noqa: E402
 import toml_lite  # noqa: E402
 
 AGENT = "initiative-manager"
-SKILLS = ("initiative-manager", "signals", "records", "open-agent", "command-for-owner", "ask-owner")
+SKILLS = ("initiative-manager", "signals", "records", "open-agent", "command-for-owner", "ask-owner",
+          "attention-answer")
 SECRET_KEYS = ("provider", "host", "project_dir", "env", "access", "login")
 MAILBOXES = ("inbox", "outbox")
 TASK = "Load the initiative-manager skill and follow its Starting part."
@@ -292,6 +293,7 @@ def main(argv=None) -> int:
         print("     [parts.manager]")
         print('     launcher = "claude"     # or the initiative\'s own launcher')
         print(f'     task = "{TASK}"')
+        print("     # resume = false        # if the launcher refuses --resume (cos restart then starts it afresh)")
         print("")
         print(f"     Then: python3 {HOME}/core/bin/cos.py check {args.initiative}")
         step += 1

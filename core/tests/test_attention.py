@@ -125,9 +125,16 @@ class Raising(AttentionBase):
 
 
 class Answering(AttentionBase):
+    """Every answer goes to the item's initiative manager (the manager, for an item of no initiative),
+    naming the agent that raised it; never straight to that agent."""
+
     def setUp(self) -> None:
         super().setUp()
         self.raise_as("t3")
+
+    def closed(self, id: str = "shop.pricing-page") -> tuple:
+        [path] = (self.queue / "closed").glob(f"{id}-*.md")
+        return attention.loads(path.read_text()) + (path,)
 
     def test_the_answer_is_checked_against_the_item(self) -> None:
         bad = {
@@ -143,54 +150,56 @@ class Answering(AttentionBase):
             self.assertIn(why, str(ctx.exception))
         self.assertEqual(len(attention.items(self.queue)), 1)       # still open
 
-    def test_an_answer_is_written_closed_and_sent_to_the_agent_that_raised_it(self) -> None:
+    def test_an_answer_goes_to_the_initiative_manager_naming_the_raiser(self) -> None:
         out = self.respond("shop.pricing-page", {"choice": "Ship it", "answers": {"price": "$10", "who": "Ann"},
                                                  "note": "Friday."})
-        self.assertIn("answered", out)
+        self.assertIn("Sent to t2 (initiative manager of shop), which relays it to t3", out)
         self.assertEqual(attention.items(self.queue), [])
-        closed = list((self.queue / "closed").glob("shop.pricing-page-*.md"))
-        self.assertEqual(len(closed), 1)
-        it, body = attention.loads(closed[0].read_text())
+        it, body, path = self.closed()
         self.assertEqual((it["status"], it["answered_via"]), ("answered", "panel"))
         self.assertEqual(it["answer"], {"choice": "Ship it", "answers": {"price": "$10", "who": "Ann"},
                                         "note": "Friday."})
-        self.assertTrue(it["sent_to"].startswith("t3 "))
+        self.assertEqual(it["sent_to"], "t2 (initiative manager of shop)")
+        self.assertTrue(it["delivered"])
         self.assertIn("## Answer", body)
         self.assertIn("Starter price? $10", body)
-        # t3 has no channel: the answer was typed into it at once, from the owner, with no "send" line
-        to, text = self.herdr.sent[-1]
-        self.assertEqual(to, "t3")
-        self.assertTrue(text.startswith("[cos hub] answer from owner (the owner, through Attention)"))
-        self.assertIn("Choice: Ship it", text)
-        self.assertIn(str(closed[0]), text)
+        # never straight to the raiser, t3: to t2, whose hub pushes it in (it listens on a channel)
+        self.assertEqual((self.herdr.sent, self.queued("t3")), ([], []))
+        [msg] = self.messages("t2")
+        self.assertEqual((msg["from"], msg["kind"], msg["title"]), ("owner", "answer", "Pricing page: ship the new tiers?"))
+        for want in ("The owner answered “Pricing page: ship the new tiers?” in Attention.", "Choice: Ship it",
+                     "Note: Friday.", "Raised by: t3 (agent of shop, opened by t2), running now; its session sess-123",
+                     f"The item: shop.pricing-page (key pricing-page), answered in {path}",
+                     "Load the attention-answer skill", "relay this answer to t3 with send"):
+            self.assertIn(want, msg["body"])
+        text = hub.render(msg, typed=False, receiver_has_hub=True)
+        self.assertTrue(text.startswith("answer from owner (the owner, through Attention)"))
         self.assertNotIn("Answer, if it needs one", text)
 
-    def test_a_listening_raiser_gets_it_pushed_by_its_own_hub(self) -> None:
-        self.herdr.labels["t3"].update({"cos.hub": "channel", "cos.pid": str(os.getpid())})
-        self.respond("shop.pricing-page", {"choice": "Wait a week", "answers": {"price": "$9", "who": "Bob"}})
-        self.assertEqual([m["kind"] for m in self.messages("t3")], ["answer"])
-        self.assertEqual(self.herdr.sent, [])
-
-    def test_a_raiser_that_ended_gives_it_to_its_initiative_manager(self) -> None:
+    def test_a_raiser_that_ended_is_named_with_its_session(self) -> None:
         self.herdr.dead.add(self.tab_id("review"))
         self.respond("shop.pricing-page", {"choice": "Ship it", "answers": {"price": "$9", "who": "Ann"}})
-        self.assertEqual([m["kind"] for m in self.messages("t2")], ["answer"])
+        [msg] = self.messages("t2")
+        self.assertIn("Raised by: t3 (agent of shop, opened by t2), which has ended; its session sess-123", msg["body"])
+        self.assertIn("if it has ended, resume it, brief a worker, or do it yourself", msg["body"])
 
-    def test_nobody_running_files_it_in_the_initiative_managers_inbox(self) -> None:
-        self.herdr.dead.update({self.tab_id("review"), self.tab_id("im")})
-        out = self.respond("shop.pricing-page", {"choice": "Ship it", "answers": {"price": "$9", "who": "Ann"}})
-        self.assertIn("filed in", out)
-        entry = next((self.shop / "inbox").glob("*.md"))
-        self.assertEqual(instance.read_entry(entry, "inbox")["kind"], "task")
-        self.assertIn("Choice: Ship it", entry.read_text())
+    def test_a_manager_without_a_channel_has_it_typed_in(self) -> None:
+        self.herdr.labels["t2"]["cos.hub"] = "tools"
+        self.respond("shop.pricing-page", {"choice": "Ship it", "answers": {"price": "$9", "who": "Ann"}})
+        to, text = self.herdr.sent[-1]
+        self.assertEqual(to, "t2")
+        self.assertTrue(text.startswith("[cos hub] answer from owner (the owner, through Attention)"))
+        self.assertIn("Raised by: t3", text)
 
     def test_drop_needs_no_answer_and_says_so(self) -> None:
         self.respond("shop.pricing-page", {"note": "Not now."}, drop=True)
-        closed = next((self.queue / "closed").glob("*.md"))
-        it, body = attention.loads(closed.read_text())
+        it, body, _ = self.closed()
         self.assertEqual(it["status"], "dropped")
         self.assertIn("## Dropped", body)
-        self.assertIn("[cos hub] dropped from owner", self.herdr.sent[-1][1])
+        [msg] = self.messages("t2")
+        self.assertEqual(msg["kind"], "dropped")
+        self.assertIn("The owner dropped", msg["body"])
+        self.assertIn("Dropped: the owner doesn't want to act on it.", msg["body"])
 
     def test_answering_twice_finds_no_open_item(self) -> None:
         self.respond("shop.pricing-page", {}, drop=True)
@@ -211,6 +220,247 @@ class Answering(AttentionBase):
         self.respond("shop.look", {"note": "Looks fine."})
 
 
+class Routing(AttentionBase):
+    """Which manager gets an answer: the item's initiative's, else the manager."""
+
+    def test_an_item_of_no_initiative_goes_to_the_manager(self) -> None:
+        self.raise_as("t6", opened_by="", key="tidy")                # t6 runs outside every initiative
+        self.respond("other.tidy", {"choice": "Ship it", "answers": {"price": "$9", "who": "Ann"}})
+        [msg] = self.messages("t1")
+        self.assertIn("Raised by: t6 (agent outside the initiatives), running now", msg["body"])
+        self.assertIn("relay this answer to t6", msg["body"])
+        self.assertEqual((self.queued("t6"), self.herdr.sent), ([], []))
+
+    def test_an_initiative_without_an_initiative_manager_goes_to_the_manager(self) -> None:
+        self.raise_as("t5", opened_by="", key="post")                # blog has no initiative manager
+        out = self.respond("blog.post", {}, drop=True)
+        self.assertIn("Sent to t1 (manager), which relays it to t5", out)
+        self.assertEqual([m["kind"] for m in self.messages("t1")], ["dropped"])
+
+    def test_the_manager_s_own_item_is_simply_its_answer(self) -> None:
+        self.hub(self.home, "t1").call("raise", item(key="budget"))
+        out = self.respond("manager.budget", {"choice": "Wait a week", "answers": {"price": "$9", "who": "Bob"}})
+        self.assertIn("Sent to t1 (manager)", out)
+        self.assertNotIn("relays", out)
+        [msg] = self.messages("t1")
+        self.assertIn("Raised by: you.", msg["body"])
+        self.assertIn("You raised it: act on it", msg["body"])
+
+    def test_an_initiative_manager_s_own_item_is_its_answer(self) -> None:
+        self.raise_as("t2", agent=False, opened_by="", key="launch")
+        self.respond("shop.launch", {"choice": "Ship it", "answers": {"price": "$9", "who": "Ann"}})
+        [msg] = self.messages("t2")
+        self.assertIn("Raised by: you.", msg["body"])
+
+    def test_its_own_item_from_a_session_since_restarted_is_still_its_own(self) -> None:
+        self.raise_as("t2", agent=False, opened_by="", key="launch")
+        record = attention.load(self.queue, "shop.launch")[0]
+        attention.write(Path(record["path"]), {**{k: v for k, v in record.items() if k in attention.FIELDS},
+                                               "raised_by": "t99"}, "")
+        self.respond("shop.launch", {"choice": "Ship it", "answers": {"price": "$9", "who": "Ann"}})
+        self.assertIn("Raised by: you.", self.messages("t2")[0]["body"])
+
+
+class Pending(AttentionBase):
+    """A manager that isn't running gets its answers when its session starts, in order, once."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.raise_as("t3")
+        self.raise_as("t3", key="second")
+        self.herdr.dead.add(self.tab_id("im"))
+
+    def answer(self, id: str = "shop.pricing-page") -> str:
+        return self.respond(id, {"choice": "Ship it", "answers": {"price": "$9", "who": "Ann"}})
+
+    def start_im(self):
+        self.herdr.dead.discard(self.tab_id("im"))
+        return self.hub(self.shop, "t2")
+
+    def record(self, id: str) -> dict:
+        [path] = (self.queue / "closed").glob(f"{id}-*.md")
+        return attention.loads(path.read_text())[0]
+
+    def test_it_waits_and_nothing_is_filed_or_sent(self) -> None:
+        out = self.answer()
+        self.assertIn("shop's initiative manager isn't running", out)
+        self.assertIn("waits in", out)
+        [entry] = attention.pending(self.queue)
+        self.assertEqual((entry["for"], entry["initiative"]), ("initiative-manager", "shop"))
+        rec = self.record("shop.pricing-page")
+        self.assertIn("pending", rec["sent_to"])
+        self.assertEqual(rec["delivered"], "")
+        self.assertEqual((self.queued("t2"), self.queued("t3"), self.herdr.sent), ([], [], []))
+        self.assertFalse((self.shop / "inbox").is_dir() and list((self.shop / "inbox").glob("*.md")))
+
+    def test_its_session_starting_takes_them_in_order_once(self) -> None:
+        self.answer()
+        self.answer("shop.second")
+        im = self.start_im()
+        self.assertEqual(im.take_pending(), 2)
+        self.assertEqual(attention.pending(self.queue), [])
+        bodies = [m["body"] for m in self.messages("t2")]
+        self.assertEqual(len(bodies), 2)
+        self.assertIn("The item: shop.pricing-page", bodies[0])
+        self.assertIn("The item: shop.second", bodies[1])
+        self.assertIn("Raised by: t3 (agent of shop, opened by t2), running now", bodies[0])
+        rec = self.record("shop.second")
+        self.assertEqual(rec["sent_to"], "t2 (initiative manager of shop), when it started")
+        self.assertTrue(rec["delivered"])
+        self.assertEqual(im.take_pending(), 0)                     # once
+        self.assertEqual(len(self.queued("t2")), 2)
+
+    def test_its_hub_pushes_them_in(self) -> None:
+        self.answer()
+        im = self.start_im()
+        im.take_pending()
+        im.dispatch.run_once()
+        [(content, meta)] = self.pushed["t2"]
+        self.assertEqual((meta["sender"], meta["kind"]), ("owner", "answer"))
+        self.assertIn("Raised by: t3", content)
+
+    def test_only_the_manager_it_is_for_takes_it(self) -> None:
+        self.answer()
+        self.assertEqual(self.hub(self.home, "t1").take_pending(), 0)               # the manager
+        self.assertEqual(self.hub(self.home, "t3", agent=True, opened_by="t2").take_pending(), 0)
+        self.assertEqual(self.shell("t2").take_pending(), 0)                        # no role of its own
+        self.assertEqual(len(attention.pending(self.queue)), 1)
+
+    def test_the_manager_s_own_wait_for_it_too(self) -> None:
+        self.hub(self.home, "t1").call("raise", item(key="budget"))
+        self.herdr.dead.add(self.tab_id("manager"))
+        out = self.respond("manager.budget", {}, drop=True)
+        self.assertIn("the manager isn't running", out)
+        self.herdr.dead.discard(self.tab_id("manager"))
+        self.assertEqual(self.hub(self.home, "t1").take_pending(), 1)
+        [msg] = self.messages("t1")
+        self.assertIn("You raised it", msg["body"])
+
+    def test_without_herdr_it_waits_too(self) -> None:
+        with mock.patch.object(self.herdr, "available", return_value=False):
+            out = self.answer()
+        self.assertIn("Herdr isn't on PATH", out)
+        self.assertEqual(self.start_im().take_pending(), 1)
+
+    def test_the_session_takes_them_only_once_it_has_started(self) -> None:
+        self.answer()
+        im = self.start_im()
+        server = cos_mcp.Server(im, out=io.StringIO())
+        self.assertFalse(server.ready.is_set())
+        server.handle({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        self.assertTrue(server.ready.is_set())
+
+    def test_the_dispatcher_s_decision_waits_too(self) -> None:
+        import dispatch
+        (self.home / "dispatchers").mkdir()
+        (self.home / "dispatchers" / "autopilot.py").write_text(
+            "from dispatch import Dispatcher, Routing\n\n"
+            "class Autopilot(Dispatcher):\n"
+            "    def route(self, item, body, history):\n"
+            "        return Routing('decided', {'note': 'Standing rule.'}, 'manager')\n", encoding="utf-8")
+        (self.home / "manager.toml").write_text('[instance]\nkind = "manager"\n[attention]\ndispatcher = "autopilot"\n')
+        self.raise_as("t3", key="look", options=[], questions=[])
+        self.assertEqual(len(attention.pending(self.queue)), 1)
+        self.start_im().take_pending()
+        [msg] = self.messages("t2")
+        self.assertIn("manager (Attention's decision dispatcher, for the owner) answered", msg["body"])
+        self.assertEqual(dispatch.configured(self.home), "autopilot")
+
+
+class Resume(AttentionBase):
+    """attention.py resume: the raiser that has ended, in a new tab of its initiative's space."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.raise_as("t3")
+        self.respond("shop.pricing-page", {"choice": "Ship it", "answers": {"price": "$9", "who": "Ann"}})
+        popen = mock.patch.object(attention.subprocess, "Popen")      # never a real `hub.py confirm`
+        self.popen = popen.start()
+        self.addCleanup(popen.stop)
+
+    def resume(self) -> dict:
+        return attention.resume(self.home, self.queue, "shop.pricing-page", self.herdr, self.clock.sleep, self.clock)
+
+    def test_a_running_raiser_is_sent_it_not_resumed(self) -> None:
+        self.assertIn("t3 is running: send it the answer instead", self.resume()["error"])
+
+    def test_an_ended_one_is_resumed_in_its_space_with_the_hub(self) -> None:
+        self.herdr.dead.add(self.tab_id("review"))
+        out = self.resume()
+        command, args = self.herdr.calls[-1]
+        self.assertEqual((command, args["space"], args["name"], args["folder"]),
+                         ("tab.new", "sp-shop", "resumed: pricing-page", os.getcwd()))
+        self.assertEqual(args["argv"][:4], ["sh", "-l", "--resume", "sess-123"])
+        cfg = json.loads(next(a for a in args["argv"] if a.startswith("--mcp-config="))[len("--mcp-config="):])
+        self.assertEqual(cfg["mcpServers"]["cos"]["args"][-3:], ["--agent", "--opened-by", "t2"])
+        self.assertEqual((out["space"], out["tab"]), ("shop", "resumed: pricing-page"))
+        self.assertTrue(out["opened"])
+        self.popen.assert_called_once()
+        self.assertIn("already", self.resume()["error"])           # not twice
+
+    def test_without_a_session_it_says_so(self) -> None:
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": ""}):
+            self.raise_as("t3", key="other")
+        self.respond("shop.other", {"choice": "Ship it", "answers": {"price": "$9", "who": "Ann"}})
+        self.herdr.dead.add(self.tab_id("review"))
+        out = attention.resume(self.home, self.queue, "shop.other", self.herdr, self.clock.sleep, self.clock)
+        self.assertIn("left no session id", out["error"])
+
+
+class PendingSignal(AttentionBase):
+    """attention_pending: the backstop when a manager doesn't start."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        spec = importlib.util.spec_from_file_location("attention_pending", ROOT / "core" / "sources" /
+                                                      "attention_pending.py")
+        self.mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.mod)
+        self.src = self.mod.AttentionPending()
+        self.src.name, self.src.home, self.src.herdr = "attention_pending", self.home, self.herdr
+        self.now = [time_now()]
+        self.src.now = lambda: self.now[0]
+        self.raise_as("t3")
+        self.herdr.dead.add(self.tab_id("im"))
+        self.respond("shop.pricing-page", {"choice": "Ship it", "answers": {"price": "$9", "who": "Ann"}})
+
+    def test_it_says_so_once_after_fifteen_minutes(self) -> None:
+        memory = {}
+        self.assertEqual(self.src.poll(memory), [])
+        self.now[0] += self.mod.WAIT + 1
+        [line] = self.src.poll(memory)
+        self.assertEqual((line.kind, line.level, line.tag), ("attention_pending", "important", "shop"))
+        self.assertIn("“Pricing page: ship the new tiers?” has waited 15 min for shop's initiative manager, "
+                      "which isn't running", line.text)
+        self.assertIn("start it", line.action)
+        self.assertEqual(self.src.poll(memory), [])                 # once
+
+    def test_delivered_it_is_forgotten(self) -> None:
+        memory = {}
+        self.now[0] += self.mod.WAIT + 1
+        self.src.poll(memory)
+        self.herdr.dead.discard(self.tab_id("im"))
+        self.hub(self.shop, "t2").take_pending()
+        self.assertEqual(self.src.poll(memory), [])
+        self.assertEqual(memory["said"], [])
+
+    def test_a_running_manager_that_has_not_taken_it(self) -> None:
+        self.herdr.dead.discard(self.tab_id("im"))
+        self.now[0] += self.mod.WAIT + 1
+        [line] = self.src.poll({})
+        self.assertIn("which runs but hasn't taken it", line.text)
+        self.assertIn("cos restart", line.action)
+
+    def test_nothing_in_an_initiative_manager_s_home(self) -> None:
+        self.src.home = self.shop
+        self.now[0] += self.mod.WAIT + 1
+        self.assertEqual(self.src.poll({}), [])
+
+    def test_it_is_a_default_source(self) -> None:
+        from watch import load_sources
+        self.assertIn("attention_pending", [s.name for s in load_sources(ROOT / "core" / "sources")])
+
+
 class AnswerTool(AttentionBase):
     """The hub's `answer`: an answer the owner gave in chat, recorded by an agent."""
 
@@ -225,9 +475,10 @@ class AnswerTool(AttentionBase):
             blog.call("answer", self.payload)
         self.assertIn("an agent sees its own items only", str(ctx.exception))
         out = self.hub(self.home, "t1").call("answer", self.payload)
-        self.assertIn("Sent to t3", out)
+        self.assertIn("Sent to t2 (initiative manager of shop), which relays it to t3", out)
         closed = next((self.queue / "closed").glob("*.md"))
-        self.assertEqual(attention.loads(closed.read_text())[0]["answered_via"], "chat, recorded by t1")
+        it = attention.loads(closed.read_text())[0]
+        self.assertEqual((it["answered_via"], it["recorded_by"]), ("chat, recorded by t1", "t1"))
 
     def test_an_initiative_manager_answers_its_own_initiatives_items_only(self) -> None:
         self.hub(self.home, "t1").call("raise", item(key="budget"))
@@ -235,13 +486,24 @@ class AnswerTool(AttentionBase):
         with self.assertRaises(Exception) as ctx:
             im.call("answer", {**self.payload, "id": "manager.budget"})
         self.assertIn("is not shop's", str(ctx.exception))
-        self.assertIn("Sent to t3", im.call("answer", self.payload))
+        im.call("answer", self.payload)
 
-    def test_the_raiser_recording_it_is_not_sent_its_own_answer(self) -> None:
+    def test_an_initiative_manager_recording_it_is_not_sent_it_back(self) -> None:
+        out = self.hub(self.shop, "t2").call("answer", self.payload)
+        self.assertIn("Not sent: you are shop's initiative manager and recorded it; relay it to t3, which raised "
+                      "it (the attention-answer skill)", out)
+        self.assertEqual((self.queued("t2"), self.queued("t3"), self.herdr.sent), ([], [], []))
+        closed = next((self.queue / "closed").glob("*.md"))
+        self.assertEqual(attention.loads(closed.read_text())[0]["sent_to"], "t2 (initiative manager of shop, recorded it)")
+
+    def test_the_raiser_recording_it_tells_its_initiative_manager_nothing_to_relay(self) -> None:
         out = self.hub(self.home, "t3", agent=True, channel=False, opened_by="t2").call("answer", self.payload)
-        self.assertNotIn("Sent to", out)
-        self.assertEqual(self.herdr.sent, [])
-        self.assertEqual(self.queued("t3"), [])
+        self.assertIn("Sent to t2", out)
+        self.assertNotIn("relays it", out)
+        self.assertEqual((self.queued("t3"), self.herdr.sent), ([], []))
+        [msg] = self.messages("t2")
+        self.assertIn("t3 recorded this answer itself, from the owner's chat with it: it has it. Nothing to relay",
+                      msg["body"])
 
     def test_the_same_checks_as_the_panel(self) -> None:
         with self.assertRaises(Exception) as ctx:
@@ -1330,7 +1592,7 @@ class Assistant(SplitBase):
         item_path = str(self.queue / "shop.pricing-page.md")
         for want in ("in shop", "id `shop.pricing-page`, key `pricing-page`", item_path, "## Details",
                      "The numbers.", 'title: "Pricing page: ship the new tiers?"', str(self.folder),
-                     "the same key, `pricing-page`", "shop's initiative manager (or t3, if it runs again)",
+                     "the same key, `pricing-page`", "shop's initiative manager, which relays it to t3",
                      "Merge, deploy", "the charter"):
             self.assertIn(want, text)
 

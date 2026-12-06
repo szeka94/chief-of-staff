@@ -896,7 +896,7 @@ export default class Attention extends View {
         `${more ? "On to the next item" : "Close Attention"}: what you typed here goes`,
         (_e, cx) => this.moveOn(gone.id, gone.before, cx)))
       : row
-        .child(button("attention-submit", "Submit", true, "Send the answer to the agent that raised it",
+        .child(button("attention-submit", "Submit", true, "Send the answer to its initiative manager (or the manager), which relays it",
           (_e, cx) => this.submit(cx, false)))
         .child(endable && d.item === this.selected
           ? button("attention-discuss", "End", false, d.assistant ? "Close the assistant below (Discuss resumes it)"

@@ -5,7 +5,7 @@ A default source, on the manager's side: it reads the outbox/ of every initiativ
 initiative manager, and makes one item for each entry of kind `decision`, keyed on the entry's file,
 so it is made once (an item answered or dropped is never made again), and passes the decision
 dispatcher (core/lib/dispatch.py) like any other item. The answer goes back through the hub to that
-initiative manager, or into its inbox/ when it isn't running.
+initiative manager, or waits for it in attention/pending/ until it runs.
 
 It makes no lines of its own: initiative_report already brings the decision in. An entry it can't
 read is initiative_report's to report. It never changes the outbox.

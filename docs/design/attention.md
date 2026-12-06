@@ -118,12 +118,33 @@ answered with one of its options or, where it allows one, typed text. Then:
 
 1. the answer is written into the item (front matter, and an `## Answer` section in the body);
 2. the item moves to `attention/closed/`, so it leaves the list;
-3. the hub sends the answer to the agent that raised it, as a message from `owner` (kind `answer`,
-   or `dropped`); when that agent has ended, to its initiative manager; when that isn't running
-   either, it is filed in the initiative manager's inbox as a task. An item the manager raised
-   goes to the manager. The item records whom it went to.
+3. the hub sends the answer to a manager, as a message from `owner` (kind `answer`, or `dropped`),
+   never straight to the agent that raised it: to the item's initiative manager when its
+   initiative has one (`initiatives/<i>/manager.toml`), else to the manager (an item of no
+   initiative, the manager's own, or one of an initiative without an initiative manager). The
+   message names the agent that raised it (its id and what it is, whether it runs now, its
+   session id) and the item (its id, key and closed file), and says what to do: relay it, act on
+   it when that manager raised it, or nothing to relay when the raiser recorded it itself;
+4. that manager follows the `attention-answer` skill: it relays the answer with `send` while the
+   raiser runs; when it has ended, resumes it (`attention.py resume <id>`, the raiser's
+   conversation in a new tab of its initiative's space, with the hub, as Discuss resumes one) when
+   the work needs its context, else briefs a new worker or does it itself; and journals it.
 
-The receiver gets the item's path, so it can read the whole thing again.
+An answer the manager recorded itself (`answer` from chat) isn't sent back to it: the tool's reply
+says to relay it. The item records whom it went to (`sent_to`) and when it reached that manager
+(`delivered`).
+
+**Never lost.** When that manager isn't running (or Herdr can't be read), the answer waits in
+`attention/pending/`, one small JSON file each (`{for, initiative, item, queued}`, named so that
+the names sort oldest first). The hub server of that manager's session (cos-mcp, `--home` its
+home, so it knows its role) looks there on each pass once the session has started (after
+`notifications/initialized`): it claims each of its own by a rename, puts the message in its own
+mailbox in the spool (built then, so "running now" is fresh), notes `sent_to` and `delivered` in
+the item, and deletes the file; its next pass pushes them in through the channel, which wakes the
+session. A ledger entry in the spool makes each one go in once even if a server dies halfway. The
+`attention_pending` source (manager's home) is the backstop: an important line, once per answer,
+when one has waited 15 minutes, saying whether its manager runs and what to do (start it; else
+relay it yourself and delete the file).
 
 ## Before it reaches the owner: the decision dispatcher
 
@@ -155,7 +176,7 @@ wake, so it works for sessions already running. It keys the item on the entry's 
 entry older than a week isn't news on its first poll. The item is kind `decision`, its body the
 entry's (without its front matter), its file the entry, its About the entry's first paragraph (a
 generic line when it starts with a list); it records no raiser, so the answer goes to that
-initiative manager (or its inbox).
+initiative manager as its own (or waits for it in `pending/`).
 
 ## Where items live
 
@@ -166,6 +187,8 @@ attention/
   shop.pricing-page.md          open
   closed/
     shop.pricing-page-20301214-1530.md      answered or dropped: kept, never deleted
+  pending/
+    <ns>-shop.pricing-page-20301214-1530.json   an answer waiting for its manager to start
 ```
 
 `attention/` is the fork's own (bin/manager's `FORK_LOCAL`), like `asks/`.
@@ -201,7 +224,9 @@ Every front-matter value is one line of JSON (strings quoted, lists and objects 
 header is also valid YAML, and the reader never guesses at quoting. After an answer the header
 also has `answered` (time), `answer` (`{"choice", "answers", "note"}`), `answered_via` (panel, the
 agent that recorded it, or `dispatcher <name>`), `decided_by` (`owner`, or who the dispatcher says
-decided) and `sent_to`; the status is `answered` or `dropped`. `closed/` keeps every one: it is the
+decided), `recorded_by` (the agent that recorded a chat answer), `sent_to` (the manager it went to,
+or "pending") and `delivered` (when it reached that manager; empty while pending); the status is
+`answered` or `dropped`. `closed/` keeps every one: it is the
 history a decision dispatcher learns from. (Items closed before `decided_by` existed were all the
 owner's.)
 
@@ -220,6 +245,9 @@ python3 core/bin/attention.py discuss <id> [--into S:T --below P]   what Discuss
 python3 core/bin/attention.py back --from S:T         every agent Discuss moved into that tab, back home;
                                                       a conversation it resumed there, closed
 python3 core/bin/attention.py visitors --from S:T     which terminals in that tab Discuss put there
+python3 core/bin/attention.py resume <id>             the raiser of an answered item, which has ended, resumed
+                                                      in a new tab of its initiative's space (a manager
+                                                      relaying an answer; works from an initiative manager's home)
 python3 core/bin/attention.py raise                   an item as JSON on stdin (from a shell, without the hub),
                                                       then the decision dispatcher
 python3 core/bin/attention.py version [--json]        the protocol it speaks (the mod checks it against its own)
@@ -396,7 +424,7 @@ an agent of the item's initiative whose one job is to talk the item over with th
   and follow it.").
 - **On the item:** `assistant` (its terminal), `assistant_session`, `assistant_brief`. Its `raise`
   changes the item and keeps it the raiser's: `raised_by`, `session` and the rest stay, so the
-  answer goes where it went (the raiser if it runs again, else the initiative manager), and the
+  answer still names the raiser to the initiative manager, and the
   hub doesn't let the assistant `answer` it. The raiser's own update keeps the assistant's fields. The
   panel doesn't count these fields as a change of the item (no "the item changed").
 - **The next Discuss:** the raiser running again comes first, as always. Then the assistant, if
@@ -416,6 +444,16 @@ an agent of the item's initiative whose one job is to talk the item over with th
 
 - **Items are files in the home, not hub messages.** The list survives restarts and reboots, and
   can be read with any editor; the hub's spool (in `$XDG_RUNTIME_DIR`) does not.
+- **Every answer goes through a manager.** At first the answer went to the agent that raised the
+  item, and only when it had ended to its initiative manager, or into that one's inbox, and an
+  item of no initiative answered while the manager was down reached no one. The owner chose one
+  path: always the item's initiative manager (the manager, outside the initiatives), which relays
+  it. It always knows what the owner decided, an agent that has ended is resumed or replaced
+  rather than just told, and every answer passes the one place where recurring patterns can be
+  noticed (later, policy lines for the dispatcher). The cost is a hop when the raiser still runs,
+  and a wake of the manager per answer. It wakes it on purpose: the delivery is the hub's channel
+  push, as for any message, not a queued report. While that manager is down the answer waits in
+  `pending/` and its own hub puts it in when it starts, so nothing is lost; the inbox path is gone.
 - **Answers travel as hub messages, from `owner`.** The receiver is told it comes from the owner
   through Attention, not from an agent, and the message has no "answer it with send" line: the
   owner reads the agent's tab, not its messages.

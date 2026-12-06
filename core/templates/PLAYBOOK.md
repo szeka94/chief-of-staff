@@ -99,6 +99,17 @@ is gone.
   <reason>; fixing it" or what they must do), and the open items from `attention.py list` in the
   meantime. `attention_up` and `attention_mod_link` only in the briefing, if at all.
 
+## attention_pending (important)
+Sent by `core/sources/attention_pending.py` (a core default, manager's home only). Every answer
+{{owner}} gives in Attention goes to the item's initiative manager (to you, for an item of no
+initiative); when that one isn't running, the answer waits in `attention/pending/` until its
+session starts. This line says one has waited 15 minutes: the item, for whom, and whether it runs.
+- **Do:** what the line's action says. Not running: start it (the hub's `start <i>` with
+  `["manager"]`); its hub delivers the answer as it starts. It can't start, or it runs and hasn't
+  taken it: follow the `attention-answer` skill yourself for that answer, then delete the pending
+  file the line names.
+- **Reaches {{owner}}:** only if the answer can't be acted on (in the briefing, one line).
+
 ## news (info)
 Sent by `core/sources/news.py` (a core default, in the manager's home and in every initiative
 manager's) once for each release note in `core/news/` that is for this home: a release changed how
@@ -117,6 +128,17 @@ Every item goes to {{owner}} meanwhile (nothing is lost); said once until the pr
   `dispatchers/<name>.py` (`docs/design/attention-dispatch.md`), or set it back to `passthrough`.
 - **Reaches {{owner}}:** in the briefing, in one line, if they chose that dispatcher: it is off
   until fixed, and their items come to them meanwhile.
+
+## restart_failed (important)
+Dropped by `cos restart` (`core/bin/cos.py`) when the tab it restarted runs no Claude Code a minute
+later, neither on its conversation nor started afresh: an initiative manager (tagged with its
+initiative) or the manager is down. The line says why and the tab's last lines.
+- **Do:** read its tab (`hc read <address>`) if the line's reason isn't enough, then run the action
+  once (`cos run <i> manager`). A launcher that only refuses `--resume` never gets here (cos already
+  started it afresh): this one failed a fresh start too, so if `cos run` fails as well the launcher
+  is broken: don't loop on it.
+- **Reaches {{owner}}:** in the briefing when `cos run` brought it back; at once, in one line with what
+  the tab shows, when it didn't (a broken launcher is theirs to fix).
 
 <!-- Copy this block for each kind:
 

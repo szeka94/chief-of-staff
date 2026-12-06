@@ -153,9 +153,15 @@ class Hub:
         out += [
             ("raise", "Put something that needs the owner in their Attention list in Herdr: a review, an "
              "approval, a merge, an error, a question. They see it with the others, read it beside the "
-             "list, and answer with buttons, or open this conversation to talk it over. The answer comes "
-             "back to you through the hub (kind answer, or dropped), from owner. The same key again "
-             "updates the item. Use it, not send, when the owner has to choose or read something.",
+             "list, and answer with buttons, or open this conversation to talk it over. "
+             + {MANAGER: "The answer comes back to you through the hub (kind answer, or dropped, from owner). ",
+                INITIATIVE_MANAGER: "The answer comes back to you through the hub (kind answer, or dropped, "
+                                    "from owner). "}.get(self.role or "",
+                                                         "The answer comes back to you through your initiative "
+                                                         "manager (the manager, outside the initiatives), which "
+                                                         "relays it with send. ")
+             + "The same key again updates the item. Use it, not send, when the owner has to choose or read "
+             "something.",
              _schema({"key": {**S, "description": "stable id: a-z, 0-9, -; the same key updates the item"},
                       "title": {**S, "description": "one line, at most 120 characters"},
                       "kind": {**S, "enum": list(attention.KINDS)},
@@ -173,7 +179,9 @@ class Hub:
                       "body": {**S, "description": "Markdown: the details, the evidence"}},
                      ["key", "title", "kind", "about", "decide"]), self.raise_item),
             ("answer", "Record the owner's answer to an Attention item when they gave it in chat, not in "
-             "the panel: the same checks, it leaves the list, and it goes to the agent that raised it. "
+             "the panel: the same checks, it leaves the list, and it goes to the item's initiative manager "
+             "(the manager, for an item of no initiative), naming the agent that raised it, to relay; not "
+             "back to you when you are that manager (then relay it yourself: the attention-answer skill). "
              "The manager: any item; an initiative manager: its initiative's; an agent: the ones it raised.",
              _schema({"id": {**S, "description": "the item's id, like shop.pricing-page (raise returns it)"},
                       "choice": {**S, "description": "one of its options"},
@@ -385,10 +393,12 @@ class Hub:
         routed, said = dispatch.run(self.manager_home, queue, id, self.herdr, self.spool)
         if routed == dispatch.DECIDED:
             return f"{'raised' if new else 'updated'} {id}, and {said}"
+        back = ("comes back to you through the hub" if me.role in (MANAGER, INITIATIVE_MANAGER) else
+                "comes back to you through your initiative manager (the manager, outside the initiatives), "
+                "which relays it" + ("" if me.id else ": this session has no Herdr id, so it may brief "
+                                     "another agent instead"))
         return (f"{'raised' if new else 'updated'} {id}: it is in the owner's Attention list. Their answer "
-                "comes back to you through the hub" + ("" if me.id else
-                                                       " (to your initiative manager: this session has no Herdr id)")
-                + (f"\n\n{said}" if said else ""))
+                + back + (f"\n\n{said}" if said else ""))
 
     def answer(self, id: str, choice: str = "", answers: Optional[dict] = None, note: str = "",
                drop: bool = False) -> str:
@@ -407,6 +417,22 @@ class Hub:
                                      self.herdr, self.spool, recorder=me.id)
         except ValueError as exc:
             raise Refused(str(exc)) from None
+
+    def take_pending(self) -> int:
+        """The answers kept for this manager while it wasn't running (attention.take_pending), put in
+        its own mailbox: the next pass pushes them into the session. A manager's session only."""
+        if not self.me or self.role not in (MANAGER, INITIATIVE_MANAGER):
+            return 0
+        initiative = self.inst.initiative if self.role == INITIATIVE_MANAGER else ""
+        queue = attention.queue_dir(self.manager_home)
+        if not any(p.get("for") == self.role and (p.get("initiative") or "") == initiative
+                   for p in attention.pending(queue)):
+            return 0                            # the usual case: one listing, nothing more
+        try:
+            d: Optional[Directory] = hub.discover(self.herdr, self.manager_home) if self.herdr.available() else None
+        except (HerdrError, OSError, ValueError):
+            d = None
+        return len(attention.take_pending(self.manager_home, self.role, initiative, self.me, self.spool, d))
 
     def attention(self, state: str = "open", initiative: str = "", limit: int = 20, id: str = "") -> str:
         me = self.me_or_role()
@@ -625,6 +651,7 @@ class Server:
     def __init__(self, hub: Hub, out=None) -> None:
         self.hub, self.out = hub, out or sys.stdout
         self.write_lock = threading.Lock()
+        self.ready = threading.Event()       # the session has started: what waits for it may go in
         hub.notify = self.channel
 
     def write(self, message: dict) -> None:
@@ -653,6 +680,8 @@ class Server:
 
     def handle(self, msg: dict) -> Optional[dict]:
         method, mid = msg.get("method"), msg.get("id")
+        if method in ("notifications/initialized", "tools/list"):
+            self.ready.set()
         if mid is None:                       # a notification: nothing to answer
             return None
         if method == "initialize":
@@ -683,6 +712,12 @@ class Server:
 
     def watch(self, stop: threading.Event) -> None:
         while not stop.wait(POLL):
+            if self.ready.is_set():
+                try:
+                    with self.hub.lock:
+                        self.hub.take_pending()  # answers kept while this manager wasn't running
+                except Exception as exc:      # noqa: BLE001 - never stops the delivery below
+                    print(f"cos-mcp: pending answers: {exc}", file=sys.stderr)
             try:
                 with self.hub.lock:
                     self.hub.dispatch.run_once()
