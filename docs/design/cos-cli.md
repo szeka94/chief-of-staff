@@ -127,6 +127,11 @@ what `run` and `stop` use with no words; an initiative with no `default` needs w
   isn't open, cos starts the `space_by` part (if it isn't running) and joins the space it builds;
   if none appears, the tab part fails. Reason: a stack CLI looks its space up its own way, may not
   see one that `space.new` made, and builds a second one with the same name beside it.
+- **No second space.** Before `space.new`, cos looks for a space open on the initiative's folder
+  under another name. If there is one, it makes nothing, fails the tab part, and says what to set
+  (`space = "<that name>"`, `space_by = "<the part>"`). Reason: a stack CLI that names its space its
+  own way (`shop-local`) and an initiative.toml that doesn't say so left two spaces for one
+  initiative.
 - **Running** means: for a tab part, a tab of that name in the space with a live terminal (`hc ls
   --json`); for a command part with `up`, its `up` exits 0 within 10 s.
 - **Stop** closes the part's tab (`tab.close`, confirmed) or runs its `stop`. Nothing else. cos
