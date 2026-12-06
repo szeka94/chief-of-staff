@@ -332,7 +332,7 @@ class MovingHerdr(FakeHerdr):
             if tab is None:
                 tab = {"id": place["herdr.tab"], "name": str(len(space["tabs"]) + 1), "terminals": []}
                 space["tabs"].append(tab)
-            tab["terminals"].append(self.parked.pop(address))
+            tab["terminals"].append({**self.parked.pop(address), "pane": f"adopt:p:{address}"})
         return {"ok": True}
 
 
@@ -367,6 +367,8 @@ class DiscussSplit(AttentionBase):
         self.assertEqual(self.herdr.labels["t3"]["attention.tab"], review)
         self.assertEqual(self.herdr.labels["t3"]["attention.index"], "2")
         self.assertIn("discussing", self.messages("t3")[-1]["title"])
+        rename = [a for c, a in self.herdr.calls if c == "pane.rename"]
+        self.assertEqual(rename[-1]["name"], f"review · {attention.PANE_WARNING}")      # its header warns
 
         self.assertEqual(attention.send_all_back(self.herdr, *self.into, sleep=self.clock.sleep, clock=self.clock),
                          ["t3"])
@@ -423,6 +425,41 @@ class DiscussSplit(AttentionBase):
         self.assertNotIn("terminal.park", [c for c, _ in self.herdr.calls])
 
 
+class Scope(AttentionBase):
+    """An initiative's space shows its items; any other space, all of them."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.raise_as("t3")                                                 # shop
+        self.raise_as("t5", opened_by="", key="draft")                     # blog
+        self.hub(self.home, "t1").call("raise", item(key="budget"))         # the manager's
+
+    def listed(self, *args: str) -> dict:
+        out = io.StringIO()
+        with redirect_stdout(out), mock.patch.dict(os.environ, {"MANAGER_HOME": str(self.home)}):
+            self.assertEqual(cli.main(["list", "--json", *args]), 0)
+        return json.loads(out.getvalue())
+
+    def test_an_initiative_s_space_shows_its_items(self) -> None:
+        out = self.listed("--space", "shop")
+        self.assertEqual(([i["id"] for i in out["items"]], out["scope"], out["total"]), (["shop.pricing-page"], "shop", 3))
+        out = self.listed("--space", "shop", "--all")
+        self.assertEqual((len(out["items"]), out["scope"], out["all"]), (3, "shop", True))
+
+    def test_any_other_space_shows_all(self) -> None:
+        for space in (hub.MANAGER_SPACE, "misc", ""):
+            out = self.listed("--space", space) if space else self.listed()
+            self.assertEqual((len(out["items"]), out["scope"]), (3, ""))
+
+    def test_the_space_is_cos_s(self) -> None:
+        (self.shop / "initiative.toml").write_text(
+            'space = "Shop HQ"\n' + (self.shop / "initiative.toml").read_text(), encoding="utf-8")
+        self.assertEqual(attention.scope_of_space(self.home, "Shop HQ"), "shop")
+        self.assertEqual(attention.scope_of_space(self.home, "shop"), "")
+        self.assertEqual(self.listed("--space", "x")["spaces"]["shop"], "Shop HQ")
+        self.assertEqual(attention.spaces_of(self.home)["blog"], "blog")
+
+
 class Decisions(AttentionBase):
     """An initiative manager's decision in its outbox is also an item, made once."""
 
@@ -458,6 +495,27 @@ class Decisions(AttentionBase):
         self.assertEqual(attention.items(self.queue), [])
         self.assertEqual([m["kind"] for m in self.messages("t2")], ["answer"])     # to its initiative manager
 
+    def test_the_about_is_the_entry_s_first_paragraph_and_the_text_shows_once(self) -> None:
+        path = instance.write_entry(self.shop / "outbox", "decision", "shop", "Which provider?",
+                                    "Stripe costs less; Adyen has the local methods.\n- A: Stripe\n- B: Adyen\n")
+        os.utime(path, (time_now() - 60, time_now() - 60))
+        self.source().poll({})
+        [it] = attention.items(self.queue)
+        self.assertEqual(it["about"], "Stripe costs less; Adyen has the local methods.")
+        out = io.StringIO()
+        with redirect_stdout(out), mock.patch.dict(os.environ, {"MANAGER_HOME": str(self.home)}):
+            cli.main(["--queue", str(self.queue), "show", it["id"], "--json"])
+        shown = json.loads(out.getvalue())
+        self.assertFalse(shown["body"].startswith("---"))
+        self.assertEqual((shown["preview"]["same_as_body"], shown["preview"]["text"]), (True, ""))
+        self.assertEqual(shown["preview"]["path"], str(path))                 # its "open" link stays
+
+    def test_an_entry_that_starts_with_a_list_keeps_the_plain_about(self) -> None:
+        path = instance.write_entry(self.shop / "outbox", "decision", "shop", "Which?", "- A\n- B\n")
+        os.utime(path, (time_now() - 60, time_now() - 60))
+        self.source().poll({})
+        self.assertEqual(attention.items(self.queue)[0]["about"], "shop's initiative manager asks for a decision.")
+
     def test_old_entries_are_not_news_on_the_first_poll(self) -> None:
         path = self.entry("decision", "Old question")
         os.utime(path, (OLD, OLD))
@@ -492,6 +550,17 @@ class Files(unittest.TestCase):
         text = (self.queue / "acme.pricing-page.md").read_text()
         self.assertIn('options: ["Ship it", "Wait a week"]\n', text)
         self.assertIn('created: "2030-03-10T14:05:00"\n', text)
+
+    def test_a_markdown_file_s_front_matter_is_not_shown(self) -> None:
+        md = self.root / "entry.md"
+        md.write_text("---\nkind: decision\ninitiative: shop\ntitle: Which?\n---\nThe question.\n")
+        self.assertEqual(attention.preview(str(md))["text"], "The question.\n")
+        self.assertEqual(attention.strip_front_matter("Text\n---\nmore\n---\n"), "Text\n---\nmore\n---\n")
+
+    def test_first_paragraph(self) -> None:
+        self.assertEqual(attention.first_paragraph("## Why\n\nOne line\nand two.\n\nNext."), "One line and two.")
+        self.assertEqual(attention.first_paragraph("- a list\n"), "")
+        self.assertTrue(attention.first_paragraph("word " * 300).endswith(" …"))
 
     def test_preview_by_type(self) -> None:
         md, log, code, html = (self.root / n for n in ("a.md", "run.log", "x.py", "p.html"))

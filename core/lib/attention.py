@@ -257,6 +257,56 @@ def raise_item(queue: Path, fields: dict, raiser: dict,
     return id, new
 
 
+# --- Markdown helpers ---------------------------------------------------------------------------------
+
+FRONT_MATTER = re.compile(r"\A\ufeff?---[ \t]*\r?\n.*?^---[ \t]*\r?$\n?", re.S | re.M)
+
+
+def strip_front_matter(text: str) -> str:
+    """Markdown without a leading `---` block: rendered, it would be a setext heading of its fields."""
+    return FRONT_MATTER.sub("", text, count=1)
+
+
+def first_paragraph(body: str, limit: int = 600) -> str:
+    """The first paragraph of prose: its lines up to a blank line, a list item or a heading."""
+    lines: List[str] = []
+    for line in body.splitlines():
+        bare = line.strip()
+        if not bare or re.match(r"([-*+]|\d+[.)]|#{1,6}|>|```)(\s|$)", bare):
+            if lines:
+                break
+            if bare.startswith("#") or not bare:
+                continue
+            return ""                            # it starts with a list or a quote: no paragraph
+        lines.append(bare)
+    text = " ".join(lines)
+    return text if len(text) <= limit else text[:limit].rsplit(" ", 1)[0] + " …"
+
+
+# --- where an initiative's items show ------------------------------------------------------------------
+
+def spaces_of(home: Path) -> Dict[str, str]:
+    """initiative → its Herdr space, as cos names it: initiative.toml's `space`, else its name."""
+    import initiative as ini_lib
+    out: Dict[str, str] = {}
+    for name in ini_lib.names(home):
+        try:
+            out[name] = ini_lib.load(home, name).space or name
+        except (OSError, ValueError):
+            out[name] = name
+    try:
+        for name in instance.initiative_managers(home):
+            out.setdefault(name, name)
+    except (OSError, ValueError):
+        pass
+    return out
+
+
+def scope_of_space(home: Path, space: str) -> str:
+    """The initiative whose space this is, or "" (the manager's space, or no initiative's): all items."""
+    return next((name for name, s in sorted(spaces_of(home).items()) if s == space), "") if space else ""
+
+
 # --- decisions in an initiative manager's outbox ---------------------------------------------------
 
 def from_decision(queue: Path, entry_path: Path, initiative: str, meta: Dict[str, str],
@@ -267,9 +317,9 @@ def from_decision(queue: Path, entry_path: Path, initiative: str, meta: Dict[str
     id = item_id(initiative, key)
     if path_of(queue, id).exists() or any((queue / CLOSED).glob(f"{id}-*.md")):
         return None
-    body = entry_path.read_text(encoding="utf-8").split("---", 2)[-1].strip()
+    body = strip_front_matter(entry_path.read_text(encoding="utf-8")).strip()
     raise_item(queue, {"key": key, "kind": "decision", "title": meta["title"][:TITLE_MAX],
-                       "about": f"{initiative}'s initiative manager asks for a decision.",
+                       "about": first_paragraph(body) or f"{initiative}'s initiative manager asks for a decision.",
                        "decide": meta["title"], "body": body, "file": str(entry_path)},
                {"initiative": initiative, "role": "initiative-manager",
                 "raised_by_desc": f"initiative manager of {initiative}", "source": str(entry_path)}, now)
@@ -507,6 +557,7 @@ def discuss(home: Path, queue: Path, id: str, herdr, spool, into: Optional[Tuple
 # (HOME_LABELS), so it can go back from any process, after a restart too.
 
 HOME_LABELS = ("attention.space", "attention.tab", "attention.index", "attention.name")
+PANE_WARNING = "closing ends it; End sends it back"
 MOVE_WAIT = 8.0                         # s: how long a park or an adoption may take
 
 
@@ -543,7 +594,9 @@ def _put(herdr, terminal: str, space: str, tab: str, sleep, clock) -> None:
 
 def move_beside(herdr, terminal: str, space: str, tab: str, sleep=time.sleep, clock=time.monotonic) -> str:
     """Move a running terminal into the tab `tab` of space `space` (Herdr splits it in right of what
-    is there), keeping where it was on the terminal. "" when it is there, else why not."""
+    is there), keeping where it was on the terminal, and name its new pane with a warning. "" when
+    it is there, else why not."""
+    from herdr import HerdrError
     snap = herdr.snapshot()
     if terminal not in snap.live:
         return f"{terminal} isn't running"
@@ -558,6 +611,13 @@ def move_beside(herdr, terminal: str, space: str, tab: str, sleep=time.sleep, cl
         herdr.label(terminal, {"attention.space": home_space.get("id", ""), "attention.tab": home_tab.get("id", ""),
                                "attention.index": str(index), "attention.name": "" if name == str(index) else name})
     _put(herdr, terminal, space, tab, sleep, clock)
+    pane = next((t.get("pane") for t in (locate(herdr.snapshot().spaces, terminal) or ({}, {}, 0))[1].get("terminals", [])
+                 if t.get("terminal") == terminal), None)
+    if pane:                       # its header says what closing it does: nothing can stop that
+        try:
+            herdr.do("pane.rename", {"pane": pane, "name": f"{home_tab.get('name') or terminal} · {PANE_WARNING}"})
+        except HerdrError:
+            pass
     return ""
 
 
@@ -639,7 +699,7 @@ def preview(file: str) -> dict:
         text = raw[:PREVIEW_BYTES].decode("utf-8", errors="ignore")
     out["truncated"] = truncated
     if ext in (".md", ".markdown"):
-        out.update(type="markdown", text=text)
+        out.update(type="markdown", text=strip_front_matter(text))
     elif ext in (".html", ".htm"):
         out.update(type="html", text=text, language="html")
     elif ext in CODE:

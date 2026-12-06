@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Attention from a shell: what the Herdr panel (core/herdr/attention/) calls, and a way to try it.
 
-    attention.py list [--json]              the open items, newest first
+    attention.py list [--json] [--space S [--all]]
+                                            the open items, newest first (S: a Herdr space's name: an
+                                            initiative's shows only its items, unless --all; any other, all)
     attention.py show <id> [--json]         one item, with its file as the panel shows it
     attention.py answer <id> [--data JSON]  the answer, {choice, answers, note} (default: JSON on stdin)
     attention.py drop <id> [--note TEXT]
     attention.py discuss <id> [--into S:T]  the agent that raised it beside the item (moved into the
                                             Attention tab T of space S), or resumed (JSON out)
     attention.py back --from S:T            every agent Discuss moved into that tab, back to its own
+    attention.py visitors --from S:T        the terminals Discuss moved into that tab (JSON)
     attention.py raise [--data JSON]        an item (the hub's `raise` fields; default: JSON on stdin)
     attention.py install-mod                link the panel into Herdr (bin/manager does it on every run)
     attention.py install-layout [--switch]  a Herdr layout of our own: main, with Attention in the top
@@ -205,6 +208,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub = ap.add_subparsers(dest="command", required=True)
     p = sub.add_parser("list")
     p.add_argument("--json", action="store_true")
+    p.add_argument("--space", default="", help="the Herdr space it is shown in: an initiative's shows its items only")
+    p.add_argument("--all", action="store_true", help="every item, in an initiative's space too")
     p = sub.add_parser("show")
     p.add_argument("id")
     p.add_argument("--json", action="store_true")
@@ -221,13 +226,15 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--from", dest="source", required=True, help="SPACE:TAB, the Attention tab's ids")
     p = sub.add_parser("raise")
     p.add_argument("--data", help="the item as JSON (default: read from stdin)")
+    p = sub.add_parser("visitors")
+    p.add_argument("--from", dest="source", required=True, help="SPACE:TAB, the Attention tab's ids")
     sub.add_parser("install-mod")
     p = sub.add_parser("install-layout")
     p.add_argument("--switch", action="store_true", help="switch to it afterwards")
     args = ap.parse_args(argv)
     home = instance.default_home()
     queue = Path(os.path.expanduser(args.queue)).resolve() if args.queue else attention.queue_dir(home)
-    as_json = getattr(args, "json", False) or args.command in ("answer", "drop", "discuss", "raise", "back")
+    as_json = getattr(args, "json", False) or args.command in ("answer", "drop", "discuss", "raise", "back", "visitors")
 
     def fail(why: str) -> int:
         if as_json:
@@ -245,10 +252,15 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0
         if args.command == "list":
             found = attention.items(queue)
+            spaces = attention.spaces_of(home)
+            scope = attention.scope_of_space(home, args.space)
+            total = len(found)
+            if scope and not args.all:
+                found = [i for i in found if i.get("initiative") == scope]
             if args.json:
                 queue.mkdir(parents=True, exist_ok=True)     # the panel watches it
-            if args.json:
-                print(json.dumps({"queue": str(queue), "items": found}, ensure_ascii=False))
+                print(json.dumps({"queue": str(queue), "items": found, "scope": scope, "all": bool(args.all),
+                                  "total": total, "spaces": spaces}, ensure_ascii=False))
             elif not found:
                 print(f"nothing needs you ({queue})")
             else:
@@ -259,8 +271,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0
         if args.command == "show":
             item, body = attention.load(queue, args.id)
-            item["body"] = body
+            item["body"] = body = attention.strip_front_matter(body)
             item["preview"] = attention.preview(item.get("file", ""))
+            if item["preview"].get("type") == "markdown" and body and item["preview"]["text"].strip() == body.strip():
+                item["preview"].update(text="", same_as_body=True)     # shown once, as the body
             if args.json:
                 print(json.dumps(item, ensure_ascii=False))
             else:
@@ -275,6 +289,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(json.dumps({"id": id, "new": new}))
             return 0
         herdr, spool = hub_parts()
+        if args.command == "visitors":
+            print(json.dumps({"visitors": attention.visitors(herdr, *tab_ids(args.source))}))
+            return 0
         if args.command == "back":
             gone = attention.send_all_back(herdr, *tab_ids(args.source))
             print(json.dumps({"ok": f"{len(gone)} back in their own tabs", "back": gone}))

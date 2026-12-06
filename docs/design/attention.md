@@ -19,21 +19,33 @@ the agent that raised it.
    (kind, initiative, title, age), live. A row opens the Attention tab on that item (or shows the
    tab, selecting it, when it is open already); the column's heading opens the tab. The command
    palette has the entry "Attention" too.
-2. **The Attention tab.** The list on the left (kind, initiative, title, age), the selected item on
-   the right; the list stays visible. It opens in the 👑 manager space.
-3. **The item.** A header (kind, initiative, who raised it, how long ago); what it is about, what to
+2. **Scoped by space.** In an initiative's space (cos's mapping: `initiative.toml`'s `space`, else
+   the initiative's name) the button, the panel and the tab show that initiative's items only, and
+   the heading says so: "Attention · shop 3", with "all 8" beside it to see every item there too
+   ("only shop" goes back). In the manager's space, and any space that is no initiative's, they
+   show everything. The panel and the button follow the shown space; a tab, the space it is in.
+3. **Badges.** Each row, and the item's header, shows the kind and the initiative as two badges.
+   The initiative's colour is its space's in the sidebar (Herdr's shared `space.colors`), so they
+   match; an initiative with no open space gets one of the same six colours from its name.
+4. **The Attention tab.** The list on the left (kind, initiative, title, age), the selected item on
+   the right; the list stays visible. From a scoped panel it opens in that initiative's space,
+   scoped the same; otherwise in the 👑 manager space.
+5. **The item.** A header (kind, initiative, who raised it, how long ago); what it is about, what to
    decide, the recommendation; the options and questions as buttons (one row per question) and a
    free-text box where the item allows one; the item's Markdown body, rendered; the file it points
    at, below (Markdown rendered, HTML as text, code highlighted, a log as its last lines with the
-   ones that matter marked). Three buttons: **Submit**, **Discuss**, **Drop**.
-4. **Discuss** puts the conversation beside the item, as a vertical split. When the agent that
+   ones that matter marked). A leading front-matter block (`---` … `---`) is never rendered: as
+   Markdown it would be a heading of its fields. When the body is the file's text (a decision's),
+   the file shows only its path and "open". Three buttons: **Submit**, **Discuss**, **Drop**.
+6. **Discuss** puts the conversation beside the item, as a vertical split. When the agent that
    raised it is still running, its terminal moves into the Attention tab, in a pane right of the
    item, so list, item and agent are on one screen, and the hub tells the agent the owner opened
-   the item. **End** (the Discuss button while it is open), the key command `close`, picking
-   another item, Submit or Drop send it back to its own tab, with that tab's name and place. When
+   the item. Its pane's name warns: "<its tab> · closing ends it; End sends it back". **End** (the
+   Discuss button while it is open), the key command `close`, picking another item, Submit, Drop,
+   or showing another tab or space send it back to its own tab, with that tab's name and place. When
    it has ended, its conversation is resumed where it stopped, in a pane to the right of the item:
    `<launcher> --resume <session id>` with the hub, in the folder it ran in.
-5. If the queue can't be read, the button, the panel and the tab say "unknown", never "all clear".
+7. If the queue can't be read, the button, the panel and the tab say "unknown", never "all clear".
 
 ## How an agent raises one
 
@@ -91,8 +103,9 @@ item, without the sender doing anything new: the `attention_decisions` source
 wake, so it works for sessions already running. It keys the item on the entry's file
 (`<initiative>.decision-<file name>`), so it is made once, never again after an answer, and an
 entry older than a week isn't news on its first poll. The item is kind `decision`, its body the
-entry's, its file the entry; it records no raiser, so the answer goes to that initiative manager
-(or its inbox).
+entry's (without its front matter), its file the entry, its About the entry's first paragraph (a
+generic line when it starts with a list); it records no raiser, so the answer goes to that
+initiative manager (or its inbox).
 
 ## Where items live
 
@@ -142,13 +155,15 @@ the agent that recorded it) and `sent_to`; the status is `answered` or `dropped`
 ## The CLI
 
 ```
-python3 core/bin/attention.py list [--json]           the open items
+python3 core/bin/attention.py list [--json] [--space S [--all]]   the open items (S: the Herdr space it is
+                                                      shown in; an initiative's shows only its items, unless --all)
 python3 core/bin/attention.py show <id> --json        one item, and its file's content for the panel
 python3 core/bin/attention.py answer <id>             the answer as JSON on stdin
 python3 core/bin/attention.py drop <id> [--note …]
 python3 core/bin/attention.py discuss <id> [--into S:T]   what Discuss should do, as JSON; with the
                                                       Attention tab's space and tab ids, it moves the agent there
 python3 core/bin/attention.py back --from S:T         every agent Discuss moved into that tab, back home
+python3 core/bin/attention.py visitors --from S:T     which terminals in that tab Discuss moved there
 python3 core/bin/attention.py raise                   an item as JSON on stdin (from a shell, without the hub)
 python3 core/bin/attention.py install-mod             link the mod into Herdr (bin/manager runs it)
 python3 core/bin/attention.py install-layout [--switch]   the `attention` layout, once
@@ -174,7 +189,11 @@ updates it, and Herdr reloads it. The mod finds the CLI from where its link poin
 - Key commands (`keys.json`: `"<key>": "attention:<command>"`): `next`, `prev`, `discuss`, `drop`,
   `open` (the tab); `close` ends Discuss (the agent goes back; the fallback window closes).
 
-The mod draws only; every read and write is the CLI, and so is every move of a terminal.
+The mod draws only; every read and write is the CLI, and so is every move of a terminal. It
+re-reads when the queue folder changes (`watchFolder`) and every 30 s while the window is visible.
+
+A tab's copy of the mod learns which tab it is in while it is drawn: props carry no pane id, and
+Herdr draws only the shown tab's panes (and starts a tab's copy when the tab is first shown).
 
 ## The layout
 
@@ -230,16 +249,22 @@ the same terminal and shell state, the same tab id, name and place each time, it
 about half a second each way.
 
 Because the record is on the terminal, any process can send it back: the Attention tab sends back
-whatever was left in it when it starts (a restart of Herdr, a reload of the mod). While it is in
-the Attention tab:
+whatever was left in it when it is first drawn (a restart of Herdr, a reload of the mod). And
+while one is in it, the tab looks every 0.7 s whether it is still shown (a hidden tab's copy keeps
+its timers; tried): another tab or space shown sends it home, so it is only ever in the Attention
+tab while the owner looks at it.
+
+While it is there:
 
 - **closing the Attention tab, or the agent's pane in it, ends the agent**, as closing its own tab
-  would. The flash line says so, and End is next to Submit;
+  would, and nothing can stop it. A mod's `close()` is called when its tab goes, but Herdr has
+  ended the terminals in the tab by then (tried: `terminal.park` from `close()` came too late),
+  and closing a pane calls nothing. So the pane's name, the flash line and End next to Submit say
+  it, and hiding the tab returns the agent; a tab's close button shows only on the shown tab;
 - the agent's `herdr.space` is the manager's space. The hub knows the agents it registered by
   their `cos.*` labels, so they are found as before; an unregistered one counts as outside every
   initiative until it is back;
-- `cos run` doesn't see the initiative manager's tab while it is moved (don't start one then). It re-reads when the queue folder changes
-(`watchFolder`) and every 30 s while the window is visible.
+- `cos run` doesn't see the initiative manager's tab while it is moved (don't start one then).
 
 ## Decisions
 
