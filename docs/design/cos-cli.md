@@ -127,6 +127,10 @@ what `run` and `stop` use with no words; an initiative with no `default` needs w
   isn't open, cos starts the `space_by` part (if it isn't running) and joins the space it builds;
   if none appears, the tab part fails. Reason: a stack CLI looks its space up its own way, may not
   see one that `space.new` made, and builds a second one with the same name beside it.
+- **The manager's tab is first.** In a space that already exists, cos moves it to the front
+  (`tab.move`, index 1) and watches the order until it has held for 3 s, moving it back each time
+  a tab lands in front (for up to 30 s, then it says so). Reason: a stack CLI's tabs can join the
+  space a moment after a single move, and push the manager's tab back.
 - **Running** means: for a tab part, a tab of that name in the space with a live terminal (`hc ls
   --json`); for a command part with `up`, its `up` exits 0 within 10 s.
 - **Stop** closes the part's tab (`tab.close`, confirmed) or runs its `stop`. Nothing else. cos
