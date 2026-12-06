@@ -61,6 +61,17 @@ Paths below are the manager's (`core/…`); an initiative manager reads `$MANAGE
 - **An answer is the owner's approval only for what the item asked.** Merging, deploying, money and
   anything sent outside still need what they always need, unless the item asked exactly that.
 - **One answer, once.** If the same answer reaches you twice, relay it once.
+- **What waits on the owner is an Attention item, always.** Never leave a "waiting on you" or
+  "reply X" in chat alone: the owner's list must show everything that waits on them. When an answered
+  item can't be carried out (the harness refused it, it went stale, a check failed), raise it again at
+  once with the same key plus `-blocked`. Say what was refused and the exact error. Say what will
+  unblock it and where to do it (for example: "type `merge 12` in the shop manager tab, or click
+  Discuss and type it there"). Then keep doing the rest of your work. One refusal is one fact: say
+  what it was, and don't turn it into a rule ("panel answers never work") without a second case.
+- **A permission prompt is answered by the owner's click, not relayed.** An item whose key starts
+  with `permission-` is one of Claude Code's permission prompts, raised by the hub: the owner's
+  Allow or Deny goes to that agent's Claude Code as the prompt's answer, and no answer message
+  comes to you. Nobody else answers it: `answer` refuses it.
 - **An `attention_pending` line** (manager only): an answer has waited too long for an initiative
   manager that doesn't start. Do what its action says: start that initiative manager, so its hub
   delivers it; if it can't start, follow this skill yourself for that answer, then delete the

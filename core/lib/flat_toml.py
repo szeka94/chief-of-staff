@@ -2,17 +2,18 @@
 
 Python 3.9 has no `tomllib`, so this reads the small subset those files use, the same way on every
 version: `[section]` headers, `key = value` lines and `#` comments, where a value is a string
-("basic", with the usual escapes, or 'literal'), an integer, or true/false. Anything else (arrays,
-inline tables, dotted keys, multi-line strings, dates) is refused with the line number, rather than
-read wrongly. `dumps` writes the same subset, so a file it wrote always reads back the same.
+("basic", with the usual escapes, or 'literal'), an integer, true/false, or an array of strings on
+one line (`["a", 'b']`). Anything else (other arrays, inline tables, dotted keys, multi-line
+strings, dates) is refused with the line number, rather than read wrongly. `dumps` writes the same
+subset, so a file it wrote always reads back the same.
 """
 
 from __future__ import annotations
 
 import re
-from typing import Dict, Union
+from typing import Dict, List, Union
 
-Value = Union[str, int, bool]
+Value = Union[str, int, bool, List[str]]
 Table = Dict[str, Union[Value, Dict[str, Value]]]
 
 _KEY = re.compile(r"[A-Za-z0-9_-]+")
@@ -54,6 +55,8 @@ def loads(text: str) -> Table:
 
 def _value(text: str):
     """(value, the rest of the line)."""
+    if text.startswith("["):
+        return _array(text)
     if text.startswith('"""') or text.startswith("'''"):
         raise ValueError("multi-line strings are not supported")
     if text.startswith('"'):
@@ -94,13 +97,33 @@ def _value(text: str):
     raise ValueError(f"unsupported value: {text.split('#')[0].strip()!r} (use a quoted string)")
 
 
+def _array(text: str):
+    """A one-line array of strings: (the list, the rest of the line)."""
+    out, rest = [], text[1:].lstrip()
+    while not rest.startswith("]"):
+        if not rest:
+            raise ValueError("an array must close on its own line")
+        if not rest.startswith(('"', "'")) or rest.startswith(('"""', "'''")):
+            raise ValueError("only arrays of quoted strings are supported")
+        item, rest = _value(rest)
+        out.append(item)
+        rest = rest.lstrip()
+        if rest.startswith(","):
+            rest = rest[1:].lstrip()
+        elif not rest.startswith("]"):
+            raise ValueError("expected , or ] in the array")
+    return out, rest[1:]
+
+
 def _dump_value(value: Value) -> str:
+    if isinstance(value, list) and all(isinstance(v, str) for v in value):
+        return "[" + ", ".join(_dump_value(v) for v in value) + "]"
     if isinstance(value, bool):
         return "true" if value else "false"
     if isinstance(value, int):
         return str(value)
     if not isinstance(value, str):
-        raise TypeError(f"only strings, integers and booleans, not {type(value).__name__}")
+        raise TypeError(f"only strings, integers, booleans and lists of strings, not {type(value).__name__}")
     out = []
     for c in value:
         if c in ('"', "\\"):

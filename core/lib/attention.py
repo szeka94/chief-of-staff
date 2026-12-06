@@ -23,9 +23,12 @@ Python 3.9+, standard library only.
 from __future__ import annotations
 
 import datetime
+import hashlib
+import hmac
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
 import subprocess
@@ -53,7 +56,7 @@ FIELDS = ("key", "title", "kind", "status", "initiative", "raised_by", "raised_b
           "folder", "session", "hub_home", "opened_by", "created", "updated", "about", "decide",
           "recommendation", "options", "questions", "file", "source", "answered", "answer",
           "answered_via", "decided_by", "recorded_by", "sent_to", "delivered", "assistant", "assistant_session",
-          "assistant_brief")
+          "assistant_brief", "relay", "replaces")
 RAISER = ("initiative", "raised_by", "raised_by_desc", "role", "folder", "session", "hub_home", "opened_by",
           "source")
 ASSISTANT = ("assistant", "assistant_session", "assistant_brief")    # Discuss's, when nobody else could talk
@@ -78,9 +81,9 @@ def queue_dir(home: Optional[Path] = None) -> Path:
 # to: after a pull without a reload, or a link moved without one, the two can be from different
 # releases. PROTOCOL says which; the mod has its own copy and compares them (`attention.py version`).
 # Raise both together whenever one side needs something new of the other. 1 was the first release,
-# which had no `version` command.
+# which had no `version` command; 4 added the panel's token (`--panel-token`).
 
-PROTOCOL = 3
+PROTOCOL = 4
 HEALTH = ".health.json"                  # in the queue: what the panel last saw (written by the mod)
 MOD_PROTOCOL = re.compile(r"^const PROTOCOL = (\d+);", re.M)
 
@@ -348,6 +351,9 @@ def check(fields: dict) -> dict:
     key = _text(fields, "key", True)
     if not KEY.fullmatch(key):
         raise ValueError(f"key {key!r}: use a-z, 0-9 and -, at most 64, starting with a letter or digit")
+    if key.startswith(RELAY_PREFIX):
+        raise ValueError(f"key {key!r}: keys starting with {RELAY_PREFIX} are the hub's, for the permission "
+                         "prompts it relays from Claude Code: pick another")
     kind = _text(fields, "kind", True).lower()
     if kind not in KINDS:
         raise ValueError(f"kind must be one of {', '.join(KINDS)}, not {kind!r}")
@@ -691,12 +697,17 @@ def answer_message(record: dict, to: str, role: str, initiative: str, d=None) ->
 
 
 def respond(home: Path, queue: Path, id: str, payload: dict, drop: bool, via: str, herdr, spool,
-            recorder: str = "", now: Optional[datetime.datetime] = None, decided_by: str = OWNER) -> str:
+            recorder: str = "", now: Optional[datetime.datetime] = None, decided_by: str = OWNER,
+            panel_token: str = "") -> str:
     """The one way an answer comes back, from the panel, from chat, or from the decision dispatcher.
     It goes to the item's manager (manager_for), never straight to the raiser. `recorder` is the
     agent that records an answer given in chat ("" from the panel): it isn't sent its own answer.
-    `decided_by` is who decided: the owner, or what a dispatcher names."""
+    `decided_by` is who decided: the owner, or what a dispatcher names. A permission prompt the
+    hub relayed (an item with `relay`) is answered only with the panel's token, and its answer
+    goes back to Claude Code as the prompt's verdict (answer_relay)."""
     item, body = load(queue, id)
+    if item.get("relay"):
+        return answer_relay(queue, item, body, payload, drop, via, spool, panel_token, now)
     answer = check_answer(item, payload, drop)
     status = DROPPED if drop else ANSWERED
     role, ini = manager_for(home, item)
@@ -738,6 +749,241 @@ def deliver(home: Path, herdr, spool, agent, msg: dict) -> None:
                 hub.Dispatcher(herdr, home, spool).type_out({agent.id: [path]}, hub.discover(herdr, home))
             except HerdrError:
                 pass                             # left in the spool: a hub server types it in later
+
+
+# --- Claude Code's permission prompts, relayed --------------------------------------------------------
+#
+# A session's hub (cos-mcp, a Claude Code channel) declares Claude Code's permission relay. When the
+# session stops at a permission prompt (a tool call an `ask` rule holds), Claude Code sends the hub
+# the request, and the hub raises it here as an item: kind approve, the exact command, Allow and
+# Deny, keyed by the request (`permission-<id>`; agents can't raise or update such a key). The
+# owner's click is written as a verdict for that hub (VERDICTS in the spool), which sends it to
+# Claude Code: the click answers the prompt itself. It never goes to a manager to relay.
+#
+# Only the panel's click counts. The panel passes a token read from a file in Herdr's home (TOKEN,
+# made by install-mod), which agents are denied reading; an answer without it (an agent's `answer`,
+# the CLI run by hand) never decides a relayed prompt. The verdict carries an HMAC of the token, so
+# the hub that sends it checks it too. All of it runs as the owner's Unix user: it raises the bar
+# for an agent, it isn't proof (docs/design/attention.md, "Permission prompts").
+
+RELAY_PREFIX = "permission-"
+REQUEST_ID = re.compile(r"[a-km-z]{5}")          # Claude Code's: five lowercase letters, never l
+ALLOW, DENY = "Allow", "Deny"
+TOKEN = "cos-panel-token"                        # in Herdr's home: what the panel shows it is the panel
+VERDICTS = "verdicts"                            # in the hub's spool: <pid of the hub>/<request>.json
+PREVIEW_MAX = 4000                               # what the item shows of the call (Claude Code caps it)
+MERGE = re.compile(r"\bgh\s+pr\s+merge\b([^\n;&|]*)")
+
+
+RELAY_DEFAULT = ["Bash(gh pr merge *)"]          # manager.toml [attention] relay, when it says none
+RULE = re.compile(r"([A-Za-z][A-Za-z0-9_]*)(?:\((.+)\))?")
+SEPARATOR = re.compile(r"&&|\|\||\|&|;|\||&|\n")    # what splits a compound command, as Claude Code's rules
+COMMAND = re.compile(r'"command"\s*:\s*"((?:[^"\\]|\\.)*)')
+
+
+def relay_rules(home: Path) -> List[str]:
+    """The permission prompts to relay, as rules in Claude Code's syntax: manager.toml's `[attention]
+    relay`, RELAY_DEFAULT when it says none, [] (off) for an empty list. ValueError on a bad one."""
+    import flat_toml
+    path = home / "manager.toml"
+    section = (flat_toml.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}).get("attention", {})
+    if not isinstance(section, dict):
+        raise ValueError("[attention] must be a section")
+    rules = section.get("relay", RELAY_DEFAULT)
+    if not isinstance(rules, list):
+        raise ValueError(f'[attention] relay must be a list, like relay = ["Bash(gh pr merge *)"], not {rules!r}')
+    for rule in rules:
+        m = RULE.fullmatch(rule.strip())
+        if not m or (m.group(2) is not None and m.group(1) != "Bash"):
+            raise ValueError(f"[attention] relay: {rule!r}: a tool's name (Write), or Bash(<command pattern>)")
+    return [r.strip() for r in rules]
+
+
+def call_command(preview: str) -> str:
+    """The shell command in a Bash call's input_preview (JSON-shaped, perhaps cut short); the text
+    itself when it has none."""
+    try:
+        data = json.loads(preview)
+        if isinstance(data, dict) and isinstance(data.get("command"), str):
+            return data["command"]
+    except ValueError:
+        pass
+    m = COMMAND.search(preview or "")
+    if m:
+        try:
+            return json.loads(f'"{m.group(1)}"')
+        except ValueError:
+            return m.group(1)
+    return preview or ""
+
+
+def bash_matches(pattern: str, command: str) -> bool:
+    """One command against a Bash rule's pattern: `*` is anything; a trailing ` *` (or `:*`) also
+    matches the command with no arguments. Spaces are compared folded."""
+    pattern, command = " ".join(pattern.split()), " ".join(command.split())
+    if pattern.endswith(":*"):
+        pattern = pattern[:-2] + " *"
+    tail = pattern.endswith(" *")
+    parts = [re.escape(p) for p in (pattern[:-2] if tail else pattern).split("*")]
+    return re.fullmatch(".*".join(parts) + ("(?: .*)?" if tail else ""), command, re.S) is not None
+
+
+def relay_match(rules: List[str], tool: str, preview: str) -> str:
+    """The first rule a call matches ("" for none). A Bash rule matches when any part of a compound
+    command does, as an ask rule does."""
+    for rule in rules:
+        m = RULE.fullmatch(rule)
+        if not m or m.group(1) != tool:
+            continue
+        if m.group(2) is None:
+            return rule
+        if any(bash_matches(m.group(2), part) for part in SEPARATOR.split(call_command(preview)) if part.strip()):
+            return rule
+    return ""
+
+
+def token_path(herdr: Optional[Path] = None) -> Path:
+    return (herdr or herdr_home()) / TOKEN
+
+
+def make_token(path: Optional[Path] = None) -> Path:
+    """The panel's token, made once (owner-only, never printed); where it is."""
+    path = path or token_path()
+    if path.parent.is_dir() and not path.exists():
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            return path
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(secrets.token_hex(32) + "\n")
+    return path
+
+
+def read_token(path: Optional[Path] = None) -> str:
+    try:
+        return (path or token_path()).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def panel_ok(given: str, path: Optional[Path] = None) -> bool:
+    """`given` is the panel's token. False when there is none to compare with."""
+    token = read_token(path)
+    return bool(token and given) and hmac.compare_digest(token, given.strip())
+
+
+def verdict_mac(token: str, pid: int, request_id: str, behavior: str) -> str:
+    return hmac.new(token.encode(), f"{pid}:{request_id}:{behavior}".encode(), hashlib.sha256).hexdigest()
+
+
+def verdict_dir(spool_root: Path, pid: int) -> Path:
+    return spool_root / VERDICTS / str(pid)
+
+
+def merge_pr(command: str) -> str:
+    """The PR a `gh pr merge` command merges (its number), or ""."""
+    m = MERGE.search(command or "")
+    if not m:
+        return ""
+    found = re.search(r"/pull/(\d+)|(?:^|\s)#?(\d+)(?=[\s\"'}]|$)", m.group(1))
+    return (found.group(1) or found.group(2)) if found else ""
+
+
+def merge_item(queue: Path, scope: str, raiser: dict, pr: str) -> Optional[dict]:
+    """The open merge item for PR `pr` that the same agent raised (its terminal, or its role and
+    initiative when it has none), when there is exactly one: the relayed prompt replaces it."""
+    if not pr:
+        return None
+    named = re.compile(rf"(?:#|/pull/|\bPR\s+){pr}\b", re.I)
+    found = []
+    for i in items(queue):
+        if i.get("error") or i.get("kind") != "merge" or i.get("relay") or not i["id"].startswith(scope + "."):
+            continue
+        same = (i.get("raised_by") == raiser.get("raised_by") if raiser.get("raised_by") else
+                i.get("role") == raiser.get("role"))
+        _, body = load(queue, i["id"])
+        if same and any(named.search(t or "") for t in (i.get("title"), i.get("about"), i.get("decide"), body)):
+            found.append(i)
+    return found[0] if len(found) == 1 else None
+
+
+def raise_relay(queue: Path, request: dict, raiser: dict, pid: int,
+                now: Optional[datetime.datetime] = None) -> Tuple[str, str]:
+    """The item for one permission request ({request_id, tool_name, description, input_preview}) of
+    the session whose hub is `pid`: (its id, the id of the merge item it replaced, or "")."""
+    rid = request.get("request_id") if isinstance(request.get("request_id"), str) else ""
+    if not REQUEST_ID.fullmatch(rid):
+        raise ValueError(f"request_id {rid!r} is not Claude Code's (five letters a-z, no l)")
+    tool = " ".join(str(request.get("tool_name") or "a tool").split())[:60]
+    what = " ".join(str(request.get("description") or "").split())
+    call = str(request.get("input_preview") or "").strip()[:PREVIEW_MAX]
+    who = raiser.get("raised_by_desc") or "an agent"
+    if raiser.get("raised_by"):
+        who += f" ({raiser['raised_by']})"
+    runs = re.findall(r"`{3,}", call)
+    fence = "`" * (max(map(len, runs)) + 1 if runs else 3)
+    shown = f"**{tool}**" + (f": {what}" if what else "") + f"\n\n{fence}\n{call or '(nothing shown)'}\n{fence}"
+    scope = scope_of(raiser)
+    id = item_id(scope, RELAY_PREFIX + rid)
+    stamp = now_iso(now)
+    old = merge_item(queue, scope, raiser, merge_pr(call)) if tool == "Bash" else None
+    item = {"key": RELAY_PREFIX + rid, "kind": "approve",
+            "title": " ".join(f"Allow {tool}: {what or call or 'this call'}".split())[:TITLE_MAX],
+            "about": f"Claude Code in {who} stopped at a permission prompt and asks you.",
+            "decide": "Let it run exactly the call below, once? Allow runs it; Deny refuses it, and the agent is told.",
+            "recommendation": "", "options": [ALLOW, DENY], "questions": [], "file": "",
+            "status": OPEN, "created": stamp, "updated": stamp,
+            **{k: raiser.get(k, "") for k in RAISER if raiser.get(k)},
+            "relay": {"request_id": rid, "pid": pid, "terminal": raiser.get("raised_by", ""), "tool": tool}}
+    body = shown
+    if old is not None:
+        _, old_body = load(queue, old["id"])
+        item.update(title=old["title"], recommendation=old.get("recommendation") or "", replaces=old["id"],
+                    about=f"{old.get('about') or ''}\n\nIt is running the merge now: Claude Code stopped at its "
+                          f"permission prompt, and your answer here answers that prompt.".strip())
+        body = shown + (f"\n\n{old_body}" if old_body else "")
+    write(path_of(queue, id), item, body)
+    if old is not None:
+        _, old_body = load(queue, old["id"])
+        close(queue, old, old_body, DROPPED,
+              {"choice": "", "answers": {}, "note": f"Replaced by {id}: the permission prompt for the merge itself."},
+              "replaced", f"nobody: {id} took its place", now, decided_by="hub")
+    return id, old["id"] if old is not None else ""
+
+
+def answer_relay(queue: Path, item: dict, body: str, payload: dict, drop: bool, via: str, spool,
+                 panel_token: str, now: Optional[datetime.datetime] = None) -> str:
+    """The owner's click on a relayed prompt: closed, and its verdict left for the hub that raised
+    it. Refused without the panel's token."""
+    relay = item["relay"]
+    who = relay.get("terminal") or "its agent"
+    if not panel_ok(panel_token):
+        raise ValueError(f"{item['id']} is a permission prompt from {who}'s Claude Code: only the owner's click "
+                         "in the Attention panel answers it (or the prompt in that terminal). An agent's `answer`, "
+                         "or the CLI without the panel's token, never does")
+    answer = check_answer(item, payload, drop)
+    behavior = "allow" if not drop and answer["choice"] == ALLOW else "deny"
+    pid, rid = int(relay.get("pid") or 0), relay["request_id"]
+    folder = verdict_dir(spool.root, pid)
+    folder.mkdir(parents=True, exist_ok=True)
+    closed = close(queue, item, body, DROPPED if drop else ANSWERED, answer, via,
+                   f"{who}'s Claude Code, as the prompt's verdict: {behavior}", now)
+    tmp = folder / f".tmp-{rid}.json"
+    tmp.write_text(json.dumps({"request_id": rid, "behavior": behavior, "item": str(closed),
+                               "mac": verdict_mac(read_token(), pid, rid, behavior)}), encoding="utf-8")
+    os.replace(tmp, folder / f"{rid}.json")
+    return f"{behavior}: {closed}. Its hub sends it to {who}'s Claude Code as the prompt's answer"
+
+
+def withdraw(queue: Path, id: str, why: str, now: Optional[datetime.datetime] = None) -> Optional[Path]:
+    """Take a relayed prompt off the list without a verdict (answered in the terminal, its session
+    ended): dropped, sent to nobody. None when it isn't open any more."""
+    try:
+        item, body = load(queue, id)
+    except (ValueError, UnicodeDecodeError):
+        return None
+    return close(queue, item, body, DROPPED, {"choice": "", "answers": {}, "note": why}, "hub",
+                 "nobody: no verdict was needed", now, decided_by="hub")
 
 
 # --- pending: an answer whose manager wasn't running -------------------------------------------------
@@ -843,7 +1089,7 @@ def discuss(home: Path, queue: Path, id: str, herdr, spool, into: Optional[Tuple
         return {"error": f"Herdr: {exc}"}
     running = d.get(item["raised_by"]) if item.get("raised_by") else None
     if running is not None:
-        if herdr.labels_of(running.id).get(TOLD) != id:
+        if herdr.labels_of(running.id).get(TOLD) != id and not item.get("relay"):    # a prompt: nothing to change
             tell_raiser(spool, herdr, running, item)
         return bring(herdr, running, item["title"], into, below, sleep, clock)
     helper = d.get(item["assistant"]) if item.get("assistant") else None

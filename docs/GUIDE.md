@@ -650,6 +650,30 @@ a question. **Attention** is one list of them, in Herdr. The design record is
   answer waits in `attention/pending/` and its hub delivers it when its session starts, oldest
   first, once; the `attention_pending` source tells the manager of one that has waited 15 minutes.
   The item's record says whom it went to (`sent_to`) and when it reached it (`delivered`).
+- **A permission prompt is an item too, and your click answers it.** When an agent with the hub
+  stops at one of Claude Code's own permission prompts that the manager's `manager.toml` names, its hub raises
+  the prompt in Attention:
+  kind `approve`, "Allow Bash: …", the exact call, and the buttons **Allow** and **Deny**. Your
+  click is sent to that agent's Claude Code as the prompt's answer, so the harness itself has your
+  approval: no relay through a manager, no "is this really the owner?" from its safety check. The
+  prompt shows in the agent's terminal as well; answer it there and the item goes by itself, and it
+  goes when the session ends. Only your click in the panel answers it: an agent's `answer`, or the
+  CLI run without the panel's token, is refused. Which prompts: `[attention] relay`, a list of
+  rules in Claude Code's own syntax, by default `["Bash(gh pr merge *)"]`, merges only; any other
+  prompt stays in the agent's terminal, as before; `relay = []` turns it off. To have it for
+  merges, give the agent an `ask` rule, in its own settings (an initiative manager's:
+  `initiatives/<i>/.claude/settings.json`):
+
+  ```json
+  { "permissions": { "ask": ["Bash(gh pr merge *)"] } }
+  ```
+
+  Every `gh pr merge` it runs then stops at a real prompt, in auto mode too, and reaches you as
+  an item. One click, not two: when the agent had raised a merge item for that PR and runs the
+  merge while it is still open, the prompt's item takes its place, with its text and the command
+  (the merge item is closed as replaced). While a prompt waits, that agent does nothing else.
+  The limits, and what the token does and doesn't prove: `docs/design/attention.md`, "Permission
+  prompts".
 - **It moves on by itself.** After Submit or Drop, or when the item it shows is answered or
   dropped elsewhere, it shows the next item in the sidebar's order; when none is left, it closes
   (an agent Discuss put below it goes home first). Not while you have typed something in it: then
@@ -688,7 +712,8 @@ a question. **Attention** is one list of them, in Herdr. The design record is
 The panel is the Herdr mod in `core/herdr/attention/`; `bin/manager` links it into Herdr's mods
 on every run (`python3 core/bin/attention.py install-mod`, which also reloads it). It only draws:
 every read and write is `core/bin/attention.py` (`list`, `show`, `answer`, `drop`, `discuss`,
-`back`, `visitors`, `raise`; `resume` is the managers'). When it can't show the list it says "unknown", in plain words (a
+`back`, `visitors`, `raise`, `token`; `resume` is the managers'). `answer` and `drop` carry the
+panel's token (`--panel-token`), which install-mod makes in Herdr's home. When it can't show the list it says "unknown", in plain words (a
 panel and a CLI from different releases say so), and the `attention_health` source tells the
 manager; `python3 core/bin/attention.py install-mod --check` says what is wrong. Key commands
 for `keys.json`: `attention:toggle` (what the palette does), `attention:open`, `attention:next`,

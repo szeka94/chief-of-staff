@@ -1,0 +1,6 @@
+id = "approval-relay"
+question = "Have your initiative managers' merges stop at a Claude Code prompt that you answer with one click in Attention (Allow / Deny)?"
+why = "An answer in Attention reaches an agent as a hub message, and Claude Code's auto-mode check refuses a merge it approved when the message arrived while the agent was busy. Your click on the prompt's item is Claude Code's own approval, so it can't be refused that way. The hub relays merge prompts by default (manager.toml [attention] relay); an `ask` rule makes the prompt."
+recommended = "Yes: in each initiative manager that merges, add to initiatives/<initiative>/.claude/settings.json: {\"permissions\": {\"ask\": [\"Bash(gh pr merge *)\"]}}. Then keep agents from the panel's token, in ~/.claude/settings.json permissions.deny: \"Read(~/.config/herdr-app/cos-panel-token)\", \"Edit(~/.config/herdr-app/cos-panel-token)\", \"Bash(*cos-panel-token*)\". Restart the initiative managers (cos restart <initiative> manager). docs/design/attention.md, \"Permission prompts\", has what the token does and doesn't prove."
+record_to = "initiatives/<initiative>/.claude/settings.json"
+done_when = "grep -qs 'gh pr merge' initiatives/*/.claude/settings.json"
