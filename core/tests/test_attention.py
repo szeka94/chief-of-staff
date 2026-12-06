@@ -683,6 +683,30 @@ class Cli(unittest.TestCase):
         shown = json.loads(out)
         self.assertEqual((shown["body"], shown["preview"]), ("## Details\n\nThe numbers.", {}))
 
+    def test_show_makes_bare_addresses_links(self) -> None:
+        self.run_cli("raise", stdin=json.dumps({**item(), "initiative": "acme",
+                                                "about": "The PR: https://example.com/ann/shop/pull/12.",
+                                                "body": "Notes: https://example.com/notes\n\n`https://example.com/code`"}))
+        shown = json.loads(self.run_cli("show", "acme.pricing-page", "--json")[1])
+        self.assertEqual(shown["about"], "The PR: <https://example.com/ann/shop/pull/12>.")
+        self.assertEqual(shown["body"], "Notes: <https://example.com/notes>\n\n`https://example.com/code`")
+        self.assertEqual(shown["decide"], item()["decide"])
+
+    def test_linkify(self) -> None:
+        for text, want in [
+            ("See https://example.com/pull/12.", "See <https://example.com/pull/12>."),
+            ("(https://example.com/a), and", "(<https://example.com/a>), and"),
+            ("https://example.com/wiki/Foo_(bar)!", "<https://example.com/wiki/Foo_(bar)>!"),
+            ("**https://example.com/k**", "**<https://example.com/k>**"),
+            ("- https://example.com/a?x=1&y=2#z\n", "- <https://example.com/a?x=1&y=2#z>\n"),
+        ]:
+            self.assertEqual(cli.linkify(text), want)
+        for kept in ["[pr](https://example.com/b)", "<https://example.com/c>", "![i](https://example.com/i.png)",
+                     "`curl https://example.com/d`", "```\nhttps://example.com/e\n```\n",
+                     '<a href="https://example.com/g">g</a>', "[see https://example.com/h](https://example.com/i)",
+                     "x=https://example.com/m", "http://.", "/home/ann/notes.md", ""]:
+            self.assertEqual(cli.linkify(kept), kept)
+
     def test_a_refusal_is_json_with_the_reason(self) -> None:
         rc, out = self.run_cli("raise", stdin=json.dumps(item(kind="nope")))
         self.assertEqual(rc, 1)
@@ -721,6 +745,12 @@ MAIN = {"id": "root", "type": "row", "children": [
                     {"id": "panel-body", "type": "stack", "active": "files", "children": []}]}]}]}]}]}
 
 
+# What #26 put right of `panel`, and install-layout now takes out.
+FIRST_COLUMN = {"id": "attention-panel", "type": "column", "size": {"px": 340}, "min": 260, "max": 640,
+                "padding": [1, 0], "children": [
+                    {"id": "attention", "type": "block", "content": {"mod": "attention", "props": {"part": "panel"}}}]}
+
+
 class InstallLayout(unittest.TestCase):
     """core/bin/attention.py install-layout, in a Herdr home of its own."""
 
@@ -749,7 +779,7 @@ class InstallLayout(unittest.TestCase):
             (self.layouts / f"{args['as']}.json").write_bytes((self.layouts / f"{args['name']}.json").read_bytes())
         return {"ok": True}
 
-    def test_main_is_copied_once_with_the_button_and_the_panel(self) -> None:
+    def test_main_is_copied_once_with_the_button_and_no_column(self) -> None:
         self.assertIn("made", cli.install_layout(self.herdr))
         tree = self.layout()
         button, row = cli.find_node(tree, "attention-button")
@@ -757,10 +787,8 @@ class InstallLayout(unittest.TestCase):
         self.assertEqual([c["id"] for c in row["children"]], ["tabs", "attention-button"])
         self.assertEqual(row["size"], {"px": 46})
         self.assertEqual(button["content"], {"mod": "attention", "props": {"part": "button"}})
-        column, sheet = cli.find_node(tree, "attention-panel")
-        self.assertEqual([c["id"] for c in sheet["children"]], ["main", "panel", "attention-panel"])
-        self.assertFalse(column.get("hidden"))
-        self.assertEqual(column["children"][0]["content"]["props"], {"part": "panel"})
+        self.assertEqual(cli.find_node(tree, "attention-panel"), (None, None))
+        self.assertEqual([c["id"] for c in cli.find_node(tree, "panel")[1]["children"]], ["main", "panel"])
         self.others_untouched()
         made = (self.layouts / "attention.json").read_bytes()
         self.assertIn("already", cli.install_layout(self.herdr))           # again: nothing changes
@@ -776,6 +804,52 @@ class InstallLayout(unittest.TestCase):
         self.calls.clear()
         cli.install_layout(self.herdr, do=self.fake_do, switch=True)
         self.assertEqual(self.calls, [("layout.switch", {"name": "attention"})])
+
+    def first_release(self) -> dict:
+        """The `attention` layout #26 made: the button, and the column right of `panel`, with a look
+        the owner gave it since."""
+        tree = cli.add_attention(json.loads(json.dumps(MAIN)))
+        tree["theme"] = "owner's pick"
+        _, sheet = cli.find_node(tree, "panel")
+        sheet["children"].append(dict(FIRST_COLUMN))
+        (self.layouts / "attention.json").write_text(json.dumps(tree, indent=2), encoding="utf-8")
+        self.before = {p.name: p.read_bytes() for p in self.layouts.iterdir() if p.name != "attention.json"}
+        return tree
+
+    def test_the_first_release_s_column_is_taken_out_and_the_rest_kept(self) -> None:
+        old = self.first_release()
+        said = cli.install_layout(self.herdr, do=self.fake_do)
+        self.assertIn("removed the Attention column", said)
+        self.assertEqual(self.calls, [])                    # an edit of the file: Herdr follows it
+        tree = self.layout()
+        self.assertEqual(cli.find_node(tree, "attention-panel"), (None, None))
+        self.assertEqual([c["id"] for c in cli.find_node(tree, "panel")[1]["children"]], ["main", "panel"])
+        self.assertEqual(cli.find_node(tree, "attention-button")[0], cli.find_node(old, "attention-button")[0])
+        self.assertEqual(tree["theme"], "owner's pick")
+        self.others_untouched()
+        made = (self.layouts / "attention.json").read_bytes()
+        self.assertIn("already", cli.install_layout(self.herdr, do=self.fake_do))      # again: nothing changes
+        self.assertEqual((self.layouts / "attention.json").read_bytes(), made)
+        self.assertEqual(self.calls, [])
+        self.others_untouched()
+
+    def test_the_column_alone_is_still_ours(self) -> None:
+        tree = json.loads(json.dumps(MAIN))
+        cli.find_node(tree, "panel")[1]["children"].append(dict(FIRST_COLUMN))
+        (self.layouts / "attention.json").write_text(json.dumps(tree), encoding="utf-8")
+        self.assertIn("removed", cli.install_layout(self.herdr))
+        self.assertEqual(self.layout(), MAIN)
+
+    def test_the_cli_migrates_too(self) -> None:
+        self.first_release()
+        out = io.StringIO()
+        with redirect_stdout(out), mock.patch.dict(os.environ, {"HERDR_APP_HOME": str(self.herdr)}), \
+                mock.patch.object(cli, "running", return_value=False):
+            self.assertEqual(cli.main(["install-layout"]), 0)
+        self.assertIn("removed", out.getvalue())
+        self.assertEqual(cli.find_node(self.layout(), "attention-panel"), (None, None))
+        self.assertTrue(cli.has_attention(self.layout()))
+        self.others_untouched()
 
     def test_a_layout_of_that_name_without_attention_is_left_alone(self) -> None:
         (self.layouts / "attention.json").write_text('{"id": "root", "type": "row", "children": []}', encoding="utf-8")

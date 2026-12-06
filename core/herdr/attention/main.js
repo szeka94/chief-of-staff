@@ -1,20 +1,20 @@
 // Attention: the things that need the owner, from chief-of-staff's queue (docs/design/attention.md).
 //
-// Four faces, by props:
+// Three faces, by props:
 //   {part: "button"}    the top-right button (the `attention` layout, core/bin/attention.py
-//                       install-layout): "Attention" and how many; shows or hides the panel
-//   {part: "panel"}     the right column: the open items as compact rows, live; a row opens the
-//                       Attention tab on that item
+//                       install-layout): "Attention" and how many; a click shows the Attention tab,
+//                       and again goes back to the tab and space shown before (the tab stays open)
 //   (none)              the Attention tab: the list on the left, the selected item on the right,
 //                       answered with Submit, talked over with Discuss, put away with Drop
 //   {part: "titlebar"}  the bar of the window Discuss falls back to when it can't move the agent
-// {queue: "<folder>"} reads another queue (tests, trying it out); {select: "<id>"} opens on that item.
+// {queue: "<folder>"} reads another queue (tests, trying it out). The first release's right column,
+// {part: "panel"} (or "summary"), draws nothing: install-layout takes it out of the layout.
 //
-// Every face shows every item, in every space; the button counts them all. Below the heading of the
-// tab and the panel, a row of the initiatives that have items filters to one when clicked (again:
-// all). The filter is never set by itself, and each face remembers its own (localStorage). Each item
-// carries its initiative as a badge in that initiative's space's sidebar colour (cos's mapping:
-// initiative.toml `space`, else its name; shared "space.colors"), or a colour of its own from the name.
+// The tab shows every item, in every space; the button counts them all. Below the tab's heading, a
+// row of the initiatives that have items filters to one when clicked (again: all). The filter is
+// never set by itself, and is remembered (localStorage). Each item carries its initiative as a badge
+// in that initiative's space's sidebar colour (cos's mapping: initiative.toml `space`, else its name;
+// shared "space.colors"), or a colour of its own from the name.
 // Key commands (keys.json, "<key>": "attention:<command>", or `herdr-app do attention.<command>`):
 // next, prev, discuss, drop, open (the tab), close (ends Discuss: the agent goes back to its tab).
 //
@@ -39,7 +39,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextView, Editor, EditorState } from "gpui-base";
 import { exec, appHome, props, theme, settings, spaces, panes, run, watchFolder, openOverlay,
-  closeOverlay, window, checking, nextCommand, shared, setShared, layout, readTextFile,
+  closeOverlay, window, checking, nextCommand, shared, layout, readTextFile,
   writeTextFile } from "herdr";
 
 const PROTOCOL = 2;             // what this mod needs of the CLI: core/lib/attention.py PROTOCOL, raised together
@@ -95,7 +95,7 @@ export default class Attention extends View {
     const p = props() || {};
     this.part = p.part || "tab";
     this.queueArgs = p.queue ? ["--queue", p.queue] : [];
-    if (this.part === "summary") this.part = "panel";    // the first version's name for it
+    if (!["tab", "button", "titlebar"].includes(this.part)) return;     // a retired face: nothing to do
     if (this.part === "titlebar") {            // `attention.close` closes the Discuss window too
       cx.spawn(async () => { for (;;) { if (await nextCommand() === "close") closeOverlay(p.overlay); } });
       return;
@@ -103,14 +103,15 @@ export default class Attention extends View {
     this.items = null;          // the open items; null until the first read
     this.unknown = null;        // why the queue can't be read
     this.cli = null;
-    this.selected = this.part === "tab" ? (p.select || this.stored() || null) : null;
+    this.selected = this.part === "tab" ? (this.stored() || null) : null;
     this.detail = null;         // the selected item, from `show`
     this.flash = null;          // {text, error}
     this.busy = false;
     this.origin = null;         // the tab's top left, in window px (for the Discuss window)
     this.size = null;
     this.discussing = null;     // {terminal, item}: the agent moved beside the item
-    this.only = this.part === "button" ? "" : (this.remembered("only") || "");   // the filter: "" is all
+    this.only = this.part === "tab" ? (this.remembered("only") || "") : "";   // the filter: "" is all
+    this.before = null;         // the button: where the owner was before the Attention tab ({space, tab})
     this.spaceNames = {};       // initiative → its space's name (from the CLI)
     this.reset();
     if (checking()) return;
@@ -166,8 +167,8 @@ export default class Attention extends View {
   }
 
   command(c, cx) {
-    if (c === "open") {            // every face hears it: one of them opens the tab
-      if (this.part !== "panel" || !findNode(layout(), "attention-button")) this.openTab();
+    if (c === "open") {            // every face hears it: the button opens the tab, or the tab without one
+      if ((this.part === "button") === Boolean(findNode(layout(), "attention-button"))) this.openTab();
       return;
     }
     if (this.part !== "tab") return;
@@ -486,21 +487,50 @@ export default class Attention extends View {
     }
   }
 
-  // The Attention tab, in the manager's space: shown if it is open (on item `id`), else made.
-  openTab(id) {
+  // The open Attention tab's id: the one in the manager's space (anywhere, without that space), or null.
+  attentionTab() {
     const space = spaces().find((s) => s.name === MANAGER_SPACE);
     const ids = new Set((space?.tabs || []).map((t) => t.id));
-    const tab = panes().find((p) => p.mod === "attention" && !p.terminal && (space ? ids.has(p.tab) : true));
+    return panes().find((p) => p.mod === "attention" && !p.terminal && (space ? ids.has(p.tab) : true))?.tab || null;
+  }
+
+  // The Attention tab, in the manager's space: shown if it is open, else made. Never two.
+  openTab() {
+    const space = spaces().find((s) => s.name === MANAGER_SPACE);
+    const tab = this.attentionTab();
     if (tab) {
-      if (id) setShared("attention.select", { tab: tab.tab, id });
       if (space) run("space.select", { id: space.id });
-      run("tab.select", { id: tab.tab });
+      run("tab.select", { id: tab });
       return;
     }
     const p = props() || {};
-    run("tab.new", { name: "Attention", mod: "attention", props: { ...(p.queue ? { queue: p.queue } : {}),
-      ...(id ? { select: id } : {}) },
+    run("tab.new", { name: "Attention", mod: "attention", props: p.queue ? { queue: p.queue } : {},
       ...(space ? { space: space.id } : {}) });
+  }
+
+  // The button: the Attention tab when it isn't shown; when it is, back to where the owner was (the
+  // last tab shown that wasn't it), or else the tab beside it. Hiding leaves the tab open, so it keeps
+  // its item, its filter and its Discuss state (an agent there goes home: guard()); closing the tab
+  // would also end an agent Discuss moved into it.
+  toggle() {
+    const tab = this.attentionTab();
+    if (!tab || shownTab() !== tab) { this.openTab(); return; }
+    const was = this.before && spaces().find((s) => s.id === this.before.space
+      && (s.tabs || []).some((t) => t.id === this.before.tab));
+    if (was) {
+      run("space.select", { id: was.id });
+      run("tab.select", { id: this.before.tab });
+      return;
+    }
+    const other = (activeSpace()?.tabs || []).find((t) => t.id !== tab);
+    if (other) run("tab.select", { id: other.id });
+  }
+
+  // Where the button goes back to, by name ("space / tab"), or null.
+  beforeName() {
+    const space = this.before && spaces().find((s) => s.id === this.before.space);
+    const tab = (space?.tabs || []).find((t) => t.id === this.before.tab);
+    return tab ? `${space.name} / ${tab.name}` : null;
   }
 
   // --- drawing -------------------------------------------------------------------------------------
@@ -508,8 +538,8 @@ export default class Attention extends View {
   render(cx) {
     const t = theme();
     if (this.part === "titlebar") return this.titlebar(t);
-    if (this.part === "panel") return this.panel(t);
     if (this.part === "button") return this.button(t);
+    if (this.part !== "tab") return div();
     const mine = this.findMine();
     if (mine && (mine.tab !== this.mine?.tab || mine.space !== this.mine?.space)) {
       const first = !this.mine;
@@ -517,11 +547,6 @@ export default class Attention extends View {
       if (first && this.cli) {        // an agent left here (a restart): home
         cx.timer.after(0, (cx) => this.sendBack(cx, true));
       }
-    }
-    const asked = shared("attention.select");          // the panel asked this tab for an item
-    if (asked && this.mine && asked.tab === this.mine.tab) {
-      setShared("attention.select", null);
-      if (asked.id !== this.selected) this.select(asked.id, cx);
     }
     return h_flex().id("attention").size_full().min_h(0).items_start().bg(t.background).text_color(t.foreground).text_size(13)
       .on_size_change((size, cx) => { this.size = size; })
@@ -591,57 +616,28 @@ export default class Attention extends View {
       .text_size(10.5).font_medium().child(kind || "?");
   }
 
-  // The top-right button: the count, always; a click shows or hides the panel column.
+  // The top-right button: the count, always; a click shows the Attention tab, or goes back. Drawn
+  // again whenever a space or tab is shown, so it learns where the owner was before the tab.
   button(t) {
     const items = this.items || [];
     const n = this.unknown ? "?" : this.items === null ? "…" : String(items.length);
     const hot = this.unknown || items.length > 0;
-    const column = findNode(layout(), "attention-panel");
-    const open = column && !column.hidden;
+    const shown = shownTab();
+    const open = Boolean(shown) && shown === this.attentionTab();
+    if (shown && !open) this.before = { space: activeSpace().id, tab: shown };
+    const back = open ? this.beforeName() : null;
     return h_flex().id("attention-button-row").size_full().items_end().justify_end().pr(10)
       .child(h_flex().h(TAB_ROW).flex_none().items_center().child(h_flex().id("attention-button").h(28).px(10).gap(7).flex_none().items_center().rounded(7)
-        .text_size(12.5).cursor_pointer().when(Boolean(open), (el) => el.bg(t.selected))
+        .text_size(12.5).cursor_pointer().when(open, (el) => el.bg(t.selected))
         .text_color(open ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .tooltip(this.unknown ? `Attention is unknown: ${this.unknown}`
-          : column ? (open ? "Hide Attention" : "Show Attention") : "Open the Attention tab")
-        .on_click(() => (column ? run("layout.toggle", { id: "attention-panel" }) : this.openTab()))
+          : open ? (back ? `Back to ${back}` : "Hide Attention") : "Show Attention")
+        .on_click(() => this.toggle())
         .child(div().flex_none().w(7).h(7).rounded(4).bg(hot ? t.blocked : t.idle))
         .child("Attention")
         .child(div().flex_none().px(5).rounded(4).border_1().border_color(hot ? t.blocked : t.border)
           .text_size(11).text_color(hot ? t.blocked : t.muted).child(n))));
-  }
-
-  // The right column: every open item as a compact row; a click opens it in the Attention tab.
-  panel(t) {
-    const items = this.items || [];
-    const shown = this.visible();
-    const head = this.unknown ? "unknown" : this.items === null ? "…" : String(items.length);
-    return v_flex().id("attention-panel").size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(12.5)
-      .child(h_flex().id("attention-panel-head").h(32).flex_none().px(12).gap(8).items_center().cursor_pointer()
-        .hover((s) => s.bg(t.hover)).tooltip("Open the Attention tab").on_click(() => this.openTab())
-        .child(div().flex_none().font_semibold().child("Attention"))
-        .child(div().flex_none().px(5).rounded(4).border_1().border_color(this.unknown || items.length ? t.blocked : t.border)
-          .text_size(10.5).text_color(this.unknown || items.length ? t.blocked : t.muted).child(head))
-        .child(div().flex_1())
-        .child(div().id("attention-panel-refresh").px(6).rounded(5).text_color(t.muted).cursor_pointer()
-          .hover((s) => s.bg(t.hover)).tooltip("Read the queue again")
-          .on_click((_e, cx) => { cx.stop_propagation(); this.refresh(cx); }).child("↻")))
-      .when(Boolean(this.unknown), (el) => el.child(div().px(12).py(6).text_size(12).text_color(t.blocked)
-        .child(`Unknown: ${this.unknown}`)))
-      .when(!this.unknown && this.items !== null, (el) => { const f = this.filters(t); return f ? el.child(f) : el; })
-      .child(v_flex().id("attention-panel-rows").flex_1().min_h(0).overflow_y_scrollbar().px(6).pb(6).gap(1)
-        .when(this.items === null && !this.unknown, (el) => el.child(div().p(8).text_color(t.dim).child("Reading…")))
-        .when(this.items !== null && !items.length && !this.unknown, (el) => el.child(div().p(8)
-          .text_color(t.dim).child("Nothing needs you.")))
-        .when(this.items !== null && items.length > 0 && !shown.length, (el) => el.child(div().p(8)
-          .text_color(t.dim).child(`Nothing for ${this.only}.`)))
-        .children(shown.map((i) => v_flex().id(`p-${i.id}`).flex_none().px(8).py(6).gap(3).rounded(6)
-          .cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(i.title || "")
-          .on_click(() => this.openTab(i.id))
-          .child(this.badges(i, t))
-          .child(div().truncate().text_color(i.error ? t.blocked : t.foreground)
-            .child(i.error ? `unreadable: ${i.error}` : i.title)))));
   }
 
   titlebar(t) {
@@ -722,15 +718,25 @@ export default class Attention extends View {
         .when(Boolean(d.recommendation), (el) => el.child(this.section("Recommendation", d.recommendation, t, true)))
         .child(this.controls(d, t))
         .when(Boolean(d.body), (el) => el.child(v_flex().gap(6).pt(6).border_t(1).border_color(t.border)
-          .child(TextView.markdown(`body-${d.id}`, d.body).selectable(true))))
+          .child(this.markdown(`body-${d.id}`, d.body))))
         .when(Boolean(d.preview?.path), (el) => el.child(this.preview(d.preview, t)))))
       .child(this.actions(t));
+  }
+
+  // The item's Markdown, selectable, its links live: a web address opens in the browser (with
+  // TextView's own opening, a click did nothing); anything else, a file path say, does nothing. The
+  // CLI's `show` has made bare addresses links already.
+  markdown(id, text) {
+    return TextView.markdown(id, text).selectable(true).on_link_click((url, cx) => {
+      if (!/^https?:\/\/[^/\s]/i.test(url)) return;
+      try { cx.open_url(url); } catch { /* refused: nothing to do */ }
+    });
   }
 
   section(title, text, t, accent) {
     return v_flex().gap(4)
       .child(div().text_size(11.5).font_medium().text_color(accent ? t.accent : t.dim).child(title))
-      .child(TextView.markdown(`s-${title}-${this.selected}`, text || "").selectable(true));
+      .child(this.markdown(`s-${title}-${this.selected}`, text || ""));
   }
 
   pill(id, label, on, t, action) {
@@ -796,7 +802,7 @@ export default class Attention extends View {
       return box.child(div().text_size(12).text_color(t.dim).child(pv.type === "missing" ? "It isn't there any more." : "A binary file: no preview."));
     }
     if (pv.same_as_body) return box.child(div().text_size(12).text_color(t.dim).child("Its text is the body above."));
-    if (pv.type === "markdown") return box.child(TextView.markdown(`file-${this.selected}`, pv.text).selectable(true));
+    if (pv.type === "markdown") return box.child(this.markdown(`file-${this.selected}`, pv.text));
     if (pv.type === "log") {
       const marks = new Set(pv.marks || []);
       return box.child(v_flex().p(8).rounded(8).bg(t.surface).font_family(settings()?.font_family)

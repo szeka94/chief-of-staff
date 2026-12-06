@@ -15,8 +15,9 @@
     attention.py version [--json]           the protocol this CLI speaks; the panel checks it against its own
     attention.py install-mod [--check]      link the panel into Herdr and reload it (bin/manager does it on
                                             every run); --check changes nothing and says whether all is well
-    attention.py install-layout [--switch]  a Herdr layout of our own: main, with Attention in the top
-                                            right (a button) and a right column (the panel)
+    attention.py install-layout [--switch]  a Herdr layout of our own: main, with a button in the top
+                                            right that shows the Attention tab (and takes out the
+                                            column the first release added)
 
 `--queue <folder>` (before the command) reads another queue: the tests, and trying the panel. The
 default is the manager home's attention/; a home that isn't a manager's (a checkout to work on, no
@@ -115,13 +116,14 @@ def check_mod(home: Path, herdr: Optional[Path] = None) -> Tuple[List[str], bool
 # --- the layout ---------------------------------------------------------------------------------------
 #
 # Herdr's own layouts are read-only, and its tab bar (sheet-tabs) has buttons for Files and Changes
-# only, and hides the right panel's stack on every space switch unless its child is one of those.
-# So Attention gets places of its own in a clone of `main`: a button right of the tab bar, and a
-# column right of the panel, shown by default. `main` and every other layout stay as they are.
+# only. So Attention gets a place of its own in a clone of `main`: a button right of the tab bar, which
+# shows the Attention tab and goes back. `main` and every other layout stay as they are. The first
+# release also added a column of the items right of the panel (`attention-panel`); install-layout
+# takes it out of a layout that has it.
 
 LAYOUT = "attention"
 BUTTON_PX = 132
-PANEL_PX = 340
+COLUMN = "attention-panel"      # the first release's column: removed, never added
 
 
 def find_node(node: dict, id: str):
@@ -136,27 +138,37 @@ def find_node(node: dict, id: str):
 
 
 def add_attention(tree: dict) -> dict:
-    """`main`'s tree with Attention's two places added; ValueError when `main` isn't shaped as expected."""
+    """`main`'s tree with Attention's button added; ValueError when `main` isn't shaped as expected."""
     tabs, work = find_node(tree, "tabs")
-    panel, sheet = find_node(tree, "panel")
-    if tabs is None or work is None or panel is None or sheet is None:
-        raise ValueError("main has no `tabs` block or `panel` column (a newer Herdr?): "
-                         "the layout can't be made; nothing was changed")
+    if tabs is None or work is None:
+        raise ValueError("main has no `tabs` block (a newer Herdr?): the layout can't be made; nothing was changed")
     bar = {"id": "attention-tab-row", "type": "row", "size": tabs.get("size") or {"px": 46}, "resizable": False,
            "children": [{k: v for k, v in tabs.items() if k != "size"},
                         {"id": "attention-button", "type": "block", "size": {"px": BUTTON_PX}, "window_drag": True,
                          "content": {"mod": "attention", "props": {"part": "button"}}}]}
     work["children"][work["children"].index(tabs)] = bar
-    column = {"id": "attention-panel", "type": "column", "size": {"px": PANEL_PX}, "min": 260, "max": 640,
-              "padding": [1, 0], "children": [
-                  {"id": "attention", "type": "block", "content": {"mod": "attention", "props": {"part": "panel"}}}]}
-    sheet["children"].insert(sheet["children"].index(panel) + 1, column)
     tree["title"] = "Herdr + Attention"
     return tree
 
 
 def has_attention(tree: dict) -> bool:
-    return find_node(tree, "attention-panel")[0] is not None
+    """Made by install-layout: this release's button, or the first release's column."""
+    return any(find_node(tree, id)[0] is not None for id in ("attention-button", COLUMN))
+
+
+def drop_column(tree: dict) -> bool:
+    """Take the first release's column out of the tree; whether it was there."""
+    column, parent = find_node(tree, COLUMN)
+    if column is None or parent is None:
+        return False
+    parent["children"].remove(column)
+    return True
+
+
+def write_layout(target: Path, tree: dict) -> None:
+    tmp = target.with_name(f".{target.name}.tmp")
+    tmp.write_text(json.dumps(tree, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(tmp, target)
 
 
 def running() -> bool:
@@ -180,7 +192,9 @@ def install_layout(home: Optional[Path] = None, do=None, name: str = LAYOUT, swi
                    wait: float = 10.0) -> str:
     """Make layouts/<name>.json from `main` once: with Herdr running, by `layout.clone` (it copies the
     owner's clicks too, the theme and the sidebar's width; then the shown layout is switched back),
-    else by copying the file. Never writes main or any other layout; again, it does nothing."""
+    else by copying the file. A layout it made before keeps everything but the first release's column
+    (Herdr follows an edit of the file while it runs). Never writes main or any other layout; again,
+    it does nothing."""
     import time
     layouts = (home or herdr_home()) / "layouts"
     target = layouts / f"{name}.json"
@@ -189,7 +203,11 @@ def install_layout(home: Optional[Path] = None, do=None, name: str = LAYOUT, swi
         tree = json.loads(target.read_text(encoding="utf-8"))
         if not has_attention(tree):
             raise SystemExit(f"attention: {target} is a layout without Attention; left it alone")
-        said.append(f"{target} has Attention already")
+        if drop_column(tree):
+            write_layout(target, tree)
+            said.append(f"removed the Attention column from {target}: the button shows the Attention tab")
+        else:
+            said.append(f"{target} has Attention already")
     else:
         source = layouts / "main.json"
         if not source.is_file():
@@ -207,9 +225,7 @@ def install_layout(home: Optional[Path] = None, do=None, name: str = LAYOUT, swi
             tree = add_attention(json.loads(target.read_text(encoding="utf-8")))
         else:
             tree.setdefault("cloned_from", {"name": "main"})
-        tmp = target.with_name(f".{target.name}.tmp")
-        tmp.write_text(json.dumps(tree, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        os.replace(tmp, target)
+        write_layout(target, tree)
         said.append(f"made {target} from main")
         if do is not None and not switch and shown != name:
             do("layout.switch", {"name": shown})
@@ -220,6 +236,31 @@ def install_layout(home: Optional[Path] = None, do=None, name: str = LAYOUT, swi
             do("layout.switch", {"name": name})
             said.append(f"switched to {name} (back: herdr-app do layout.switch '{{\"name\": \"main\"}}')")
     return "; ".join(said)
+
+
+# What linkify leaves as it is: fenced code, inline code, a Markdown link or image, an autolink, an
+# HTML tag. The rest is searched for bare web addresses.
+KEPT = r"(?ms:^[ \t]*(?P<fence>```|~~~).*?^[ \t]*(?P=fence)[^\n]*$)|`[^`\n]*`|!?\[[^\]\n]*\]\([^)\n]*\)|<[^>\n]*>"
+BARE = r"(?<![\w/=\"'])https?://[^\s<>`\"']+"
+
+
+def linkify(text: str) -> str:
+    """Bare http(s) addresses in Markdown as autolinks (`<https://…>`), so the tab can open them: a
+    trailing full stop, comma or unmatched bracket stays outside. Code, links and tags are left as
+    they are."""
+    import re
+
+    def wrap(match) -> str:
+        url, tail = match.group(0), ""
+        while url[-1] in ".,;:!?*_~" or (url[-1] == ")" and url.count(")") > url.count("(")) \
+                or (url[-1] == "]" and url.count("]") > url.count("[")):
+            url, tail = url[:-1], url[-1] + tail
+        return match.group(0) if url.endswith("://") else f"<{url}>{tail}"
+
+    def part(match) -> str:
+        return match.group(0) if match.group("kept") else re.sub(BARE, wrap, match.group(0))
+
+    return re.sub(f"(?P<kept>{KEPT})|[^`<!\\[]+|.", part, text or "")
 
 
 def tab_ids(value: str):
@@ -319,6 +360,11 @@ def main(argv: Optional[List[str]] = None) -> int:
             item["preview"] = attention.preview(item.get("file", ""))
             if item["preview"].get("type") == "markdown" and body and item["preview"]["text"].strip() == body.strip():
                 item["preview"].update(text="", same_as_body=True)     # shown once, as the body
+            for field in ("about", "decide", "recommendation", "body"):        # what the tab renders as Markdown
+                if isinstance(item.get(field), str):
+                    item[field] = linkify(item[field])
+            if item["preview"].get("type") == "markdown":
+                item["preview"]["text"] = linkify(item["preview"]["text"])
             if args.json:
                 print(json.dumps(item, ensure_ascii=False))
             else:

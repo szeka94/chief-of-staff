@@ -619,13 +619,13 @@ a question. **Attention** is one list of them, in Herdr. The design record is
   source from its outbox entry, once. Its answer goes back to that initiative manager.
 - **You see it** always, in the `attention` layout (`python3 core/bin/attention.py install-layout
   --switch` makes it from Herdr's main, once; `layout.switch main` goes back): a button at the top
-  right with how many are open, and a column at the right with every open item, live, each with
-  its kind and its initiative as badges (in its space's sidebar colour). Every view shows every
-  item, in every space; a row of initiative chips under the heading filters to one when you click
-  it (and back to all). A row, or the command
-  palette's "Attention", opens the Attention tab: the list on the left, the item on the right,
+  right with how many are open, red while any are. A click shows the Attention tab; a click while
+  it is shown takes you back to where you were (the tab stays open, on its item). The command
+  palette's "Attention" opens the tab too. The tab has the list on the left, each item with its
+  kind and its initiative as badges (in its space's sidebar colour), and the item on the right,
   with the file it points at (Markdown rendered, code highlighted, a log's lines that matter
-  marked).
+  marked). It shows every item, in every space; a row of initiative chips under the heading
+  filters to one when you click it (and back to all).
 - **You answer** with the buttons and Submit, or Drop it. Or you answer in chat, and the agent
   records it with the hub's `answer`. Either way the same checks run, the answer is written into
   the item, the item moves to `attention/closed/`, and the answer goes through the hub to the
