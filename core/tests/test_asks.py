@@ -37,6 +37,8 @@ neg = -12
 on = true
 off = false
 empty = ""
+list = ["Bash(gh pr merge *)", 'Write', ]   # one line
+none = []
 
 [secrets]
 provider = "infisical"
@@ -50,12 +52,13 @@ host = "https://secrets.example.com"
         self.assertEqual(data["literal"], "C:\\path # not a comment")
         self.assertEqual((data["count"], data["neg"], data["on"], data["off"], data["empty"]),
                          (3, -12, True, False, ""))
+        self.assertEqual((data["list"], data["none"]), (["Bash(gh pr merge *)", "Write"], []))
         self.assertEqual(data["secrets"], {"provider": "infisical", "host": "https://secrets.example.com"})
         if tomllib:
             self.assertEqual(data, tomllib.loads(self.TEXT))
 
     def test_round_trip(self) -> None:
-        data = {"a": 'quotes " and \\ and\nnewline and \x01 and é', "n": 0, "b": True,
+        data = {"a": 'quotes " and \\ and\nnewline and \x01 and é', "n": 0, "b": True, "l": ['a "b"', ""],
                 "s": {"k": "v", "m": 7}}
         text = flat_toml.dumps(data)
         self.assertEqual(flat_toml.loads(text), data)
@@ -63,7 +66,7 @@ host = "https://secrets.example.com"
             self.assertEqual(tomllib.loads(text), data)
 
     def test_refuses_what_it_does_not_read(self) -> None:
-        for bad in ("a = [1, 2]", "a = {b = 1}", "a.b = 1", 'a = """x"""', "a = 1979-05-27",
+        for bad in ("a = [1, 2]", 'a = ["x"', 'a = ["x" "y"]', 'a = [["x"]]', "a = {b = 1}", "a.b = 1", 'a = """x"""', "a = 1979-05-27",
                     "a = 1.5", "a = bare", "a = 1\na = 2", "[s]\n[s]", "[a.b]", "a = \"open",
                     'a = "x" junk', "just text"):
             with self.assertRaises(ValueError, msg=bad):

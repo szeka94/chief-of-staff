@@ -775,6 +775,73 @@ PREVIEW_MAX = 4000                               # what the item shows of the ca
 MERGE = re.compile(r"\bgh\s+pr\s+merge\b([^\n;&|]*)")
 
 
+RELAY_DEFAULT = ["Bash(gh pr merge *)"]          # manager.toml [attention] relay, when it says none
+RULE = re.compile(r"([A-Za-z][A-Za-z0-9_]*)(?:\((.+)\))?")
+SEPARATOR = re.compile(r"&&|\|\||\|&|;|\||&|\n")    # what splits a compound command, as Claude Code's rules
+COMMAND = re.compile(r'"command"\s*:\s*"((?:[^"\\]|\\.)*)')
+
+
+def relay_rules(home: Path) -> List[str]:
+    """The permission prompts to relay, as rules in Claude Code's syntax: manager.toml's `[attention]
+    relay`, RELAY_DEFAULT when it says none, [] (off) for an empty list. ValueError on a bad one."""
+    import flat_toml
+    path = home / "manager.toml"
+    section = (flat_toml.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}).get("attention", {})
+    if not isinstance(section, dict):
+        raise ValueError("[attention] must be a section")
+    rules = section.get("relay", RELAY_DEFAULT)
+    if not isinstance(rules, list):
+        raise ValueError(f'[attention] relay must be a list, like relay = ["Bash(gh pr merge *)"], not {rules!r}')
+    for rule in rules:
+        m = RULE.fullmatch(rule.strip())
+        if not m or (m.group(2) is not None and m.group(1) != "Bash"):
+            raise ValueError(f"[attention] relay: {rule!r}: a tool's name (Write), or Bash(<command pattern>)")
+    return [r.strip() for r in rules]
+
+
+def call_command(preview: str) -> str:
+    """The shell command in a Bash call's input_preview (JSON-shaped, perhaps cut short); the text
+    itself when it has none."""
+    try:
+        data = json.loads(preview)
+        if isinstance(data, dict) and isinstance(data.get("command"), str):
+            return data["command"]
+    except ValueError:
+        pass
+    m = COMMAND.search(preview or "")
+    if m:
+        try:
+            return json.loads(f'"{m.group(1)}"')
+        except ValueError:
+            return m.group(1)
+    return preview or ""
+
+
+def bash_matches(pattern: str, command: str) -> bool:
+    """One command against a Bash rule's pattern: `*` is anything; a trailing ` *` (or `:*`) also
+    matches the command with no arguments. Spaces are compared folded."""
+    pattern, command = " ".join(pattern.split()), " ".join(command.split())
+    if pattern.endswith(":*"):
+        pattern = pattern[:-2] + " *"
+    tail = pattern.endswith(" *")
+    parts = [re.escape(p) for p in (pattern[:-2] if tail else pattern).split("*")]
+    return re.fullmatch(".*".join(parts) + ("(?: .*)?" if tail else ""), command, re.S) is not None
+
+
+def relay_match(rules: List[str], tool: str, preview: str) -> str:
+    """The first rule a call matches ("" for none). A Bash rule matches when any part of a compound
+    command does, as an ask rule does."""
+    for rule in rules:
+        m = RULE.fullmatch(rule)
+        if not m or m.group(1) != tool:
+            continue
+        if m.group(2) is None:
+            return rule
+        if any(bash_matches(m.group(2), part) for part in SEPARATOR.split(call_command(preview)) if part.strip()):
+            return rule
+    return ""
+
+
 def token_path(herdr: Optional[Path] = None) -> Path:
     return (herdr or herdr_home()) / TOKEN
 

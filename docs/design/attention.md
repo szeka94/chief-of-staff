@@ -156,33 +156,37 @@ No setting changes that. What Claude Code does offer is the **permission relay**
 owner's click answers the harness's own prompt.
 
 1. **The capability.** A session's hub on the channel (`--channel`) declares
-   `experimental["claude/channel/permission"]: {}` beside `claude/channel`. Claude Code then sends
-   it every permission prompt of that session as `notifications/claude/channel/permission_request`
-   (`request_id`, five letters a-z without l; `tool_name`; `description`; `input_preview`, the call
-   as display text).
-2. **The item.** The hub raises it (`attention.raise_relay`), as an item of the agent whose
+   `experimental["claude/channel/permission"]: {}` beside `claude/channel`, unless
+   `manager.toml`'s `[attention] relay` is an empty list: then it declares nothing, and Claude
+   Code relays nothing. Claude Code sends it every permission prompt of that session as
+   `notifications/claude/channel/permission_request` (`request_id`, five letters a-z without l;
+   `tool_name`; `description`; `input_preview`, the call as display text).
+2. **Which prompts.** Only those a rule in `[attention] relay` matches (`attention.relay_match`;
+   the default is `["Bash(gh pr merge *)"]`). Any other raises nothing, and its prompt stays in
+   the terminal only, as before. Below, "Matching".
+3. **The item.** The hub raises it (`attention.raise_relay`), as an item of the agent whose
    session it is: key `permission-<request_id>`, kind `approve`, title "Allow <tool>: <what>", the
    call in a code block, options Allow and Deny, and `relay` (`request_id`, the hub's pid, its
    terminal). It doesn't pass the decision dispatcher, and no agent can raise or update a
    `permission-` key.
-3. **The answer.** The panel's Submit (Allow or Deny) or Drop (Deny) runs `attention.py answer|drop
+4. **The answer.** The panel's Submit (Allow or Deny) or Drop (Deny) runs `attention.py answer|drop
    --panel-token <token>`. `respond()` sees `relay` and goes its own way (`answer_relay`): it
    refuses without the panel's token, closes the item (`sent_to` says the verdict), and writes the
    verdict for that hub only, `<spool>/verdicts/<pid>/<request_id>.json`, with an HMAC of the
    token over pid, request and verdict. Nothing goes to a manager: the agent gets the answer
    itself, as the tool running or being refused.
-4. **The verdict.** That hub's next pass (once a second) claims the file, checks the HMAC and that
+5. **The verdict.** That hub's next pass (once a second) claims the file, checks the HMAC and that
    it issued the request, and sends `notifications/claude/channel/permission` (`request_id`,
    `behavior: allow|deny`), once: the request is forgotten as it is sent. A file that fails a
    check is deleted, unsent.
-5. **Answered elsewhere.** Claude Code doesn't tell the channel when the prompt is answered in the
+6. **Answered elsewhere.** Claude Code doesn't tell the channel when the prompt is answered in the
    terminal (that answer wins; a later verdict is dropped). So the hub watches its own terminal in
    Herdr: once it has been `blocked` (on a dialog) and then isn't, two passes in a row, the item is
    withdrawn (dropped, by `hub`, "Answered in the agent's terminal."). An item whose terminal Herdr
    never showed blocked stays until the session ends. When the hub ends (the session closed), it
    withdraws its items; a hub that died without doing so is swept by the next hub to start, with
    the verdicts nobody will send.
-6. **One click, not two.** When the call is `gh pr merge <N>` (Bash) and the same agent has one
+7. **One click, not two.** When the call is `gh pr merge <N>` (Bash) and the same agent has one
    open `merge` item naming that PR (`#N`, `/pull/N`, "PR N" in its title, about, decide or body),
    the prompt's item takes its place: its title, about, recommendation and body, the call on top,
    `replaces` naming it. The merge item is closed as dropped, `answered_via: replaced`, sent to
@@ -190,7 +194,8 @@ owner's click answers the harness's own prompt.
    once. If it waits for the merge item's answer first, the owner answers it, then Allows the
    prompt. While the prompt waits, the session does nothing else; its messages wait.
 
-**Switching it on for an agent.** Nothing reaches the relay unless Claude Code prompts. In auto
+**Switching it on for an agent.** Nothing reaches the relay unless Claude Code prompts, and the
+prompt matches `relay`. In auto
 mode, almost nothing prompts: the classifier decides. An `ask` rule makes a real prompt, which
 auto mode still shows ("Tools matched by an explicit ask rule" are never auto-approved, in any
 mode: permission-modes), and an ask rule wins over an allow. For merges:
@@ -200,9 +205,33 @@ parts matches an ask rule. The docs say the relay "covers tool-use approvals lik
 Edit"; they don't say in so many words that an ask-rule prompt in auto mode is relayed. The first
 real merge after this ships shows it; if it isn't, the prompt is still in the terminal, as before.
 
-**Every prompt of a hub session is relayed**, not only an ask rule's: a session in a mode that
-prompts often (default) raises an item per prompt. One answered in the terminal goes by itself a
-couple of seconds later.
+**Matching.** `[attention] relay` is a list of rules in Claude Code's permission syntax, in the
+manager's `manager.toml` (one for every session; an initiative manager's own isn't read), read by
+every hub when its session starts (a change needs a restart of the sessions):
+
+```toml
+[attention]
+relay = ["Bash(gh pr merge *)"]     # the default; [] relays nothing
+```
+
+- A tool's name alone (`"Write"`) matches every call of that tool. `Bash(<pattern>)` matches a
+  shell command: `*` is any text, and a trailing ` *` (or `:*`) also matches the command with no
+  arguments, so `gh pr merge *` matches `gh pr merge 31 --merge` and `gh pr merge`, never `gh pr
+  mergeable` or `echo gh pr merge`. Runs of spaces count as one. Other tools' patterns
+  (`Edit(*.md)`) aren't read: a list with one relays nothing, and the hub says why on its stderr.
+- The command comes from `input_preview`, Claude Code's display text of the call, not the call
+  itself: the `command` field of its JSON. Claude Code folds its whitespace, masks what looks like
+  a credential as `[REDACTED]`, and cuts each value at 3,500 characters. So a newline between two
+  commands arrives as a space, and the second isn't matched on its own; and in a cut preview only
+  the start is there (a pattern on the command's start still matches).
+- A compound command (`&&`, `||`, `;`, `|`, `&`, a newline) matches when any part does, as an ask
+  rule does. The parts are split on those characters as written, quotes or not: a separator inside
+  a quoted argument splits too, which can only make more parts to match.
+- Whether a prompt exists at all is the `ask` rule's business, in the agent's settings: Claude
+  Code prompts when any part of the command matches it, and only a prompt is relayed. A prompt
+  that `relay` doesn't match stays in the terminal. Keep the two lists alike: an `ask` rule with
+  no `relay` rule is a prompt that only the terminal shows; a `relay` rule with no `ask` rule
+  relays only what prompts anyway (in auto mode, nearly nothing).
 
 **The token, and its limits.** Anything running as the owner's Unix user can run
 `attention.py answer`, so without more an agent could "click" Allow for another agent's prompt

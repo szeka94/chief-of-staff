@@ -21,6 +21,9 @@ initiative_silent_after = 7200
 # The decision dispatcher every Attention item passes before it reaches you (core/lib/dispatch.py):
 # passthrough (every item to you), or the name of a file of your own, dispatchers/<name>.py.
 dispatcher = "passthrough"
+# The Claude Code permission prompts the hub raises in Attention, so your click there answers them
+# (Claude Code's rule syntax; an agent's `ask` rule makes the prompt). [] relays none.
+relay = ["Bash(gh pr merge *)"]
 
 [secrets]
 # Where the manager and its agents read secrets from: infisical | 1password | doppler | bitwarden | none

@@ -91,6 +91,78 @@ class Raising(RelayBase):
         self.assertIn("the hub's", str(cm.exception))
 
 
+class Opting(RelayBase):
+    """Only the prompts manager.toml's [attention] relay names are relayed (default: merges)."""
+
+    def server(self, relay: str = "") -> "cos_mcp.Server":
+        text = '[instance]\nkind = "manager"\n' + (f"[attention]\nrelay = {relay}\n" if relay else "")
+        (self.home / "manager.toml").write_text(text, encoding="utf-8")
+        return cos_mcp.Server(self.hub(self.shop, "t2"), out=self.out)
+
+    def test_by_default_only_a_merge_is_relayed(self) -> None:
+        self.srv.handle(request("fghij", "npm test"))
+        self.srv.handle(request("klmno", "git push origin main"))
+        self.assertEqual(attention.items(self.queue), [])
+        self.srv.handle(request("pqrst", "cd ~/src/shop && gh pr merge 31 --merge"))
+        self.assertEqual([i["id"] for i in attention.items(self.queue)], ["shop.permission-pqrst"])
+
+    def test_another_tool_is_not_relayed(self) -> None:
+        r = request()
+        r["params"]["tool_name"] = "Write"
+        self.srv.handle(r)
+        self.assertEqual(attention.items(self.queue), [])
+
+    def test_an_empty_list_turns_it_off_and_declares_nothing(self) -> None:
+        srv = self.server("[]")
+        init = srv.handle({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+        self.assertEqual(init["result"]["capabilities"]["experimental"], {"claude/channel": {}})
+        srv.handle(request())
+        self.assertEqual(attention.items(self.queue), [])
+
+    def test_the_list_names_what_is_relayed(self) -> None:
+        srv = self.server('["Write", "Bash(npm run deploy:*)"]')
+        srv.handle(request("fghij", "npm run deploy -- --prod"))
+        srv.handle(request("klmno"))                             # a merge, not in this list
+        w = request("pqrst", "")
+        w["params"].update(tool_name="Write", input_preview='{"file_path": "/x/a.md"}')
+        srv.handle(w)
+        self.assertEqual(sorted(i["id"] for i in attention.items(self.queue)),
+                         ["shop.permission-fghij", "shop.permission-pqrst"])
+
+    def test_a_bad_list_relays_nothing_and_says_why(self) -> None:
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err):
+            srv = self.server('["Edit(*.md)"]')
+        self.assertIn("Bash(<command pattern>)", err.getvalue())
+        srv.handle(request())
+        self.assertEqual(attention.items(self.queue), [])
+
+    def test_matching(self) -> None:
+        rules = ["Bash(gh pr merge *)"]
+        for preview, want in (
+                (json.dumps({"command": "gh pr merge 31"}), True),
+                (json.dumps({"command": "gh pr merge"}), True),
+                (json.dumps({"command": "gh  pr   merge 31"}), True),           # spaces folded
+                (json.dumps({"command": "git fetch && gh pr merge 31; git pull"}), True),
+                (json.dumps({"command": "gh pr view 31 | grep merge"}), False),
+                (json.dumps({"command": "gh pr mergeable 31"}), False),
+                (json.dumps({"command": "echo gh pr merge 31"}), False),
+                ('{"command": "gh pr merge 31 --body \"' + "x" * 50, True),   # cut short
+                ("gh pr merge 31", True)):                                    # not JSON at all
+            self.assertEqual(bool(attention.relay_match(rules, "Bash", preview)), want, preview)
+        self.assertTrue(attention.relay_match(["Bash(gh pr merge:*)"], "Bash", '{"command": "gh pr merge 3"}'))
+        self.assertEqual(attention.relay_match(["Write"], "Write", "{}"), "Write")
+        self.assertEqual(attention.relay_match([], "Bash", '{"command": "gh pr merge 3"}'), "")
+
+    def test_manager_toml_without_it_is_the_default(self) -> None:
+        self.assertEqual(attention.relay_rules(self.home), ["Bash(gh pr merge *)"])
+        (self.home / "manager.toml").write_text('[attention]\nrelay = []\n', encoding="utf-8")
+        self.assertEqual(attention.relay_rules(self.home), [])
+        (self.home / "manager.toml").write_text('[attention]\nrelay = "Bash(x)"\n', encoding="utf-8")
+        with self.assertRaises(ValueError):
+            attention.relay_rules(self.home)
+
+
 class Answering(RelayBase):
     def setUp(self) -> None:
         super().setUp()

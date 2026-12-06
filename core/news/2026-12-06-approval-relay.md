@@ -4,9 +4,10 @@ for: both
 restart: true
 title: The owner's click in Attention now answers Claude Code's permission prompts
 ---
-Your hub now relays Claude Code's own permission prompts into the owner's Attention list. When
-your session stops at a prompt (a call an `ask` rule holds, like `Bash(gh pr merge *)`), the hub
-raises it as an item, kind `approve`, key `permission-<id>`, with the exact call and the buttons
+Your hub now relays some of Claude Code's own permission prompts into the owner's Attention list:
+those `manager.toml`'s `[attention] relay` names, by default only `gh pr merge` (any other prompt
+stays in your terminal, as before). When your session stops at such a prompt (an `ask` rule like
+`Bash(gh pr merge *)` holds the call), the hub raises it as an item, kind `approve`, key `permission-<id>`, with the exact call and the buttons
 Allow and Deny. The owner's click goes straight to your Claude Code as the prompt's answer: the
 command runs, or is refused, and you see that as the tool's result. No answer message comes to a
 manager for it, and nobody but the owner answers it (`answer` refuses one). This fixes merges the

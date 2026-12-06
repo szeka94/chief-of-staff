@@ -14,8 +14,8 @@ opened through the hub, `--opened-by` by whom; `--channel` says the session list
 
 What it registers, who may message whom, and how a message is delivered: core/lib/hub.py. Every
 session runs this same program on the same spool, so there is one hub and no daemon to keep up.
-A session on the channel also has its permission prompts relayed into Attention (Hub.relay_pass):
-the owner's click there answers the prompt.
+A session on the channel also has the permission prompts manager.toml's `[attention] relay` names
+relayed into Attention (Hub.relay_pass): the owner's click there answers the prompt.
 
 Python 3.9+, standard library only.
 """
@@ -96,6 +96,11 @@ class Hub:
         self.prompts: Dict[str, dict] = {}       # request id -> {id: the item, blocked, clear}
         self.verdict: Callable[[str, str], None] = lambda request_id, behavior: None
         self.swept = False
+        try:                          # which prompts are relayed: none unless the session is on the channel
+            self.relay = attention.relay_rules(self.manager_home) if channel else []
+        except (OSError, ValueError) as exc:
+            print(f"cos-mcp: no permission prompts relayed: {exc}", file=sys.stderr)
+            self.relay = []
 
     @classmethod
     def session(cls, home: Path, agent: bool, **kw) -> "Hub":
@@ -518,7 +523,11 @@ class Hub:
     CLEAR_PASSES = 2            # passes in a row not blocked, after it was: answered in the terminal
 
     def permission_request(self, params: dict) -> str:
-        """Raise the item for one request; its id."""
+        """Raise the item for one request that a relay rule matches; its id ("" for one that none
+        matches: its prompt stays in the terminal only)."""
+        if not attention.relay_match(self.relay, str(params.get("tool_name") or ""),
+                                     str(params.get("input_preview") or "")):
+            return ""
         me = self.me_or_role()
         raiser = {"raised_by": me.id, "raised_by_desc": me.describe(), "role": me.role,
                   "initiative": "" if me.role == MANAGER else me.initiative, "folder": os.getcwd(),
@@ -786,7 +795,7 @@ class Server:
         method, mid = msg.get("method"), msg.get("id")
         if method in ("notifications/initialized", "tools/list"):
             self.ready.set()
-        if method == PERMISSION_REQUEST and self.hub.channel:
+        if method == PERMISSION_REQUEST and self.hub.relay:
             try:
                 with self.hub.lock:
                     self.hub.permission_request(msg.get("params") or {})
@@ -800,7 +809,7 @@ class Server:
             return {"jsonrpc": "2.0", "id": mid, "result": {
                 "protocolVersion": version,
                 "capabilities": {"tools": {}, "experimental": {
-                    "claude/channel": {}, **({"claude/channel/permission": {}} if self.hub.channel else {})}},
+                    "claude/channel": {}, **({"claude/channel/permission": {}} if self.hub.relay else {})}},
                 "serverInfo": {"name": hub.SERVER, "version": "2"},
                 "instructions": self.instructions()}}
         if method == "ping":
