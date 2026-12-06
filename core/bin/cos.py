@@ -305,27 +305,28 @@ class Cos:
                      f'space = "{twin.get("name")}" and space_by = "{by}" in initiative.toml')
         return twin
 
-    def keep_first(self, ini: Initiative, tab_id: str, label: str) -> None:
-        """Move the manager's tab to the front, and keep it there until the order has held for
-        FIRST_SETTLE s. A stack CLI's tabs can join the space a moment after one move, in front
-        of it, so one `tab.move` is not enough."""
+    def keep_first(self, ini: Initiative, tab_id: str, label: str, index: int = 1) -> None:
+        """Move the tab to `index` (1: the front, where the manager's tab belongs), and keep it there
+        until the order has held for FIRST_SETTLE s. A stack CLI's tabs can join the space a moment
+        after one move, in front of it, so one `tab.move` is not enough."""
         deadline, held_since = self.clock() + FIRST_TIMEOUT, None
         while True:
             space = self.herdr.snapshot().space(ini.space)
             ids = [t.get("id") for t in (space or {}).get("tabs", [])]
             if tab_id not in ids:
                 return                                    # gone: start_tab's caller sees that
-            if ids[0] == tab_id:
+            if ids[min(index, len(ids)) - 1] == tab_id:
                 held_since = self.clock() if held_since is None else held_since
                 if self.clock() - held_since >= FIRST_SETTLE:
                     return
             else:
                 held_since = None
                 if self.clock() >= deadline:
-                    self.say(f"{label}: could not keep its tab first ({FIRST_TIMEOUT} s); "
+                    where = "first" if index == 1 else f"at position {index}"
+                    self.say(f"{label}: could not keep its tab {where} ({FIRST_TIMEOUT} s); "
                              f"move it by hand")
                     return
-                self.herdr.do("tab.move", {"id": tab_id, "index": 1})
+                self.herdr.do("tab.move", {"id": tab_id, "index": index})
             self.sleep(self.poll)
 
     def space_from_maker(self, ini: Initiative, label: str) -> Optional[dict]:
@@ -406,8 +407,13 @@ class Cos:
             self.say(f"{label}: its agent is working in tab {part.tab}; left it (--when-idle waits, "
                      f"--force restarts it now)")
             return 1
-        tab = self.herdr.snapshot().tab(ini.space, part.tab)
+        snap = self.herdr.snapshot()
+        tab = snap.tab(ini.space, part.tab)
+        place = 1 if part.name == ini_lib.MANAGER else 0      # where it comes back: the manager's first
         if tab is not None:
+            if not place:
+                ids = [t.get("id") for t in (snap.space(ini.space) or {}).get("tabs", [])]
+                place = ids.index(tab["id"]) + 1
             self.herdr.do("tab.close", {"id": tab["id"], "confirmed": True})
             self.say(f"{label}: closed tab {part.tab}")
         self.end_old_watch(home, label)
@@ -423,17 +429,27 @@ class Cos:
             resumed = RESUMED if (home / ".claude" / "settings.json").is_file() else RESUMED_PLAIN
             ok, why = self.start_claude(ini, part, argv + [f"--resume={session}"], resumed)
             if ok:
+                self.keep_place(ini, part, label, place)
                 return 0
             self.say(f"{label}: it didn't come back on its conversation ({why}); starting it afresh, "
                      f"NOT on {session}, with its first message. If its launcher refuses --resume, "
                      f"set resume = false on parts.{part.name} in initiative.toml")
         ok, why = self.start_claude(ini, part, argv)
         if ok:
+            self.keep_place(ini, part, label, place)
             if session:
                 self.say(f"{label}: came back fresh, not resumed: its old conversation is {session}")
             return 0
         self.restart_failed(name, part, label, why)
         return 1
+
+    def keep_place(self, ini: Initiative, part: Part, label: str, place: int) -> None:
+        """Once Claude Code runs in the reopened tab, put the tab back where it was (the manager's:
+        first). Checked again then, not only when the tab opened: a launcher can open or move tabs
+        of its own while it starts, after start_tab's check has passed."""
+        tab = self.herdr.snapshot().tab(ini.space, part.tab) if place else None
+        if tab is not None:
+            self.keep_first(ini, tab["id"], label, place)
 
     def start_claude(self, ini: Initiative, part: Part, argv: List[str],
                      task: Optional[str] = None) -> Tuple[bool, str]:

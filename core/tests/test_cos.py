@@ -782,6 +782,23 @@ class Restart(StackBase):
         self.assertNotEqual(self.live("shop", "manager"), self.im)
         self.assertIn("resuming conversation s-1", self.output())
 
+    def test_it_is_first_again_when_its_launcher_moved_it_while_starting(self) -> None:
+        # a launcher can open or move tabs of its own while Claude Code starts, after start_tab's
+        # own check: the manager's tab came back last in its space
+        started = self.cos.start_claude
+
+        def launcher_moves_it_last(ini, part, argv, task=None):
+            result = started(ini, part, argv, task)
+            space = next(s for s in self.herdr.spaces if s["name"] == "shop")
+            tab = next(t for t in space["tabs"] if t["name"] == "manager")
+            space["tabs"].remove(tab)
+            space["tabs"].append(tab)
+            return result
+
+        self.cos.start_claude = launcher_moves_it_last
+        self.assertEqual(self.cos.restart("shop", ["manager"]), 0)
+        self.assertEqual(self.herdr.tabs("shop"), ["manager", "term"])
+
     def test_a_session_whose_home_has_no_settings_is_only_told_to_carry_on(self) -> None:
         # without them it has no MANAGER_HOME, and "arm the watch, journal" would send it looking for
         # a home: the wrong one
