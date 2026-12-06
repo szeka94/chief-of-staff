@@ -292,6 +292,7 @@ def main(argv=None) -> int:
         print("     [parts.manager]")
         print('     launcher = "claude"     # or the initiative\'s own launcher')
         print(f'     task = "{TASK}"')
+        print("     # resume = false        # if the launcher refuses --resume (cos restart then starts it afresh)")
         print("")
         print(f"     Then: python3 {HOME}/core/bin/cos.py check {args.initiative}")
         step += 1

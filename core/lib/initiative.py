@@ -11,7 +11,8 @@ charter. docs/design/cos-cli.md has the schema; in short:
     env      = { SHOP_ENV = "local" }  # for every part; a part's env is merged over it
 
     [parts.services]                   # a command part: `run` (+ `up`, `stop`, `wait`)
-    [parts.agent]                      # an agent part: no `run` (`launcher`, `prompt`|`task`, `mcp`)
+    [parts.agent]                      # an agent part: no `run` (`launcher`, `prompt`|`task`, `mcp`,
+                                       # `resume = false` when its launcher refuses --resume)
     [profiles]                         # name = [parts]; `default` is used when no word is given
     [mcp.<name>]                       # a server an agent part names in `mcp`, as in .mcp.json
 
@@ -40,7 +41,7 @@ WAIT = 60                      # default seconds `up` may take after `run`
 NAME = re.compile(r"[A-Za-z0-9_-]+")
 TOP_KEYS = ("folder", "repos", "space", "space_by", "launcher", "env", "parts", "profiles", "mcp")
 COMMAND_KEYS = ("run", "up", "stop", "wait", "tab", "folder", "env", "needs")
-AGENT_KEYS = ("launcher", "prompt", "task", "mcp", "tab", "folder", "env", "needs")
+AGENT_KEYS = ("launcher", "prompt", "task", "mcp", "tab", "folder", "env", "needs", "resume")
 
 
 def _path(value: str, base: Path) -> Path:
@@ -62,6 +63,7 @@ class Part:
         self.folder: Path = Path()
         self.env: Dict[str, str] = {}
         self.needs: List[str] = []
+        self.resume = True                  # its launcher takes --resume (cos restart)
 
     @property
     def in_tab(self) -> bool:
@@ -237,6 +239,12 @@ def _part(name: str, raw, ini: Initiative) -> Part:
             ini.problem(f"{what}.prompt: no file {part.prompt}")
     part.task = _string(raw, "task", what, ini)
     part.mcp = _strings(raw.get("mcp", []), f"{what}.mcp", ini)
+    resume = raw.get("resume", True)
+    if not isinstance(resume, bool):
+        ini.problem(f"{what}.resume must be true or false (false: its launcher refuses --resume, so "
+                    "cos restart starts it afresh)")
+    else:
+        part.resume = resume
     return part
 
 
