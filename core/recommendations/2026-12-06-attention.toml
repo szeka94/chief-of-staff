@@ -1,0 +1,6 @@
+id = "attention"
+question = "Show Attention, the list of what your agents need you for, at the top of Herdr's right column?"
+why = "Agents now raise reviews, approvals, errors and questions into one list in Herdr (the command palette's \"Attention\" opens it). A small block at the top of the right column shows how many wait and the newest titles, so you see them without opening anything."
+recommended = "Yes: run ./bin/manager once (it links the panel into Herdr's mods), then in your own Herdr layout (a clone of main: herdr-app do layout.clone '{\"name\":\"main\",\"as\":\"mine\"}') add a block {\"id\": \"attention\", \"size\": {\"px\": 96}, \"content\": {\"mod\": \"attention\", \"props\": {\"part\": \"summary\"}}} at the top of the right column. Skip it to use only the palette entry."
+record_to = "~/.config/herdr-app/layouts/<your layout>.json"
+done_when = "d=\"${HERDR_APP_HOME:-$HOME/.config/herdr-app}\"; [ -L \"$d/mods/attention\" ] && grep -lq '\"part\": *\"summary\"' \"$d\"/layouts/*.json"

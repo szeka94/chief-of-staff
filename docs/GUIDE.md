@@ -126,6 +126,7 @@ limit in the mission itself, and the settings ask before any edit to `mission.md
 | `initiatives/<i>/briefs/` | What an agent is asked to do | From `core/templates/brief.md` |
 | `initiatives/<i>/reports/`, `reports/` | What comes back from an investigation | From `core/templates/report.md` |
 | `asks/<id>.toml` | A question kept for the owner until it is answered | One file per question; closed ones in `asks/closed/` |
+| `attention/<id>.md` | Something an agent needs the owner for: a review, an approval, an error (section 15) | One file per item; answered and dropped ones in `attention/closed/` |
 | `manager.toml` | Settings that hold no secrets: `[secrets]`, which secrets manager and how; `[instance]`, which says manager or initiative manager (section 12) | From `core/templates/manager.toml` |
 
 **Charter vs state:** if it will still be true in a month, it goes in the charter. If it is about
@@ -259,8 +260,9 @@ others are mapped to their CLIs and less tested.
   every wake.
 - **A source** is one Python file in `sources/`: a class with `every` (seconds between polls) and
   `poll(memory)`, returning only what's new. The watch saves `memory` for it.
-- **Default sources** ship in `core/sources/` and run in every fork (`ask_owner`, `recommend`, and the
-  initiative-manager ones of section 12, which do nothing until there is one). A file of the same name in
+- **Default sources** ship in `core/sources/` and run in every fork (`ask_owner`, `recommend`, the
+  initiative-manager ones of section 12, which do nothing until there is one, and
+  `attention_decisions`, section 15). A file of the same name in
   `sources/` replaces one; an empty file turns it off.
 - **The wait is the interface.** A source never decides when the manager wakes; it says how long
   each event may wait (`level`, or `within=<seconds>`). Production down: now. An email: an hour.
@@ -320,7 +322,7 @@ Two kinds of files live in a fork, and they never overlap, so pulling improvemen
 | Owned by upstream (don't edit in your fork) | Owned by your fork (upstream never ships these) |
 |---|---|
 | `README.md`, `CLAUDE.md` (for work on the framework; it says nothing to a manager), `docs/`, `bin/manager` | `mission.md`, `state.md`, `journal.md`, `TODO.md`, `IDEAS.md` |
-| `core/` (templates, scripts, default sources and asks, scheduling examples, tests) | `initiatives/`, `reports/`, `archive/`, `briefings/`, `sources/`, `asks/`, `manager.toml` |
+| `core/` (templates, scripts, default sources and asks, scheduling examples, tests) | `initiatives/`, `reports/`, `archive/`, `briefings/`, `sources/`, `asks/`, `attention/`, `manager.toml` |
 | `.claude/skills/` (the core skills) | `.claude/settings.json`, `overrides/` (your rules for core skills) |
 | `.claude/agents/manager.md` (a link to `mission.md`) | your own skills: `.claude/skills/<any other name>/` |
 
@@ -495,6 +497,8 @@ agents are listed: the shells and servers in a space (`term`, `services`) are no
 |---|---|---|
 | `send` | every agent with the hub | A message to an id (or `"manager"`, or an initiative's name for its initiative manager). Between the manager and an initiative manager, a mailbox kind is also filed in the mailbox of section 12 (`task`, `ticket` down; `report`, `escalation`, `decision` up), and a `task` or `ticket` for an initiative manager that isn't running starts it; any other kind (`question`, `fyi`) is only delivered. A `report` to the manager is the exception: low priority, it is filed and queued, never pushed (section 12). |
 | `list_agents` | every agent with the hub | Whom you may message: id, role, tab, status, and whether a message is pushed or typed. |
+| `raise` | every agent with the hub | An item in the owner's Attention list (section 15); the same key updates it. |
+| `answer` | every agent with the hub | Records an answer the owner gave in chat to an Attention item: the manager any item, an initiative manager its initiative's, an agent the ones it raised. |
 | `read_messages` | the managers | The newest mailbox entries sent to this session, whole. |
 | `status`, `start`, `stop`, `check` | the managers | `cos status`, `cos run`, `cos stop`, `cos check` (section 13). |
 | `new_initiative` | the manager | `cos new`. |
@@ -549,4 +553,51 @@ and the mailbox files stay the record in git.
 5. `.claude/skills/initiative-manager/SKILL.md`: the kinds it may send or receive.
 6. `core/templates/initiative-mission.md`: how it reports.
 7. `core/templates/PLAYBOOK.md`: the `initiative_report` or `initiative_inbox` section.
+
+## 15. Attention: the things that need you
+
+Agents need you for a handful of things: review a design, allow a merge, look at an error, answer
+a question. **Attention** is one list of them, in Herdr. The design record is
+`docs/design/attention.md`.
+
+```
+┌ Attention ──────────────┬──────────────────────────────────────────────┐
+│ approve  Ship the tiers?│ approve · shop · agent of shop · 2h          │
+│ shop · t1x2 · 2h        │ Pricing page: ship the new tiers?            │
+│ error    Worker crashes │ About · To decide · Recommendation           │
+│ blog · 5m               │ [Ship it] [Wait a week]   Starter price? [$9]│
+│                         │ the body, the file it points at              │
+│                         │ Submit · Discuss · Drop                      │
+└─────────────────────────┴──────────────────────────────────────────────┘
+```
+
+- **An agent raises an item** with the hub's `raise`: a key, a title, a kind (`review`, `approve`,
+  `merge`, `error`, `question`, `decision`), what it is about, what to decide, a recommendation,
+  options (buttons), more questions (a row of buttons each, a typed answer where allowed), a file
+  to show, a Markdown body. The hub checks it, refuses what is wrong (saying why), writes
+  `attention/<initiative>.<key>.md` and records who raised it, where, and its session. The same key
+  again updates the item. An agent never writes the file itself.
+- **A decision an initiative manager sends you is an item too**, made by the `attention_decisions`
+  source from its outbox entry, once. Its answer goes back to that initiative manager.
+- **You see it** in the Attention tab (the command palette's "Attention", or the summary block at
+  the top of the right column, when your layout has it): the list on the left, the item on the
+  right, with the file it points at (Markdown rendered, code highlighted, a log's lines that
+  matter marked).
+- **You answer** with the buttons and Submit, or Drop it. Or you answer in chat, and the agent
+  records it with the hub's `answer`. Either way the same checks run, the answer is written into
+  the item, the item moves to `attention/closed/`, and the answer goes through the hub to the
+  agent that raised it, from `owner` (to its initiative manager when that agent has ended, or into
+  that one's inbox when it isn't running either).
+- **Discuss** opens the conversation beside the item: the agent that raised it, in a window over
+  the right of the tab, if it still runs (it stays in its own tab, and is told you opened the
+  item); if it has ended, its conversation resumed where it stopped, in a pane to the right
+  (`<launcher> --resume <session>`, with the hub).
+- **The briefing lists what is open** (`python3 core/bin/attention.py list`), so an item nobody
+  opened in Herdr is still seen.
+
+The panel is the Herdr mod in `core/herdr/attention/`; `bin/manager` links it into Herdr's mods
+on every run (`python3 core/bin/attention.py install-mod`). It only draws: every read and write is
+`core/bin/attention.py` (`list`, `show`, `answer`, `drop`, `discuss`, `raise`). Key commands for
+`keys.json`: `attention:next`, `attention:prev`, `attention:discuss`, `attention:drop`,
+`attention:open`.
 

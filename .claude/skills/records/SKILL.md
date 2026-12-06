@@ -75,7 +75,9 @@ run.
 
 - **A briefing** (when the owner asks, or at session start), at most one screen, gathered through
   subagents: (1) the one thing that matters most right now, and why; (2) decisions waiting on them,
-  each answerable in one line, with your recommendation, then at most two "Questions for you" with
+  each answerable in one line, with your recommendation, and the open Attention items
+  (`python3 core/bin/attention.py list`: count, then each title with its initiative and age; an
+  error from it is "Attention: unknown", never "none"), then at most two "Questions for you" with
   their recommended answers (the `ask-owner` skill); (3) at most three proposals; (4) changes
   since last time, by initiative. Fresh data first; a number you couldn't read is "unknown", never
   an estimate.

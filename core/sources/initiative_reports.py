@@ -31,8 +31,8 @@ REPORT_WAIT = 8 * 3600   # a report rides along with another wake or the briefin
 
 ACTIONS = {
     "escalation": "read it now; act within your authority, or bring it to the owner",
-    "decision": "read it; put it to the owner in the next briefing with the recommendation, "
-                "and send the answer back as a task in its inbox/",
+    "decision": "read it; it is in the owner's Attention list too; put it to them in the next briefing "
+                "with the recommendation, and record an answer they give in chat with the hub's answer tool",
     "report": "read it; fold it into the picture (the initiative manager keeps its state.md)",
 }
 

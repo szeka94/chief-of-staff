@@ -32,7 +32,7 @@ HOME_DIR="$(cd "$(dirname "$self")/.." && pwd)"
 MARKER=".chief-of-staff-sandbox"              # in a sandbox's root, beside repo/
 
 # The fork's own files: never copied into a sandbox, so its setup starts from nothing.
-FORK_LOCAL='^(mission\.md|state\.md|journal\.md|TODO\.md|IDEAS\.md|manager\.toml|\.claude/settings\.json|(initiatives|reports|archive|briefings|sources|asks|inbox|overrides|\.signals)/)'
+FORK_LOCAL='^(mission\.md|state\.md|journal\.md|TODO\.md|IDEAS\.md|manager\.toml|\.claude/settings\.json|(initiatives|reports|archive|briefings|sources|asks|attention|inbox|overrides|\.signals)/)'
 
 realpath_of() { python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"; }
 
@@ -167,6 +167,16 @@ link_cos() {
     echo "manager: linked $bin/cos -> $target (cos run|stop|status|new|check <initiative>)"
 }
 
+# Link the Attention panel (core/herdr/attention) into Herdr's mods, the same way: never over a folder,
+# or a link to something else; another clone's is repointed (core/bin/attention.py install-mod). Herdr
+# doesn't see edits through a link, so touching it reloads the panel after a pull.
+link_attention() {
+    local mods="${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods"
+    [ -d "$(dirname "$mods")" ] || return 0      # Herdr has never run here
+    python3 "$HOME_DIR/core/bin/attention.py" install-mod >/dev/null || return 0
+    touch -h "$mods/attention" 2>/dev/null || true
+}
+
 # --- the Herdr GUI -----------------------------------------------------------------------------
 # Terminals inherit the environment of the core that runs them, so the core and the window are
 # started without this shell's Claude Code and Herdr session markers (a nested Claude would see
@@ -223,6 +233,7 @@ gui() {
 cd "$HOME_DIR"
 link_shortcut
 link_cos
+link_attention
 case "${1:-}" in
     ""|-*) ;;
     *) if [ -x "$HOME_DIR/bin/manager-$1" ]; then cmd="$HOME_DIR/bin/manager-$1"; shift; exec "$cmd" "$@"; fi ;;

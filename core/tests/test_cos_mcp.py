@@ -192,7 +192,7 @@ class Rules(Base):
     def test_an_opened_agent_reaches_its_initiative_manager_and_its_opener(self) -> None:
         hub.register(self.herdr, "t5", hub.AGENT, channel=False, opened_by="t1")
         a = self.hub(self.home, "t5", agent=True, channel=False, opened_by="t1")
-        self.assertEqual([t["name"] for t in a.tools()], ["send", "list_agents"])
+        self.assertEqual([t["name"] for t in a.tools()], ["send", "list_agents", "raise", "answer"])
         self.assertIn("t1  manager", a.list_agents())
         a.send("t1", "Done: the draft is in /x.")
         with self.assertRaisesRegex(cos_mcp.Refused, "its initiative manager and whoever opened it"):
@@ -464,7 +464,7 @@ class Protocol(Base):
             srv.serve([json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})])
             return [t["name"] for t in self.replies(out)[0]["result"]["tools"]]
         self.assertIn("new_initiative", names(*self.server(self.home, "t1")))
-        self.assertEqual(names(*self.server(self.home, "t6", agent=True)), ["send", "list_agents"])
+        self.assertEqual(names(*self.server(self.home, "t6", agent=True)), ["send", "list_agents", "raise", "answer"])
 
     def test_a_push_is_a_channel_notification(self) -> None:
         srv, out = self.server(self.home, "t1")

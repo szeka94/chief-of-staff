@@ -75,6 +75,9 @@ MANAGER, INITIATIVE_MANAGER, AGENT, TICKET_AGENT, OTHER = (
 ROLE_NAMES = {MANAGER: "manager", INITIATIVE_MANAGER: "initiative manager", AGENT: "agent",
               TICKET_AGENT: "ticket agent", OTHER: "agent outside the initiatives"}
 LABELS = ("cos", "cos.role", "cos.initiative", "cos.hub", "cos.pid", "cos.opened_by")
+# Senders that aren't agents, so nobody answers them with send: the hub itself, and the owner's
+# answers from Attention (core/lib/attention.py).
+NO_REPLY = ("hub", "", "owner")
 
 
 def claude_args(home: Path, opened_by: Optional[str] = None) -> List[str]:
@@ -333,7 +336,7 @@ def render(msg: dict, typed: bool, receiver_has_hub: bool, can_answer: bool = Tr
     lines = [("[cos hub] " if typed else "") + head, "", msg["body"]]
     if msg.get("file"):
         lines += ["", f"(record: {msg['file']})"]
-    if msg["from"] not in ("hub", "") and can_answer:
+    if msg["from"] not in NO_REPLY and can_answer:
         how = f'send to "{msg["from"]}"'
         if not receiver_has_hub:
             how += f" (without the hub's tools: {CLI} send {msg['from']} \"<text>\")"
@@ -423,7 +426,7 @@ class Dispatcher:
             self.spool.mark(f"delivered:{Path(msg['file']).resolve()}")
 
     def bounce(self, msg: dict, why: str) -> None:
-        if msg["from"] in ("hub", "") or msg["kind"] == "undelivered":
+        if msg["from"] in NO_REPLY or msg["kind"] == "undelivered":
             return
         title = msg.get("title") or (msg["body"].splitlines()[0][:60] if msg["body"] else "")
         self.spool.put(msg["from"], {
