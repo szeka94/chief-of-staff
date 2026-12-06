@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """Attention from a shell: what the Herdr panel (core/herdr/attention/) calls, and a way to try it.
 
-    attention.py list [--json] [--space S [--all]]
-                                            the open items, newest first (S: a Herdr space's name: an
-                                            initiative's shows only its items, unless --all; any other, all)
+    attention.py list [--json]              every open item, newest first (the panel filters by initiative
+                                            itself, when the owner asks it to)
     attention.py show <id> [--json]         one item, with its file as the panel shows it
     attention.py answer <id> [--data JSON]  the answer, {choice, answers, note} (default: JSON on stdin)
     attention.py drop <id> [--note TEXT]
@@ -12,12 +11,16 @@
     attention.py back --from S:T            every agent Discuss moved into that tab, back to its own
     attention.py visitors --from S:T        the terminals Discuss moved into that tab (JSON)
     attention.py raise [--data JSON]        an item (the hub's `raise` fields; default: JSON on stdin)
-    attention.py install-mod                link the panel into Herdr (bin/manager does it on every run)
+    attention.py version [--json]           the protocol this CLI speaks; the panel checks it against its own
+    attention.py install-mod [--check]      link the panel into Herdr and reload it (bin/manager does it on
+                                            every run); --check changes nothing and says whether all is well
     attention.py install-layout [--switch]  a Herdr layout of our own: main, with Attention in the top
                                             right (a button) and a right column (the panel)
 
 `--queue <folder>` (before the command) reads another queue: the tests, and trying the panel. The
-default is the manager home's attention/. With --json, a failure is {"error": "..."} and exit 1.
+default is the manager home's attention/; a home that isn't a manager's (a checkout to work on, no
+manager.toml) is refused, never read as an empty list. With --json, a failure is {"error": "..."} and
+exit 1.
 docs/design/attention.md has the design; core/lib/attention.py the item format.
 
 Python 3.9+, standard library only.
@@ -30,7 +33,7 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 CODE = Path(os.path.abspath(__file__)).resolve().parents[2]
 sys.path.insert(0, str(CODE / "core" / "lib"))
@@ -43,19 +46,21 @@ MOD = CODE / "core" / "herdr" / "attention"
 
 
 def herdr_home() -> Path:
-    return Path(os.environ.get("HERDR_APP_HOME") or Path.home() / ".config" / "herdr-app")
+    return attention.herdr_home()
 
 
 def install_mod(target: Optional[Path] = None) -> str:
     """Link mods/attention to this home's core/herdr/attention: never over a folder, or a link to
-    anything but an attention mod (another clone's is repointed)."""
+    anything but an attention mod (another clone's is repointed). Then reload it, always: Herdr
+    reads a mod again only when its own folder entry changes, so `touch -h` the link."""
     target = target or herdr_home() / "mods" / "attention"
     if not target.parent.parent.is_dir():
         return f"no Herdr home at {target.parent.parent}: nothing to do"
     if target.is_symlink():
         current = os.readlink(target)
         if Path(current) == MOD:
-            return f"{target} -> {MOD} already"
+            os.utime(target, follow_symlinks=False)
+            return f"{target} -> {MOD} already; reloaded"
         if not current.rstrip("/").endswith("core/herdr/attention"):
             raise SystemExit(f"attention: {target} links to {current}, not an attention mod; left it alone")
         target.unlink()
@@ -63,7 +68,46 @@ def install_mod(target: Optional[Path] = None) -> str:
         raise SystemExit(f"attention: {target} is a folder of its own; left it alone")
     target.parent.mkdir(parents=True, exist_ok=True)
     target.symlink_to(MOD)
-    return f"linked {target} -> {MOD}"
+    os.utime(target, follow_symlinks=False)
+    return f"linked {target} -> {MOD}; reloaded"
+
+
+def check_mod(home: Path, herdr: Optional[Path] = None) -> Tuple[List[str], bool]:
+    """What `install-mod --check` says, and whether all is well: where the mod links, whether that is
+    this home (and a manager's), whether its version is this CLI's, and what the panel last reported."""
+    link = attention.mod_link(home, herdr)
+    if not link["installed"]:
+        return [f"link:     {link['link']} isn't there: run install-mod here"], False
+    good = True
+    lines = [f"link:     {link['link']} -> {link['target']}"]
+    if not link["exists"]:
+        lines.append("home:     that folder doesn't exist: Herdr runs the panel from memory until it fails; "
+                     "run install-mod in the manager's home")
+        good = False
+    elif not link["ours"]:
+        lines.append(f"home:     another checkout, not this home ({home}): run install-mod in the manager's home")
+        good = False
+    else:
+        try:
+            attention.check_home(home)
+            lines.append(f"home:     this home ({home})")
+        except ValueError as exc:
+            lines.append(f"home:     this home, but {exc}")
+            good = False
+    if link["exists"]:
+        mod = attention.mod_protocol(Path(link["target"])) or 1
+        agree = mod == attention.PROTOCOL
+        lines.append(f"versions: mod v{mod}, CLI v{attention.PROTOCOL}: " + ("agree" if agree else "differ"))
+        good = good and agree
+    health = attention.read_health(home)
+    if health is None:
+        lines.append("panel:    no report yet (it writes one when it starts: is Herdr running?)")
+    elif health["state"] == "ok":
+        lines.append(f"panel:    ok since {health.get('since') or '?'} (running mod v{health.get('mod', '?')})")
+    else:
+        lines.append(f"panel:    unknown since {health.get('since') or '?'}: {health.get('reason', '')}")
+        good = False
+    return lines, good
 
 
 # --- the layout ---------------------------------------------------------------------------------------
@@ -208,8 +252,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub = ap.add_subparsers(dest="command", required=True)
     p = sub.add_parser("list")
     p.add_argument("--json", action="store_true")
-    p.add_argument("--space", default="", help="the Herdr space it is shown in: an initiative's shows its items only")
-    p.add_argument("--all", action="store_true", help="every item, in an initiative's space too")
+    # Accepted and ignored: a panel of the release that scoped the list by space, still running from
+    # memory after a pull, passes them, and should keep working until it is reloaded.
+    p.add_argument("--space", default="", help=argparse.SUPPRESS)
+    p.add_argument("--all", action="store_true", help=argparse.SUPPRESS)
     p = sub.add_parser("show")
     p.add_argument("id")
     p.add_argument("--json", action="store_true")
@@ -228,7 +274,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--data", help="the item as JSON (default: read from stdin)")
     p = sub.add_parser("visitors")
     p.add_argument("--from", dest="source", required=True, help="SPACE:TAB, the Attention tab's ids")
-    sub.add_parser("install-mod")
+    p = sub.add_parser("install-mod")
+    p.add_argument("--check", action="store_true", help="change nothing: say where it links and whether all is well")
+    p = sub.add_parser("version")
+    p.add_argument("--json", action="store_true")
     p = sub.add_parser("install-layout")
     p.add_argument("--switch", action="store_true", help="switch to it afterwards")
     args = ap.parse_args(argv)
@@ -245,22 +294,27 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     try:
         if args.command == "install-mod":
+            if args.check:
+                lines, good = check_mod(home)
+                print("\n".join(lines))
+                return 0 if good else 1
             print(install_mod())
+            return 0
+        if args.command == "version":
+            out = {"protocol": attention.PROTOCOL, "home": str(home), "code": str(CODE)}
+            print(json.dumps(out) if args.json else f"attention.py protocol {out['protocol']} (home {home})")
             return 0
         if args.command == "install-layout":
             print(install_layout(do=herdr_do if running() else None, switch=args.switch))
             return 0
+        if not args.queue and args.command not in ("back", "visitors"):
+            attention.check_home(home)
         if args.command == "list":
             found = attention.items(queue)
-            spaces = attention.spaces_of(home)
-            scope = attention.scope_of_space(home, args.space)
-            total = len(found)
-            if scope and not args.all:
-                found = [i for i in found if i.get("initiative") == scope]
             if args.json:
                 queue.mkdir(parents=True, exist_ok=True)     # the panel watches it
-                print(json.dumps({"queue": str(queue), "items": found, "scope": scope, "all": bool(args.all),
-                                  "total": total, "spaces": spaces}, ensure_ascii=False))
+                print(json.dumps({"queue": str(queue), "items": found, "spaces": attention.spaces_of(home)},
+                                 ensure_ascii=False))
             elif not found:
                 print(f"nothing needs you ({queue})")
             else:
