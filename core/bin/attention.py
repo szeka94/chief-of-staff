@@ -8,8 +8,9 @@
     attention.py drop <id> [--note TEXT]
     attention.py discuss <id> [--into S:T --below P]
                                             the agent that raised it below the item (moved into tab T
-                                            of space S, below the Attention pane P), or resumed there
-                                            (JSON out)
+                                            of space S, below the Attention pane P), or resumed there;
+                                            with neither, an assistant in the item's initiative,
+                                            briefed on it (JSON out)
     attention.py back --from S:T            every agent Discuss moved into that tab, back to its own;
                                             a conversation it resumed there, closed
     attention.py visitors --from S:T        the terminals Discuss put in that tab (JSON)

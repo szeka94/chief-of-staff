@@ -24,7 +24,9 @@
 // --into --below`: park it, keep it "down" of the pane); "End", `close`, answering or dropping that
 // item, another item's Discuss, or closing the pane sends it back to its own tab, with its name and
 // place (`back --from`). An agent already in this tab stays where it is and is focused. An ended one
-// is resumed below the item, and that terminal is closed when the discussion ends. The pane sends
+// is resumed below the item, and that terminal is closed when the discussion ends; with nothing to
+// resume, an assistant briefed on the item starts there instead, in its initiative (the CLI's
+// `assistant`), and the next Discuss resumes it. The pane sends
 // back any agent left in its tab when it starts (after a restart, say). Closing the agent's pane, or
 // the tab, while it is here ends the agent, as closing its own tab would: its pane's name says so.
 // While Discuss is open the agent may raise the item again with the same key: the queue is watched,
@@ -321,7 +323,9 @@ export default class Attention extends View {
         const item = await this.cli_json(["show", id, "--json"]);
         if (this.selected !== id) return;
         const again = Boolean(keep && this.detail?.id === id);
-        if (again && JSON.stringify(item) === JSON.stringify(this.detail)) return;   // nothing new
+        // Nothing new: Discuss recording the item's assistant on it is bookkeeping, not a change.
+        const plain = (i) => JSON.stringify({ ...i, assistant: 0, assistant_session: 0, assistant_brief: 0 });
+        if (again && plain(item) === plain(this.detail)) { this.detail = item; return; }
         const was = again ? { choice: this.choice, answers: this.answers, note: this.note, free: this.free } : null;
         if (again) {                            // keep the boxes from reset(); release the ones it lost
           for (const [qid, s] of Object.entries(this.free)) {
@@ -458,7 +462,8 @@ export default class Attention extends View {
     try {
       const out = await this.serial(() => this.cli_json(["back", "--from", here]));
       if (!quiet || out.back?.length) {
-        this.flash = { text: !out.back?.length ? "" : was?.resumed ? "Closed the resumed conversation."
+        this.flash = { text: !out.back?.length ? "" : was?.assistant ? "Closed the assistant: Discuss resumes it."
+          : was?.resumed ? "Closed the resumed conversation."
           : `${out.back.join(", ")} is back in its own tab.`, error: false };
       }
     } catch (e) {
@@ -483,7 +488,10 @@ export default class Attention extends View {
         try { out = JSON.parse(r.stdout); } catch { /* below */ }
         if (!out) throw new Error(r.stderr.trim().split("\n").pop() || `exit ${r.code}`);
         if (out.error) throw new Error(out.error);
-        if (out.moved) {
+        if (out.assistant && (out.moved || out.here)) {          // the item's assistant, still running
+          this.discussing = { terminal: out.moved || out.here, item: id, resumed: true, assistant: true };
+          this.flash = { text: "The item's assistant is below. End closes it; Discuss again resumes it.", error: false };
+        } else if (out.moved) {
           this.discussing = { terminal: out.moved, item: id };
           this.flash = { text: `${out.moved} (${out.space} / ${out.tab}) is below. End sends it back to its tab; closing its pane would end it.`, error: false };
         } else if (out.here) {
@@ -495,8 +503,11 @@ export default class Attention extends View {
           this.flash = { text: `${out.show} (${out.space} / ${out.tab}) is beside the item, in a window`
             + (out.why ? ` (it couldn't move: ${out.why})` : "") + ".", error: false };
         } else {
-          this.discussing = { terminal: out.opened, item: id, resumed: true };
-          this.flash = { text: "Its conversation is resumed below. End closes it.", error: false };
+          this.discussing = { terminal: out.opened, item: id, resumed: true, assistant: Boolean(out.assistant) };
+          this.flash = { text: out.assistant === "new"
+            ? `Nobody that raised it can be reached, so an assistant in ${out.initiative} is below, briefed on this item. End closes it; Discuss again resumes it.`
+            : out.assistant ? "The item's assistant is resumed below. End closes it."
+            : "Its conversation is resumed below. End closes it.", error: false };
         }
       } catch (e) {
         this.flash = { text: String(e?.message ?? e), error: true };
@@ -815,9 +826,10 @@ export default class Attention extends View {
         .child(button("attention-submit", "Submit", true, "Send the answer to the agent that raised it",
           (_e, cx) => this.submit(cx, false)))
         .child(endable && d.item === this.selected
-          ? button("attention-discuss", "End", false, d.resumed ? "Close the resumed conversation below"
+          ? button("attention-discuss", "End", false, d.assistant ? "Close the assistant below (Discuss resumes it)"
+            : d.resumed ? "Close the resumed conversation below"
             : "Send the agent back to its own tab (closing its pane here would end it)", (_e, cx) => this.discuss(cx))
-          : button("attention-discuss", "Discuss", false, "Talk it over with the agent that raised it, below the item",
+          : button("attention-discuss", "Discuss", false, "Talk it over with the agent that raised it (or an assistant in its initiative), below the item",
             (_e, cx) => this.discuss(cx)))
         .child(button("attention-drop", "Drop", false, "Take it off the list; the agent is told",
           (_e, cx) => this.submit(cx, true)))

@@ -48,14 +48,18 @@ the agent that raised it.
    column: the item on top, the agent below, the pane on the left untouched. When the agent that
    raised it is still running, its terminal moves there, focused, so the owner types to it at once,
    and the hub tells it which item it is (id and key), that it changes the item by raising it again
-   with the same key, and that it answers nothing for the owner. Its pane's name warns: "<its tab> ·
+   with the same key, and that it answers nothing for the owner (once: Discuss again on the same
+   item, while it is there, tells it nothing new). Its pane's name warns: "<its tab> ·
    closing ends it; End sends it back". **End** (the Discuss button while it is open), the key
    command `close`, answering or dropping that item, another item's Discuss, or closing the pane
    send it back to its own tab, with that tab's name and place. When it is already in the tab
    shown (the owner is in an initiative manager's tab and discusses that manager's item), it stays
    where it is and is focused, and the item says so. When it has ended, its conversation is
    resumed where it stopped, below the item: `<launcher> --resume <session id>` with the hub, in
-   the folder it ran in; End (or any of the above) closes that terminal.
+   the folder it ran in; End (or any of the above) closes that terminal. When there is nobody to
+   move or resume (the item was made from a file or an outbox decision, raised without the hub,
+   or its agent ended without a session id), an **assistant** briefed on the item starts there
+   instead, in the item's initiative ("The assistant", below); the next Discuss resumes it.
 7. **The item changes as they talk.** The queue folder is watched: when the agent raises the item
    again, the pane reads it again at once and says so, keeping the choice, the answers and what
    was typed where they still fit.
@@ -357,6 +361,46 @@ While it is there:
   is back;
 - `cos run` doesn't see the initiative manager's tab while it is moved (don't start one then).
 
+## The assistant
+
+When Discuss finds nobody that raised the item to move or resume, `discuss` starts an assistant:
+an agent of the item's initiative whose one job is to talk the item over with the owner.
+
+- **Where:** below the item, exactly where a resumed conversation goes (`terminal.open` "down",
+  labelled `attention.resumed` and `attention.assistant` = the item's id), focused. End, another
+  item's Discuss or closing the pane close its terminal, as for a resumed one.
+- **How it starts:** as `open_agent` starts a worker: the initiative's `launcher` from
+  `initiative.toml` (its env flag, `--local` say, is on that line), its `env`, its `folder`, and the
+  hub as an agent (`--agent`) with `--initiative <name>`: it sits in the owner's tab, whose space
+  says nothing of its initiative, so the hub is told. It may then `send` to its initiative manager
+  and `raise` the item with the same key. Its session id is made by `discuss` and passed as
+  `--session-id`, so it is known before the session starts.
+- **Its brief:** `core/templates/attention-assistant.md`, filled by code from the item (no agent
+  writes it, nothing is spent before the owner types): who it is, the item in full (header and
+  body), the item's path and the file it is about, what it may do (read the initiative's repo and
+  records, answer the owner's questions, change the item, tell its initiative manager) and what it
+  must not (answer the item, merge, deploy, send anything outside, change code, edit the charter;
+  the initiative's mission applies). Written to `initiatives/<i>/briefs/attention-<key>.md`, the
+  initiative's home when it has an initiative manager, and named in its first message ("Read …
+  and follow it.").
+- **On the item:** `assistant` (its terminal), `assistant_session`, `assistant_brief`. Its `raise`
+  changes the item and keeps it the raiser's: `raised_by`, `session` and the rest stay, so the
+  answer goes where it went (the raiser if it runs again, else the initiative manager), and the
+  hub doesn't let the assistant `answer` it. The raiser's own update keeps the assistant's fields. The
+  panel doesn't count these fields as a change of the item (no "the item changed").
+- **The next Discuss:** the raiser running again comes first, as always. Then the assistant, if
+  its terminal still runs (brought below the item, or focused there), else resumed
+  (`<launcher> --resume <assistant_session>`, with the same hub arguments and no first message).
+  A new assistant only when the item has none.
+- **Its initiative manager hears of it once**, when a new one starts: an fyi from `owner` naming the
+  item, the assistant's terminal and its brief. A resume says nothing.
+- **What it refuses, with what to do:** an item of no initiative (the manager's own, or raised from
+  outside the initiatives): starting one in the manager's home would make a second manager, and a
+  scratch folder would be an agent with no initiative whose `raise` lands on another item; so
+  "answer it here, or ask the manager about it in its chat". An initiative with no
+  `initiative.toml`, no `launcher`, a launcher not on PATH, or no folder: what to fix. Herdr failing:
+  its error.
+
 ## Decisions
 
 - **Items are files in the home, not hub messages.** The list survives restarts and reboots, and
@@ -385,5 +429,15 @@ While it is there:
 - **A resumed conversation gets the hub back.** The resumed session gets the same hub arguments it
   had (`hub.claude_args` with the home it ran with, and `--agent` when it was opened through the
   hub), so the owner can carry on and the agent can still report.
+- **An assistant, not an error, when nobody can be resumed.** An item made from an outbox decision
+  or a file had no conversation to go back to, so Discuss said so and stopped. The owner wanted
+  someone to talk it over with all the same, inside the initiative. A template, filled by code, so
+  it costs nothing until the owner types and is the same every time; the manager writing each
+  brief is a later option. End closes it (it has no tab of its own to go back to); its session id
+  on the item brings it back.
+- **A raiser is told once per discussion.** The hub's "discussing" fyi woke an initiative manager
+  four times in a few minutes when the owner clicked Discuss again on the item it was already
+  discussing. The terminal now keeps the item it was last told about (`attention.told`), and
+  sending it back forgets it.
 - **Items made automatically (agents Herdr shows as waiting), TODO.md, remote machines and a browser
   page are out of scope.**

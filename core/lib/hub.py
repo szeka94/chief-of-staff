@@ -90,12 +90,14 @@ LABELS = ("cos", "cos.role", "cos.initiative", "cos.hub", "cos.pid", "cos.opened
 NO_REPLY = ("hub", "", "owner")
 
 
-def claude_args(home: Path, opened_by: Optional[str] = None) -> List[str]:
+def claude_args(home: Path, opened_by: Optional[str] = None, initiative: str = "") -> List[str]:
     """What a session needs to have the hub: its tools, and a channel the hub pushes messages into.
-    `opened_by` (an id, or "" when unknown) makes it an agent opened through the hub."""
+    `opened_by` (an id, or "" when unknown) makes it an agent opened through the hub; `initiative`
+    names its initiative when its place won't (an Attention assistant sits in the owner's tab)."""
     args = [str(CODE / "core" / "bin" / "cos-mcp.py"), "--home", str(home), "--channel"]
     if opened_by is not None:
-        args += ["--agent"] + (["--opened-by", opened_by] if opened_by else [])
+        args += ["--agent"] + (["--opened-by", opened_by] if opened_by else []) + \
+            (["--initiative", initiative] if initiative else [])
     config = {"mcpServers": {SERVER: {"command": "python3", "args": args}}}
     return ["--mcp-config=" + json.dumps(config, separators=(",", ":"), ensure_ascii=False), CHANNELS]
 

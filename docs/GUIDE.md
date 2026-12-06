@@ -644,7 +644,13 @@ a question. **Attention** is one list of them, in Herdr. The design record is
   itself ends it (nothing can stop that), so use End. If it is already in the tab you are in (you
   are in that initiative manager's tab), it stays where it is and is focused. If it has ended, its
   conversation is resumed where it stopped, below the item (`<launcher> --resume <session>`, with
-  the hub), and closed when you end the discussion.
+  the hub), and closed when you end the discussion. If there is nothing to resume (the item came
+  from an outbox decision or a file, or its agent ended without a session id), an **assistant**
+  starts there instead: an agent of the item's initiative (its launcher, folder and env, with the
+  hub), briefed on the item from `core/templates/attention-assistant.md`. It answers your
+  questions, changes the item when you ask, and tells its initiative manager what it changed; it
+  never answers the item for you. End closes it; the next Discuss resumes it. An item of no
+  initiative gets none: answer it, or ask the manager.
 - **The briefing lists what is open** (`python3 core/bin/attention.py list`), so an item nobody
   opened in Herdr is still seen.
 - **Agents can read the list** with the hub's `attention`, scoped by the hub: the manager sees
