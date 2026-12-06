@@ -5,6 +5,8 @@ Herdr (the attention mod, core/herdr/attention/), opens one, and answers it ther
 hub's `answer`). Either way the answer goes through `respond()` here: the same checks, written into
 the item, the item moved to closed/, and the answer sent through the hub to the agent that raised
 it (to its initiative manager when that agent has ended). docs/design/attention.md has the design.
+Every item raised or updated passes the decision dispatcher (core/lib/dispatch.py) before it is
+left for the owner; one it decides is answered through `respond()` too, with who decided.
 
     <home>/attention/<scope>.<key>.md           an open item
     <home>/attention/closed/<id>-<time>.md      answered or dropped: kept
@@ -43,7 +45,8 @@ OWNER = "owner"                         # the sender of an answer, in the hub
 FIELDS = ("key", "title", "kind", "status", "initiative", "raised_by", "raised_by_desc", "role",
           "folder", "session", "hub_home", "opened_by", "created", "updated", "about", "decide",
           "recommendation", "options", "questions", "file", "source", "answered", "answer",
-          "answered_via", "sent_to")
+          "answered_via", "decided_by", "sent_to")
+CLOSED_NAME = re.compile(r"(.+)-\d{8}-\d{6}(?:-\d+)?")     # closed/<id>-<time>[-n].md
 PREVIEW_BYTES = 256 * 1024              # the panel shows at most this much of an item's file
 LOG_LINES = 200                         # a log: its last lines
 LOG_MARK = re.compile(r"error|exception|traceback|fail|fatal|panic|critical|warn", re.I)
@@ -209,6 +212,78 @@ def items(queue: Path) -> List[dict]:
         item["id"], item["path"] = id, str(path)
         out.append(item)
     return sorted(out, key=lambda i: i.get("updated") or i.get("created") or "", reverse=True)
+
+
+def closed_items(queue: Path) -> List[dict]:
+    """The answered and dropped items (closed/), the newest answer first. Each one's `id` is its
+    file's name, which `find` takes; an unreadable one is listed with its `error`."""
+    folder = queue / CLOSED
+    if not folder.is_dir():
+        return []
+    out = []
+    for path in folder.glob("*.md"):
+        if path.name.startswith("."):
+            continue
+        try:
+            item, _ = loads(path.read_text(encoding="utf-8"))
+        except (ValueError, UnicodeDecodeError) as exc:
+            item = {"error": str(exc), "title": path.stem, "kind": "error", "status": "?"}
+        item["id"], item["path"] = path.stem, str(path)
+        out.append(item)
+    return sorted(out, key=lambda i: (last_change(i), i["id"]), reverse=True)     # -2 after its twin
+
+
+def last_change(item: dict) -> str:
+    return item.get("answered") or item.get("updated") or item.get("created") or ""
+
+
+def find(queue: Path, id: str) -> Tuple[dict, str]:
+    """One item, open or closed: an open item's id, a closed one's file name (closed_items' id), or
+    the id an item had while it was open (its newest answer)."""
+    path = path_of(queue, id)
+    if path.is_file():
+        return load(queue, id)
+    path = queue / CLOSED / f"{id}.md"
+    if not path.is_file():
+        same = [i for i in closed_items(queue) if was(i, id)]
+        if not same:
+            raise ValueError(f"no item {id}, open or answered")
+        path = Path(same[0]["path"])
+    item, body = loads(path.read_text(encoding="utf-8"))
+    item["id"], item["path"] = path.stem, str(path)
+    return item, body
+
+
+def was(closed: dict, id: str) -> bool:
+    """A closed item had this id while it was open."""
+    m = CLOSED_NAME.fullmatch(closed.get("id", ""))
+    return bool(m) and m.group(1) == id
+
+
+def may_see(role: str, initiative: str, me: str, item: dict) -> str:
+    """Why an agent may not see or answer an item; "" when it may. The one rule for the hub's
+    `attention` and `answer`, enforced by the hub: the manager, every item; an initiative manager,
+    its own initiative's; any other agent, the items it raised."""
+    if role == "manager":
+        return ""
+    id = item.get("id") or "the item"
+    if role == "initiative-manager":
+        return "" if initiative and item.get("initiative") == initiative else f"{id} is not {initiative}'s"
+    if me and item.get("raised_by") == me:
+        return ""
+    return f"{id} was raised by {item.get('raised_by') or 'another agent'}, not you: an agent sees its own items only"
+
+
+def ago(stamp: str, now: Optional[datetime.datetime] = None) -> str:
+    """How long ago, shortly: 5m, 2h, 3d, now; "?" for no time."""
+    try:
+        secs = ((now or datetime.datetime.now()) - datetime.datetime.fromisoformat(stamp)).total_seconds()
+    except (TypeError, ValueError):
+        return "?"
+    for unit, size in (("d", 86400), ("h", 3600), ("m", 60)):
+        if secs >= size:
+            return f"{int(secs // size)}{unit}"
+    return "now"
 
 
 # --- raising ----------------------------------------------------------------------------------------
@@ -455,14 +530,17 @@ def answer_text(item: dict, answer: dict, status: str) -> str:
 
 
 def close(queue: Path, item: dict, body: str, status: str, answer: dict, via: str, sent_to: str,
-          now: Optional[datetime.datetime] = None) -> Path:
-    """Write the answer into the item and move it to closed/; returns where it is now."""
+          now: Optional[datetime.datetime] = None, decided_by: str = OWNER) -> Path:
+    """Write the answer, and who decided, into the item and move it to closed/; returns where it is
+    now. closed/ is the history a decision dispatcher learns from: it keeps both."""
     stamp = now or datetime.datetime.now()
     rec = {k: v for k, v in item.items() if k in FIELDS}
     rec.update({"status": status, "answered": now_iso(stamp), "answer": answer, "answered_via": via,
-                "sent_to": sent_to})
+                "decided_by": decided_by, "sent_to": sent_to})
+    heading = ("Dropped" if status == DROPPED else "Answer" if decided_by == OWNER
+               else f"Decided by {decided_by}")
     body = (body.rstrip() + "\n\n" if body.strip() else "") + \
-        f"## {'Dropped' if status == DROPPED else 'Answer'} ({now_iso(stamp)}, {via})\n\n" + \
+        f"## {heading} ({now_iso(stamp)}, {via})\n\n" + \
         answer_text(item, answer, status).replace("\n", "\n\n")
     dest = queue / CLOSED / f"{item['id']}-{stamp:%Y%m%d-%H%M%S}.md"
     n = 1
@@ -475,9 +553,10 @@ def close(queue: Path, item: dict, body: str, status: str, answer: dict, via: st
 
 
 def respond(home: Path, queue: Path, id: str, payload: dict, drop: bool, via: str, herdr, spool,
-            recorder: str = "", now: Optional[datetime.datetime] = None) -> str:
-    """The one way an answer comes back, from the panel or from chat. `recorder` is the agent that
-    records an answer given in chat ("" from the panel): it isn't sent its own answer."""
+            recorder: str = "", now: Optional[datetime.datetime] = None, decided_by: str = OWNER) -> str:
+    """The one way an answer comes back, from the panel, from chat, or from the decision dispatcher.
+    `recorder` is the agent that records an answer given in chat ("" from the panel): it isn't sent
+    its own answer. `decided_by` is who decided: the owner, or what a dispatcher names."""
     import hub                                   # here: the panel's list and show never need Herdr
     from herdr import HerdrError
     item, body = load(queue, id)
@@ -490,18 +569,22 @@ def respond(home: Path, queue: Path, id: str, payload: dict, drop: bool, via: st
         sent_to, deliver = f"{target.id} ({target.describe()})", target
     else:
         sent_to, deliver = why, None
-    closed = close(queue, item, body, status, answer, via, sent_to, now)
+    closed = close(queue, item, body, status, answer, via, sent_to, now, decided_by)
     words = answer_text(item, answer, status)
-    text = (f"The owner {'dropped' if drop else 'answered'} “{item['title']}” in Attention.\n\n{words}"
+    owner = decided_by == OWNER
+    who = "The owner" if owner else f"{decided_by} (Attention's decision dispatcher, for the owner)"
+    text = (f"{who} {'dropped' if drop else 'answered'} “{item['title']}” in Attention.\n\n{words}"
             f"\n\nThe item: {closed}")
     if deliver is None:
         if target is None and item.get("initiative") in instance.initiative_managers(home):
             folder = instance.initiative_managers(home)[item["initiative"]]
-            entry = instance.write_entry(folder / "inbox", "task", item["initiative"],
-                                         f"Owner {'dropped' if drop else 'answered'}: {item['title']}", text)
+            title = f"{'Owner' if owner else decided_by} {'dropped' if drop else 'answered'}: {item['title']}"
+            entry = instance.write_entry(folder / "inbox", "task", item["initiative"], title, text)
             return f"{status}: {closed}. Nobody running to tell: filed in {entry}"
         return f"{status}: {closed}" + ("" if target is not None else f". Not sent: {why}")
-    msg = {"from": OWNER, "from_desc": "the owner, through Attention", "to": deliver.id,
+    msg = {"from": OWNER, "to": deliver.id,
+           "from_desc": "the owner, through Attention" if owner else
+           f"{decided_by}, for the owner, through Attention's decision dispatcher",
            "kind": "dropped" if drop else "answer", "title": item["title"], "body": text, "file": "",
            "sent": now_iso()}
     path = spool.put(deliver.id, msg)

@@ -107,6 +107,14 @@ recommendation, the `options`, any `questions`, and the `file`. Your workers can
 they were opened with the hub. When the owner answers you in chat instead, record it with `answer`
 so the item leaves the list. `docs/GUIDE.md` section 15 has the rest.
 
+**What is already in Attention: the hub's `attention`.** It lists your initiative's items, only
+yours (the hub enforces it): the open ones by default, `state: answered` for the history (each with
+the owner's choice, answers, note, and who decided), `state: all` for both; `id` gives one in full.
+Look before you raise, so you don't raise what is already there, and read how the owner answered
+similar items before you recommend. Raising works as before: every item passes the manager's
+decision dispatcher first, which today leaves everything to the owner; if one is ever decided for
+the owner, its answer reaches you like the owner's, naming who decided.
+
 All four fields are required; `created` is local time, from `date +%Y-%m-%dT%H:%M`. The format's
 source is `core/lib/instance.py`.
 

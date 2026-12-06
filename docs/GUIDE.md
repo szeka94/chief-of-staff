@@ -311,6 +311,7 @@ Add a hook only for a failure you've seen, and journal why.
 | Start or stop an initiative | `cos run <i>`, `cos stop <i>`, `cos status` (section 13); its parts in `initiatives/<i>/initiative.toml` |
 | Add an initiative | Ask the manager. `cos new <i> [--folder F]` (the hub's `new_initiative`) makes its notes, `initiative.toml` and space; the manager asks whether it gets an initiative manager (section 12) |
 | Watch a new kind of event | A signal source: ask the manager, or copy `core/templates/source.py` to `sources/` |
+| Decide some Attention items before they reach you | A decision dispatcher: `dispatchers/<name>.py`, named in `manager.toml`'s `[attention]` (section 15) |
 | Change or turn off a default source | `sources/<its name>.py` replaces `core/sources/<its name>.py` |
 | Keep a question for later | Ask the manager, or `core/bin/ask.py add` |
 | Mirror your files to Notion, Obsidian or anything else | A sync exporter *(step 4)* |
@@ -328,7 +329,7 @@ Two kinds of files live in a fork, and they never overlap, so pulling improvemen
 | Owned by upstream (don't edit in your fork) | Owned by your fork (upstream never ships these) |
 |---|---|
 | `README.md`, `CLAUDE.md` (for work on the framework; it says nothing to a manager), `docs/`, `bin/manager` | `mission.md`, `state.md`, `journal.md`, `TODO.md`, `IDEAS.md` |
-| `core/` (templates, scripts, default sources and asks, scheduling examples, tests) | `initiatives/`, `reports/`, `archive/`, `briefings/`, `sources/`, `asks/`, `attention/`, `manager.toml` |
+| `core/` (templates, scripts, default sources and asks, scheduling examples, tests) | `initiatives/`, `reports/`, `archive/`, `briefings/`, `sources/`, `dispatchers/`, `asks/`, `attention/`, `manager.toml` |
 | `.claude/skills/` (the core skills) | `.claude/settings.json`, `overrides/` (your rules for core skills) |
 | `.claude/agents/manager.md` (a link to `mission.md`) | your own skills: `.claude/skills/<any other name>/` |
 
@@ -533,6 +534,7 @@ agents are listed: the shells and servers in a space (`term`, `services`) are no
 | `list_agents` | every agent with the hub | Whom you may message: id, role, tab, status, and whether a message is pushed or typed. |
 | `raise` | every agent with the hub | An item in the owner's Attention list (section 15); the same key updates it. |
 | `answer` | every agent with the hub | Records an answer the owner gave in chat to an Attention item: the manager any item, an initiative manager its initiative's, an agent the ones it raised. |
+| `attention` | every agent with the hub | Lists the Attention items it may see, with the same scope as `answer`: open (default), answered (the history: the answer and who decided) or all; one item in full by id. |
 | `read_messages` | the managers | The newest mailbox entries sent to this session, whole. |
 | `status`, `start`, `stop`, `check` | the managers | `cos status`, `cos run`, `cos stop`, `cos check` (section 13). |
 | `restart` | the managers | `cos restart` (section 13): yourself, once your turn has ended; the manager also an initiative manager. |
@@ -636,6 +638,17 @@ a question. **Attention** is one list of them, in Herdr. The design record is
   (`<launcher> --resume <session>`, with the hub).
 - **The briefing lists what is open** (`python3 core/bin/attention.py list`), so an item nobody
   opened in Herdr is still seen.
+- **Agents can read the list** with the hub's `attention`, scoped by the hub: the manager sees
+  every item, an initiative manager its initiative's, any other agent the items it raised. Open
+  items by default; `state: answered` is the history (`attention/closed/`), each with its answer
+  and who decided.
+- **Every item passes the decision dispatcher first** (`core/lib/dispatch.py`), chosen in
+  `manager.toml`: `[attention] dispatcher = "passthrough"`, the default, leaves every item to you.
+  A dispatcher of your own (`dispatchers/<name>.py`) can decide an item instead: the answer goes
+  to the agent as yours would, and its record says who decided. A dispatcher that is unknown or
+  fails leaves every item to you and says so (an `attention_dispatcher` signal line). It is the
+  first step to taking you out of the loop for what you would always answer the same way: the
+  design and what comes later are `docs/design/attention-dispatch.md`.
 
 The panel is the Herdr mod in `core/herdr/attention/`; `bin/manager` links it into Herdr's mods
 on every run (`python3 core/bin/attention.py install-mod`, which also reloads it). It only draws:

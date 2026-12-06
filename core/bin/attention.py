@@ -11,6 +11,7 @@
     attention.py back --from S:T            every agent Discuss moved into that tab, back to its own
     attention.py visitors --from S:T        the terminals Discuss moved into that tab (JSON)
     attention.py raise [--data JSON]        an item (the hub's `raise` fields; default: JSON on stdin)
+                                            then the decision dispatcher (core/lib/dispatch.py)
     attention.py version [--json]           the protocol this CLI speaks; the panel checks it against its own
     attention.py install-mod [--check]      link the panel into Herdr and reload it (bin/manager does it on
                                             every run); --check changes nothing and says whether all is well
@@ -40,6 +41,7 @@ CODE = Path(os.path.abspath(__file__)).resolve().parents[2]
 sys.path.insert(0, str(CODE / "core" / "lib"))
 
 import attention  # noqa: E402
+import dispatch  # noqa: E402
 import instance  # noqa: E402
 from herdr import HerdrError, clean_env  # noqa: E402
 
@@ -268,18 +270,6 @@ def tab_ids(value: str):
     return space, tab
 
 
-def ago(stamp: str) -> str:
-    import datetime
-    try:
-        secs = (datetime.datetime.now() - datetime.datetime.fromisoformat(stamp)).total_seconds()
-    except (TypeError, ValueError):
-        return "?"
-    for unit, size in (("d", 86400), ("h", 3600), ("m", 60)):
-        if secs >= size:
-            return f"{int(secs // size)}{unit}"
-    return "now"
-
-
 def hub_parts():
     import hub
     from herdr import Herdr
@@ -361,7 +351,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             else:
                 for i in found:
                     where = i.get("initiative") or ("manager" if i.get("role") == "manager" else "")
-                    print(f"{i['id']:<36} {i.get('kind', '?'):<9} {where:<14} {ago(i.get('updated', '')):>4}  "
+                    print(f"{i['id']:<36} {i.get('kind', '?'):<9} {where:<14} {attention.ago(i.get('updated', '')):>4}  "
                           + (f"UNREADABLE: {i['error']}" if i.get("error") else i.get("title", "")))
             return 0
         if args.command == "show":
@@ -386,7 +376,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                       "raised_by_desc": "a shell", "folder": os.getcwd(),
                       "initiative": fields.pop("initiative", "") if isinstance(fields, dict) else ""}
             id, new = attention.raise_item(queue, fields, raiser)
-            print(json.dumps({"id": id, "new": new}))
+            routed, said = dispatch.run(queue.parent, queue, id)     # the queue is <home>/attention
+            print(json.dumps({"id": id, "new": new, **({"routed": routed, "dispatch": said} if said else {})},
+                             ensure_ascii=False))
             return 0
         herdr, spool = hub_parts()
         if args.command == "visitors":

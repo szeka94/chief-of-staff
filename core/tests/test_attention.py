@@ -223,7 +223,7 @@ class AnswerTool(AttentionBase):
         blog = self.hub(self.home, "t5", agent=True, channel=False)
         with self.assertRaises(Exception) as ctx:
             blog.call("answer", self.payload)
-        self.assertIn("record answers to your own items only", str(ctx.exception))
+        self.assertIn("an agent sees its own items only", str(ctx.exception))
         out = self.hub(self.home, "t1").call("answer", self.payload)
         self.assertIn("Sent to t3", out)
         closed = next((self.queue / "closed").glob("*.md"))
@@ -247,6 +247,94 @@ class AnswerTool(AttentionBase):
         with self.assertRaises(Exception) as ctx:
             self.hub(self.home, "t1").call("answer", {**self.payload, "choice": "Maybe"})
         self.assertIn("not one of the options", str(ctx.exception))
+
+
+class AttentionTool(AttentionBase):
+    """The hub's `attention`: the list as each role may see it, the history, one item in full."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.raise_as("t3")                                                  # shop.pricing-page, by t3
+        self.hub(self.home, "t1").call("raise", item(key="budget"))          # manager.budget
+        self.raise_as("t2", agent=False, opened_by="", key="launch")         # shop.launch, by shop's IM
+        self.raise_as("t5", opened_by="", key="post")                        # blog.post, by blog's agent
+
+    def ids(self, out: str) -> list:
+        return sorted(line.split(" · ")[0] for line in out.splitlines() if " · " in line and line[0] != " ")
+
+    def test_each_role_sees_what_it_may(self) -> None:
+        self.assertEqual(self.ids(self.hub(self.home, "t1").call("attention", {})),
+                         ["blog.post", "manager.budget", "shop.launch", "shop.pricing-page"])
+        im = self.hub(self.shop, "t2")
+        self.assertEqual(self.ids(im.call("attention", {})), ["shop.launch", "shop.pricing-page"])
+        self.assertEqual(self.ids(self.hub(self.home, "t3", agent=True, channel=False, opened_by="t2")
+                                  .call("attention", {})), ["shop.pricing-page"])
+        self.assertEqual(self.ids(self.hub(self.home, "t5", agent=True, channel=False)
+                                  .call("attention", {})), ["blog.post"])
+
+    def test_the_initiative_filters_within_what_the_role_sees(self) -> None:
+        self.assertEqual(self.ids(self.hub(self.home, "t1").call("attention", {"initiative": "blog"})),
+                         ["blog.post"])
+        with self.assertRaises(Exception) as ctx:
+            self.hub(self.shop, "t2").call("attention", {"initiative": "blog"})
+        self.assertIn("sees shop's items only", str(ctx.exception))
+        self.assertIn("no open items of blog",
+                      self.hub(self.home, "t3", agent=True, channel=False, opened_by="t2")
+                      .call("attention", {"initiative": "blog"}))
+
+    def test_an_item_shows_its_kind_initiative_title_raiser_age_and_state(self) -> None:
+        out = self.hub(self.shop, "t2").call("attention", {})
+        line = next(l for l in out.splitlines() if l.startswith("shop.pricing-page · "))
+        self.assertEqual(line.split(" · ")[:4], ["shop.pricing-page", "approve", "shop", "open"])
+        self.assertIn("raised by t3 (agent of shop, opened by t2)", line)
+        self.assertTrue(line.endswith("now ago"))
+        self.assertIn("  Pricing page: ship the new tiers?", out)
+        self.assertTrue(out.startswith("2 open items of shop:"))
+
+    def test_the_history_keeps_the_answer_and_who_gave_it(self) -> None:
+        self.respond("shop.pricing-page", {"choice": "Ship it", "answers": {"price": "$9", "who": "Ann"},
+                                           "note": "Friday."})
+        im = self.hub(self.shop, "t2")
+        self.assertEqual(self.ids(im.call("attention", {})), ["shop.launch"])
+        out = im.call("attention", {"state": "answered"})
+        [closed] = self.ids(out)
+        self.assertTrue(closed.startswith("shop.pricing-page-"))
+        self.assertIn("answered by owner (panel)", out)
+        self.assertIn("Choice: Ship it · Starter price? $9 · Who announces it? Ann · Note: Friday.", out)
+        self.assertEqual(len(self.ids(im.call("attention", {"state": "all"}))), 2)
+        it, _ = attention.loads(Path(attention.closed_items(self.queue)[0]["path"]).read_text())
+        self.assertEqual((it["decided_by"], it["answered_via"]), ("owner", "panel"))
+
+    def test_one_item_in_full_open_or_answered(self) -> None:
+        t1 = self.hub(self.home, "t1")
+        out = t1.call("attention", {"id": "shop.pricing-page"})
+        self.assertIn("shop.pricing-page (open):", out)
+        self.assertIn('kind: "approve"', out)
+        self.assertIn("## Details", out)
+        self.respond("shop.pricing-page", {}, drop=True)
+        out = t1.call("attention", {"id": "shop.pricing-page"})             # the id it had: its newest answer
+        self.assertIn("(dropped)", out)
+        self.assertIn("## Dropped", out)
+        closed = attention.closed_items(self.queue)[0]["id"]
+        self.assertIn(f"{closed} (dropped)", t1.call("attention", {"id": closed}))
+        with self.assertRaises(Exception) as ctx:
+            t1.call("attention", {"id": "shop.nothing"})
+        self.assertIn("no item shop.nothing", str(ctx.exception))
+
+    def test_one_item_is_scoped_too(self) -> None:
+        with self.assertRaises(Exception) as ctx:
+            self.hub(self.shop, "t2").call("attention", {"id": "blog.post"})
+        self.assertIn("is not shop's", str(ctx.exception))
+        with self.assertRaises(Exception) as ctx:
+            self.hub(self.home, "t5", agent=True, channel=False).call("attention", {"id": "shop.pricing-page"})
+        self.assertIn("an agent sees its own items only", str(ctx.exception))
+
+    def test_limit_and_a_bad_state(self) -> None:
+        out = self.hub(self.home, "t1").call("attention", {"limit": 1})
+        self.assertTrue(out.startswith("4 open items in every initiative, the newest 1:"))
+        self.assertEqual(len(self.ids(out)), 1)
+        with self.assertRaises(Exception):
+            self.hub(self.home, "t1").call("attention", {"state": "closed"})
 
 
 class Discuss(AttentionBase):
