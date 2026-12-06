@@ -1,0 +1,12 @@
+{
+  "place": "none",
+  "title": "Attention",
+  "palette": [
+    {
+      "title": "Attention: what needs you",
+      "command": "tab.new",
+      "args": { "name": "Attention", "mod": "attention", "props": {} },
+      "words": "attention needs you decide answer review approve"
+    }
+  ]
+}

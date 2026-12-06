@@ -52,8 +52,10 @@ title and its file; the tag is the initiative. An entry the hub has already put 
 stream, low priority: the hub never pushes one, so they arrive only here, riding along with the next
 wake or briefing (alone, a report waits 8 hours).
 - **Do:** read the file. `escalation`: act within your authority, or bring it to {{owner}}.
-  `decision`: keep it for the briefing with the recommendation; send the answer back as a `task`
-  with the hub's `send`. `report`: fold it into the picture (one journal line for the batch is
+  `decision`: keep it for the briefing with the recommendation. It is in {{owner}}'s Attention list
+  too (`attention_decisions`): when they answer there, it goes back by itself; when they answer you
+  in chat, record it with the hub's `answer` (the item's id, from `core/bin/attention.py list`),
+  which sends it back and takes it off the list. `report`: fold it into the picture (one journal line for the batch is
   enough); act on one only when it changes what you'd do. The initiative manager keeps the
   initiative's `state.md`. An unreadable entry: read it as it is, and say how to fix its format.
 - **Reaches {{owner}}:** escalations they must act on, at once; decisions in the briefing; reports

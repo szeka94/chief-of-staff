@@ -1,0 +1,418 @@
+"""Tests for Attention: core/lib/attention.py (items, answers, discuss), the hub's raise and answer
+tools, core/bin/attention.py and core/sources/attention_decisions.py, with the stand-in Herdr from
+test_cos (the real one is never touched). Run: python3 -m unittest discover -s core/tests"""
+
+from __future__ import annotations
+
+import datetime
+import importlib.util
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "core" / "lib"))
+sys.path.insert(0, str(ROOT / "core" / "sources"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import attention  # noqa: E402
+import hub  # noqa: E402
+import instance  # noqa: E402
+from test_cos_mcp import OLD, Base  # noqa: E402
+
+_spec = importlib.util.spec_from_file_location("attention_cli", ROOT / "core" / "bin" / "attention.py")
+cli = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(cli)
+
+
+def item(**extra) -> dict:
+    fields = {"key": "pricing-page", "title": "Pricing page: ship the new tiers?", "kind": "approve",
+              "about": "The new tiers are built behind a flag.", "decide": "Turn the flag on for everyone?",
+              "recommendation": "Yes: the test cohort converted better.", "options": ["Ship it", "Wait a week"],
+              "questions": [{"id": "price", "text": "Starter price?", "options": ["$9", "$12"], "free": True},
+                            {"id": "who", "text": "Who announces it?", "options": ["Ann", "Bob"]}],
+              "body": "## Details\n\nThe numbers."}
+    fields.update(extra)
+    return fields
+
+
+class AttentionBase(Base):
+    """Base's agents (t1 the manager, t2 shop's initiative manager, t3 shop's ticket agent, t5
+    blog's), with t3 opened through the hub by t2, and the manager's home as the queue's home."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.queue = attention.queue_dir(self.home)
+        env = mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "sess-123"})
+        env.start()
+        self.addCleanup(env.stop)
+        hub.register(self.herdr, "t3", hub.AGENT, channel=False, opened_by="t2")
+
+    def raise_as(self, me: str, agent: bool = True, opened_by: str = "t2", **extra) -> str:
+        h = self.hub(self.home if me != "t2" else self.shop, me, agent=agent, channel=False, opened_by=opened_by)
+        return h.call("raise", item(**extra))
+
+    def messages(self, to: str):
+        return [json.loads(p.read_text()) for p in self.queued(to)]
+
+    def respond(self, id: str, payload: dict, drop: bool = False, recorder: str = "") -> str:
+        return attention.respond(self.home, self.queue, id, payload, drop, "panel", self.herdr, self.spool,
+                                 recorder=recorder)
+
+
+class Raising(AttentionBase):
+    def test_raise_writes_the_item_and_records_who_raised_it(self) -> None:
+        out = self.raise_as("t3")
+        self.assertIn("raised shop.pricing-page", out)
+        it, body = attention.load(self.queue, "shop.pricing-page")
+        self.assertEqual((it["raised_by"], it["role"], it["initiative"], it["session"], it["opened_by"]),
+                         ("t3", "agent", "shop", "sess-123", "t2"))
+        self.assertEqual(it["hub_home"], str(self.home))
+        self.assertEqual(it["folder"], os.getcwd())
+        self.assertEqual(it["status"], "open")
+        self.assertEqual(it["options"], ["Ship it", "Wait a week"])
+        self.assertEqual(body, "## Details\n\nThe numbers.")
+        text = Path(it["path"]).read_text()
+        self.assertTrue(text.startswith("---\nkey: \"pricing-page\"\n"))
+
+    def test_the_same_key_updates_the_item(self) -> None:
+        self.raise_as("t3")
+        first, _ = attention.load(self.queue, "shop.pricing-page")
+        out = self.raise_as("t3", title="Pricing page: ship it now?")
+        self.assertIn("updated shop.pricing-page", out)
+        self.assertEqual(len(attention.items(self.queue)), 1)
+        it, _ = attention.load(self.queue, "shop.pricing-page")
+        self.assertEqual(it["title"], "Pricing page: ship it now?")
+        self.assertEqual(it["created"], first["created"])
+
+    def test_the_scope_is_the_initiative_or_the_manager(self) -> None:
+        self.hub(self.home, "t1").call("raise", item(key="budget"))
+        self.raise_as("t2", agent=False, opened_by="", key="budget")
+        self.assertEqual(sorted(i["id"] for i in attention.items(self.queue)), ["manager.budget", "shop.budget"])
+
+    def test_what_is_refused_and_why(self) -> None:
+        h = self.hub(self.home, "t3", agent=True, channel=False, opened_by="t2")
+        cases = {
+            "kind must be one of": item(kind="urgent"),
+            "key 'Pricing Page'": item(key="Pricing Page"),
+            "allows no typed answer": item(questions=[{"id": "q", "text": "Why?", "options": []}]),
+            "doesn't exist": item(file="/nowhere/at/all.md"),
+            "absolute path": item(file="notes.md"),
+            "decide is empty": item(decide=" "),
+            "is there twice": item(options=["Yes", "Yes"]),
+            "longer than 120": item(title="x" * 121),
+        }
+        for why, fields in cases.items():
+            with self.subTest(why=why), self.assertRaises(Exception) as ctx:
+                h.call("raise", fields)
+            self.assertIn(why, str(ctx.exception))
+        self.assertEqual(attention.items(self.queue), [])
+
+    def test_a_file_must_exist_and_is_kept_absolute(self) -> None:
+        doc = self.folder / "tiers.md"
+        doc.write_text("# Tiers\n")
+        self.raise_as("t3", file=str(doc))
+        self.assertEqual(attention.load(self.queue, "shop.pricing-page")[0]["file"], str(doc))
+
+
+class Answering(AttentionBase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.raise_as("t3")
+
+    def test_the_answer_is_checked_against_the_item(self) -> None:
+        bad = {
+            "not one of the options": {"choice": "Maybe", "answers": {"price": "$9", "who": "Ann"}},
+            "choose one of": {"answers": {"price": "$9", "who": "Ann"}},
+            "has no answer": {"choice": "Ship it", "answers": {"price": "$9"}},
+            "who: answer one of": {"choice": "Ship it", "answers": {"price": "$9", "who": "Carol"}},
+            "no question nope": {"choice": "Ship it", "answers": {"price": "$9", "who": "Ann", "nope": "x"}},
+        }
+        for why, payload in bad.items():
+            with self.subTest(why=why), self.assertRaises(ValueError) as ctx:
+                self.respond("shop.pricing-page", payload)
+            self.assertIn(why, str(ctx.exception))
+        self.assertEqual(len(attention.items(self.queue)), 1)       # still open
+
+    def test_an_answer_is_written_closed_and_sent_to_the_agent_that_raised_it(self) -> None:
+        out = self.respond("shop.pricing-page", {"choice": "Ship it", "answers": {"price": "$10", "who": "Ann"},
+                                                 "note": "Friday."})
+        self.assertIn("answered", out)
+        self.assertEqual(attention.items(self.queue), [])
+        closed = list((self.queue / "closed").glob("shop.pricing-page-*.md"))
+        self.assertEqual(len(closed), 1)
+        it, body = attention.loads(closed[0].read_text())
+        self.assertEqual((it["status"], it["answered_via"]), ("answered", "panel"))
+        self.assertEqual(it["answer"], {"choice": "Ship it", "answers": {"price": "$10", "who": "Ann"},
+                                        "note": "Friday."})
+        self.assertTrue(it["sent_to"].startswith("t3 "))
+        self.assertIn("## Answer", body)
+        self.assertIn("Starter price? $10", body)
+        # t3 has no channel: the answer was typed into it at once, from the owner, with no "send" line
+        to, text = self.herdr.sent[-1]
+        self.assertEqual(to, "t3")
+        self.assertTrue(text.startswith("[cos hub] answer from owner (the owner, through Attention)"))
+        self.assertIn("Choice: Ship it", text)
+        self.assertIn(str(closed[0]), text)
+        self.assertNotIn("Answer, if it needs one", text)
+
+    def test_a_listening_raiser_gets_it_pushed_by_its_own_hub(self) -> None:
+        self.herdr.labels["t3"].update({"cos.hub": "channel", "cos.pid": str(os.getpid())})
+        self.respond("shop.pricing-page", {"choice": "Wait a week", "answers": {"price": "$9", "who": "Bob"}})
+        self.assertEqual([m["kind"] for m in self.messages("t3")], ["answer"])
+        self.assertEqual(self.herdr.sent, [])
+
+    def test_a_raiser_that_ended_gives_it_to_its_initiative_manager(self) -> None:
+        self.herdr.dead.add(self.tab_id("review"))
+        self.respond("shop.pricing-page", {"choice": "Ship it", "answers": {"price": "$9", "who": "Ann"}})
+        self.assertEqual([m["kind"] for m in self.messages("t2")], ["answer"])
+
+    def test_nobody_running_files_it_in_the_initiative_managers_inbox(self) -> None:
+        self.herdr.dead.update({self.tab_id("review"), self.tab_id("im")})
+        out = self.respond("shop.pricing-page", {"choice": "Ship it", "answers": {"price": "$9", "who": "Ann"}})
+        self.assertIn("filed in", out)
+        entry = next((self.shop / "inbox").glob("*.md"))
+        self.assertEqual(instance.read_entry(entry, "inbox")["kind"], "task")
+        self.assertIn("Choice: Ship it", entry.read_text())
+
+    def test_drop_needs_no_answer_and_says_so(self) -> None:
+        self.respond("shop.pricing-page", {"note": "Not now."}, drop=True)
+        closed = next((self.queue / "closed").glob("*.md"))
+        it, body = attention.loads(closed.read_text())
+        self.assertEqual(it["status"], "dropped")
+        self.assertIn("## Dropped", body)
+        self.assertIn("[cos hub] dropped from owner", self.herdr.sent[-1][1])
+
+    def test_answering_twice_finds_no_open_item(self) -> None:
+        self.respond("shop.pricing-page", {}, drop=True)
+        with self.assertRaises(ValueError) as ctx:
+            self.respond("shop.pricing-page", {}, drop=True)
+        self.assertIn("no open item", str(ctx.exception))
+
+    def test_a_key_raised_again_after_its_answer_opens_a_new_item(self) -> None:
+        self.respond("shop.pricing-page", {}, drop=True)
+        self.raise_as("t3")
+        self.assertEqual([i["id"] for i in attention.items(self.queue)], ["shop.pricing-page"])
+
+    def test_an_item_with_nothing_to_choose_needs_a_note(self) -> None:
+        self.raise_as("t3", key="look", options=[], questions=[])
+        with self.assertRaises(ValueError) as ctx:
+            self.respond("shop.look", {})
+        self.assertIn("write the answer in note", str(ctx.exception))
+        self.respond("shop.look", {"note": "Looks fine."})
+
+
+class AnswerTool(AttentionBase):
+    """The hub's `answer`: an answer the owner gave in chat, recorded by an agent."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.raise_as("t3")
+        self.payload = {"id": "shop.pricing-page", "choice": "Ship it", "answers": {"price": "$9", "who": "Ann"}}
+
+    def test_who_may_record_an_answer(self) -> None:
+        blog = self.hub(self.home, "t5", agent=True, channel=False)
+        with self.assertRaises(Exception) as ctx:
+            blog.call("answer", self.payload)
+        self.assertIn("record answers to your own items only", str(ctx.exception))
+        out = self.hub(self.home, "t1").call("answer", self.payload)
+        self.assertIn("Sent to t3", out)
+        closed = next((self.queue / "closed").glob("*.md"))
+        self.assertEqual(attention.loads(closed.read_text())[0]["answered_via"], "chat, recorded by t1")
+
+    def test_an_initiative_manager_answers_its_own_initiatives_items_only(self) -> None:
+        self.hub(self.home, "t1").call("raise", item(key="budget"))
+        im = self.hub(self.shop, "t2")
+        with self.assertRaises(Exception) as ctx:
+            im.call("answer", {**self.payload, "id": "manager.budget"})
+        self.assertIn("is not shop's", str(ctx.exception))
+        self.assertIn("Sent to t3", im.call("answer", self.payload))
+
+    def test_the_raiser_recording_it_is_not_sent_its_own_answer(self) -> None:
+        out = self.hub(self.home, "t3", agent=True, channel=False, opened_by="t2").call("answer", self.payload)
+        self.assertNotIn("Sent to", out)
+        self.assertEqual(self.herdr.sent, [])
+        self.assertEqual(self.queued("t3"), [])
+
+    def test_the_same_checks_as_the_panel(self) -> None:
+        with self.assertRaises(Exception) as ctx:
+            self.hub(self.home, "t1").call("answer", {**self.payload, "choice": "Maybe"})
+        self.assertIn("not one of the options", str(ctx.exception))
+
+
+class Discuss(AttentionBase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.raise_as("t3")
+
+    def test_a_running_agent_is_shown_and_told(self) -> None:
+        out = attention.discuss(self.home, self.queue, "shop.pricing-page", self.herdr, self.spool)
+        self.assertEqual((out["show"], out["space"], out["tab"]), ("t3", "shop", "review"))
+        msg = self.messages("t3")[-1]
+        self.assertEqual((msg["from"], msg["kind"]), ("owner", "fyi"))
+        self.assertIn("shop.pricing-page", msg["body"])
+
+    def test_an_ended_agent_is_resumed_beside_the_item_with_the_hub(self) -> None:
+        self.herdr.dead.add(self.tab_id("review"))
+        out = attention.discuss(self.home, self.queue, "shop.pricing-page", self.herdr, self.spool)
+        command, args = self.herdr.calls[-1]
+        self.assertEqual(command, "terminal.open")
+        self.assertEqual((args["place"], args["folder"]), ("right", os.getcwd()))
+        argv = args["argv"]
+        self.assertEqual(argv[:4], ["sh", "-l", "--resume", "sess-123"])     # shop's launcher is "sh -l"
+        self.assertIn(hub.CHANNELS, argv)
+        cfg = json.loads(next(a for a in argv if a.startswith("--mcp-config="))[len("--mcp-config="):])
+        self.assertIn("--agent", cfg["mcpServers"]["cos"]["args"])
+        self.assertEqual(cfg["mcpServers"]["cos"]["args"][-2:], ["--opened-by", "t2"])
+        self.assertEqual(out["argv"], argv)
+
+    def test_without_a_session_id_it_says_why(self) -> None:
+        self.herdr.dead.add(self.tab_id("review"))
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": ""}):
+            self.raise_as("t5", opened_by="", key="other")
+        self.herdr.dead.add(self.tab_id("draft"))
+        out = attention.discuss(self.home, self.queue, "blog.other", self.herdr, self.spool)
+        self.assertIn("no session id", out["error"])
+
+
+class Decisions(AttentionBase):
+    """An initiative manager's decision in its outbox is also an item, made once."""
+
+    def source(self):
+        spec = importlib.util.spec_from_file_location("attention_decisions", ROOT / "core" / "sources" /
+                                                      "attention_decisions.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        src = mod.AttentionDecisions()
+        src.name, src.home = "attention_decisions", self.home
+        return src
+
+    def entry(self, kind: str, title: str) -> Path:
+        path = instance.write_entry(self.shop / "outbox", kind, "shop", title, "Option A or B? I recommend A.")
+        os.utime(path, (time_now() - 60, time_now() - 60))
+        return path
+
+    def test_a_decision_becomes_an_item_once(self) -> None:
+        src, memory = self.source(), {}
+        path = self.entry("decision", "Which payment provider?")
+        self.entry("report", "Shipped the checkout")
+        self.assertEqual(src.poll(memory), [])
+        found = attention.items(self.queue)
+        self.assertEqual(len(found), 1)
+        it = found[0]
+        self.assertEqual((it["kind"], it["initiative"], it["role"], it["file"]),
+                         ("decision", "shop", "initiative-manager", str(path)))
+        self.assertTrue(it["id"].startswith("shop.decision-"))
+        src.poll(memory)
+        self.assertEqual(len(attention.items(self.queue)), 1)
+        self.respond(it["id"], {"note": "A."})
+        src.poll({})                                # even a lost memory doesn't make it again
+        self.assertEqual(attention.items(self.queue), [])
+        self.assertEqual([m["kind"] for m in self.messages("t2")], ["answer"])     # to its initiative manager
+
+    def test_old_entries_are_not_news_on_the_first_poll(self) -> None:
+        path = self.entry("decision", "Old question")
+        os.utime(path, (OLD, OLD))
+        self.source().poll({})
+        self.assertEqual(attention.items(self.queue), [])
+
+
+def time_now() -> float:
+    import time
+    return time.time()
+
+
+class Files(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.queue = self.root / "attention"
+
+    def test_an_unreadable_item_is_listed_with_why(self) -> None:
+        self.queue.mkdir()
+        (self.queue / "shop.broken.md").write_text("no front matter\n")
+        [it] = attention.items(self.queue)
+        self.assertIn("no front matter", it["error"])
+
+    def test_no_queue_yet_is_empty(self) -> None:
+        self.assertEqual(attention.items(self.queue), [])
+
+    def test_the_header_is_one_json_value_per_line(self) -> None:
+        attention.raise_item(self.queue, item(), {"initiative": "acme", "role": "agent"},
+                             now=datetime.datetime(2030, 3, 10, 14, 5))
+        text = (self.queue / "acme.pricing-page.md").read_text()
+        self.assertIn('options: ["Ship it", "Wait a week"]\n', text)
+        self.assertIn('created: "2030-03-10T14:05:00"\n', text)
+
+    def test_preview_by_type(self) -> None:
+        md, log, code, html = (self.root / n for n in ("a.md", "run.log", "x.py", "p.html"))
+        md.write_text("# Hi\n")
+        log.write_text("start\nok\nERROR: disk full\nTraceback (most recent call last):\nend\n")
+        code.write_text("print(1)\n")
+        html.write_text("<b>hi</b>\n")
+        self.assertEqual(attention.preview(str(md))["type"], "markdown")
+        p = attention.preview(str(log))
+        self.assertEqual((p["type"], p["marks"]), ("log", [2, 3]))
+        self.assertEqual((attention.preview(str(code))["type"], attention.preview(str(code))["language"]),
+                         ("code", "python"))
+        self.assertEqual(attention.preview(str(html))["type"], "html")
+        self.assertEqual(attention.preview(str(self.root / "gone.md"))["type"], "missing")
+
+
+class Cli(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.queue = Path(self.tmp.name) / "q"
+
+    def run_cli(self, *args: str, stdin: str = "") -> tuple:
+        out = io.StringIO()
+        with redirect_stdout(out), mock.patch("sys.stdin", io.StringIO(stdin)):
+            rc = cli.main(["--queue", str(self.queue), *args])
+        return rc, out.getvalue()
+
+    def test_raise_list_and_show(self) -> None:
+        rc, out = self.run_cli("raise", stdin=json.dumps({**item(), "initiative": "acme"}))
+        self.assertEqual((rc, json.loads(out)), (0, {"id": "acme.pricing-page", "new": True}))
+        rc, out = self.run_cli("list", "--json")
+        self.assertEqual([i["id"] for i in json.loads(out)["items"]], ["acme.pricing-page"])
+        rc, out = self.run_cli("show", "acme.pricing-page", "--json")
+        shown = json.loads(out)
+        self.assertEqual((shown["body"], shown["preview"]), ("## Details\n\nThe numbers.", {}))
+
+    def test_a_refusal_is_json_with_the_reason(self) -> None:
+        rc, out = self.run_cli("raise", stdin=json.dumps(item(kind="nope")))
+        self.assertEqual(rc, 1)
+        self.assertIn("kind must be one of", json.loads(out)["error"])
+        rc, out = self.run_cli("show", "acme.missing", "--json")
+        self.assertIn("no open item", json.loads(out)["error"])
+
+    def test_install_mod_links_and_leaves_others_alone(self) -> None:
+        mods = Path(self.tmp.name) / "herdr" / "mods"
+        mods.mkdir(parents=True)
+        target = mods / "attention"
+        self.assertIn("linked", cli.install_mod(target))
+        self.assertEqual(Path(os.readlink(target)), cli.MOD)
+        self.assertIn("already", cli.install_mod(target))
+        target.unlink()
+        target.symlink_to("/elsewhere/clone/core/herdr/attention")           # another clone's: repointed
+        self.assertIn("linked", cli.install_mod(target))
+        target.unlink()
+        target.symlink_to("/elsewhere/something")
+        with self.assertRaises(SystemExit):
+            cli.install_mod(target)
+        target.unlink()
+        target.mkdir()
+        with self.assertRaises(SystemExit):
+            cli.install_mod(target)
+
+
+if __name__ == "__main__":
+    unittest.main()

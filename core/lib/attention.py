@@ -1,0 +1,518 @@
+"""Attention: the things that need the owner, one Markdown file each, in the manager's home.
+
+An agent raises an item through the hub (`raise`, core/bin/cos-mcp.py); the owner sees the list in
+Herdr (the attention mod, core/herdr/attention/), opens one, and answers it there, or in chat (the
+hub's `answer`). Either way the answer goes through `respond()` here: the same checks, written into
+the item, the item moved to closed/, and the answer sent through the hub to the agent that raised
+it (to its initiative manager when that agent has ended). docs/design/attention.md has the design.
+
+    <home>/attention/<scope>.<key>.md           an open item
+    <home>/attention/closed/<id>-<time>.md      answered or dropped: kept
+
+An item file is front matter, one `name: <JSON>` line per field (so it is YAML too), then the
+agent's Markdown body. `scope` is the raiser's initiative, `manager`, or `other`.
+
+Python 3.9+, standard library only.
+"""
+
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+import instance
+
+KINDS = ("review", "approve", "merge", "error", "question", "decision")
+KEY = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+QID = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
+TITLE_MAX = 120
+MAX_OPTIONS = 8
+MAX_QUESTIONS = 10
+FOLDER = "attention"
+CLOSED = "closed"
+OPEN, ANSWERED, DROPPED = "open", "answered", "dropped"
+OWNER = "owner"                         # the sender of an answer, in the hub
+FIELDS = ("key", "title", "kind", "status", "initiative", "raised_by", "raised_by_desc", "role",
+          "folder", "session", "hub_home", "opened_by", "created", "updated", "about", "decide",
+          "recommendation", "options", "questions", "file", "source", "answered", "answer",
+          "answered_via", "sent_to")
+PREVIEW_BYTES = 256 * 1024              # the panel shows at most this much of an item's file
+LOG_LINES = 200                         # a log: its last lines
+LOG_MARK = re.compile(r"error|exception|traceback|fail|fatal|panic|critical|warn", re.I)
+CODE = {".py": "python", ".js": "javascript", ".mjs": "javascript", ".ts": "typescript",
+        ".tsx": "tsx", ".jsx": "javascript", ".rs": "rust", ".go": "go", ".rb": "ruby",
+        ".sh": "bash", ".bash": "bash", ".zsh": "bash", ".json": "json", ".toml": "toml",
+        ".yaml": "yaml", ".yml": "yaml", ".css": "css", ".sql": "sql", ".c": "c", ".h": "c",
+        ".cpp": "cpp", ".java": "java", ".kt": "kotlin", ".swift": "swift", ".php": "php"}
+
+
+def queue_dir(home: Optional[Path] = None) -> Path:
+    return (home or instance.default_home()) / FOLDER
+
+
+def now_iso(now: Optional[datetime.datetime] = None) -> str:
+    return (now or datetime.datetime.now()).isoformat(timespec="seconds")
+
+
+# --- the file ---------------------------------------------------------------------------------------
+
+def dumps(item: dict, body: str) -> str:
+    lines = ["---"] + [f"{k}: {json.dumps(item[k], ensure_ascii=False)}" for k in FIELDS if k in item]
+    return "\n".join(lines + ["---", body.strip(), ""])
+
+
+def loads(text: str) -> Tuple[dict, str]:
+    """An item file's fields and body; raises ValueError saying what is wrong."""
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        raise ValueError("no front matter: the file must start with a --- line")
+    end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), None)
+    if end is None:
+        raise ValueError("the front matter has no closing --- line")
+    item: dict = {}
+    for line in lines[1:end]:
+        if not line.strip():
+            continue
+        name, sep, value = line.partition(":")
+        if not sep:
+            raise ValueError(f"not `name: value`: {line.strip()!r}")
+        try:
+            item[name.strip()] = json.loads(value)
+        except ValueError:
+            raise ValueError(f"{name.strip()}: not one line of JSON: {value.strip()!r}") from None
+    for need in ("key", "title", "kind", "status"):
+        if not item.get(need):
+            raise ValueError(f"missing {need}")
+    return item, "\n".join(lines[end + 1:]).strip()
+
+
+def write(path: Path, item: dict, body: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.write_text(dumps(item, body), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def item_id(scope: str, key: str) -> str:
+    return f"{scope}.{key}"
+
+
+def path_of(queue: Path, id: str) -> Path:
+    if not re.fullmatch(r"[A-Za-z0-9_-]+\.[a-z0-9-]+", id or ""):
+        raise ValueError(f"{id!r} is not an item id (like shop.pricing-page)")
+    return queue / f"{id}.md"
+
+
+def load(queue: Path, id: str) -> Tuple[dict, str]:
+    path = path_of(queue, id)
+    if not path.is_file():
+        raise ValueError(f"no open item {id} (answered or dropped ones are in {queue / CLOSED})")
+    item, body = loads(path.read_text(encoding="utf-8"))
+    item["id"], item["path"] = id, str(path)
+    return item, body
+
+
+def items(queue: Path) -> List[dict]:
+    """The open items, newest first. An unreadable one is listed with its `error`; a missing queue
+    folder is empty (nothing raised yet), an unreadable one raises OSError."""
+    if not queue.exists():
+        return []
+    out = []
+    for path in sorted(queue.glob("*.md")):
+        if path.name.startswith("."):
+            continue
+        id = path.stem
+        try:
+            item, _ = loads(path.read_text(encoding="utf-8"))
+        except (ValueError, UnicodeDecodeError) as exc:
+            out.append({"id": id, "path": str(path), "error": str(exc), "title": id, "kind": "error",
+                        "updated": "", "created": ""})
+            continue
+        item["id"], item["path"] = id, str(path)
+        out.append(item)
+    return sorted(out, key=lambda i: i.get("updated") or i.get("created") or "", reverse=True)
+
+
+# --- raising ----------------------------------------------------------------------------------------
+
+def _text(fields: dict, name: str, required: bool, one_line: bool = False, limit: int = 0) -> str:
+    value = fields.get(name, "")
+    if value is None:
+        value = ""
+    if not isinstance(value, str):
+        raise ValueError(f"{name} must be text")
+    value = " ".join(value.split()) if one_line else value.strip()
+    if required and not value:
+        raise ValueError(f"{name} is empty")
+    if limit and len(value) > limit:
+        raise ValueError(f"{name} is longer than {limit} characters")
+    return value
+
+
+def _options(value, what: str) -> List[str]:
+    if value in (None, ""):
+        return []
+    if not isinstance(value, list) or not all(isinstance(o, str) for o in value):
+        raise ValueError(f"{what} must be a list of short texts")
+    opts = [" ".join(o.split()) for o in value]
+    if any(not o for o in opts):
+        raise ValueError(f"{what}: an option is empty")
+    if len(set(opts)) != len(opts):
+        raise ValueError(f"{what}: an option is there twice")
+    if len(opts) > MAX_OPTIONS:
+        raise ValueError(f"{what}: at most {MAX_OPTIONS} options")
+    return opts
+
+
+def check(fields: dict) -> dict:
+    """An item's fields as an agent gives them, checked and cleaned; raises ValueError saying why."""
+    unknown = set(fields) - {"key", "title", "kind", "about", "decide", "recommendation", "options",
+                             "questions", "file", "body"}
+    if unknown:
+        raise ValueError(f"unknown field(s): {', '.join(sorted(unknown))}")
+    key = _text(fields, "key", True)
+    if not KEY.fullmatch(key):
+        raise ValueError(f"key {key!r}: use a-z, 0-9 and -, at most 64, starting with a letter or digit")
+    kind = _text(fields, "kind", True).lower()
+    if kind not in KINDS:
+        raise ValueError(f"kind must be one of {', '.join(KINDS)}, not {kind!r}")
+    out = {"key": key, "kind": kind, "title": _text(fields, "title", True, one_line=True, limit=TITLE_MAX),
+           "about": _text(fields, "about", True), "decide": _text(fields, "decide", True),
+           "recommendation": _text(fields, "recommendation", False),
+           "options": _options(fields.get("options"), "options"), "questions": []}
+    raw = fields.get("questions") or []
+    if not isinstance(raw, list) or len(raw) > MAX_QUESTIONS:
+        raise ValueError(f"questions must be a list of at most {MAX_QUESTIONS}")
+    seen = set()
+    for n, q in enumerate(raw, 1):
+        if not isinstance(q, dict):
+            raise ValueError(f"question {n} must be an object: {{id, text, options, free}}")
+        extra = set(q) - {"id", "text", "options", "free"}
+        if extra:
+            raise ValueError(f"question {n}: unknown field(s): {', '.join(sorted(extra))}")
+        qid = q.get("id") if isinstance(q.get("id"), str) else ""
+        if not QID.fullmatch(qid):
+            raise ValueError(f"question {n}: id must be a short slug (a-z, 0-9, _ and -)")
+        if qid in seen:
+            raise ValueError(f"question {n}: id {qid!r} is there twice")
+        seen.add(qid)
+        text = _text(q, "text", True)
+        opts = _options(q.get("options"), f"question {qid} options")
+        free = q.get("free", False)
+        if not isinstance(free, bool):
+            raise ValueError(f"question {qid}: free must be true or false")
+        if not opts and not free:
+            raise ValueError(f"question {qid} has no options and allows no typed answer: the owner "
+                             "couldn't answer it")
+        out["questions"].append({"id": qid, "text": text, "options": opts, "free": free})
+    file = _text(fields, "file", False)
+    if file:
+        p = Path(os.path.expanduser(file))
+        if not p.is_absolute():
+            raise ValueError(f"file must be an absolute path, not {file!r}")
+        if not p.is_file():
+            raise ValueError(f"file {file} doesn't exist (or isn't a file)")
+        file = str(p)
+    out["file"] = file
+    body = fields.get("body") or ""
+    if not isinstance(body, str):
+        raise ValueError("body must be Markdown text")
+    out["body"] = body.strip()
+    return out
+
+
+def scope_of(raiser: dict) -> str:
+    return raiser.get("initiative") or ("manager" if raiser.get("role") == "manager" else "other")
+
+
+def raise_item(queue: Path, fields: dict, raiser: dict,
+               now: Optional[datetime.datetime] = None) -> Tuple[str, bool]:
+    """Write an item (raiser: raised_by, raised_by_desc, role, initiative, folder, session, hub_home,
+    opened_by). The same scope and key updates the open item. Returns (its id, whether it is new)."""
+    clean = check(fields)
+    body = clean.pop("body")
+    id = item_id(scope_of(raiser), clean["key"])
+    path = path_of(queue, id)
+    stamp = now_iso(now)
+    created, new = stamp, True
+    if path.is_file():
+        try:
+            old, _ = loads(path.read_text(encoding="utf-8"))
+            created, new = old.get("created") or stamp, False
+        except (ValueError, UnicodeDecodeError):
+            new = False                         # a broken file of the same id: replaced
+    item = {**clean, "status": OPEN, "created": created, "updated": stamp,
+            **{k: raiser.get(k, "") for k in ("initiative", "raised_by", "raised_by_desc", "role",
+                                              "folder", "session", "hub_home", "opened_by", "source")
+               if raiser.get(k)}}
+    write(path, item, body)
+    return id, new
+
+
+# --- decisions in an initiative manager's outbox ---------------------------------------------------
+
+def from_decision(queue: Path, entry_path: Path, initiative: str, meta: Dict[str, str],
+                  now: Optional[datetime.datetime] = None) -> Optional[str]:
+    """Make the item for one outbox entry of kind decision, once (keyed on the file): its id, or
+    None when it exists already (open or closed)."""
+    key = ("decision-" + "-".join(re.findall(r"[a-z0-9]+", entry_path.stem.lower())))[:64].rstrip("-")
+    id = item_id(initiative, key)
+    if path_of(queue, id).exists() or any((queue / CLOSED).glob(f"{id}-*.md")):
+        return None
+    body = entry_path.read_text(encoding="utf-8").split("---", 2)[-1].strip()
+    raise_item(queue, {"key": key, "kind": "decision", "title": meta["title"][:TITLE_MAX],
+                       "about": f"{initiative}'s initiative manager asks for a decision.",
+                       "decide": meta["title"], "body": body, "file": str(entry_path)},
+               {"initiative": initiative, "role": "initiative-manager",
+                "raised_by_desc": f"initiative manager of {initiative}", "source": str(entry_path)}, now)
+    return id
+
+
+# --- answering --------------------------------------------------------------------------------------
+
+def check_answer(item: dict, payload: dict, drop: bool = False) -> dict:
+    """The owner's answer, checked against the item: {choice, answers, note}; raises ValueError."""
+    if not isinstance(payload, dict):
+        raise ValueError("the answer must be an object: {choice, answers, note}")
+    extra = set(payload) - {"choice", "answers", "note"}
+    if extra:
+        raise ValueError(f"unknown field(s) in the answer: {', '.join(sorted(extra))}")
+    note = payload.get("note") or ""
+    if not isinstance(note, str):
+        raise ValueError("note must be text")
+    note = note.strip()
+    if drop:
+        return {"choice": "", "answers": {}, "note": note}
+    options = item.get("options") or []
+    choice = payload.get("choice") or ""
+    if not isinstance(choice, str):
+        raise ValueError("choice must be one of the options")
+    if options and choice not in options:
+        raise ValueError(f"choose one of: {', '.join(options)}" if not choice else
+                         f"{choice!r} is not one of the options ({', '.join(options)})")
+    if not options and choice:
+        raise ValueError("this item has no options to choose from: write the answer in note")
+    given = payload.get("answers") or {}
+    if not isinstance(given, dict):
+        raise ValueError("answers must be an object: question id -> answer")
+    questions = {q["id"]: q for q in item.get("questions") or []}
+    unknown = set(given) - set(questions)
+    if unknown:
+        raise ValueError(f"no question {', '.join(sorted(unknown))} in this item")
+    answers = {}
+    for qid, q in questions.items():
+        value = given.get(qid, "")
+        value = " ".join(value.split()) if isinstance(value, str) else None
+        if value is None:
+            raise ValueError(f"the answer to {qid} must be text")
+        if not value:
+            raise ValueError(f"{q['text']!r} ({qid}) has no answer")
+        if value not in q["options"] and not q["free"]:
+            raise ValueError(f"{qid}: answer one of {', '.join(q['options'])}")
+        answers[qid] = value
+    if not options and not questions and not note:
+        raise ValueError("this item has no options or questions: write the answer in note")
+    return {"choice": choice, "answers": answers, "note": note}
+
+
+def answer_text(item: dict, answer: dict, status: str) -> str:
+    """The answer in words: for the item's body and for the message to the agent."""
+    if status == DROPPED:
+        lines = ["Dropped: the owner doesn't want to act on it."]
+    else:
+        lines = []
+        if answer["choice"]:
+            lines.append(f"Choice: {answer['choice']}")
+        for q in item.get("questions") or []:
+            lines.append(f"{q['text']} {answer['answers'][q['id']]}")
+    if answer["note"]:
+        lines.append(f"Note: {answer['note']}")
+    return "\n".join(lines)
+
+
+def close(queue: Path, item: dict, body: str, status: str, answer: dict, via: str, sent_to: str,
+          now: Optional[datetime.datetime] = None) -> Path:
+    """Write the answer into the item and move it to closed/; returns where it is now."""
+    stamp = now or datetime.datetime.now()
+    rec = {k: v for k, v in item.items() if k in FIELDS}
+    rec.update({"status": status, "answered": now_iso(stamp), "answer": answer, "answered_via": via,
+                "sent_to": sent_to})
+    body = (body.rstrip() + "\n\n" if body.strip() else "") + \
+        f"## {'Dropped' if status == DROPPED else 'Answer'} ({now_iso(stamp)}, {via})\n\n" + \
+        answer_text(item, answer, status).replace("\n", "\n\n")
+    dest = queue / CLOSED / f"{item['id']}-{stamp:%Y%m%d-%H%M%S}.md"
+    n = 1
+    while dest.exists():
+        n += 1
+        dest = queue / CLOSED / f"{item['id']}-{stamp:%Y%m%d-%H%M%S}-{n}.md"
+    write(dest, rec, body)
+    Path(item["path"]).unlink()
+    return dest
+
+
+def respond(home: Path, queue: Path, id: str, payload: dict, drop: bool, via: str, herdr, spool,
+            recorder: str = "", now: Optional[datetime.datetime] = None) -> str:
+    """The one way an answer comes back, from the panel or from chat. `recorder` is the agent that
+    records an answer given in chat ("" from the panel): it isn't sent its own answer."""
+    import hub                                   # here: the panel's list and show never need Herdr
+    from herdr import HerdrError
+    item, body = load(queue, id)
+    answer = check_answer(item, payload, drop)
+    status = DROPPED if drop else ANSWERED
+    target, why = route(home, item, herdr)
+    if target is not None and target.id == recorder:
+        sent_to, deliver = f"{target.id} (recorded it)", None
+    elif target is not None:
+        sent_to, deliver = f"{target.id} ({target.describe()})", target
+    else:
+        sent_to, deliver = why, None
+    closed = close(queue, item, body, status, answer, via, sent_to, now)
+    words = answer_text(item, answer, status)
+    text = (f"The owner {'dropped' if drop else 'answered'} “{item['title']}” in Attention.\n\n{words}"
+            f"\n\nThe item: {closed}")
+    if deliver is None:
+        if target is None and item.get("initiative") in instance.initiative_managers(home):
+            folder = instance.initiative_managers(home)[item["initiative"]]
+            entry = instance.write_entry(folder / "inbox", "task", item["initiative"],
+                                         f"Owner {'dropped' if drop else 'answered'}: {item['title']}", text)
+            return f"{status}: {closed}. Nobody running to tell: filed in {entry}"
+        return f"{status}: {closed}" + ("" if target is not None else f". Not sent: {why}")
+    msg = {"from": OWNER, "from_desc": "the owner, through Attention", "to": deliver.id,
+           "kind": "dropped" if drop else "answer", "title": item["title"], "body": text, "file": "",
+           "sent": now_iso()}
+    path = spool.put(deliver.id, msg)
+    if not deliver.listens:
+        box = sorted(p for p in path.parent.iterdir() if p.suffix == ".json" and not p.name.startswith("."))
+        if box and box[0] == path:
+            try:
+                hub.Dispatcher(herdr, home, spool).type_out({deliver.id: [path]}, hub.discover(herdr, home))
+            except HerdrError:
+                pass                             # left in the spool: a hub server types it in later
+    return f"{status}: {closed}. Sent to {sent_to}"
+
+
+def route(home: Path, item: dict, herdr):
+    """Who gets the answer: the agent that raised it if it still runs, else its initiative manager,
+    else (an item of the manager's) the manager. (agent, "") or (None, why nobody)."""
+    import hub
+    from herdr import HerdrError
+    if not herdr.available():
+        return None, "Herdr isn't on PATH"
+    try:
+        d = hub.discover(herdr, home)
+    except (HerdrError, OSError, ValueError) as exc:
+        return None, f"Herdr: {exc}"
+    raiser = d.get(item.get("raised_by") or "") if item.get("raised_by") else None
+    if raiser is not None:
+        return raiser, ""
+    ini = item.get("initiative") or ""
+    other = d.initiative_manager(ini) if ini else d.manager()
+    if other is not None:
+        return other, ""
+    return None, (f"{item.get('raised_by') or 'its agent'} has ended and "
+                  + (f"{ini}'s initiative manager isn't running" if ini else "the manager isn't running"))
+
+
+# --- discuss ----------------------------------------------------------------------------------------
+
+def discuss(home: Path, queue: Path, id: str, herdr, spool) -> dict:
+    """What Discuss does. The agent that raised it still runs: {"show": its id, ...}, and it is told
+    the owner opened the item. It has ended: its conversation is resumed in a pane right of the
+    focused one (the panel), {"opened": the new terminal}. Neither: {"error": why}."""
+    import hub
+    import initiative as ini_lib
+    from herdr import HerdrError
+    item, _ = load(queue, id)
+    if not herdr.available():
+        return {"error": "Herdr isn't on PATH"}
+    try:
+        d = hub.discover(herdr, home)
+    except (HerdrError, OSError, ValueError) as exc:
+        return {"error": f"Herdr: {exc}"}
+    running = d.get(item["raised_by"]) if item.get("raised_by") else None
+    if running is not None:
+        spool.put(running.id, {
+            "from": OWNER, "from_desc": "the owner, through Attention", "to": running.id, "kind": "fyi",
+            "title": f"discussing: {item['title']}",
+            "body": (f"The owner opened “{item['title']}” in Attention and is looking at this conversation "
+                     f"beside it, to talk it over with you. The item: {item['path']}\nWhen they decide, record "
+                     f"it with the hub's answer tool (id {id}), or they submit it in the panel."),
+            "file": "", "sent": now_iso()})
+        return {"show": running.id, "space": running.space, "tab": running.tab, "title": item["title"]}
+    if not item.get("session"):
+        return {"error": f"{item.get('raised_by') or 'the agent that raised it'} has ended, and the item "
+                         "has no session id to resume (it was made from a file, or raised without the hub)"}
+    folder = Path(item.get("folder") or home)
+    if not folder.is_dir():
+        return {"error": f"{folder}, where it ran, isn't a folder any more"}
+    launcher, env = "claude", {}
+    ini_name = item.get("initiative") or ""
+    if ini_name and (ini_lib.notes_folder(home, ini_name) / ini_lib.FILE).is_file():
+        ini = ini_lib.load(home, ini_name)
+        launcher, env = ini.launcher or "claude", dict(ini.env)
+        if item.get("role") == hub.INITIATIVE_MANAGER and ini_lib.MANAGER in ini.parts:
+            launcher = ini.parts[ini_lib.MANAGER].launcher or launcher
+    hub_home = Path(item["hub_home"]) if item.get("hub_home") else None
+    argv = shlex.split(launcher) + ["--resume", item["session"]]
+    if hub_home is not None:
+        argv += hub.claude_args(hub_home, opened_by=(item.get("opened_by") or "")
+                                if item.get("role") == hub.AGENT else None)
+    if env:
+        argv = ["env"] + [f"{k}={v}" for k, v in env.items()] + argv
+    try:
+        out = herdr.do("terminal.open", {"argv": argv, "folder": str(folder), "place": "right",
+                                         "name": f"discuss: {item['title']}"[:60]})
+    except HerdrError as exc:
+        return {"error": f"Herdr: {exc}"}
+    address = out.get("terminal", "")
+    if address and hub.CHANNELS in argv:         # pass the channels warning, without holding the panel
+        subprocess.Popen([sys.executable, str(Path(hub.__file__)), "confirm", address],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    return {"opened": address, "argv": argv, "folder": str(folder)}
+
+
+# --- what the panel shows ---------------------------------------------------------------------------
+
+def preview(file: str) -> dict:
+    """The item's file as the panel shows it: {path, type, text, language, marks}."""
+    if not file:
+        return {}
+    p = Path(file)
+    out: dict = {"path": file, "type": "missing", "text": "", "language": "", "marks": []}
+    if not p.is_file():
+        return out
+    try:
+        raw = p.read_bytes()
+    except OSError as exc:
+        out["text"] = str(exc)
+        return out
+    if b"\0" in raw[:8192]:
+        out["type"] = "binary"
+        return out
+    ext = p.suffix.lower()
+    text = raw.decode("utf-8", errors="replace")
+    if ext == ".log" or ext == ".out" or ".log." in p.name:
+        lines = text.splitlines()[-LOG_LINES:]
+        out.update(type="log", text="\n".join(lines),
+                   marks=[i for i, line in enumerate(lines) if LOG_MARK.search(line)])
+        return out
+    truncated = len(raw) > PREVIEW_BYTES
+    if truncated:
+        text = raw[:PREVIEW_BYTES].decode("utf-8", errors="ignore")
+    out["truncated"] = truncated
+    if ext in (".md", ".markdown"):
+        out.update(type="markdown", text=text)
+    elif ext in (".html", ".htm"):
+        out.update(type="html", text=text, language="html")
+    elif ext in CODE:
+        out.update(type="code", text=text, language=CODE[ext])
+    else:
+        out.update(type="text", text=text)
+    return out

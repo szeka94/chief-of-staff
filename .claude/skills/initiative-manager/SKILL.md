@@ -95,7 +95,17 @@ What happened, the evidence, your recommendation, links.
   not a journal line copied up. A quiet day needs none.
 - `escalation` (high, wakes it): something stuck or failing that you can't fix within your authority.
 - `decision` (wakes it): something only the owner can decide, answerable in one line, with your
-  recommendation.
+  recommendation. It also becomes an item in the owner's Attention list in Herdr by itself, and
+  their answer comes back to you through the hub (kind `answer`, from `owner`).
+
+**A decision with options, several questions or a file to read: `raise` it** (the hub's tool),
+instead of a `decision` entry. The owner sees it in Attention with the options as buttons and the
+file beside it, and answers there or in chat; the answer comes back to you through the hub (kind
+`answer` or `dropped`, from `owner`), or into your `inbox/` as a task when you weren't running. Give
+it a stable `key` (raising it again updates it), what it is about, what to decide, your
+recommendation, the `options`, any `questions`, and the `file`. Your workers can `raise` too, when
+they were opened with the hub. When the owner answers you in chat instead, record it with `answer`
+so the item leaves the list. `docs/GUIDE.md` section 15 has the rest.
 
 All four fields are required; `created` is local time, from `date +%Y-%m-%dT%H:%M`. The format's
 source is `core/lib/instance.py`.

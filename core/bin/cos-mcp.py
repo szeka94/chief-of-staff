@@ -38,6 +38,7 @@ sys.path.insert(0, str(CODE / "core" / "lib"))
 
 import importlib.util  # noqa: E402
 
+import attention  # noqa: E402
 import hub  # noqa: E402
 import initiative as ini_lib  # noqa: E402
 import instance  # noqa: E402
@@ -147,6 +148,39 @@ class Hub:
         ]
         restart_who = ("an initiative's name: restart its initiative manager; none: restart yourself"
                        if manager else "yours, or none: restart yourself")
+        out += [
+            ("raise", "Put something that needs the owner in their Attention list in Herdr: a review, an "
+             "approval, a merge, an error, a question. They see it with the others, read it beside the "
+             "list, and answer with buttons, or open this conversation to talk it over. The answer comes "
+             "back to you through the hub (kind answer, or dropped), from owner. The same key again "
+             "updates the item. Use it, not send, when the owner has to choose or read something.",
+             _schema({"key": {**S, "description": "stable id: a-z, 0-9, -; the same key updates the item"},
+                      "title": {**S, "description": "one line, at most 120 characters"},
+                      "kind": {**S, "enum": list(attention.KINDS)},
+                      "about": {**S, "description": "what it is about, a few sentences"},
+                      "decide": {**S, "description": "what the owner has to decide"},
+                      "recommendation": {**S, "description": "what you recommend, and why"},
+                      "options": {"type": "array", "items": S, "maxItems": attention.MAX_OPTIONS,
+                                  "description": "the answers to the decision, shown as buttons"},
+                      "questions": {"type": "array", "maxItems": attention.MAX_QUESTIONS, "items": {
+                          "type": "object", "required": ["id", "text"], "additionalProperties": False,
+                          "properties": {"id": S, "text": S, "options": {"type": "array", "items": S},
+                                         "free": {"type": "boolean", "description": "a typed answer is allowed"}}},
+                          "description": "more questions, one row of buttons each"},
+                      "file": {**S, "description": "an absolute path to the file it is about (shown below it)"},
+                      "body": {**S, "description": "Markdown: the details, the evidence"}},
+                     ["key", "title", "kind", "about", "decide"]), self.raise_item),
+            ("answer", "Record the owner's answer to an Attention item when they gave it in chat, not in "
+             "the panel: the same checks, it leaves the list, and it goes to the agent that raised it. "
+             "The manager: any item; an initiative manager: its initiative's; an agent: the ones it raised.",
+             _schema({"id": {**S, "description": "the item's id, like shop.pricing-page (raise returns it)"},
+                      "choice": {**S, "description": "one of its options"},
+                      "answers": {"type": "object", "additionalProperties": S,
+                                  "description": "question id -> answer"},
+                      "note": S, "drop": {"type": "boolean", "default": False,
+                                          "description": "the owner doesn't want to act on it"}},
+                     ["id"]), self.answer),
+        ]
         if self.manages:
             out += [
                 ("read_messages", "The newest mailbox entries sent to you, whole, newest first (the record of "
@@ -309,6 +343,52 @@ class Hub:
         if not files[:limit]:
             return "no messages"
         return "\n\n".join(f"## {p}\n{p.read_text(encoding='utf-8').strip()}" for p in files[:limit])
+
+    # --- attention ---------------------------------------------------------------------------
+
+    def me_or_role(self) -> Agent:
+        """Who is asking, from Herdr when it can tell, else from how the session started."""
+        try:
+            return self.whoami(self.directory())
+        except Refused:
+            if self.role is None:
+                raise
+            return Agent(self.me, self.role, self.inst.initiative if self.inst.kind == "initiative" else "",
+                         opened_by=self.opened_by)
+
+    def raise_item(self, **fields) -> str:
+        me = self.me_or_role()
+        raiser ={"raised_by": me.id, "raised_by_desc": me.describe(), "role": me.role,
+                  "initiative": "" if me.role == MANAGER else me.initiative, "folder": os.getcwd(),
+                  "session": os.environ.get("CLAUDE_CODE_SESSION_ID", ""), "hub_home": str(self.inst.home),
+                  "opened_by": me.opened_by}
+        try:
+            id, new = attention.raise_item(attention.queue_dir(self.manager_home), fields, raiser)
+        except ValueError as exc:
+            raise Refused(str(exc)) from None
+        return (f"{'raised' if new else 'updated'} {id}: it is in the owner's Attention list. Their answer "
+                "comes back to you through the hub" + ("" if me.id else
+                                                       " (to your initiative manager: this session has no Herdr id)"))
+
+    def answer(self, id: str, choice: str = "", answers: Optional[dict] = None, note: str = "",
+               drop: bool = False) -> str:
+        me = self.me_or_role()
+        queue = attention.queue_dir(self.manager_home)
+        try:
+            item, _ = attention.load(queue, id)
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise Refused(str(exc)) from None
+        if me.role == INITIATIVE_MANAGER and item.get("initiative") != me.initiative:
+            raise Refused(f"{id} is not {me.initiative}'s")
+        if me.role not in (MANAGER, INITIATIVE_MANAGER) and item.get("raised_by") != me.id:
+            raise Refused(f"{id} was raised by {item.get('raised_by') or 'another agent'}: record answers "
+                          "to your own items only")
+        payload = {"choice": choice, "answers": answers or {}, "note": note}
+        try:
+            return attention.respond(self.manager_home, queue, id, payload, drop, f"chat, recorded by {me.id or me.role}",
+                                     self.herdr, self.spool, recorder=me.id)
+        except ValueError as exc:
+            raise Refused(str(exc)) from None
 
     # --- initiatives, through cos ------------------------------------------------------------
 

@@ -1,0 +1,61 @@
+"""Attention decisions: every decision an initiative manager sends the manager is also an item in
+the owner's Attention list (core/lib/attention.py), without the initiative manager doing anything new.
+
+A default source, on the manager's side: it reads the outbox/ of every initiative that has an
+initiative manager, and makes one item for each entry of kind `decision`, keyed on the entry's file,
+so it is made once (an item answered or dropped is never made again). The answer goes back through
+the hub to that initiative manager, or into its inbox/ when it isn't running.
+
+It makes no lines of its own: initiative_report already brings the decision in. An entry it can't
+read is initiative_report's to report. It never changes the outbox.
+"""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+from typing import List, Optional
+
+import attention
+import instance
+from watch import Signal, Source
+
+
+class AttentionDecisions(Source):
+    every = 120
+    home: Optional[Path] = None   # the manager's home; default: $MANAGER_HOME or this repo
+
+    def poll(self, memory: dict) -> List[Signal]:
+        inst = instance.load(self.home)
+        if inst.kind != "manager":
+            return []
+        queue = attention.queue_dir(inst.home)
+        now = time.time()
+        first = "made" not in memory
+        made = set(memory.get("made", []))
+        names = set()
+        for name, folder in instance.initiative_managers(inst.home).items():
+            box = folder / "outbox"
+            if not box.is_dir():
+                continue
+            for path in sorted(box.glob("*.md")):
+                if path.name.startswith("."):
+                    continue
+                key = f"{name}/{path.name}"
+                names.add(key)
+                if key in made:
+                    continue
+                age = now - path.stat().st_mtime
+                if age < instance.SETTLE:
+                    continue                    # maybe still being written
+                made.add(key)
+                if first and age > instance.STALE:
+                    continue                    # from before this source: not news
+                try:
+                    meta = instance.read_entry(path, "outbox")
+                except (ValueError, UnicodeDecodeError):
+                    continue
+                if meta["kind"] == "decision":
+                    attention.from_decision(queue, path, name, meta)
+        memory["made"] = sorted(made & names)
+        return []
