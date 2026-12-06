@@ -454,5 +454,11 @@ an agent of the item's initiative whose one job is to talk the item over with th
   time, and "Nothing needs you" filled a whole pane until then. It goes on to the next item, and
   closes when the queue is empty. What was typed is the one thing that keeps it: an item answered
   in chat while the owner was writing its note would otherwise vanish with the note.
+- **Every CLI call waits until the CLI is found.** The mod finds it with a `readlink` when it
+  starts, and a pane opened from the section asks for its item at once, so a call made first failed
+  with "starting" and nothing read the item again: the pane said "Reading the item…" until another
+  item was picked. The calls now wait for it. An error is about the last attempt only: a read
+  that works clears it, and a failed read of the item shown is tried again at the next read of the
+  list.
 - **Items made automatically (agents Herdr shows as waiting), TODO.md, remote machines and a browser
   page are out of scope.**

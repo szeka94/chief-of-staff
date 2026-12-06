@@ -154,7 +154,11 @@ export default class Attention extends View {
     this.spaceNames = {};       // initiative → its space's name (from the CLI)
     this.fresh = Date.now() - (Number(p.opened) || 0) < FRESH_MS;     // just opened, not restarted
     this.reset();
-    if (checking()) return;
+    let found;
+    // Every CLI call waits for this: the CLI is found (or why not) only after a readlink, and a pane
+    // opened from the section asks for its item at once.
+    this.ready = new Promise((resolve) => { found = resolve; });
+    if (checking()) { found(); return; }
     this.mine = null;           // the pane: {space, tab, pane} it is, learnt while it is drawn (render)
     cx.spawn(async (cx) => {
       try {
@@ -169,6 +173,8 @@ export default class Attention extends View {
         this.unknown = String(e?.message ?? e);
         cx.notify();
         return;
+      } finally {
+        found();
       }
       await this.versionProblem();          // the first refresh says it, if there is one
       await this.refresh(cx);
@@ -185,7 +191,9 @@ export default class Attention extends View {
 
   // The pane closes (its × or Herdr's): an agent Discuss put below it goes home first.
   async close(_cx) {
-    if (this.part !== "pane" || !this.mine || !this.cli) return;
+    if (this.part !== "pane" || !this.mine) return;
+    await this.ready;
+    if (!this.cli) return;
     try { await this.cli_json(["back", "--from", `${this.mine.space}:${this.mine.tab}`]); } catch { /* nothing more to do */ }
   }
 
@@ -224,7 +232,8 @@ export default class Attention extends View {
   }
 
   async cli_json(args) {
-    if (!this.cli) throw new Error(this.unknown || "starting");
+    await this.ready;
+    if (!this.cli) throw new Error(this.unknown || "the CLI wasn't found");
     const r = await exec("python3", [this.cli, ...this.queueArgs, ...args], { timeout: 60000 });
     let out = null;
     try { out = JSON.parse(r.stdout); } catch { /* not JSON: the error is on stderr */ }
@@ -325,6 +334,7 @@ export default class Attention extends View {
       try {
         const item = await this.cli_json(["show", id, "--json"]);
         if (this.selected !== id) return;
+        if (this.flash?.error) this.flash = null;       // an error is about the last attempt: this one worked
         const again = Boolean(keep && this.detail?.id === id);
         // Nothing new: Discuss recording the item's assistant on it is bookkeeping, not a change.
         const plain = (i) => JSON.stringify({ ...i, assistant: 0, assistant_session: 0, assistant_brief: 0 });
@@ -387,9 +397,10 @@ export default class Attention extends View {
     const listed = id && this.items.find((i) => i.id === id);
     if (listed) {
       if (id !== this.selected) return;                   // drawing selects it
-      if (this.gone?.id === id || changed || (this.detail && listed.updated !== this.detail.updated)) {
+      const failed = !this.detail && this.flash?.error;    // its read failed: try again
+      if (this.gone?.id === id || changed || failed || (this.detail && listed.updated !== this.detail.updated)) {
         this.gone = null;
-        this.load(id, cx, true);                          // updated in place, or raised again: read it again
+        this.load(id, cx, true);                          // updated in place, raised again, or unread: read it
       }
       return;
     }
@@ -442,6 +453,7 @@ export default class Attention extends View {
   // doesn't end it, but it would stay in a tab that isn't its own).
   async closeOne(pane) {
     const space = spaceOf(pane.tab);
+    await this.ready;
     if (space && this.cli) {
       try { await this.cli_json(["back", "--from", `${space}:${pane.tab}`]); } catch { /* closed all the same */ }
     }
@@ -506,7 +518,9 @@ export default class Attention extends View {
     const here = this.here();
     const was = this.discussing;
     this.discussing = null;
-    if (!here || !this.cli) return;
+    if (!here) return;
+    await this.ready;
+    if (!this.cli) return;
     if (!quiet) { this.flash = { text: "Sending the agent back to its tab…", error: false }; cx.notify(); }
     try {
       const out = await this.serial(() => this.cli_json(["back", "--from", here]));
@@ -530,6 +544,8 @@ export default class Attention extends View {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
+        await this.ready;
+        if (!this.cli) throw new Error(this.unknown || "the CLI wasn't found");
         const here = this.here();
         const r = await this.serial(() => exec("python3", [this.cli, ...this.queueArgs, "discuss", id,
           ...(here ? ["--into", here, "--below", this.mine.pane] : [])], { timeout: 60000 }));
