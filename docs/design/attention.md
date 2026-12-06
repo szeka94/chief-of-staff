@@ -13,29 +13,28 @@ the agent that raised it.
 
 ## What the owner sees
 
-1. **The button**, always on, in the `attention` layout (below). Top right, beside the window's
-   edge: "Attention" and how many items are open, red while any are. A click shows the Attention
-   tab (opening it in the manager's space when there is none; never a second one); a click while it
-   is shown goes back to the tab and space shown before it (the last one that wasn't it; the tab
-   beside it when that is gone), and the tooltip names it. Going back leaves the tab open: it keeps
-   its item, its filter and what was typed, and an agent Discuss moved into it goes home, as it does
-   whenever the tab is hidden (closing the tab would end that agent). The button is highlighted
-   while the tab is shown. The command palette has the entry "Attention" too. (The first release
-   also had a column of the items at the right of the window; the owner found the list shown twice,
-   so the button now shows the one screen.)
-2. **Every item, everywhere.** The button and the tab show every open item in every space; the
-   heading counts them all. Below the tab's heading, when items come from more than one initiative,
-   a row of chips (initiative, how many) filters to one initiative when clicked, and back to all
-   when clicked again. The filter is off by default, is never set from the space shown, and is
-   remembered (localStorage). (A release scoped the
-   views to the shown initiative's space; the owner wanted to see everything, with filters only
-   when asked for. `list` still accepts that release's `--space`/`--all` and ignores them, so a
-   panel of that release running from memory keeps working until it is reloaded.)
-3. **Badges.** Each row, and the item's header, shows the kind and the initiative as two badges.
-   The initiative's colour is its space's in the sidebar (Herdr's shared `space.colors`), so they
-   match; an initiative with no open space gets one of the same six colours from its name.
-4. **The Attention tab.** The list on the left (kind, initiative, title, age), the selected item on
-   the right; the list stays visible. It opens in the 👑 manager space.
+1. **The section**, always on, in the `attention` layout (below): a part of the left sidebar,
+   between Spaces and Agents, that looks and behaves like Agents. Its heading says "Attention" and
+   how many items are open, with a dot that is red while any are. Below it, the items grouped by
+   initiative, the group with the newest item first; a click on a group's name folds it (each
+   group's fold is remembered). Each row is the item's kind, its title and its age. The row of the
+   item the pane shows is highlighted. In a folded sidebar (a rail) it is the dot and the count. The
+   command palette's "Attention" opens the pane on the newest item, or closes it. (Earlier releases
+   had a column of the items at the right of the window, then a button at the top right that
+   showed an Attention tab. The owner wanted the list where Agents are, and the item beside the
+   work they are doing, not in a tab of its own.)
+2. **Every item, everywhere.** The section shows every open item in every space and counts them
+   all. (A release scoped the views to the shown initiative's space; the owner wanted to see
+   everything. `list` still accepts that release's `--space`/`--all` and ignores them, so a panel
+   of that release running from memory keeps working until it is reloaded.)
+3. **Colours.** Each group, and the item's header badge, is in its initiative's colour: its
+   space's in the sidebar (Herdr's shared `space.colors`), so they match; an initiative with no open
+   space gets one of the same six colours from its name. The kind is a badge of its own colour.
+4. **The Attention pane.** A click on an item opens it in a split of the tab shown: right of the
+   focused pane, 45 % of its width (then resizable). Never a tab of its own, and one at a time: a
+   pane open in another tab is closed first. With a pane open in the tab shown, a click shows that
+   item in it instead. Its top bar says which item of how many, with ‹ › to go through them and ×
+   to close it. It shows one item; the list is the section's.
 5. **The item.** A header (kind, initiative, who raised it, how long ago); what it is about, what to
    decide, the recommendation; the options and questions as buttons (one row per question) and a
    free-text box where the item allows one; the item's Markdown body, rendered; the file it points
@@ -45,15 +44,22 @@ the agent that raised it.
    the file shows only its path and "open". A web address anywhere in the item opens in the
    browser when clicked (`show` makes a bare one a link; a link to anything else, a file path say,
    does nothing). Three buttons: **Submit**, **Discuss**, **Drop**.
-6. **Discuss** puts the conversation beside the item, as a vertical split. When the agent that
-   raised it is still running, its terminal moves into the Attention tab, in a pane right of the
-   item, so list, item and agent are on one screen, and the hub tells the agent the owner opened
-   the item. Its pane's name warns: "<its tab> · closing ends it; End sends it back". **End** (the
-   Discuss button while it is open), the key command `close`, picking another item, Submit, Drop,
-   or showing another tab or space send it back to its own tab, with that tab's name and place. When
-   it has ended, its conversation is resumed where it stopped, in a pane to the right of the item:
-   `<launcher> --resume <session id>` with the hub, in the folder it ran in.
-7. If the queue can't be read, the button and the tab say "unknown", never "all clear".
+6. **Discuss** puts the conversation below the item, as a horizontal split inside the pane's
+   column: the item on top, the agent below, the pane on the left untouched. When the agent that
+   raised it is still running, its terminal moves there, focused, so the owner types to it at once,
+   and the hub tells it which item it is (id and key), that it changes the item by raising it again
+   with the same key, and that it answers nothing for the owner. Its pane's name warns: "<its tab> ·
+   closing ends it; End sends it back". **End** (the Discuss button while it is open), the key
+   command `close`, answering or dropping that item, another item's Discuss, or closing the pane
+   send it back to its own tab, with that tab's name and place. When it is already in the tab
+   shown (the owner is in an initiative manager's tab and discusses that manager's item), it stays
+   where it is and is focused, and the item says so. When it has ended, its conversation is
+   resumed where it stopped, below the item: `<launcher> --resume <session id>` with the hub, in
+   the folder it ran in; End (or any of the above) closes that terminal.
+7. **The item changes as they talk.** The queue folder is watched: when the agent raises the item
+   again, the pane reads it again at once and says so, keeping the choice, the answers and what
+   was typed where they still fit.
+8. If the queue can't be read, the section and the pane say "unknown", never "all clear".
 
 ## How an agent raises one
 
@@ -193,17 +199,19 @@ python3 core/bin/attention.py show <id> --json        one item, and its file's c
                                                       web addresses made links)
 python3 core/bin/attention.py answer <id>             the answer as JSON on stdin
 python3 core/bin/attention.py drop <id> [--note …]
-python3 core/bin/attention.py discuss <id> [--into S:T]   what Discuss should do, as JSON; with the
-                                                      Attention tab's space and tab ids, it moves the agent there
-python3 core/bin/attention.py back --from S:T         every agent Discuss moved into that tab, back home
-python3 core/bin/attention.py visitors --from S:T     which terminals in that tab Discuss moved there
+python3 core/bin/attention.py discuss <id> [--into S:T --below P]   what Discuss should do, as JSON;
+                                                      with the space and tab ids of the Attention pane's
+                                                      tab and the pane's id, it moves the agent below it
+python3 core/bin/attention.py back --from S:T         every agent Discuss moved into that tab, back home;
+                                                      a conversation it resumed there, closed
+python3 core/bin/attention.py visitors --from S:T     which terminals in that tab Discuss put there
 python3 core/bin/attention.py raise                   an item as JSON on stdin (from a shell, without the hub),
                                                       then the decision dispatcher
 python3 core/bin/attention.py version [--json]        the protocol it speaks (the mod checks it against its own)
 python3 core/bin/attention.py install-mod [--check]   link the mod into Herdr and reload it (bin/manager runs it);
                                                       --check: where it links, versions, what the panel last said
-python3 core/bin/attention.py install-layout [--switch]   the `attention` layout, once (and takes the
-                                                      first release's column out of it)
+python3 core/bin/attention.py install-layout [--switch]   the `attention` layout, once (and brings an
+                                                      earlier release's up to date)
 ```
 
 `--queue <folder>` points any of them at another queue (the tests, and trying the panel); the
@@ -218,14 +226,19 @@ on every run, the way it links `cos`: `~/.config/herdr-app/mods/attention` → t
 `core/herdr/attention`, never over a folder or a link of something else. Being a link, a pull
 updates it, and Herdr reloads it. The mod finds the CLI from where its link points.
 
-- `{"part": "button"}`: the top-right button.
-- no `part`: the Attention tab (`tab.new {mod: "attention"}`).
+- `{"part": "sidebar"}`: the sidebar's section.
+- no `part`: the Attention pane (`pane.split {mod: "attention"}`, which the section does).
 - `{"part": "titlebar"}`: the bar of the window Discuss falls back to when the move fails.
-- `{"part": "panel"}` (or `summary`): the first release's column; it draws nothing now, until
-  install-layout takes it out of the layout.
+- `{"part": "button"}`, `{"part": "panel"}` (or `summary`): earlier releases' button and column;
+  they draw nothing now, until install-layout takes them out of the layout.
 - `{"queue": "<folder>"}`: another queue (passed through to the CLI).
-- Key commands (`keys.json`: `"<key>": "attention:<command>"`): `next`, `prev`, `discuss`, `drop`,
-  `open` (the tab); `close` ends Discuss (the agent goes back; the fallback window closes).
+- Key commands (`keys.json`: `"<key>": "attention:<command>"`): `toggle` (the palette's: the pane
+  on the item shown last, else the newest, or closed), `open` (the same, never closing), `next`,
+  `prev`, `discuss`, `drop`; `close` ends Discuss (the agent goes back; the fallback window
+  closes). The section answers `toggle` and `open` when the layout has it; without it, the pane in
+  the tab shown closes on `toggle` (a mod command reaches only a copy Herdr draws).
+- The item the pane shows is shared (`attention.shown`): the section sets it, the pane follows
+  it, so a click switches an open pane without opening another.
 
 The mod draws only; every read and write is the CLI, and so is every move of a terminal. It
 re-reads when the queue folder changes (`watchFolder`) and every 30 s while the window is visible.
@@ -241,7 +254,7 @@ moved back without a reload): "unrecognized arguments: --space", and no agent kn
   `main.js`, raised together (a test checks they match). The mod asks `attention.py version --json`
   when it starts and whenever a call fails; a CLI without `version` is the first release, v1. A
   mismatch reads "The panel and <home> differ (mod v2, CLI v1): pull <home>, then reload the mod
-  (…install-mod)" in the button's tooltip and the tab, instead of an argparse error.
+  (…install-mod)" in the section's tooltip and the pane, instead of an argparse error.
 - **A failure is reported, not only shown.** While a face shows "unknown" it writes
   `<home>/attention/.health.json` (`state`, `reason`, `since` in epoch seconds, `mod` and `cli`
   versions, `home`), and `state: ok` once it works again; it writes only when that changes, and
@@ -259,80 +272,89 @@ moved back without a reload): "unrecognized arguments: --space", and no agent kn
 How to try the mod without breaking the owner's panel: `docs/CONTRIBUTING.md`, "Trying a Herdr mod
 live".
 
-A tab's copy of the mod learns which tab it is in while it is drawn: props carry no pane id, and
-Herdr draws only the shown tab's panes (and starts a tab's copy when the tab is first shown).
+The pane learns which pane it is while it is drawn: props carry no pane id, and Herdr draws only
+the shown tab's panes, and there is one Attention pane at a time. A pane the section has just
+opened (its props carry when) sizes itself once, to 45 % of the pane it split; Herdr splits in
+half.
 
 ## The layout
 
-Herdr's own layouts are read-only, and its tab bar (`sheet-tabs`) draws buttons for Files and
-Changes only. So Attention gets a place of its own, in a layout of its own:
+Herdr's own layouts are read-only, and its sidebar (`sheet-side`) has Spaces and Agents only. So
+Attention gets a place of its own, in a layout of its own:
 
 ```
 python3 core/bin/attention.py install-layout [--switch]
 ```
 
-makes `layouts/attention.json` ("Herdr + Attention") from `main`, once: the `tabs` block goes into
-a row (`attention-tab-row`, the same 46 px) with a block right of it, `attention-button`
-(`{"part": "button"}`, 132 px).
+makes `layouts/attention.json` ("Herdr + Attention") from `main`, once: a block
+`attention-section` (`{"part": "sidebar"}`) goes into the sidebar's `sidebar-lists` column,
+between `spaces` and `agents`, and the three get the same weight (`{"weight": 1}`), so they share
+the sidebar's height.
 
 With Herdr running it uses `layout.clone {name: "main", as: "attention"}`, which copies the owner's
-clicks too (theme, sidebar width), adds the button, and switches back to the layout that was shown
-(`--switch` stays on the new one). Without Herdr it copies the file. It checks `main`'s shape
-before cloning, never writes `main` or any other layout, and does nothing when the layout has
-Attention already; a layout named `attention` without it is left alone. `layout.switch main`
-(or `ctrl-shift-l`) goes back. The layout is a clone: a newer Herdr's `main` doesn't reach it;
-delete it and install it again to start from the new one.
+clicks too (theme, sidebar width), adds the section, and switches back to the layout that was
+shown (`--switch` stays on the new one). Without Herdr it copies the file. It checks `main`'s shape
+before cloning, never writes `main` or any other layout, and does nothing when the layout is up to
+date; a layout named `attention` without Attention is left alone. `layout.switch main` (or
+`ctrl-shift-l`) goes back. The layout is a clone: a newer Herdr's `main` doesn't reach it; delete it
+and install it again to start from the new one.
 
-**The first release's column.** The layout #26 made also had a column `attention-panel` (340 px)
-right of `panel`, with the list in it. Run on a layout that has it, `install-layout` takes that
-column out and keeps everything else in the file (the button, the owner's look); run again, it
-changes nothing. It edits the file in place: Herdr follows an edit of a layout file while it runs,
-so the column goes without a restart or a switch. `bin/manager` runs it on every start when the
-layout exists (never to make one), so a pull and `./bin/manager` are enough.
-
-Where the system draws no window buttons, the tab bar draws them at its right end, so the
-Attention button sits right of them.
+**Earlier releases' layouts.** The release before put the tab bar in a row (`attention-tab-row`)
+with a button right of it (`attention-button`), and the first release added a column
+`attention-panel` right of `panel`. Run on a layout that has them, `install-layout` takes the button
+out, puts the tab bar back where the row was (with the row's size), takes the column out, adds the
+section, and keeps everything else in the file (the owner's look); run again, it changes nothing.
+When the sidebar isn't shaped as expected it writes nothing and says so. It edits the file in
+place: Herdr follows an edit of a layout file while it runs, so the change shows without a restart
+or a switch. `bin/manager` runs it on every start when the layout exists (never to make one), so a
+pull and `./bin/manager` are enough.
 
 ## Discuss as a split
 
-Herdr shows a terminal in the tab its labels name (`herdr.space`, `herdr.tab`) when it has no
-pane: that is how a terminal started outside Herdr joins a tab. So `discuss <id> --into S:T`:
+`discuss <id> --into S:T --below P` (S and T the space and tab of the Attention pane, P the pane):
 
 1. records where the agent is on its own terminal: `attention.space`, `attention.tab`,
    `attention.index` (its tab's place, 1 = first) and `attention.name` (empty for a tab Herdr
    names by its place);
 2. `terminal.park`s it (its pane goes, it keeps running; a tab left empty closes) and waits until
    Herdr has let go of it (its `herdr.tab` label is gone);
-3. sets `herdr.space`/`herdr.tab` to the Attention tab's: Herdr gives it a pane there, split right
-   of the item, and keeps it again.
+3. focuses the Attention pane (`pane.focus`) and `terminal.keep`s the agent "down" of it: below the
+   item, in the pane's column; then names its pane with the warning and focuses it.
 
-`back --from S:T` does the same with the recorded place, for every terminal in that tab with a
-home elsewhere. Herdr remakes a closed tab with the same id, last in its space, so it is renamed
+The agent already in that tab of its own (no `attention.tab` label) isn't moved: it is focused.
+
+`back --from S:T` returns every terminal in that tab with a home elsewhere: parked again, then its
+`herdr.space`/`herdr.tab` labels set to its own tab's. Herdr shows a terminal without a pane in the
+tab its labels name, and remakes a closed tab with the same id, last in its space, so it is renamed
 and moved (`tab.move`) to where it was: an initiative manager's tab is first again. A tab that kept
 other panes takes it back as a split. Then the `attention.*` labels go; the hub's (`cos.*`) are
-never touched. Any agent already in the Attention tab goes home before another comes in. When the
-move fails, Discuss falls back to the window of the first version, and says why.
+never touched. Any agent already there goes home before another comes in. When the move fails,
+Discuss falls back to the window of the first version, and says why.
 
-Tried on a throwaway shell, five round trips (from the first and the middle place, across spaces):
-the same terminal and shell state, the same tab id, name and place each time, its labels kept,
-about half a second each way.
+A conversation Discuss resumed is opened below the pane the same way (`terminal.open` "down") and
+labelled `attention.resumed` (the tab): `back` closes it (`pane.close`) instead of sending it
+anywhere, so it ends with the discussion. The ended agent's own session is not touched.
 
-Because the record is on the terminal, any process can send it back: the Attention tab sends back
-whatever was left in it when it is first drawn (a restart of Herdr, a reload of the mod). And
-while one is in it, the tab looks every 0.7 s whether it is still shown (a hidden tab's copy keeps
-its timers; tried): another tab or space shown sends it home, so it is only ever in the Attention
-tab while the owner looks at it.
+Tried live on throwaway shells standing in for agents: the agent's tab closed when it moved below
+the item and came back with the same id, name and place; the item re-rendered as soon as the shell
+raised it again; Discuss on an item whose raiser had ended resumed it below and sent the first
+agent home; Discuss on another item closed the resumed one; closing the pane sent the agent below
+it home.
+
+Because the record is on the terminal, any process can send it back: the pane sends back whatever
+Discuss left in its tab when it is first drawn after a restart (a reload of the mod, a restart of
+Herdr), and closing the pane (its ×, the section's toggle, or Herdr's own close, through the
+mod's `close()`) sends it back first. Showing another tab leaves it there: the pane is in the
+owner's own tab now, not one of Attention's, so it stays until the owner ends the discussion.
 
 While it is there:
 
-- **closing the Attention tab, or the agent's pane in it, ends the agent**, as closing its own tab
-  would, and nothing can stop it. A mod's `close()` is called when its tab goes, but Herdr has
-  ended the terminals in the tab by then (tried: `terminal.park` from `close()` came too late),
-  and closing a pane calls nothing. So the pane's name, the flash line and End next to Submit say
-  it, and hiding the tab returns the agent; a tab's close button shows only on the shown tab;
-- the agent's `herdr.space` is the manager's space. The hub knows the agents it registered by
-  their `cos.*` labels, so they are found as before; an unregistered one counts as outside every
-  initiative until it is back;
+- **closing its pane, or the tab, ends the agent**, as closing its own tab would, and nothing can
+  stop it: closing a terminal pane calls no mod. So the pane's name, the flash line and End next
+  to Submit say it;
+- the agent's `herdr.space` is the owner's space. The hub knows the agents it registered by their
+  `cos.*` labels, so they are found as before; an unregistered one counts as that space's until it
+  is back;
 - `cos run` doesn't see the initiative manager's tab while it is moved (don't start one then).
 
 ## Decisions
@@ -343,17 +365,20 @@ While it is there:
   through Attention, not from an agent, and the message has no "answer it with send" line: the
   owner reads the agent's tab, not its messages.
 - **A running agent is moved, not shown in a window.** The first version showed it in a window
-  over the right of the Attention tab (`openOverlay {kind: "window", layout}`), because
-  `terminal.show` shows a terminal in another pane only inside its own tab. The owner wanted a
-  real split, and park-then-relabel moves it there and back reliably (above). The window stays as
-  the fallback.
-- **Attention's button is its own, not Herdr's panel.** A third child of `panel-body` would have
-  no button (the tab bar knows Files and Changes only) and would be hidden on every space switch
-  (the tab bar hides the panel unless it shows Files or Changes).
-- **One screen, behind the button.** The first release had a column of the items as well as the
-  tab, so the list showed twice. The button now shows the tab and goes back. Going back leaves the
-  tab open rather than closing it: it keeps the selected item and what was typed, and closing the
-  tab while Discuss has an agent in it would end the agent.
+  over the Attention tab (`openOverlay {kind: "window", layout}`), because `terminal.show` shows a
+  terminal in another pane only inside its own tab. The owner wanted a real split, and park, then
+  keep below the pane (or relabel, to go home), moves it there and back reliably (above). The
+  window stays as the fallback.
+- **Attention's place is its own, not Herdr's panel.** A third child of `panel-body` would have no
+  button (the tab bar knows Files and Changes only) and would be hidden on every space switch (the
+  tab bar hides the panel unless it shows Files or Changes).
+- **The list in the sidebar, the item beside the work.** The first release had a column of the
+  items as well as a tab, so the list showed twice; the next had a button that showed the tab. The
+  owner works from an initiative manager's or the manager's tab, one pane, and wanted the item
+  next to it and the agent below the item: the list where Agents are, the item a split of the tab
+  shown, never a tab of its own. The owner's flow: see the items on any page, click the next one,
+  ask the agent that raised it when something isn't clear, have it change the item, watch the item
+  change, close.
 - **Herdr doesn't see edits through the link.** A mod folder that is a link isn't watched, so
   `bin/manager` touches the link after linking it (Herdr then reloads the panel). Found when trying
   it: saving main.js changed nothing until the link was touched.

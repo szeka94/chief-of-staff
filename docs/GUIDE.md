@@ -599,14 +599,16 @@ a question. **Attention** is one list of them, in Herdr. The design record is
 `docs/design/attention.md`.
 
 ```
-┌ Attention ──────────────┬──────────────────────────────────────────────┐
-│ approve  Ship the tiers?│ approve · shop · agent of shop · 2h          │
-│ shop · t1x2 · 2h        │ Pricing page: ship the new tiers?            │
-│ error    Worker crashes │ About · To decide · Recommendation           │
-│ blog · 5m               │ [Ship it] [Wait a week]   Starter price? [$9]│
-│                         │ the body, the file it points at              │
-│                         │ Submit · Discuss · Drop                      │
-└─────────────────────────┴──────────────────────────────────────────────┘
+┌ sidebar ─────────────────┬ your tab ──────────────┬ Attention  2 of 3  ‹ › × ┐
+│ Spaces                   │                        │ approve · shop · 2h      │
+│ ● Attention 3            │  the initiative        │ Pricing page: ship the   │
+│  ● shop               ⌄  │  manager you are       │ new tiers?               │
+│   approve Ship tiers? 2h │  talking to            │ [Ship it] [Wait a week]  │
+│   error   Crashes     5m │                        │ Submit · End · Drop      │
+│  ● blog               ⌄  │                        ├──────────────────────────┤
+│   question Publish?   1h │                        │ the agent that raised    │
+│ Agents                   │                        │ it, while you Discuss    │
+└──────────────────────────┴────────────────────────┴──────────────────────────┘
 ```
 
 - **An agent raises an item** with the hub's `raise`: a key, a title, a kind (`review`, `approve`,
@@ -618,24 +620,31 @@ a question. **Attention** is one list of them, in Herdr. The design record is
 - **A decision an initiative manager sends you is an item too**, made by the `attention_decisions`
   source from its outbox entry, once. Its answer goes back to that initiative manager.
 - **You see it** always, in the `attention` layout (`python3 core/bin/attention.py install-layout
-  --switch` makes it from Herdr's main, once; `layout.switch main` goes back): a button at the top
-  right with how many are open, red while any are. A click shows the Attention tab; a click while
-  it is shown takes you back to where you were (the tab stays open, on its item). The command
-  palette's "Attention" opens the tab too. The tab has the list on the left, each item with its
-  kind and its initiative as badges (in its space's sidebar colour), and the item on the right,
-  with the file it points at (Markdown rendered, code highlighted, a log's lines that matter
-  marked). It shows every item, in every space; a row of initiative chips under the heading
-  filters to one when you click it (and back to all).
+  --switch` makes it from Herdr's main, once; `layout.switch main` goes back): a section of the
+  sidebar between Spaces and Agents, "Attention" and how many are open, red while any are, with
+  the items grouped by initiative (in its space's sidebar colour; a click on a group folds it),
+  each row its kind, title and age. It shows every item, in every space.
+- **A click on an item opens it beside what you are doing**: a split right of the focused pane, in
+  the tab you are in, never a tab of its own. One at a time: one open in another tab closes first,
+  and with one open here a click shows that item in it. It shows the item (with the file it points
+  at: Markdown rendered, code highlighted, a log's lines that matter marked), ‹ › to go through the
+  items, and × to close it. The command palette's "Attention" opens it on the newest item, or
+  closes it.
 - **You answer** with the buttons and Submit, or Drop it. Or you answer in chat, and the agent
   records it with the hub's `answer`. Either way the same checks run, the answer is written into
   the item, the item moves to `attention/closed/`, and the answer goes through the hub to the
   agent that raised it, from `owner` (to its initiative manager when that agent has ended, or into
   that one's inbox when it isn't running either).
-- **Discuss** opens the conversation beside the item, as a split: the agent that raised it, if it
-  still runs, moved into a pane right of the item (and told you opened it); End, another item,
-  Submit, Drop, or showing another tab or space send it back to its own tab, in its place. Closing
-  the Attention tab or its pane while it is there ends it (nothing can stop that), so use End. If it has ended, its conversation is resumed where it stopped, in a pane to the right
-  (`<launcher> --resume <session>`, with the hub).
+- **Discuss** opens the conversation below the item, so the item is on top and the agent below
+  it, and the pane you were in stays as it was. The agent that raised it, if it still runs, is
+  moved there and focused, so you type to it at once; it is told which item it is, to change the
+  item by raising it again with the same key, and not to answer it for you. When it changes the
+  item, the item on top changes at once. End, answering or dropping it, another item's Discuss, or
+  closing the pane send the agent back to its own tab, in its place. Closing the agent's pane
+  itself ends it (nothing can stop that), so use End. If it is already in the tab you are in (you
+  are in that initiative manager's tab), it stays where it is and is focused. If it has ended, its
+  conversation is resumed where it stopped, below the item (`<launcher> --resume <session>`, with
+  the hub), and closed when you end the discussion.
 - **The briefing lists what is open** (`python3 core/bin/attention.py list`), so an item nobody
   opened in Herdr is still seen.
 - **Agents can read the list** with the hub's `attention`, scoped by the hub: the manager sees
@@ -656,6 +665,6 @@ every read and write is `core/bin/attention.py` (`list`, `show`, `answer`, `drop
 `back`, `visitors`, `raise`). When it can't show the list it says "unknown", in plain words (a
 panel and a CLI from different releases say so), and the `attention_health` source tells the
 manager; `python3 core/bin/attention.py install-mod --check` says what is wrong. Key commands
-for `keys.json`: `attention:next`, `attention:prev`, `attention:discuss`, `attention:drop`,
-`attention:open`, `attention:close` (ends Discuss).
+for `keys.json`: `attention:toggle` (what the palette does), `attention:open`, `attention:next`,
+`attention:prev`, `attention:discuss`, `attention:drop`, `attention:close` (ends Discuss).
 
