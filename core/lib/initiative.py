@@ -4,6 +4,7 @@ The file lives in the initiative's notes folder, `initiatives/<i>/initiative.tom
 charter. docs/design/cos-cli.md has the schema; in short:
 
     folder   = "~/src/shop"            # its own folder (default: the notes folder)
+    repos    = ["~/src/shop-api"]      # repositories outside it whose worktrees are its too
     space    = "shop"                  # its Herdr space (default: the initiative's name)
     space_by = "services"              # the part whose command builds that space (default: cos does)
     launcher = "claude-shop --local"   # how its agents start; a part may override
@@ -37,7 +38,7 @@ MANAGER = "manager"            # the one fixed part name: the initiative manager
 DEFAULT = "default"            # the profile `run` and `stop` use with no words
 WAIT = 60                      # default seconds `up` may take after `run`
 NAME = re.compile(r"[A-Za-z0-9_-]+")
-TOP_KEYS = ("folder", "space", "space_by", "launcher", "env", "parts", "profiles", "mcp")
+TOP_KEYS = ("folder", "repos", "space", "space_by", "launcher", "env", "parts", "profiles", "mcp")
 COMMAND_KEYS = ("run", "up", "stop", "wait", "tab", "folder", "env", "needs")
 AGENT_KEYS = ("launcher", "prompt", "task", "mcp", "tab", "folder", "env", "needs")
 
@@ -78,6 +79,7 @@ class Initiative:
         self.name, self.notes = name, notes
         self.path = notes / FILE
         self.folder: Path = notes
+        self.repos: List[Path] = []         # more folders whose agents (and worktrees) are its own
         self.space = name
         self.space_by = ""                  # a part whose command builds the space; cos never makes it
         self.launcher = ""
@@ -267,6 +269,12 @@ def load(home: Path, name: str) -> Initiative:
         ini.folder = _path(_string(raw, "folder", "", ini), ini.notes)
     if not ini.folder.is_dir():
         ini.problem(f"folder: {ini.folder} is not a folder")
+    for repo in _strings(raw.get("repos", []), "repos", ini):
+        path = _path(repo.strip(), ini.notes)
+        if not repo.strip() or not path.is_dir():
+            ini.problem(f"repos: {path if repo.strip() else repr(repo)} is not a folder")
+            continue
+        ini.repos.append(path)
     ini.space = _string(raw, "space", "", ini) or name
     ini.space_by = _string(raw, "space_by", "", ini)
     ini.launcher = _string(raw, "launcher", "", ini)

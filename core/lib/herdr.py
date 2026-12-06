@@ -42,11 +42,28 @@ class Snapshot:
         self.spaces, self.live = spaces, live
 
     def space(self, name: str) -> Optional[dict]:
+        """The first space with that name: an initiative's own space, which its name identifies
+        (initiative.toml `space`). An agent is found by its terminal and acted on by ids."""
         return next((s for s in self.spaces if s.get("name") == name), None)
 
     def tab(self, space: str, tab: str) -> Optional[dict]:
         s = self.space(space)
         return next((t for t in s.get("tabs", []) if t.get("name") == tab), None) if s else None
+
+    def tab_by_id(self, id: str) -> Optional[dict]:
+        return next((t for s in self.spaces for t in s.get("tabs", []) if id and t.get("id") == id), None)
+
+    def folders(self, space: dict) -> List[str]:
+        """Where a space is: its first live terminal's working folder as Herdr reports it, then the
+        folder the space was opened in."""
+        out = []
+        for tab in space.get("tabs", []):
+            live = self.live_terminals(tab)
+            if live:
+                out.append(str(self.live[live[0]["terminal"]].get("cwd") or ""))
+                break
+        out.append(str(space.get("folder") or ""))
+        return [f for i, f in enumerate(out) if f and f not in out[:i]]
 
     def live_terminals(self, tab: Optional[dict]) -> List[dict]:
         """The tab's terminals that are still running, with Herdr's status for each."""

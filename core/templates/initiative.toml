@@ -4,6 +4,7 @@
 
 {{folder_line}}
 # space = "{{name}}"                 # its Herdr space; default: the initiative's name
+# repos = ["~/src/other-repo"]       # repositories outside the folder whose worktrees (ticket runs) are its too
 # space_by = "services"              # if a part's command builds that space (a stack CLI): cos never makes it
 # launcher = "claude-{{name}} --local"   # how its agents start (any agent part needs one, set here: plain "claude" is fine)
 

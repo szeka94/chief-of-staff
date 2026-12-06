@@ -47,6 +47,7 @@ class FakeHerdr:
         self.sent = []               # (terminal, text) for every send()
         self.labels = {}             # terminal → its labels (the hub's registry)
         self.blocked = set()         # terminals whose agent waits on a dialog: send() fails
+        self.cwd = {}                # terminal → its working folder (hc ls reports it)
 
     def available(self) -> bool:
         return True
@@ -67,7 +68,8 @@ class FakeHerdr:
                 for term in t["terminals"]:
                     term["status"] = "working" if t["name"] in self.working else "idle"
                     if t["id"] not in self.dead and t["name"] not in self.never:
-                        live[term["terminal"]] = {"address": term["terminal"], "state": "live"}
+                        live[term["terminal"]] = {"address": term["terminal"], "state": "live",
+                                                  "cwd": self.cwd.get(term["terminal"])}
         return Snapshot(json.loads(json.dumps(self.spaces)), live)
 
     def do(self, command, args):
@@ -304,6 +306,8 @@ class Load(Base):
             '[parts]\na = { run = "x", up = "y", tab = "t" }': "runs no tab of its own",
             '[parts]\na = { run = "x", up = "y", wait = 0 }': "positive number",
             'folder = "/no/such/folder"\n[parts]\na = "x"': "is not a folder",
+            'repos = ["/no/such/repo"]\n[parts]\na = "x"': "repos: /no/such/repo is not a folder",
+            'repos = "FOLDER"\n[parts]\na = "x"': "repos must be a list",
             "[parts]": "no parts yet",
             "[parts\n": "initiative.toml: line 1",
             '[parts]\na = { run = "x", env = { "1A" = "x" } }': "variable name",
@@ -311,6 +315,12 @@ class Load(Base):
         for text, why in cases.items():
             with self.subTest(text=text):
                 self.assertIn(why, self.problems(text))
+
+    def test_repos_are_folders_beside_its_own(self) -> None:
+        self.write('repos = ["FOLDER", "../../../shop"]\n[parts]\na = "x"')
+        ini = self.load()
+        self.assertEqual(ini.problems, [])
+        self.assertEqual([p.resolve() for p in ini.repos], [self.folder.resolve()] * 2)
 
     def test_mcp_from_the_folders_mcp_json(self) -> None:
         (self.folder / ".mcp.json").write_text(json.dumps({"mcpServers": {"db": {"command": "x"}}}))
