@@ -225,6 +225,17 @@ def items(queue: Path) -> List[dict]:
     return sorted(out, key=lambda i: i.get("updated") or i.get("created") or "", reverse=True)
 
 
+def in_order(found: List[dict]) -> List[dict]:
+    """Newest-first items in the sidebar's order: by group, the group with the newest item first,
+    newest first within it (a group is the raiser's scope, which the item records). The panel goes
+    through them in this order (‹ ›, "2 of 5"), and on to the next one when the item it shows is
+    answered or dropped."""
+    groups: Dict[str, List[dict]] = {}
+    for i in found:
+        groups.setdefault(scope_of(i), []).append(i)
+    return [i for g in groups.values() for i in g]
+
+
 def closed_items(queue: Path) -> List[dict]:
     """The answered and dropped items (closed/), the newest answer first. Each one's `id` is its
     file's name, which `find` takes; an unreadable one is listed with its `error`."""
