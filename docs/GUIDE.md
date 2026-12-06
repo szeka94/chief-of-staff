@@ -637,8 +637,11 @@ a question. **Attention** is one list of them, in Herdr. The design record is
   opened in Herdr is still seen.
 
 The panel is the Herdr mod in `core/herdr/attention/`; `bin/manager` links it into Herdr's mods
-on every run (`python3 core/bin/attention.py install-mod`). It only draws: every read and write is
-`core/bin/attention.py` (`list`, `show`, `answer`, `drop`, `discuss`, `back`, `visitors`, `raise`). Key commands
+on every run (`python3 core/bin/attention.py install-mod`, which also reloads it). It only draws:
+every read and write is `core/bin/attention.py` (`list`, `show`, `answer`, `drop`, `discuss`,
+`back`, `visitors`, `raise`). When it can't show the list it says "unknown", in plain words (a
+panel and a CLI from different releases say so), and the `attention_health` source tells the
+manager; `python3 core/bin/attention.py install-mod --check` says what is wrong. Key commands
 for `keys.json`: `attention:next`, `attention:prev`, `attention:discuss`, `attention:drop`,
 `attention:open`, `attention:close` (ends Discuss).
 

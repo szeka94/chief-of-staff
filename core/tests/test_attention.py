@@ -14,6 +14,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from typing import Optional
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -54,6 +55,7 @@ class AttentionBase(Base):
         env.start()
         self.addCleanup(env.stop)
         hub.register(self.herdr, "t3", hub.AGENT, channel=False, opened_by="t2")
+        (self.home / "manager.toml").write_text('[instance]\nkind = "manager"\n', encoding="utf-8")
 
     def raise_as(self, me: str, agent: bool = True, opened_by: str = "t2", **extra) -> str:
         h = self.hub(self.home if me != "t2" else self.shop, me, agent=agent, channel=False, opened_by=opened_by)
@@ -717,6 +719,238 @@ class InstallLayout(unittest.TestCase):
         self.assertEqual(cli.tab_ids("sp1:tb2"), ("sp1", "tb2"))
         with self.assertRaises(ValueError):
             cli.tab_ids("sp1")
+
+
+def cli_run(*args: str, env: Optional[dict] = None) -> tuple:
+    out = io.StringIO()
+    with redirect_stdout(out), mock.patch.dict(os.environ, env or {}):
+        rc = cli.main(list(args))
+    return rc, out.getvalue()
+
+
+class Agreement(unittest.TestCase):
+    """The mod and the CLI say which release they are; a checkout is never read as the owner's list."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name) / "home"
+        self.home.mkdir()
+
+    def test_the_mod_and_the_cli_are_raised_together(self) -> None:
+        self.assertEqual(attention.mod_protocol(cli.MOD), attention.PROTOCOL)
+        rc, out = cli_run("version", "--json", env={"MANAGER_HOME": str(self.home)})
+        self.assertEqual((rc, json.loads(out)["protocol"], json.loads(out)["home"]), (0, attention.PROTOCOL, str(self.home)))
+
+    def test_a_mod_without_a_protocol_is_the_first_release(self) -> None:
+        (self.home / "main.js").write_text("const REFRESH_MS = 30000;\n", encoding="utf-8")
+        self.assertIsNone(attention.mod_protocol(self.home))
+        self.assertIsNone(attention.mod_protocol(self.home / "gone"))
+
+    def test_a_home_without_manager_toml_is_refused_not_empty(self) -> None:
+        rc, out = cli_run("list", "--json", env={"MANAGER_HOME": str(self.home)})
+        self.assertEqual(rc, 1)
+        self.assertIn("not a manager's home (no manager.toml)", json.loads(out)["error"])
+        self.assertFalse((self.home / "attention").exists())
+        (self.home / "manager.toml").write_text('[instance]\nkind = "manager"\n', encoding="utf-8")
+        rc, out = cli_run("list", "--json", env={"MANAGER_HOME": str(self.home)})
+        self.assertEqual((rc, json.loads(out)["items"]), (0, []))
+
+    def test_an_initiative_manager_s_home_is_refused(self) -> None:
+        (self.home / "manager.toml").write_text(
+            f'[instance]\nkind = "initiative"\ninitiative = "shop"\nparent = "{self.tmp.name}"\n', encoding="utf-8")
+        rc, out = cli_run("list", "--json", env={"MANAGER_HOME": str(self.home)})
+        self.assertIn("initiative manager's home", json.loads(out)["error"])
+
+    def test_a_queue_given_is_read_anywhere(self) -> None:
+        rc, out = cli_run("--queue", str(self.home / "q"), "list", "--json", env={"MANAGER_HOME": str(self.home)})
+        self.assertEqual(rc, 0)
+
+    def test_health_that_is_not_the_panel_s_reads_as_unknown(self) -> None:
+        self.assertIsNone(attention.read_health(self.home))
+        attention.health_path(self.home).parent.mkdir()
+        attention.health_path(self.home).write_text("{nope", encoding="utf-8")
+        self.assertEqual(attention.read_health(self.home)["state"], "unknown")
+        attention.health_path(self.home).write_text('{"state": "ok", "since": 5}', encoding="utf-8")
+        self.assertEqual(attention.read_health(self.home)["state"], "ok")
+
+
+class ModLink(unittest.TestCase):
+    """install-mod reloads the panel; install-mod --check says whether all is well."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        self.herdr = root / "herdr"
+        (self.herdr / "mods").mkdir(parents=True)
+        self.target = self.herdr / "mods" / "attention"
+        self.home = root / "home"
+        self.home.mkdir()
+        (self.home / "manager.toml").write_text('[instance]\nkind = "manager"\n', encoding="utf-8")
+
+    def test_install_mod_always_reloads(self) -> None:
+        self.assertIn("reloaded", cli.install_mod(self.target))
+        os.utime(self.target, (1, 1), follow_symlinks=False)
+        self.assertIn("already; reloaded", cli.install_mod(self.target))
+        self.assertGreater(self.target.lstat().st_mtime, 1000)
+        self.assertEqual(cli.MOD.stat().st_mtime, cli.MOD.stat().st_mtime)    # the folder itself untouched
+
+    def check(self):
+        with mock.patch.object(cli, "MOD", self.home / "core" / "herdr" / "attention"):
+            return cli.check_mod(self.home, self.herdr)
+
+    def mod(self, folder: Path, protocol: Optional[int] = attention.PROTOCOL) -> Path:
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "main.js").write_text(f"const PROTOCOL = {protocol};\n" if protocol else "// old\n", encoding="utf-8")
+        return folder
+
+    def health(self, **fields) -> None:
+        attention.health_path(self.home).parent.mkdir(exist_ok=True)
+        attention.health_path(self.home).write_text(json.dumps(fields), encoding="utf-8")
+
+    def test_all_well(self) -> None:
+        self.target.symlink_to(self.mod(self.home / "core" / "herdr" / "attention"))
+        self.health(state="ok", since=1, mod=attention.PROTOCOL, cli=attention.PROTOCOL)
+        lines, good = self.check()
+        self.assertTrue(good, lines)
+        self.assertIn(f"home:     this home ({self.home})", lines)
+        self.assertIn(f"versions: mod v{attention.PROTOCOL}, CLI v{attention.PROTOCOL}: agree", lines)
+        self.assertTrue(lines[-1].startswith("panel:    ok since"))
+
+    def test_another_checkout_a_gone_folder_and_no_link(self) -> None:
+        self.target.symlink_to(self.mod(Path(self.tmp.name) / "work" / "core" / "herdr" / "attention"))
+        lines, good = self.check()
+        self.assertFalse(good)
+        self.assertTrue(any(l.startswith("home:     another checkout") for l in lines), lines)
+        self.target.unlink()
+        self.target.symlink_to(Path(self.tmp.name) / "removed" / "core" / "herdr" / "attention")
+        lines, good = self.check()
+        self.assertTrue(any("doesn't exist" in l for l in lines), lines)
+        self.target.unlink()
+        lines, good = self.check()
+        self.assertEqual((good, len(lines)), (False, 1))
+
+    def test_versions_that_differ_and_a_panel_that_says_unknown(self) -> None:
+        self.target.symlink_to(self.mod(self.home / "core" / "herdr" / "attention", protocol=None))
+        self.health(state="unknown", since=1, reason="The panel and x differ (mod v2, CLI v1)")
+        lines, good = self.check()
+        self.assertFalse(good)
+        self.assertIn(f"versions: mod v1, CLI v{attention.PROTOCOL}: differ", lines)
+        self.assertIn("unknown since", lines[-1])
+
+    def test_a_checkout_linked_to_itself_is_still_not_the_owner_s(self) -> None:
+        (self.home / "manager.toml").unlink()
+        self.target.symlink_to(self.mod(self.home / "core" / "herdr" / "attention"))
+        lines, good = self.check()
+        self.assertFalse(good)
+        self.assertTrue(any("not a manager's home" in l for l in lines), lines)
+
+    def test_the_cli_exits_1_when_not_well(self) -> None:
+        rc, out = cli_run("install-mod", "--check", env={"MANAGER_HOME": str(self.home), "HERDR_APP_HOME": str(self.herdr)})
+        self.assertEqual(rc, 1)
+        self.assertIn("isn't there", out)
+
+
+class Health(unittest.TestCase):
+    """core/sources/attention_health.py: a panel stuck on "unknown", and a mod linked elsewhere."""
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        self.home, self.herdr = root / "home", root / "herdr"
+        self.mine = self.home / "core" / "herdr" / "attention"
+        self.mine.mkdir(parents=True)
+        (self.herdr / "mods").mkdir(parents=True)
+        (self.herdr / "mods" / "attention").symlink_to(self.mine)
+        spec = importlib.util.spec_from_file_location("attention_health", ROOT / "core" / "sources" / "attention_health.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        self.src = mod.AttentionHealth()
+        self.src.name, self.src.home, self.src.herdr = "attention_health", self.home, self.herdr
+        self.t = 10_000.0
+        self.src.now = lambda: self.t
+        self.memory: dict = {}
+
+    def health(self, state: str, since: float = 0, reason: str = "the queue can't be read. boom") -> None:
+        attention.health_path(self.home).parent.mkdir(exist_ok=True)
+        attention.health_path(self.home).write_text(json.dumps({"state": state, "since": since, "reason": reason}))
+
+    def poll(self):
+        return [(s.kind, s.level) for s in self.src.poll(self.memory)]
+
+    def test_a_healthy_home_and_one_without_a_report_say_nothing(self) -> None:
+        self.assertEqual(self.poll(), [])
+        self.health("ok", since=1)
+        self.assertEqual(self.poll(), [])
+
+    def test_unknown_for_two_minutes_is_one_line_per_episode_then_recovery(self) -> None:
+        self.health("unknown", since=self.t - 30)
+        self.assertEqual(self.poll(), [])                                  # a slow first read is not down
+        self.t += 100
+        [line] = self.src.poll(self.memory)
+        self.assertEqual((line.kind, line.level), ("attention_down", "important"))
+        self.assertIn("boom", line.text)
+        self.assertIn("install-mod --check", line.action)
+        self.t += 600
+        self.assertEqual(self.poll(), [])                                  # once per episode
+        self.health("ok", since=self.t)
+        self.assertEqual(self.poll(), [("attention_up", "info")])
+        self.assertEqual(self.poll(), [])
+        self.health("unknown", since=self.t - 300)                         # a new episode
+        self.assertEqual(self.poll(), [("attention_down", "important")])
+
+    def test_a_version_mismatch_says_pull_and_reload(self) -> None:
+        self.health("unknown", since=1, reason="The panel and /x differ (mod v2, CLI v1): pull /x, then reload the mod")
+        [line] = self.src.poll(self.memory)
+        self.assertIn("git pull", line.action)
+        self.assertIn("install-mod", line.action)
+
+    def test_a_report_without_a_time_counts_from_when_it_was_seen(self) -> None:
+        attention.health_path(self.home).parent.mkdir()
+        attention.health_path(self.home).write_text("not json")
+        self.assertEqual(self.poll(), [])
+        self.t += GRACE_S
+        self.assertEqual(self.poll(), [("attention_down", "important")])
+
+    def test_a_mod_linked_elsewhere_once_per_target(self) -> None:
+        link = self.herdr / "mods" / "attention"
+        link.unlink()
+        work = Path(self.tmp.name) / "work" / "core" / "herdr" / "attention"
+        work.mkdir(parents=True)
+        link.symlink_to(work)
+        [line] = self.src.poll(self.memory)
+        self.assertEqual((line.kind, line.level), ("attention_mod_link", "info"))
+        self.assertIn("outside this home", line.text)
+        self.assertEqual(self.poll(), [])
+        link.unlink()
+        link.symlink_to(Path(self.tmp.name) / "removed" / "core" / "herdr" / "attention")
+        [line] = self.src.poll(self.memory)
+        self.assertIn("doesn't exist", line.text)
+        link.unlink()
+        link.symlink_to(self.mine)
+        self.assertEqual(self.poll(), [])                                  # fixed: quiet
+        link.unlink()
+        link.symlink_to(work)
+        self.assertEqual(self.poll(), [("attention_mod_link", "info")])   # again: told again
+
+    def test_no_herdr_says_nothing(self) -> None:
+        (self.herdr / "mods" / "attention").unlink()
+        self.assertEqual(self.poll(), [])
+
+    def test_an_initiative_manager_s_home_does_nothing(self) -> None:
+        (self.home / "manager.toml").write_text(
+            f'[instance]\nkind = "initiative"\ninitiative = "shop"\nparent = "{self.tmp.name}"\n', encoding="utf-8")
+        self.health("unknown", since=1)
+        self.assertEqual(self.poll(), [])
+
+    def test_it_is_a_default_source(self) -> None:
+        from watch import load_sources
+        self.assertIn("attention_health", [s.name for s in load_sources(ROOT / "core" / "sources")])
+
+
+GRACE_S = 120
 
 
 if __name__ == "__main__":

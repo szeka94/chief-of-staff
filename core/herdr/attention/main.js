@@ -28,11 +28,20 @@
 // The mod draws only: every read and write is core/bin/attention.py, found from where this mod's
 // folder links to (bin/manager links ~/.config/herdr-app/mods/attention to the home's
 // core/herdr/attention). If the queue can't be read it says "unknown", never "all clear".
+//
+// Failures are loud. Herdr runs this file from memory, so after a pull or a moved link without a
+// reload it can be another release than the CLI: PROTOCOL below is checked against the CLI's
+// (`attention.py version`) when it starts and whenever a call fails, and a mismatch says so in plain
+// words. While it shows "unknown" (that, a failing CLI, an unreadable queue) it writes
+// <home>/attention/.health.json, and "ok" again once it works, for the manager's watch
+// (core/sources/attention_health.py). A face given {queue} is a trial and writes none.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextView, Editor, EditorState } from "gpui-base";
 import { exec, appHome, props, theme, settings, spaces, panes, run, watchFolder, openOverlay,
-  closeOverlay, window, checking, nextCommand, shared, setShared, layout } from "herdr";
+  closeOverlay, window, checking, nextCommand, shared, setShared, layout, readTextFile,
+  writeTextFile } from "herdr";
 
+const PROTOCOL = 2;             // what this mod needs of the CLI: core/lib/attention.py PROTOCOL, raised together
 const REFRESH_MS = 30000;
 const GUARD_MS = 700;           // how often the tab looks whether it is still shown, while an agent is in it
 const TAB_ROW = 35;             // the tab bar's tabs sit in its bottom 35 px (sheet-tabs): the button too
@@ -114,12 +123,14 @@ export default class Attention extends View {
         if (!/\/core\/herdr\/attention$/.test(dir)) {
           throw new Error("this mod isn't linked from a chief-of-staff home (run core/bin/attention.py install-mod there)");
         }
-        this.cli = dir.replace(/\/core\/herdr\/attention$/, "/core/bin/attention.py");
+        this.home = dir.replace(/\/core\/herdr\/attention$/, "");
+        this.cli = `${this.home}/core/bin/attention.py`;
       } catch (e) {
         this.unknown = String(e?.message ?? e);
         cx.notify();
         return;
       }
+      await this.versionProblem();          // the first refresh says it, if there is one
       await this.refresh(cx);
       if (this.selected) this.load(this.selected, cx);
     });
@@ -174,14 +185,61 @@ export default class Attention extends View {
     const r = await exec("python3", [this.cli, ...this.queueArgs, ...args], { timeout: 60000 });
     let out = null;
     try { out = JSON.parse(r.stdout); } catch { /* not JSON: the error is on stderr */ }
-    if (r.code !== 0 || !out) throw new Error(out?.error || r.stderr.trim().split("\n").pop() || `exit ${r.code}`);
+    if (r.code !== 0 || !out) {
+      const differ = await this.versionProblem();       // a failed call: first, are we the same release?
+      if (differ) throw Object.assign(new Error(differ), { plain: true });
+      throw new Error(out?.error || r.stderr.trim().split("\n").pop() || `exit ${r.code}`);
+    }
     return out;
+  }
+
+  // Whether this mod and the CLI are from different releases: the sentence to show, or null (they
+  // agree, or the CLI can't say: then the failing call's own error is the better one). A CLI
+  // without `version` is the first release, v1.
+  async versionProblem() {
+    if (!this.cli) return null;
+    let v = null;
+    try {
+      const r = await exec("python3", [this.cli, "version", "--json"], { timeout: 30000 });
+      try { v = JSON.parse(r.stdout)?.protocol ?? null; } catch { /* below */ }
+      if (v === null && /invalid choice: '?version\b/.test(r.stderr)) v = 1;
+    } catch { /* python3 can't run: the call's own error says so */ }
+    if (v === null) return null;
+    this.cliVersion = v;
+    this.differ = v === PROTOCOL ? null : `The panel and ${this.home} differ (mod v${PROTOCOL}, CLI v${v}): `
+      + `pull ${this.home}, then reload the mod (python3 ${this.home}/core/bin/attention.py install-mod).`;
+    return this.differ;
+  }
+
+  // What this face shows, for the manager's watch: <home>/attention/.health.json, written when the
+  // state or the reason changes (the episode keeps its `since`). Only in a manager's home (a
+  // checkout to work on has no watch, and no file belongs there), never from a trial ({queue}).
+  async report() {
+    if (this.queueArgs.length || !this.home || checking()) return;
+    const state = this.unknown ? "unknown" : "ok", reason = this.unknown || "";
+    const key = `${state}\n${reason}\n${this.cliVersion ?? ""}`;
+    if (key === this.reported) return;
+    const folder = `${this.home}/attention`, path = `${folder}/.health.json`;
+    try {
+      if (await readTextFile(`${this.home}/manager.toml`) === null) { this.reported = key; return; }
+      const before = await readTextFile(path);
+      let old = null;
+      try { old = JSON.parse(before); } catch { /* none yet, or not ours: replaced */ }
+      if (old?.state === state && (old.reason || "") === reason && old.mod === PROTOCOL
+        && old.cli === (this.cliVersion ?? null)) { this.reported = key; return; }
+      const since = old?.state === state && old.since ? old.since : Math.floor(Date.now() / 1000);
+      if (before === null) await exec("mkdir", ["-p", folder]);
+      await writeTextFile(path, JSON.stringify({ state, reason, since, mod: PROTOCOL, cli: this.cliVersion ?? null,
+        home: this.home }, null, 2) + "\n", before);
+      this.reported = key;
+    } catch { /* another face wrote first, or the disk refused: the next refresh tries again */ }
   }
 
   async refresh(cx) {
     if (this.reading) { this.again = true; return; }
     this.reading = true;
     try {
+      if (this.differ && await this.versionProblem()) throw Object.assign(new Error(this.differ), { plain: true });
       const space = this.spaceName();
       const out = await this.cli_json(["list", "--json", ...(space ? ["--space", space] : []),
         ...(this.all ? ["--all"] : [])]);
@@ -197,9 +255,10 @@ export default class Attention extends View {
         this.reset();
       }
     } catch (e) {
-      this.unknown = String(e?.message ?? e);
+      this.unknown = e?.plain ? e.message : `the queue can't be read. ${String(e?.message ?? e)}`;
     } finally {
       this.reading = false;
+      this.report();
       cx.notify();
       if (this.again) { this.again = false; this.refresh(cx); }
     }
@@ -209,8 +268,10 @@ export default class Attention extends View {
     this.watching = folder;
     cx.spawn(async (cx) => {
       while (this.watching === folder) {
-        try { await watchFolder(folder); } catch { return; }      // the timer still refreshes
+        let changed;
+        try { changed = await watchFolder(folder); } catch { return; }      // the timer still refreshes
         if (this.watching !== folder) return;
+        if (changed?.length && changed.every((p) => String(p).endsWith(".health.json"))) continue;   // ours
         await this.refresh(cx);
       }
     });
@@ -536,7 +597,7 @@ export default class Attention extends View {
         .text_size(12.5).cursor_pointer().when(Boolean(open), (el) => el.bg(t.selected))
         .text_color(open ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground))
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .tooltip(this.unknown ? `Attention: the queue can't be read (${this.unknown})`
+        .tooltip(this.unknown ? `Attention is unknown: ${this.unknown}`
           : column ? (open ? "Hide Attention" : "Show Attention") : "Open the Attention tab")
         .on_click(() => (column ? run("layout.toggle", { id: "attention-panel" }) : this.openTab()))
         .child(div().flex_none().w(7).h(7).rounded(4).bg(hot ? t.blocked : t.idle))
@@ -562,7 +623,7 @@ export default class Attention extends View {
           .hover((s) => s.bg(t.hover)).tooltip("Read the queue again")
           .on_click((_e, cx) => { cx.stop_propagation(); this.refresh(cx); }).child("↻")))
       .when(Boolean(this.unknown), (el) => el.child(div().px(12).py(6).text_size(12).text_color(t.blocked)
-        .child(`Unknown: the queue can't be read. ${this.unknown}`)))
+        .child(`Unknown: ${this.unknown}`)))
       .child(v_flex().id("attention-panel-rows").flex_1().min_h(0).overflow_y_scrollbar().px(6).pb(6).gap(1)
         .when(this.items === null && !this.unknown, (el) => el.child(div().p(8).text_color(t.dim).child("Reading…")))
         .when(this.items !== null && !items.length && !this.unknown, (el) => el.child(div().p(8)
@@ -607,7 +668,7 @@ export default class Attention extends View {
           .hover((s) => s.bg(t.hover)).tooltip("Read the queue again")
           .on_click((_e, cx) => this.refresh(cx)).child("↻")))
       .when(Boolean(this.unknown), (el) => el.child(div().px(14).py(8).text_size(12).text_color(t.blocked)
-        .child(`Unknown: the queue can't be read. ${this.unknown}`)))
+        .child(`Unknown: ${this.unknown}`)))
       .child(v_flex().id("attention-rows").flex_1().min_h(0).overflow_y_scrollbar().p(6).gap(2)
         .when(this.items === null && !this.unknown, (el) => el.child(div().p(8).text_color(t.dim).child("Reading…")))
         .when(this.items !== null && !items.length && !this.unknown, (el) => el.child(div().p(8)
