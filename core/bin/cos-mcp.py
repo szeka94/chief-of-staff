@@ -210,7 +210,8 @@ class Hub:
                  _schema({"id": ID, "lines": {"type": "integer", "minimum": 0, "maximum": 2000, "default": READ_LINES}},
                          ["id"]), self.read_agent),
                 ("close_agent", "Close an agent's tab when its work has landed; a working agent only with force. "
-                 "Not the managers; parts of initiative.toml stop with stop.",
+                 "Not the managers; parts of initiative.toml stop with stop. A run alone in a space of its own takes the "
+                 "space with it.",
                  _schema({"id": ID, "force": {"type": "boolean", "default": False}}, ["id"]), self.close_agent),
             ]
         if manager:
@@ -522,13 +523,15 @@ class Hub:
         a = self.agent(id)
         if a.role in (MANAGER, INITIATIVE_MANAGER):
             raise Refused(f"{id} is the {a.describe()}: never closed from here")
-        if a.initiative and any(p.tab == a.tab for p in self.load(a.initiative).parts.values() if p.in_tab):
-            raise Refused(f"{a.tab!r} is a part of {a.initiative}: stop it with stop")
+        if a.initiative:
+            ini = self.load(a.initiative)
+            if a.space == ini.space and any(p.tab == a.tab for p in ini.parts.values() if p.in_tab):
+                raise Refused(f"{a.tab!r} is a part of {a.initiative}: stop it with stop")
         if a.status == "working" and not force:
             raise Refused(f"{id} is working; left it (force closes it)")
-        try:
-            tab = self.herdr.snapshot().tab(a.space, a.tab)
-            if tab is None:
+        try:                                    # by id: two spaces (or tabs) may share a name
+            tab = self.herdr.snapshot().tab_by_id(a.tab_id)
+            if tab is None or not any(t.get("terminal") == id for t in tab.get("terminals", [])):
                 raise Refused(f"{id}'s tab is gone already")
             self.herdr.do("tab.close", {"id": tab["id"], "confirmed": True})
         except HerdrError as exc:

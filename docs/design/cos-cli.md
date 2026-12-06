@@ -47,6 +47,7 @@ fork's git and the initiative's folder sees it as `.manager/initiative.toml`.
 
 ```toml
 folder   = "~/code/shop"                 # the initiative's own folder; default: this folder
+repos    = ["~/code/shop-api"]           # repositories outside it whose worktrees are its too
 space    = "shop"                        # its Herdr space; default: the initiative's name
 space_by = "services"                    # the part whose command builds the space; default: cos does
 launcher = "claude-shop --local --new"   # how its agents start; parts may override
@@ -88,6 +89,12 @@ full    = ["apps", "agent"]      # the full stack also answers `services`' up, s
 command = "plane-mcp"
 args    = ["--workspace", "x"]
 ```
+
+**`repos`** (optional) lists folders, besides `folder`, that are the initiative's: the hub counts
+an agent in a space of its own as the initiative's when the space is in one of them, or on a git
+worktree of a repository there (section "Which initiative a space is", below). It is needed only
+when the initiative's runs branch from a repository outside `folder`. Each must be a folder;
+relative paths are from this notes folder, as for `folder`. `cos check` says when one isn't.
 
 **Parts.** A part is either a command part (`run`) or an agent part (no `run`). Keys:
 
@@ -268,8 +275,9 @@ channel, or typed through Herdr.
 - **Registry:** each hub labels its terminal (`cos=1`, `cos.role`, `cos.initiative`, `cos.hub=channel|tools`,
   `cos.pid`, `cos.opened_by`) and clears it on exit; `discover` joins the labels with Herdr's
   spaces, so agents without the hub are found by where they run (the `manager` tab of
-  `👑 manager`; the `manager` part's tab; any other agent in an initiative's space is a ticket
-  agent). When two claim the manager, the one with the hub wins.
+  `👑 manager`; the `manager` part's tab; any other agent in an initiative's space, or in a space
+  of its own in the initiative's folder, is a ticket agent). When two claim the manager, the one
+  with the hub wins.
 - **Rules** in one function (`may_message`), and `list_agents` is exactly that set.
 - **One queue** (`$XDG_RUNTIME_DIR/cos-hub/mail/<id>/`, one JSON file a message). A receiver
   whose hub listens (label, and its pid alive) gets a channel push from its own hub; anyone else
@@ -290,7 +298,8 @@ channel, or typed through Herdr.
   (`cos.initiative`). `cos status` lists only initiatives with an `initiative.toml`.
 - **Agents opened through the hub** carry it (`--agent --opened-by <id>`), and `cos` passes the
   channels warning for any tab whose argv loads the channel. `send` types into an agent,
-  `list_agents` lists them; `read_agent` and `close_agent` take an id.
+  `list_agents` lists them; `read_agent` and `close_agent` take an id, and `close_agent` closes the
+  tab by its Herdr id: space and tab names repeat (`conflict-pr-12` in two initiatives).
 - **From a shell:** `cos-mcp.py send <id> <text> [--kind --title]` and `cos-mcp.py agents`, for a
   ticket agent a project's loop started without the hub; every typed message says how to answer.
 - **An initiative's own launcher** can start its initiative manager with the hub: add the
@@ -299,6 +308,35 @@ channel, or typed through Herdr.
 - **The header line.** "server:cos · no MCP server configured with that name" shows for any channel
   server given with `--mcp-config` (inline, as a file, before or after the option). The channel
   works, so it is documented, not worked around.
+
+### Which initiative a space is
+
+A ticket run may have a space of its own, named after its ticket and opened on its git worktree,
+which Herdr's sidebar nests under the main checkout's space. Its name then says nothing about its
+initiative, and an agent a loop started carries no `cos.initiative` label, so `discover` places
+the space by where it is (`hub.Folders`):
+
+1. **The space's name**, when it is an initiative's `space` (or, without an initiative.toml, its
+   name). Cheapest, and right for every initiative's own space. Only this rule finds an initiative
+   manager by its tab.
+2. **The space's folder:** its first live terminal's working folder (`cwd` in `hc ls --json`),
+   then the folder the space was opened in (`folder` in `herdr-app ls`). The first that places it
+   wins. The `👑 manager` space is never placed this way.
+3. That folder is the initiative's when it is under the initiative's `folder` or one of its
+   `repos` (realpaths); when it is a git checkout whose common dir (`git rev-parse
+   --git-common-dir`) is under one of them (a worktree anywhere, of a repository in the folder, or
+   in a subfolder of it); or whose common dir is the common dir of the checkout the initiative's
+   folder is (that folder being the top of a checkout, possibly a linked worktree itself). When
+   folders overlap, the deepest wins.
+
+An agent placed by folder is a ticket agent of that initiative (or what its labels say), never its
+initiative manager. Git runs at most once per folder in one `discover`, with a 5 s timeout and no
+`GIT_*` variables; a failure is no match, so the agent is "other", as before.
+
+Why the common dir: a worktree in `~/.herdr/worktrees/<repo>/<branch>` is nowhere near the
+initiative's folder, but its common dir is the repository's `.git`. Why the top-of-checkout
+condition: an initiative whose folder is a subfolder of a larger repository (its notes folder in
+the manager's own repository, say) would otherwise claim every worktree of that repository.
 
 **Trade-offs kept:**
 1. **Ticket agents get the tools only if their loop's launcher adds the two arguments.** Until

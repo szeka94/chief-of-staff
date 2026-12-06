@@ -11,8 +11,16 @@ agent a project's loop started) is still found, from where it runs:
     manager              the "manager" tab of the "👑 manager" space
     initiative-manager   the `manager` part's tab in an initiative's space
     agent                opened through the hub (`open_agent`), by the agent in cos.opened_by
-    ticket-agent         any other agent in an initiative's space
-    other                an agent outside every initiative's space
+    ticket-agent         any other agent of an initiative: in its space, or in a space of its own
+                         that is in the initiative's folder (a ticket run on its worktree)
+    other                an agent outside every initiative
+
+**Which initiative** (Folders): a space named as an initiative's space is that initiative's. Any
+other space is an initiative's when its folder (its first terminal's working folder, else the folder
+it was opened in) is in the initiative's `folder` or one of its `repos`, or is a git worktree of a
+repository there: the worktree's git common dir is in that folder, or is the common dir of the
+checkout the folder is. So a ticket run in its own space, on a worktree anywhere, still belongs to
+its initiative. The deepest folder wins when two initiatives' folders hold the same place.
 
 **Who may message whom** (may_message): the manager, anyone; an initiative manager, the manager
 and every agent of its initiative; an agent opened through the hub, its initiative manager and
@@ -51,10 +59,11 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 CODE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(CODE / "core" / "lib"))
@@ -67,6 +76,7 @@ SERVER = "cos"
 CHANNELS = f"--dangerously-load-development-channels=server:{SERVER}"
 CONFIRM_WAIT = 30            # seconds a new session has to show the channels warning
 RETRY = 15                   # seconds before a message that couldn't be typed is tried again
+GIT_TIMEOUT = 5              # seconds one `git rev-parse` may take when placing a space
 MANAGER_SPACE, MANAGER_TAB = "👑 manager", "manager"     # where bin/manager starts the manager
 CLI = f"python3 {CODE / 'core' / 'bin' / 'cos-mcp.py'}"
 
@@ -106,10 +116,12 @@ def pid_alive(pid: int) -> bool:
 
 class Agent:
     def __init__(self, id: str, role: str, initiative: str = "", space: str = "", tab: str = "",
-                 status: str = "", hub: str = "", pid: int = 0, opened_by: str = "") -> None:
+                 status: str = "", hub: str = "", pid: int = 0, opened_by: str = "",
+                 space_id: str = "", tab_id: str = "") -> None:
         self.id, self.role, self.initiative = id, role, initiative
         self.space, self.tab, self.status = space, tab, status
         self.hub, self.pid, self.opened_by = hub, pid, opened_by
+        self.space_id, self.tab_id = space_id, tab_id      # names repeat across spaces; ids don't
 
     @property
     def listens(self) -> bool:
@@ -185,7 +197,63 @@ def known(home: Path) -> List[str]:
     return sorted(set(ini_lib.names(home)) | set(instance.initiative_managers(home)))
 
 
-def discover(herdr, home: Path) -> Directory:
+GitInfo = Optional[Tuple[Path, Path]]      # (git common dir, top level) of a checkout
+
+
+def git_info(path: Path) -> GitInfo:
+    """The checkout `path` is in; None when it is in none, or git fails or is slow."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    try:
+        proc = subprocess.run(["git", "-C", str(path), "rev-parse", "--git-common-dir", "--show-toplevel"],
+                              capture_output=True, text=True, timeout=GIT_TIMEOUT, env=env)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    lines = proc.stdout.splitlines()
+    if proc.returncode != 0 or len(lines) < 2:
+        return None
+    common = Path(lines[0]) if os.path.isabs(lines[0]) else path / lines[0]
+    return Path(os.path.realpath(common)), Path(os.path.realpath(lines[1]))
+
+
+class Folders:
+    """Which initiative a place belongs to, by the initiatives' folders (`folder` and `repos` in
+    initiative.toml). Built once per discover, so each git lookup runs at most once per call."""
+
+    def __init__(self, roots: Dict[str, List[Path]], git: Callable[[Path], GitInfo] = git_info) -> None:
+        self.roots = [(name, Path(os.path.realpath(r))) for name in sorted(roots) for r in roots[name]]
+        self.git = git
+        self.cache: Dict[Path, GitInfo] = {}
+
+    def info(self, path: Path) -> GitInfo:
+        if path not in self.cache:
+            self.cache[path] = self.git(path) if path.is_dir() else None
+        return self.cache[path]
+
+    def holding(self, path: Path) -> str:
+        """The initiative whose folder holds `path`, the deepest folder first; "" when none does."""
+        held = [(len(root.parts), name) for name, root in self.roots if path == root or root in path.parents]
+        return max(held, key=lambda h: h[0])[1] if held else ""
+
+    def initiative(self, folders: List[str]) -> str:
+        for folder in folders:
+            path = Path(os.path.realpath(os.path.expanduser(folder)))
+            found = self.holding(path)
+            if found:
+                return found
+            info = self.info(path)
+            if info is None:
+                continue
+            found = self.holding(info[0])           # a worktree of a repository in the folder
+            if found:
+                return found
+            for name, root in self.roots:           # a worktree of the checkout the folder is
+                ri = self.info(root)
+                if ri is not None and ri[1] == root and ri[0] == info[0]:
+                    return name
+        return ""
+
+
+def discover(herdr, home: Path, git: Callable[[Path], GitInfo] = git_info) -> Directory:
     """The live agents: the registry's labels where an agent has the hub, its place where not."""
     snap = herdr.snapshot()
     registered = herdr.labeled()
@@ -195,9 +263,12 @@ def discover(herdr, home: Path) -> Directory:
         if name not in inis:
             by_space.setdefault(name, name)
     im_tab = {name: ini.parts[ini_lib.MANAGER].tab for name, ini in inis.items() if ini_lib.MANAGER in ini.parts}
+    folders = Folders({name: [ini.folder] + ini.repos for name, ini in inis.items()}, git)
     found: List[Agent] = []
     for space in snap.spaces:
         sname = space.get("name") or ""
+        own = by_space.get(sname, "")           # the initiative whose own space this is
+        placed: Optional[str] = None            # by folder, looked up once, when an agent needs it
         for tab in space.get("tabs", []):
             tname = tab.get("name") or ""
             for term in snap.live_terminals(tab):
@@ -205,10 +276,14 @@ def discover(herdr, home: Path) -> Directory:
                 labels = registered.get(tid, {})
                 if not term.get("app") and not labels:
                     continue                    # a shell or a server: not an agent
-                ini = labels.get("cos.initiative") or by_space.get(sname, "")
+                ini = labels.get("cos.initiative") or own
+                if not ini and sname != MANAGER_SPACE:
+                    if placed is None:
+                        placed = folders.initiative(snap.folders(space))
+                    ini = placed
                 role = labels.get("cos.role") or (
                     MANAGER if sname == MANAGER_SPACE and tname == MANAGER_TAB else
-                    INITIATIVE_MANAGER if ini and tname == im_tab.get(ini) else
+                    INITIATIVE_MANAGER if own and ini == own and tname == im_tab.get(ini) else
                     TICKET_AGENT if ini else OTHER)
                 try:
                     pid = int(labels.get("cos.pid") or 0)
@@ -216,7 +291,7 @@ def discover(herdr, home: Path) -> Directory:
                     pid = 0
                 found.append(Agent(tid, role, "" if role == MANAGER else ini, sname, tname,
                                    term.get("status") or "", labels.get("cos.hub", ""), pid,
-                                   labels.get("cos.opened_by", "")))
+                                   labels.get("cos.opened_by", ""), space.get("id") or "", tab.get("id") or ""))
     return Directory(found)
 
 

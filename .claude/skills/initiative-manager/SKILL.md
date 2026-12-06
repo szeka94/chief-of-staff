@@ -113,7 +113,11 @@ source is `core/lib/instance.py`.
 ## Workers
 Agents in the initiative's space, started in the initiative's own folder (the `open-agent` skill:
 the hub's `open_agent`), each with a brief in `$MANAGER_HOME/briefs/`. Follow each to the end and
-close its tab. Never start one in the home: anything started there is a second you. They, and the
+close its tab. Never start one in the home: anything started there is a second you. A ticket run
+your loop starts may be in the space instead, or in a space of its own nested under it, on its
+worktree: the hub counts it as yours either way (a space in the initiative's folder, or on a
+worktree of its repository), so `list_agents`, `read_agent` and `close_agent` reach it, and closing
+its last tab closes its space. They, and the
 ticket agents your loop starts, message you through the hub (`<channel source="cos"
 sender="<id>">`, or typed in starting `[cos hub]`); answer with `send` to that id. A ticket agent
 reaches only you, so what the manager must hear from it goes up through you.

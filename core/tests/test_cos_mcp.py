@@ -8,6 +8,7 @@ import importlib.util
 import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -448,6 +449,141 @@ class Agents(Base):
                                                   encoding="utf-8")
         with self.assertRaisesRegex(cos_mcp.Refused, "never starts as a bare claude"):
             self.hub(self.home, "t1").open_agent("shop", "x", "y")
+
+
+def git(*args: str, cwd: Path) -> None:
+    subprocess.run(["git", "-c", "user.name=Ann", "-c", "user.email=ann@example.com", *args],
+                   cwd=cwd, check=True, capture_output=True,
+                   env={k: v for k, v in os.environ.items() if not k.startswith("GIT_")})
+
+
+def repo(path: Path) -> Path:
+    path.mkdir(parents=True, exist_ok=True)
+    git("init", "-q", cwd=path)
+    git("commit", "-q", "--allow-empty", "-m", "start", cwd=path)
+    return path
+
+
+def worktree(of: Path, at: Path, branch: str) -> Path:
+    at.parent.mkdir(parents=True, exist_ok=True)
+    git("worktree", "add", "-q", "-b", branch, str(at), cwd=of)
+    return at
+
+
+class RunSpaces(Base):
+    """A ticket run in a space of its own, named after its ticket, on a git worktree: it belongs to
+    the initiative whose folder its worktree is in or branches from. shop's folder is a repository."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.root = Path(self.tmp.name)
+        repo(self.folder)
+
+    def run_space(self, name: str, folder: Path, tab: str = "run", by: str = "cwd") -> str:
+        """A space holding one agent tab; its place is the terminal's cwd, or only the space's folder."""
+        self.herdr.add_space(name, tab, folder=str(folder) if by == "space" else None)
+        term = self.herdr.spaces[-1]["tabs"][0]["terminals"][0]
+        term["app"] = "claude-code"
+        if by == "cwd":
+            self.herdr.cwd[term["terminal"]] = str(folder)
+        return term["terminal"]
+
+    def placed(self, tid: str, git=None):
+        a = hub.discover(self.herdr, self.home, *([git] if git else [])).get(tid)
+        return a.role, a.initiative
+
+    def test_a_worktree_inside_the_repository(self) -> None:
+        wt = worktree(self.folder, self.folder / ".worktrees" / "shop-12", "shop-12")
+        self.assertEqual(self.placed(self.run_space("shop-12", wt)), ("ticket-agent", "shop"))
+        self.assertEqual(self.placed(self.run_space("shop-13", wt, by="space")), ("ticket-agent", "shop"))
+
+    def test_a_worktree_elsewhere(self) -> None:
+        wt = worktree(self.folder, self.root / "worktrees" / "shop" / "fix-pay", "fix-pay")
+        self.assertEqual(self.placed(self.run_space("fix-pay", wt)), ("ticket-agent", "shop"))
+        (wt / "src").mkdir()
+        self.assertEqual(self.placed(self.run_space("fix-pay-2", wt / "src")), ("ticket-agent", "shop"))
+
+    def test_a_folder_that_holds_the_repository(self) -> None:
+        acme = self.root / "acme"
+        app = repo(acme / "app")
+        notes = self.home / "initiatives" / "acme"
+        notes.mkdir()
+        (notes / "initiative.toml").write_text(f'folder = "{acme}"\n', encoding="utf-8")
+        wt = worktree(app, self.root / "worktrees" / "app" / "acme-7", "acme-7")
+        self.assertEqual(self.placed(self.run_space("acme-7", wt)), ("ticket-agent", "acme"))
+
+    def test_a_folder_that_is_a_worktree_itself(self) -> None:
+        src = repo(self.root / "kit-src")
+        main = worktree(src, self.root / "kit" / "main", "main-wt")
+        (self.shop / "initiative.toml").write_text(f'folder = "{main}"\n', encoding="utf-8")
+        wt = worktree(src, self.root / "kit" / "fix-1", "fix-1")
+        self.assertEqual(self.placed(self.run_space("fix-1", wt)), ("ticket-agent", "shop"))
+
+    def test_a_repository_outside_its_folder_with_repos(self) -> None:
+        src = repo(self.root / "blog-src")
+        wt = worktree(src, self.root / "worktrees" / "blog-src" / "post-3", "post-3")
+        tid = self.run_space("post-3", wt)
+        self.assertEqual(self.placed(tid), ("other", ""))
+        (self.home / "initiatives" / "blog" / "initiative.toml").write_text(
+            f'launcher = "sh -l"\nrepos = ["{src}"]\n', encoding="utf-8")
+        self.assertEqual(self.placed(tid), ("ticket-agent", "blog"))
+
+    def test_the_space_name_comes_first_and_elsewhere_is_other(self) -> None:
+        self.assertEqual(self.placed("t5"), ("ticket-agent", "blog"))             # blog's space, any folder
+        self.herdr.cwd["t5"] = str(self.folder)
+        self.assertEqual(self.placed("t5"), ("ticket-agent", "blog"))
+        self.assertEqual(self.placed(self.run_space("loose", repo(self.root / "loose"))), ("other", ""))
+        self.herdr.cwd["t1"] = str(self.folder)                                   # the manager stays the manager
+        self.assertEqual(self.placed("t1"), ("manager", ""))
+
+    def test_a_run_is_never_the_initiative_manager(self) -> None:
+        tid = self.run_space("shop-12", self.folder, tab="im")
+        self.assertEqual(self.placed(tid), ("ticket-agent", "shop"))
+        self.assertEqual(hub.discover(self.herdr, self.home).initiative_manager("shop").id, "t2")
+        hub.register(self.herdr, tid, hub.AGENT, channel=True, opened_by="t2")    # its labels say otherwise
+        self.assertEqual(self.placed(tid), ("agent", "shop"))
+
+    def test_git_runs_once_per_folder_and_a_failure_is_no_match(self) -> None:
+        wt = worktree(self.folder, self.root / "worktrees" / "shop" / "a", "a")
+        calls = []
+
+        def counting(path):
+            calls.append(path)
+            return hub.git_info(path)
+
+        one, two = self.run_space("a-1", wt), self.run_space("a-2", wt)
+        d = hub.discover(self.herdr, self.home, counting)
+        self.assertEqual((d.get(one).initiative, d.get(two).initiative), ("shop", "shop"))
+        self.assertEqual(len(calls), len(set(calls)))
+        self.assertEqual(self.placed(one, git=lambda path: None), ("other", ""))
+        with mock.patch.object(hub.subprocess, "run", side_effect=subprocess.TimeoutExpired("git", 5)):
+            self.assertIsNone(hub.git_info(wt))
+        self.assertIsNone(hub.git_info(self.root / "no-such-folder"))
+
+    def test_its_initiative_manager_reads_and_closes_it_and_it_reports_back(self) -> None:
+        wt = worktree(self.folder, self.folder / ".worktrees" / "pr-12", "pr-12")
+        mine = self.run_space("conflict-pr-12", wt, tab="web")                    # a part's tab name, elsewhere
+        theirs = self.run_space("conflict-pr-12", repo(self.root / "other-pr"))
+        im = self.hub(self.shop, "t2")
+        self.herdr.screens[mine] = "rebasing"
+        self.assertEqual(im.read_agent(mine), "rebasing")
+        self.assertIn(f"{mine}  ticket agent of shop · conflict-pr-12 / web", im.list_agents())
+        self.assertIn("sent to t2", self.shell(mine).send("shop", "Merged.", "fyi"))
+        with self.assertRaisesRegex(cos_mcp.Refused, "outside shop"):
+            im.close_agent(theirs)
+        self.assertIn("closed", im.close_agent(mine))
+        names = [(s["name"], s["tabs"][0]["terminals"][0]["terminal"]) for s in self.herdr.spaces]
+        self.assertNotIn(("conflict-pr-12", mine), names)                         # its last tab: the space went too
+        self.assertIn(("conflict-pr-12", theirs), names)
+
+    def test_closing_by_id_never_takes_a_namesake(self) -> None:
+        first = self.run_space("pr-9", self.folder, tab="run")
+        second = self.run_space("pr-9", self.folder, tab="run")
+        manager = self.hub(self.home, "t1")
+        self.assertIn("closed", manager.close_agent(second))
+        live = hub.discover(self.herdr, self.home)
+        self.assertIsNotNone(live.get(first))
+        self.assertIsNone(live.get(second))
 
 
 class Protocol(Base):

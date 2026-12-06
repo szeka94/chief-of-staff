@@ -356,7 +356,9 @@ manager asks once (the `install` skill, section 3): yes for ongoing development 
 for a small or dormant one. A no is recorded in the charter, and the manager covers it itself.
 
 **The rule: starting an initiative starts its initiative manager as the first tab** of the
-initiative's space. Workers it opens come after it, started in the initiative's own folder.
+initiative's space. Workers it opens come after it, started in the initiative's own folder. A
+ticket run may instead have a space of its own, on its worktree: it is still the initiative's
+(section 14 says how the hub knows), and Herdr's sidebar nests it under the initiative's space.
 
 **Its home is the initiative's folder**, `initiatives/<i>/`, the one that already holds
 `charter.md` and `state.md`. An initiative without an initiative manager is the same folder
@@ -505,10 +507,21 @@ never loaded the hub (a ticket agent a project's loop started) is found from whe
 | Role | Who it is | May message |
 |---|---|---|
 | manager | the `manager` tab of the `👑 manager` space | anyone |
-| initiative manager | the `manager` part's tab in an initiative's space | the manager, and every agent of its initiative |
+| initiative manager | the `manager` part's tab in an initiative's own space | the manager, and every agent of its initiative |
 | agent | opened through the hub's `open_agent` | its initiative manager, and whoever opened it |
-| ticket agent | any other agent in an initiative's space | its initiative manager only |
-| other | an agent outside every initiative's space | the manager |
+| ticket agent | any other agent of an initiative: in its space, or in a space of its own in its folder | its initiative manager only |
+| other | an agent outside every initiative | the manager |
+
+**Which initiative a space is.** The space named in an initiative's `initiative.toml` (`space`) is
+that initiative's. Any other space is an initiative's when it is in the initiative's folder: its
+first terminal's working folder (else the folder it was opened in) is under the initiative's
+`folder` or one of its `repos`, or is a git worktree of a repository there (wherever the worktree
+is: `<repo>/.worktrees/x`, `~/.herdr/worktrees/<repo>/<branch>`), or of the checkout the folder
+is. The deepest folder wins when two initiatives' folders overlap. So a ticket run can have its
+own space, named after its ticket, and still be its initiative's: its initiative manager reads and
+closes it, and it reports to its initiative manager. A space found this way never holds the
+initiative manager. An initiative whose runs branch from a repository outside its folder lists it
+in `repos` (design/cos-cli.md).
 
 `list_agents` shows exactly whom one may message: the manager sees every agent, by initiative; an
 initiative manager sees the manager and its initiative's agents, so often only the manager. Only
@@ -525,7 +538,7 @@ agents are listed: the shells and servers in a space (`term`, `services`) are no
 | `restart` | the managers | `cos restart` (section 13): yourself, once your turn has ended; the manager also an initiative manager. |
 | `new_initiative` | the manager | `cos new`. |
 | `open_agent` | the managers | A new tab in an initiative's space, through the initiative's launcher, with the hub and a first message; it returns the new agent's id. |
-| `read_agent`, `close_agent` | the managers | An agent's screen; its tab closed when its work has landed (never a manager's, never a part's). |
+| `read_agent`, `close_agent` | the managers | An agent's screen; its tab closed when its work has landed (never a manager's, never a part's). Both act by the agent's id, never by a space's or tab's name, which can repeat; closing a run's last tab closes its space. |
 
 An initiative manager's hub acts on its own initiative only, and doesn't stop itself (it restarts
 itself with `restart`). An agent
