@@ -51,6 +51,7 @@ class FakeHerdr:
         self.blocked = set()         # terminals whose agent waits on a dialog: send() fails
         self.cwd = {}                # terminal → its working folder (hc ls reports it)
         self.shell = set()           # tab ids whose program exited back to the tab's shell
+        self.statuses = {}           # terminal → its status, over working/idle ("blocked": on a prompt)
 
     def available(self) -> bool:
         return True
@@ -69,7 +70,8 @@ class FakeHerdr:
         for s in self.spaces:
             for t in s["tabs"]:
                 for term in t["terminals"]:
-                    term["status"] = "working" if t["name"] in self.working else "idle"
+                    term["status"] = self.statuses.get(term["terminal"]) or (
+                        "working" if t["name"] in self.working else "idle")
                     if t["id"] not in self.dead and t["name"] not in self.never:
                         agent = "claude-code" if t.get("argv") and t["id"] not in self.shell else "zsh"
                         live[term["terminal"]] = {"address": term["terminal"], "state": "live",

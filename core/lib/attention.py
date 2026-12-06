@@ -818,7 +818,7 @@ def merge_pr(command: str) -> str:
     m = MERGE.search(command or "")
     if not m:
         return ""
-    found = re.search(r"/pull/(\d+)|(?:^|\s)#?(\d+)(?=\s|$)", m.group(1))
+    found = re.search(r"/pull/(\d+)|(?:^|\s)#?(\d+)(?=[\s\"'}]|$)", m.group(1))
     return (found.group(1) or found.group(2)) if found else ""
 
 
@@ -1022,7 +1022,7 @@ def discuss(home: Path, queue: Path, id: str, herdr, spool, into: Optional[Tuple
         return {"error": f"Herdr: {exc}"}
     running = d.get(item["raised_by"]) if item.get("raised_by") else None
     if running is not None:
-        if herdr.labels_of(running.id).get(TOLD) != id:
+        if herdr.labels_of(running.id).get(TOLD) != id and not item.get("relay"):    # a prompt: nothing to change
             tell_raiser(spool, herdr, running, item)
         return bring(herdr, running, item["title"], into, below, sleep, clock)
     helper = d.get(item["assistant"]) if item.get("assistant") else None

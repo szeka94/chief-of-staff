@@ -28,6 +28,7 @@ import io
 import json
 import os
 import shlex
+import shutil
 import signal
 import sys
 import tempfile
@@ -537,8 +538,12 @@ class Hub:
                 pid = int((i.get("relay") or {}).get("pid") or 0)
                 if i.get("relay") and pid != self.pid and not hub.pid_alive(pid):
                     attention.withdraw(queue, i["id"], "Its session ended before it was answered.")
+            for gone in (self.spool.root / attention.VERDICTS).glob("*"):    # verdicts nobody will send
+                if gone.name.isdigit() and int(gone.name) != self.pid and not hub.pid_alive(int(gone.name)):
+                    shutil.rmtree(gone, ignore_errors=True)
         folder = attention.verdict_dir(self.spool.root, self.pid)
-        for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        waiting = sorted(p for p in folder.glob("*.json") if not p.name.startswith(".")) if folder.is_dir() else []
+        for path in waiting:
             claimed = self.spool.claim(path)
             if claimed is None:
                 continue
