@@ -28,6 +28,8 @@ from __future__ import annotations
 import datetime
 import hashlib
 import hmac
+import importlib.util
+import io
 import json
 import os
 import re
@@ -36,6 +38,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -88,7 +91,7 @@ def queue_dir(home: Optional[Path] = None) -> Path:
 # Raise both together whenever one side needs something new of the other. 1 was the first release,
 # which had no `version` command; 4 added the panel's token (`--panel-token`).
 
-PROTOCOL = 4
+PROTOCOL = 5
 HEALTH = ".health.json"                  # in the queue: what the panel last saw (written by the mod)
 MOD_PROTOCOL = re.compile(r"^const PROTOCOL = (\d+);", re.M)
 
@@ -1148,19 +1151,33 @@ def take_pending(home: Path, role: str, initiative: str, me: str, spool, d=None,
 # --- discuss ----------------------------------------------------------------------------------------
 
 def discuss(home: Path, queue: Path, id: str, herdr, spool, into: Optional[Tuple[str, str]] = None,
-            below: str = "", sleep=time.sleep, clock=time.monotonic) -> dict:
-    """What Discuss does. The agent that raised it still runs: it is told which item the owner opened
-    and how to change it, and, given `into` (the space and tab ids of the Attention pane's tab) and
-    `below` (that pane's id), its terminal moves into that tab, below the pane: {"moved": its id, ...};
-    any other agent Discuss put there goes home first. Already in that tab of its own: it stays and
-    is focused, {"here": its id, ...}. Without `into`, or when the move fails: {"show": its id, ...}
-    (the panel shows it in a window; "why" says why it didn't move). It has ended: its conversation
-    is resumed below the pane (right of the focused one without `below`), {"opened": the new
-    terminal}, and closed when the discussion ends. Neither (the item was made from a file or an
-    outbox decision, raised without the hub, or its agent ended without a session id): an assistant
-    is started in the item's initiative, briefed on it, in the same place, {"opened": ...,
-    "assistant": "new"}; the next Discuss resumes it ("resumed"), or brings it while it runs
-    ("running"). What can't work: {"error": what to do}."""
+            below: str = "", sleep=time.sleep, clock=time.monotonic, spawn=None, wall=time.time) -> dict:
+    """What Discuss does: make sure the item has a live owner, then bring it below the Attention pane.
+    In this order:
+
+    1. The agent that raised it still runs: it is told which item the owner opened and how to change
+       it, and, given `into` (the space and tab ids of the Attention pane's tab) and `below` (that
+       pane's id), its terminal moves into that tab, below the pane: {"moved": its id, ...}; any
+       other agent Discuss put there goes home first. Already in that tab of its own: it stays and
+       is focused, {"here": its id, ...}. Without `into`, or when the move fails: {"show": its id,
+       ...} (the panel shows it in a window; "why" says why it didn't move).
+    2. Its initiative manager raised it and runs under another id (it restarted since): that one is
+       told and brought, the same way; never its old conversation resumed as a second one.
+    3. Its initiative manager raised it and is down: a light start (`cos run <i> manager --light`:
+       the initiative manager in tab 1 of its space, nothing it needs; the space_by part first when
+       that builds the space and it isn't open), in the background, and {"starting": the
+       initiative, "services": that part or ""} at once. The panel asks again until case 2 brings
+       it. When it can't start: the assistant (5), with "why".
+    4. Any other agent that raised it has ended: its conversation is resumed below the pane (right
+       of the focused one without `below`), {"opened": the new terminal}, and closed when the
+       discussion ends.
+    5. Nobody to bring or resume (the item was made from a file, raised without the hub, its agent
+       ended without a session id, or its launcher refuses --resume): an
+       assistant is started in the item's initiative, briefed on it, in the same place,
+       {"opened": ..., "assistant": "new"}; the next Discuss resumes it ("resumed"), or brings it
+       while it runs ("running").
+    What can't work: {"error": what to do}. `spawn` and `wall` stand in for the light start's
+    process and the time, in the tests."""
     import hub
     from herdr import HerdrError
     item, _ = load(queue, id)
@@ -1175,32 +1192,61 @@ def discuss(home: Path, queue: Path, id: str, herdr, spool, into: Optional[Tuple
         if herdr.labels_of(running.id).get(TOLD) != id and not item.get("relay"):    # a prompt: nothing to change
             tell_raiser(spool, herdr, running, item)
         return bring(herdr, running, item["title"], into, below, sleep, clock)
+    name = item.get("initiative") or ""
+    by_im = bool(name) and item.get("role") == IM_ROLE
+    if by_im:
+        im = d.initiative_manager(name)
+        if im is not None:
+            light = start_path(queue, name).is_file()
+            clear_start(queue, name)
+            if herdr.labels_of(im.id).get(TOLD) != id:
+                tell_raiser(spool, herdr, im, item, note=again_note(name, light))
+            return bring(herdr, im, item["title"], into, below, sleep, clock)
     helper = d.get(item["assistant"]) if item.get("assistant") else None
     if helper is not None and herdr.labels_of(helper.id).get(ASSISTANT_LABEL) == id:
         return {**bring(herdr, helper, item["title"], into, below, sleep, clock), "assistant": "running"}
+    if by_im:
+        out = light_start(home, queue, item, herdr, spawn or spawn_light, wall)
+        if "starting" in out:
+            return out
+        return assistant(home, queue, item, d, herdr, spool, into, below, sleep, clock, gone=out["why"])
     if not item.get("session"):
         return assistant(home, queue, item, d, herdr, spool, into, below, sleep, clock)
     try:
         argv, folder = resume_argv(home, item)
+    except NoResume as exc:
+        gone = f"{item.get('raised_by') or 'its agent'} has ended, and {exc}"
+        return assistant(home, queue, item, d, herdr, spool, into, below, sleep, clock, gone=gone)
     except ValueError as exc:
         return {"error": str(exc)}
     try:
         address = open_below(herdr, argv, folder, f"discuss: {item['title']}", into, below, sleep, clock)
+    except Ended as exc:
+        return {"error": f"Its conversation didn't start: {exc}"}
     except HerdrError as exc:
         return {"error": f"Herdr: {exc}"}
     return {"opened": address, "argv": argv, "folder": str(folder)}
 
 
+class NoResume(ValueError):
+    """The launcher it would be resumed with refuses --resume (resume = false in initiative.toml)."""
+
+
+def refuses_resume(ini, launcher: str):
+    """The agent part that says `launcher` refuses --resume (`resume = false`), or None. A part
+    without a launcher of its own has the initiative's, so its `resume = false` speaks for the
+    initiative's launcher too: an agent opened with that launcher can't be resumed either."""
+    return next((p for p in ini.parts.values()
+                 if p.kind == "agent" and not p.resume and p.launcher == launcher), None)
+
+
 def resume_argv(home: Path, item: dict) -> Tuple[List[str], Path]:
     """How to resume the conversation that raised an item, where it ran: (argv, folder). Its
     initiative's launcher and env, `--resume <session>`, and the hub it had. ValueError when it
-    can't be resumed."""
+    can't be resumed; NoResume when its launcher refuses --resume (refuses_resume)."""
     import hub
     if not item.get("session"):
         raise ValueError(f"{item.get('raised_by') or 'its agent'} left no session id: it can't be resumed")
-    folder = Path(item.get("folder") or home)
-    if not folder.is_dir():
-        raise ValueError(f"{folder}, where it ran, isn't a folder any more")
     launcher, env = "claude", {}
     ini_name = item.get("initiative") or ""
     if ini_name and (ini_lib.notes_folder(home, ini_name) / ini_lib.FILE).is_file():
@@ -1208,6 +1254,13 @@ def resume_argv(home: Path, item: dict) -> Tuple[List[str], Path]:
         launcher, env = ini.launcher or "claude", dict(ini.env)
         if item.get("role") == hub.INITIATIVE_MANAGER and ini_lib.MANAGER in ini.parts:
             launcher = ini.parts[ini_lib.MANAGER].launcher or launcher
+        part = refuses_resume(ini, launcher)
+        if part is not None:
+            raise NoResume(f"its launcher, {launcher}, refuses --resume (resume = false on parts.{part.name} "
+                           f"in {ini_name}'s initiative.toml)")
+    folder = Path(item.get("folder") or home)
+    if not folder.is_dir():
+        raise ValueError(f"{folder}, where it ran, isn't a folder any more")
     hub_home = Path(item["hub_home"]) if item.get("hub_home") else None
     argv = shlex.split(launcher) + ["--resume", item["session"]]
     if hub_home is not None:
@@ -1233,11 +1286,18 @@ def resume(home: Path, queue: Path, id: str, herdr, sleep=time.sleep, clock=time
         return {"error": f"Herdr: {exc}"}
     if item.get("raised_by") and d.get(item["raised_by"]) is not None:
         return {"error": f"{item['raised_by']} is running: send it the answer instead"}
+    name = item.get("initiative") or ""
+    im = d.initiative_manager(name) if name and item.get("role") == IM_ROLE else None
+    if im is not None:                           # it restarted since it raised the item: never a second one
+        return {"error": f"{name}'s initiative manager runs ({im.id}), in a session newer than the one that "
+                         "raised it: send it the answer instead"}
     try:
         argv, folder = resume_argv(home, item)
+    except NoResume as exc:
+        return {"error": f"{item.get('raised_by') or 'its agent'} can't be resumed: {exc}. Start it with "
+                         f"`cos run {name} manager`, or brief a worker"}
     except ValueError as exc:
         return {"error": str(exc)}
-    name = item.get("initiative") or ""
     space = (ini_lib.load(home, name).space or name) if name and (ini_lib.notes_folder(home, name) /
                                                                    ini_lib.FILE).is_file() else name
     if not space:
@@ -1266,16 +1326,23 @@ def resume(home: Path, queue: Path, id: str, herdr, sleep=time.sleep, clock=time
     if not live:
         return {"error": f"the tab {tab!r} opened in {space}, but its program isn't running: look at it"}
     address = live[0]["terminal"]
+    try:
+        why = ended(herdr, address, sleep, clock)
+    except HerdrError as exc:
+        return {"error": f"Herdr: {exc}"}
+    if why:
+        return {"error": f"the tab {tab!r} opened in {space}, but its conversation didn't start: {why}"}
     if hub.CHANNELS in argv:                     # pass the channels warning, in the background
         subprocess.Popen([sys.executable, str(Path(hub.__file__)), "confirm", address],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     return {"opened": address, "space": space, "tab": tab, "argv": argv, "folder": str(folder)}
 
 
-def tell_raiser(spool, herdr, agent, item: dict) -> None:
+def tell_raiser(spool, herdr, agent, item: dict, note: str = "") -> None:
     """Tell the running raiser which item the owner is discussing with it, once: its terminal keeps
     the id it was last told about (TOLD), so Discuss again on that item (a second click, the agent
-    already below) sends nothing. Sending it back forgets it: the next discussion tells it again."""
+    already below) sends nothing. Sending it back forgets it: the next discussion tells it again.
+    `note`: what else it should know (an initiative manager in a newer session than the raiser's)."""
     from herdr import HerdrError
     id, key = item["id"], item.get("key") or item["id"].partition(".")[2]
     spool.put(agent.id, {
@@ -1285,7 +1352,7 @@ def tell_raiser(spool, herdr, agent, item: dict) -> None:
                  f"talking it over with you in this conversation, the item above you. When they ask "
                  f"you to change it, raise it again with the hub's raise and the same key ({key}): the "
                  f"item they see changes at once. Don't answer it for them (no answer tool): they "
-                 f"submit it in the panel. The item: {item['path']}"),
+                 f"submit it in the panel. The item: {item['path']}" + (f"\n\n{note}" if note else "")),
         "file": "", "sent": now_iso()})
     try:
         herdr.label(agent.id, {TOLD: id})
@@ -1317,8 +1384,11 @@ def bring(herdr, agent, title: str, into: Optional[Tuple[str, str]], below: str,
 def open_below(herdr, argv: List[str], folder: Path, name: str, into: Optional[Tuple[str, str]], below: str,
                sleep, clock, labels: Optional[Dict[str, str]] = None) -> str:
     """Open a conversation below the Attention pane (right of the focused pane without one), after
-    sending back whatever Discuss put there; labelled to close when the discussion ends. Its id."""
+    sending back whatever Discuss put there; labelled to close when the discussion ends. Its id.
+    Ended (its last line) when it exits within START_CHECK s: a launcher that refuses what it was
+    given."""
     import hub
+    from herdr import HerdrError
     if into is not None:                         # the place below the item is the new one's
         send_all_back(herdr, *into, sleep=sleep, clock=clock)
     if below:
@@ -1329,10 +1399,172 @@ def open_below(herdr, argv: List[str], folder: Path, name: str, into: Optional[T
     marks = {**({RESUMED: into[1]} if into is not None else {}), **(labels or {})}
     if address and marks:                        # it ends with the discussion
         herdr.label(address, marks)
+    why = ended(herdr, address, sleep, clock) if address else ""
+    if why:
+        pane = pane_of(herdr, address)
+        if pane:                                 # whatever Herdr left of it
+            try:
+                herdr.do("pane.close", {"pane": pane})
+            except HerdrError:
+                pass
+        raise Ended(why)
     if address and hub.CHANNELS in argv:         # pass the channels warning, without holding the panel
         subprocess.Popen([sys.executable, str(Path(hub.__file__)), "confirm", address],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     return address
+
+
+START_CHECK = 2.0                       # s: a conversation reopened or an assistant opened must last this long
+
+
+class Ended(Exception):
+    """A terminal Discuss opened exited at once; the message is its last line."""
+
+
+def ended(herdr, address: str, sleep, clock) -> str:
+    """"" when the terminal still runs START_CHECK s after it opened, else what it last printed. Only
+    where a conversation is reopened or an assistant opened: a launcher that refuses its arguments
+    exits at once, and the pane must not say it was resumed."""
+    from herdr import HerdrError
+    deadline = clock() + START_CHECK
+    while address in herdr.snapshot().live:
+        if clock() >= deadline:
+            return ""
+        sleep(0.2)
+    try:
+        lines = [line.strip() for line in herdr.read(address).splitlines() if line.strip()]
+    except HerdrError:
+        lines = []
+    return lines[-1] if lines else f"{address} exited at once"
+
+
+# --- the light start: Discuss on an item whose initiative manager raised it and is down ------------
+#
+# `cos run <i> manager --light` in a process of its own (it can take a minute: the space_by part when
+# the space isn't open, its tab, the channels warning, tab 1), so Discuss answers at once with
+# {"starting"} and the panel asks again. The start is kept in <queue>/.starting/<i>.json ({"started",
+# "item", "services", "wait"}, then {"rc", "said"} when cos is done):
+# while it is there and young, Discuss starts nothing more; once the initiative manager runs, Discuss
+# finds it (case 2) and removes the file.
+
+STARTING = ".starting"
+START_WAIT = 120.0                      # s: how long a light start may take before Discuss gives up on it
+SCRIPT = Path(__file__).resolve().parents[1] / "bin" / "attention.py"   # what spawn_light runs
+COS = Path(__file__).resolve().parents[1] / "bin" / "cos.py"
+
+
+def start_path(queue: Path, initiative: str) -> Path:
+    return queue / STARTING / f"{initiative}.json"
+
+
+def clear_start(queue: Path, initiative: str) -> None:
+    for path in (start_path(queue, initiative), start_path(queue, initiative).with_suffix(".log")):
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            pass
+
+
+def read_start(queue: Path, initiative: str) -> Optional[dict]:
+    try:
+        state = json.loads(start_path(queue, initiative).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return state if isinstance(state, dict) else None
+
+
+def write_start(queue: Path, initiative: str, state: dict) -> None:
+    path = start_path(queue, initiative)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}")
+    tmp.write_text(json.dumps(state), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def again_note(initiative: str, light: bool) -> str:
+    """What an initiative manager that didn't raise the item in this session is told besides."""
+    note = (f"You raised it in an earlier session ({initiative}'s initiative manager): it is yours. Read it "
+            "before you talk it over.")
+    if light:
+        note += (f" Discuss started you light, for this: your services may be down. Start them with "
+                 f"`cos run {initiative} services` (or the parts the work needs) when the work needs them.")
+    return note
+
+
+def light_start(home: Path, queue: Path, item: dict, herdr, spawn, wall) -> dict:
+    """Case 3 of discuss: {"starting": the initiative, "services": the space_by part when it builds
+    the space first, ...} while its initiative manager comes up (the first call starts it), or
+    {"why": ...} when it can't."""
+    name = item["initiative"]
+    state = read_start(queue, name)
+    if state is not None:
+        said = [line for line in str(state.get("said") or "").splitlines() if line.strip()]
+        tail = f" (cos said: {' / '.join(said[-3:])})" if said else ""
+        started = float(state.get("started") or 0)
+        if state.get("rc") not in (None, 0):
+            clear_start(queue, name)
+            return {"why": f"{name}'s initiative manager couldn't be started{tail}"}
+        wait = float(state.get("wait") or START_WAIT)
+        if 0 <= wall() - started < wait:
+            return {"starting": name, "services": state.get("services") or "", "title": item["title"],
+                    "item": item["id"]}
+        clear_start(queue, name)
+        return {"why": f"{name}'s initiative manager didn't come up within {wait:.0f} s{tail}"}
+    ini = ini_lib.load(home, name)
+    if not ini.path.is_file():
+        return {"why": f"{name}'s initiative manager is down, and {name} has no initiative.toml to start it from"}
+    if ini.problems:
+        return {"why": f"{name}'s initiative manager is down, and its initiative.toml has problems: cos check {name}"}
+    if ini_lib.MANAGER not in ini.parts:
+        return {"why": f"{name}'s initiative manager is down, and {name}'s initiative.toml has no manager part "
+                       "to start it from"}
+    from herdr import HerdrError
+    services, wait = "", START_WAIT
+    if ini.space_by:                             # cos run builds a missing space with that part first
+        try:
+            missing = herdr.snapshot().space(ini.space) is None
+        except HerdrError:
+            missing = True
+        if missing:
+            services, wait = ini.space_by, START_WAIT + ini.parts[ini.space_by].wait
+    write_start(queue, name, {"started": wall(), "item": item["id"], "services": services, "wait": wait})
+    try:
+        spawn(home, queue, name)
+    except OSError as exc:
+        clear_start(queue, name)
+        return {"why": f"{name}'s initiative manager couldn't be started: {exc}"}
+    return {"starting": name, "services": services, "title": item["title"], "item": item["id"]}
+
+
+def spawn_light(home: Path, queue: Path, initiative: str) -> None:
+    """`attention.py start-light <i>` in a process of its own, which outlives this one."""
+    from herdr import clean_env
+    log = start_path(queue, initiative).with_suffix(".log")
+    with open(log, "w", encoding="utf-8") as out:
+        subprocess.Popen([sys.executable, str(SCRIPT), "--queue", str(queue), "start-light", initiative],
+                         env=clean_env({"MANAGER_HOME": str(home)}), stdin=subprocess.DEVNULL, stdout=out,
+                         stderr=subprocess.STDOUT, start_new_session=True)
+
+
+def run_light(home: Path, queue: Path, initiative: str, herdr, sleep=time.sleep, clock=time.monotonic,
+              wall=time.time, poll: float = 1.0) -> dict:
+    """The light start itself (`attention.py start-light`): cos run <i> manager --light, its result
+    kept in the start's file for Discuss to read."""
+    out = io.StringIO()
+    try:
+        spec = importlib.util.spec_from_file_location("cos_cli", COS)
+        cos_cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cos_cli)
+        with tempfile.TemporaryFile("w+") as child:
+            rc = cos_cli.Cos(home, herdr=herdr, out=out, child_out=child, sleep=sleep, clock=clock,
+                             poll=poll).run(initiative, [ini_lib.MANAGER], light=True)
+    except Exception as exc:                     # anything: Discuss must hear why, not wait it out
+        rc = 1
+        out.write(f"{type(exc).__name__}: {exc}\n")
+    state = {**(read_start(queue, initiative) or {"started": wall()}), "rc": rc, "said": out.getvalue().strip(),
+             "ended": wall()}
+    write_start(queue, initiative, state)
+    return state
 
 
 # --- the assistant: Discuss when nobody that raised it can be reached -------------------------------
@@ -1348,12 +1580,15 @@ TEMPLATE = Path(__file__).resolve().parents[1] / "templates" / "attention-assist
 
 
 def assistant(home: Path, queue: Path, item: dict, d, herdr, spool, into: Optional[Tuple[str, str]],
-              below: str, sleep, clock) -> dict:
-    """Start, or resume, the item's assistant below the Attention pane; {"error": …} when it can't."""
+              below: str, sleep, clock, gone: str = "") -> dict:
+    """Start, or resume, the item's assistant below the Attention pane; {"error": …} when it can't.
+    `gone`: why nobody that raised it can talk, when it isn't the plain case (no session id); the
+    answer then says it ("why")."""
     import hub
     from herdr import HerdrError
-    gone = (f"{item['raised_by']} has ended without a session id to resume" if item.get("raised_by") else
-            "Nobody that raised it can be resumed")
+    why = gone
+    gone = gone or (f"{item['raised_by']} has ended without a session id to resume" if item.get("raised_by") else
+                    "Nobody that raised it can be resumed")
     name = item.get("initiative") or ""
     if not name:      # the manager's home would make a second manager; a scratch folder, a raise elsewhere
         return {"error": f"{gone}, and it belongs to no initiative, so there is nowhere to start an assistant: "
@@ -1394,6 +1629,8 @@ def assistant(home: Path, queue: Path, item: dict, d, herdr, spool, into: Option
     try:
         address = open_below(herdr, argv, ini.folder, f"assistant: {item['title']}", into, below, sleep,
                              clock, labels={ASSISTANT_LABEL: item["id"]})
+    except Ended as exc:
+        return {"error": f"{gone}. Its assistant didn't start either: {exc}"}
     except HerdrError as exc:
         return {"error": f"Herdr: {exc}"}
     record(queue, item["id"], {"assistant": address, "assistant_session": session, "assistant_brief": str(brief)})
@@ -1401,6 +1638,8 @@ def assistant(home: Path, queue: Path, item: dict, d, herdr, spool, into: Option
            "brief": str(brief), "argv": argv, "folder": str(ini.folder)}
     if out["assistant"] == "new":
         out["told"] = tell_manager(home, herdr, spool, d, item, address, brief)
+    if why:
+        out["why"] = why
     return out
 
 

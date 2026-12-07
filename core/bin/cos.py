@@ -2,7 +2,10 @@
 """cos: start, stop and look at an initiative, the same words everywhere.
 
     cos run <i> [word…]        start the parts the words name (no words: the default profile);
-                               only what isn't running, each part's needs first
+                               only what isn't running, each part's needs first (--light: only
+                               the parts named, not what they need, and the space_by part only
+                               when the space isn't open; Discuss starts a stopped initiative
+                               manager so)
     cos stop <i> [word…] [--force]
                                stop them, last first (no words: the default profile); a working
                                agent's tab only with --force
@@ -173,12 +176,15 @@ class Cos:
 
     # --- run -------------------------------------------------------------------------------
 
-    def run(self, name: str, words: List[str]) -> int:
+    def run(self, name: str, words: List[str], light: bool = False) -> int:
+        """Start the parts the words name, each after what it needs. `light`: only the parts named,
+        nothing they need. A space that a part's command builds (space_by) is still built by it when
+        it isn't open: cos never makes such a space itself."""
         ini = self.load(name)
         if ini is None:
             return 1
         try:
-            names = ini.with_needs(ini.words(words))
+            names = ini.words(words) if light else ini.with_needs(ini.words(words))
         except ValueError as exc:
             self.say(f"cos: {exc}")
             return 1
@@ -780,6 +786,7 @@ def main(argv=None) -> int:
     p = sub.add_parser("run", help="start the parts the words name (none: the default profile), only what isn't running")
     p.add_argument("initiative")
     p.add_argument("words", nargs="*", help="parts or profiles")
+    p.add_argument("--light", action="store_true", help="only the parts named, not what they need (space_by's part only to build a missing space)")
     p = sub.add_parser("stop", help="stop the parts the words name (none: the default profile), last first")
     p.add_argument("initiative")
     p.add_argument("words", nargs="*", help="parts or profiles")
@@ -802,7 +809,7 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     cos = Cos(manager_home(HOME), me=os.environ.get("HC_TERMINAL_ID", ""))
     if args.cmd == "run":
-        return cos.run(args.initiative, args.words)
+        return cos.run(args.initiative, args.words, light=args.light)
     if args.cmd == "stop":
         return cos.stop(args.initiative, args.words, args.force)
     if args.cmd == "restart":

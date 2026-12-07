@@ -14,7 +14,7 @@ for every initiative, and one file per initiative says what those words mean the
 ## Commands
 
 ```
-cos run <i> [word…]     start the parts the words name; no words = the default profile
+cos run <i> [word…] [--light]   start the parts the words name; no words = the default profile
 cos stop <i> [word…]    stop them, in reverse order; no words = the default profile
 cos restart <i> [manager]   close <i>'s initiative manager's tab, open it again on its conversation
 cos restart --manager   the same for the manager's own tab (👑 manager)
@@ -29,6 +29,10 @@ cos check [<i>]         validate initiative.toml (every initiative when no name)
   `needs` start first, also only if they aren't running (`cos run shop agent` brings the
   services up when they're down). If a part fails to start, the parts that need it are skipped
   and `run` exits 1.
+- **`run --light` starts only the parts named**, never what they `need`: `cos run shop manager
+  --light` is the initiative manager alone, in tab 1, with the services down. A `space_by` part
+  still builds the space when it isn't open (cos never makes that space itself); in an open space
+  nothing else starts. Discuss starts a stopped initiative manager so (docs/design/attention.md).
 - **`stop` touches only what the words name**: never a part's `needs`, never a tab no part names,
   never the space itself. An agent tab whose agent is working is left alone unless `--force`.
 - **`restart` brings a running session back on its own conversation**, so it has the hub's new

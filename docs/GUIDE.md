@@ -692,10 +692,16 @@ a question. **Attention** is one list of them, in Herdr. The design record is
   item, the item on top changes at once. End, answering or dropping it, another item's Discuss, or
   closing the pane send the agent back to its own tab, in its place. Closing the agent's pane
   itself ends it (nothing can stop that), so use End. If it is already in the tab you are in (you
-  are in that initiative manager's tab), it stays where it is and is focused. If it has ended, its
-  conversation is resumed where it stopped, below the item (`<launcher> --resume <session>`, with
-  the hub), and closed when you end the discussion. If there is nothing to resume (the item came
-  from an outbox decision or a file, or its agent ended without a session id), an **assistant**
+  are in that initiative manager's tab), it stays where it is and is focused. An item an
+  initiative manager raised (an outbox decision too) brings that initiative manager, even when it
+  has restarted since; when it is down, Discuss **starts it light** (`cos run <i> manager --light`:
+  tab 1 of its space, without the services it needs, unless they build its space), says "Starting
+  <i>'s manager…", and brings it below once it runs; End sends it home, still running. If any
+  other agent that raised it has ended, its conversation is resumed where it stopped, below the
+  item (`<launcher> --resume <session>`, with the hub), and closed when you end the discussion; if
+  it exits at once, the pane says what it printed. If there is nothing to resume (the item came
+  from a file, its agent ended without a session id, or its launcher refuses `--resume`:
+  `resume = false` in `initiative.toml`), an **assistant**
   starts there instead: an agent of the item's initiative (its launcher, folder and env, with the
   hub), briefed on the item from `core/templates/attention-assistant.md`. It answers your
   questions, changes the item when you ask, and tells its initiative manager what it changed; it

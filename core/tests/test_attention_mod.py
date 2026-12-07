@@ -65,6 +65,17 @@ class ModClicks(unittest.TestCase):
         self.assertEqual([a[0] for a in out["calls"]], ["discuss", "back"])
         self.assertEqual(out["selected"], "B")
 
+    def test_a_starting_initiative_manager_is_asked_for_again_until_it_is_below(self) -> None:
+        out = self.click("starting")
+        self.assertEqual([a[:2] for a in out["calls"]], [["discuss", "A"]] * 3)
+        self.assertEqual(out["discussing"], {"terminal": "agent-1", "item": "A"})
+        self.assertIn("agent-1", out["flash"]["text"])
+
+    def test_moving_on_stops_asking(self) -> None:
+        out = self.click("starting-moved-on")
+        self.assertEqual([a[:2] for a in out["calls"]], [["discuss", "A"]])
+        self.assertEqual(out["selected"], "B")
+
     def test_close_closes_the_pane(self) -> None:
         out = self.click("close")
         self.assertIn(["pane.close", {"pane": "p1"}], out["runs"])

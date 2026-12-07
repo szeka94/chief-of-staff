@@ -37,6 +37,8 @@ Your mission says who you are, what you own and your limits. This skill is how y
 4. Carry on with what is open in the state's `## Now`. You brief no one.
 
 You run all day as the first tab of the initiative's space (starting the initiative starts you).
+Started light (by Discuss, for an Attention item), your services may be down: start them with
+`cos run <i> services` when the work needs them.
 
 ## Each wake
 Take every line as the `signals` skill says, with `$MANAGER_HOME/sources/PLAYBOOK.md` for its

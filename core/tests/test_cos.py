@@ -602,6 +602,40 @@ class Run(StackBase):
         self.assertEqual(self.cos.run("shop", ["worker"]), 0)
         self.assertEqual(sorted(s["name"] for s in self.herdr.spaces), ["blog", "shop"])
 
+    def test_light_starts_only_the_parts_named(self) -> None:
+        self.stack()
+        self.assertEqual(self.cos.run("shop", ["agent"], light=True), 0)
+        self.assertFalse((self.folder / "up").exists())               # its needs: not started
+        self.assertEqual(self.herdr.tabs("shop"), ["agent"])
+
+    def light_manager(self) -> None:
+        """space_by builds shop's space; the manager needs services."""
+        self.manager_toml()
+        self.space_by()
+        self.write((self.home / "initiatives/shop/initiative.toml").read_text().replace(
+            'agent = { task = "Hello." }', 'manager = { needs = ["services"] }\nworker = "sleep 100"'))
+
+    def test_light_builds_a_missing_space_with_space_by_then_only_the_manager(self) -> None:
+        self.light_manager()
+        self.assertEqual(self.cos.run("shop", ["manager"], light=True), 0)
+        self.assertTrue((self.folder / "up").exists())               # the stack built the space
+        self.assertEqual(self.herdr.tabs("shop"), ["manager", "agents"])
+        self.assertNotIn("space.new", [c for c, _ in self.herdr.calls])
+
+    def test_light_in_an_open_space_adds_only_the_manager_first(self) -> None:
+        self.light_manager()
+        self.herdr.add_space("shop", "agents")
+        self.cos.start_command = lambda name, part: self.fail("a light start in an open space starts no services")
+        self.assertEqual(self.cos.run("shop", ["manager"], light=True), 0)
+        self.assertFalse((self.folder / "up").exists())
+        self.assertEqual(self.herdr.tabs("shop"), ["manager", "agents"])
+
+    def test_light_on_the_command_line(self) -> None:
+        with mock.patch.object(cos.Cos, "run", return_value=0) as run, \
+                mock.patch.dict(os.environ, {"MANAGER_HOME": str(self.home)}):
+            self.assertEqual(cos.main(["run", "shop", "manager", "--light"]), 0)
+        run.assert_called_once_with("shop", ["manager"], light=True)
+
     def test_space_by_must_name_a_command_part_with_up(self) -> None:
         for value, problem in (("nope", "space_by: no part 'nope'"),
                                ("agent", "space_by: parts.agent must be a command part")):

@@ -14,7 +14,10 @@
                                             the agent that raised it below the item (moved into tab T
                                             of space S, below the Attention pane P), or resumed there;
                                             with neither, an assistant in the item's initiative,
-                                            briefed on it (JSON out)
+                                            briefed on it; an initiative manager that raised it and
+                                            is down, started light, {"starting"} (JSON out)
+    attention.py start-light <initiative>   what Discuss runs in the background for that: cos run
+                                            <initiative> manager --light, the result kept for Discuss
     attention.py resume <id>                the agent that raised an answered item, which has ended,
                                             resumed in a new tab of its initiative's space (JSON out:
                                             its terminal); run from an initiative manager's home too
@@ -366,6 +369,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("id")
     p.add_argument("--into", help="SPACE:TAB, the ids of the Attention pane's tab: move a running agent there")
     p.add_argument("--below", default="", help="the Attention pane's id: the agent goes below it")
+    p = sub.add_parser("start-light", help=argparse.SUPPRESS)
+    p.add_argument("initiative")
     p = sub.add_parser("resume", help="resume the agent that raised an answered item, in a new tab of its space")
     p.add_argument("id", help="the item's id (open or answered)")
     p = sub.add_parser("back")
@@ -464,6 +469,10 @@ def main(argv: Optional[List[str]] = None) -> int:
             gone = attention.send_all_back(herdr, *tab_ids(args.source))
             print(json.dumps({"ok": f"{len(gone)} back in their own tabs", "back": gone}))
             return 0
+        if args.command == "start-light":
+            out = attention.run_light(home, queue, args.initiative, herdr)
+            print(json.dumps(out, ensure_ascii=False))
+            return 0 if out.get("rc") == 0 else 1
         if args.command == "resume":
             out = attention.resume(home, queue, args.id, herdr)
             print(json.dumps(out, ensure_ascii=False))

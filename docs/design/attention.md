@@ -64,12 +64,16 @@ the agent that raised it.
    command `close`, answering or dropping that item, another item's Discuss, or closing the pane
    send it back to its own tab, with that tab's name and place. When it is already in the tab
    shown (the owner is in an initiative manager's tab and discusses that manager's item), it stays
-   where it is and is focused, and the item says so. When it has ended, its conversation is
-   resumed where it stopped, below the item: `<launcher> --resume <session id>` with the hub, in
-   the folder it ran in; End (or any of the above) closes that terminal. When there is nobody to
-   move or resume (the item was made from a file or an outbox decision, raised without the hub,
-   or its agent ended without a session id), an **assistant** briefed on the item starts there
-   instead, in the item's initiative ("The assistant", below); the next Discuss resumes it.
+   where it is and is focused, and the item says so. When its initiative manager raised it (an
+   outbox decision too) and runs under another id now (it restarted), that one is told and moved
+   the same way. When that initiative manager is down, it is **started light** ("Starting a
+   stopped initiative manager", below) and comes below once it runs. When any other agent that
+   raised it has ended, its conversation is resumed where it stopped, below the item:
+   `<launcher> --resume <session id>` with the hub, in the folder it ran in; End (or any of the
+   above) closes that terminal. When there is nobody to move or resume (the item was made from a
+   file, raised without the hub, its agent ended without a session id, or its launcher refuses
+   `--resume`), an **assistant** briefed on the item starts there instead, in the item's
+   initiative ("The assistant", below); the next Discuss resumes it.
 8. **The item changes as they talk.** The queue folder is watched: when the agent raises the item
    again, the pane reads it again at once and says so, keeping the choice, the answers and what
    was typed where they still fit.
@@ -553,6 +557,42 @@ While it is there:
   is back;
 - `cos run` doesn't see the initiative manager's tab while it is moved (don't start one then).
 
+## Starting a stopped initiative manager
+
+An item an initiative manager raised is its work: Discuss on it while that manager is down starts
+it, rather than resume its old conversation below the item (a second initiative manager, closed
+at End) or hand the item to an assistant. `discuss` does it in code, never through an agent:
+
+- **Light:** `cos run <i> manager --light`: the initiative manager in tab 1 of the initiative's
+  space, made if missing, and nothing it `needs` (services, stacks). One exception: when a part's
+  command builds the space (`space_by`) and the space isn't open, that part runs first, as
+  `cos run` does, since cos never makes such a space itself. In an open space it only adds the
+  initiative manager. Its skill says what to do when it finds its services down.
+- **Not blocking:** it runs in a process of its own (`attention.py start-light <i>`, started by
+  `discuss`, which outlives it), since the tab, the channels warning and a stack can take a
+  minute. `discuss` answers at once `{"starting": <i>, "services": <the space_by part, or "">}`;
+  the pane says "Starting <i>'s manager… it comes below when it's ready" (and its services, when
+  they run first) and asks again every 2 s. Once the initiative manager runs, the next call finds
+  it under its new id, tells it which item the owner opened (and that it was started light), and
+  brings it below; End sends it home to tab 1, still running.
+- **Kept in** `attention/.starting/<i>.json` (and its `.log`): when it started, then cos's exit and
+  what it said. While it is there and younger than 120 s (plus the `space_by` part's `wait`),
+  Discuss starts nothing more.
+- **When it can't start** (no manager part, problems in `initiative.toml`, cos failed, or it isn't
+  up in time): the assistant, and the pane says why.
+
+## A launcher that refuses --resume
+
+`resume = false` on a part (`initiative.toml`) says its launcher refuses `--resume`. Discuss and
+`attention.py resume` honour it, judged by the launcher the item's role maps to: the manager
+part's for an initiative manager's item, the initiative's `launcher` for any other agent's. A part
+without a launcher of its own has the initiative's, so its `resume = false` speaks for the
+initiative's launcher too. Such a raiser gets the assistant from Discuss, and `resume` says to
+start it with `cos run <i> manager` or brief a worker.
+
+Whatever Discuss reopens (a conversation, an assistant) must still run 2 s after it opened: one
+that exits at once is `{"error": <its last line>}`, never "resumed".
+
 ## The assistant
 
 When Discuss finds nobody that raised the item to move or resume, `discuss` starts an assistant:
@@ -656,6 +696,17 @@ an agent of the item's initiative whose one job is to talk the item over with th
   it costs nothing until the owner types and is the same every time; the manager writing each
   brief is a later option. End closes it (it has no tab of its own to go back to); its session id
   on the item brings it back.
+- **Discuss guarantees a live owner, never a second initiative manager** (2026-12-07). An initiative
+  manager whose launcher refuses `--resume` (`resume = false`) raised an item and stopped; Discuss
+  resumed it all the same, the launcher exited at once, and the pane said "Its conversation is
+  resumed below". Resuming an initiative manager below the item was wrong even where it works: a
+  second one when it had restarted, and closed at End. Now: the running raiser; else its
+  initiative manager under a newer id; else, for an initiative manager's item, a light start
+  (only the initiative manager; the `space_by` part only to build a missing space, the owner's
+  choice over refusing, so an initiative whose stack makes its space still works after a reboot);
+  else a worker resumed; else the assistant. The start doesn't block the pane, since a stack can
+  take a minute. `resume = false` is honoured wherever a conversation is resumed, and a
+  reopened conversation must last 2 s.
 - **A raiser is told once per discussion.** The hub's "discussing" fyi woke an initiative manager
   four times in a few minutes when the owner clicked Discuss again on the item it was already
   discussing. The terminal now keeps the item it was last told about (`attention.told`), and

@@ -20,6 +20,12 @@ const PROTOCOL = Number(/const PROTOCOL = (\d+)/.exec(readFileSync(MAIN, "utf8")
 const errors = [];
 process.on("unhandledRejection", (e) => errors.push(`unhandled: ${e?.message ?? e}`));
 const task = { cancel() {}, is_done: () => false };
+const held = [];           // timers with a delay: they fire when a scenario says so (tick), not by the clock
+
+async function tick() {
+  for (const f of held.splice(0)) f();
+  await idle();
+}
 
 function adopt(result, where) {
   if (result && typeof result.then === "function") result.catch((e) => errors.push(`${where}: ${e?.message ?? e}`));
@@ -31,7 +37,11 @@ function asyncCx() {
     notify() {},
     spawn(body) { adopt(body(cx), "task"); return task; },
     timer: {
-      after(ms, f) { setTimeout(() => adopt(f(cx), "timer"), ms); return task; },
+      after(ms, f) {
+        const fire = () => adopt(f(cx), "timer");
+        if (ms > 0) held.push(fire); else setTimeout(fire, 0);
+        return task;
+      },
       every() { return task; },          // the 30 s refresh: not in a test
     },
     stop_propagation() {},
@@ -80,6 +90,7 @@ function find(el, id) {
 // The queue the stand-in CLI answers from.
 let items = [];
 let discussed = null;      // the agent a discuss moved below, until `back`
+let starts = 0;            // discuss answers {starting} this many times first (an initiative manager starting)
 function answer(args) {
   const ok = (out) => ({ code: 0, stdout: JSON.stringify(out), stderr: "" });
   const [cmd, id] = args;
@@ -93,6 +104,7 @@ function answer(args) {
     items = items.filter((i) => i.id !== id);
     return ok({ ok: cmd === "answer" ? "Sent." : "Dropped." });
   }
+  if (cmd === "discuss" && starts > 0) { starts--; return ok({ starting: "shop", services: "", title: "Item A", item: id }); }
   if (cmd === "discuss") { discussed = "agent-1"; return ok({ moved: discussed, space: "s2", tab: "t2" }); }
   if (cmd === "back") { const back = discussed ? [discussed] : []; discussed = null; return ok({ back }); }
   if (cmd === "token") return ok({});
@@ -146,6 +158,19 @@ const SCENARIOS = {
     await idle();
     if (!v.gone) throw new Error("the item wasn't kept for what was typed");
     await press(v, "attention-move-on");
+  },
+  async starting(v) {                              // the initiative manager starts light: the pane asks again
+    starts = 2;
+    await press(v, "attention-discuss");
+    if (!/^Starting shop's manager/.test(v.flash?.text)) throw new Error(`no starting text: ${v.flash?.text}`);
+    if (v.busy) throw new Error("busy while it starts: the owner can't do anything else");
+    for (let n = 0; n < 4; n++) await tick();
+  },
+  async "starting-moved-on"(v) {                    // the owner goes to another item meanwhile: no more asking
+    starts = 100;
+    await press(v, "attention-discuss");
+    await press(v, "attention-next");
+    for (let n = 0; n < 4; n++) await tick();
   },
   async close(v) { await press(v, "attention-close"); },
   async refresh(v) { await press(v, "attention-refresh"); },
