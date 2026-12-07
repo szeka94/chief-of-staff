@@ -102,12 +102,12 @@ is gone.
 ## attention_pending (important)
 Sent by `core/sources/attention_pending.py` (a core default, manager's home only). Every answer
 {{owner}} gives in Attention goes to the item's initiative manager (to you, for an item of no
-initiative); when that one isn't running, the answer waits in `attention/pending/` until its
-session starts. This line says one has waited 15 minutes: the item, for whom, and whether it runs.
-- **Do:** what the line's action says. Not running: start it (the hub's `start <i>` with
-  `["manager"]`); its hub delivers the answer as it starts. It can't start, or it runs and hasn't
-  taken it: follow the `attention-answer` skill yourself for that answer, then delete the pending
-  file the line names.
+initiative); when that one isn't running, it comes to you at once, and when neither of you runs,
+it waits in `attention/pending/` for the first of you to start. This line says one has waited 15
+minutes nobody took: the item, for whom, and whether it runs.
+- **Do:** what the line's action says: follow the `attention-answer` skill yourself for that answer
+  (for an initiative manager that isn't running, its step 2: do it when it is yours, or start that
+  initiative manager with it), then delete the pending file the line names.
 - **Reaches {{owner}}:** only if the answer can't be acted on (in the briefing, one line).
 
 ## news (info)

@@ -5,10 +5,13 @@ Herdr (the attention mod, core/herdr/attention/), opens one, and answers it ther
 hub's `answer`). Either way the answer goes through `respond()` here: the same checks, written into
 the item, the item moved to closed/, and the answer sent through the hub to the item's initiative
 manager (the manager, for an item of no initiative), naming the agent that raised it: that manager
-relays it (the attention-answer skill). When that manager isn't running, the answer waits in
-pending/ and its hub delivers it when its session starts (`take_pending`). docs/design/attention.md
-has the design. Every item raised or updated passes the decision dispatcher (core/lib/dispatch.py)
-before it is left for the owner; one it decides is answered through `respond()` too, with who decided.
+relays it (the attention-answer skill). When the initiative manager isn't running and the manager
+is, the answer goes to the manager now, which acts on it or starts that initiative manager with it.
+When neither runs, the answer waits in pending/ and the first of the two to start takes it
+(`take_pending`). Only the panel's click (with its token) is the owner's: the CLI without it
+records a shell's answer. docs/design/attention.md has the design. Every item raised or updated
+passes the decision dispatcher (core/lib/dispatch.py) before it is left for the owner; one it
+decides is answered through `respond()` too, with who decided.
 
     <home>/attention/<scope>.<key>.md           an open item
     <home>/attention/closed/<id>-<time>.md      answered or dropped: kept
@@ -52,6 +55,8 @@ CLOSED = "closed"
 PENDING = "pending"                     # answers waiting for their manager's session to start
 OPEN, ANSWERED, DROPPED = "open", "answered", "dropped"
 OWNER = "owner"                         # the sender of an answer, in the hub
+SHELL = "a shell (attention.py)"        # who decided an answer the CLI gave without the panel's token
+CLI = "cli"                             # its answered_via
 FIELDS = ("key", "title", "kind", "status", "initiative", "raised_by", "raised_by_desc", "role",
           "folder", "session", "hub_home", "opened_by", "created", "updated", "about", "decide",
           "recommendation", "options", "questions", "file", "source", "answered", "answer",
@@ -551,10 +556,12 @@ def check_answer(item: dict, payload: dict, drop: bool = False) -> dict:
     return {"choice": choice, "answers": answers, "note": note}
 
 
-def answer_text(item: dict, answer: dict, status: str) -> str:
-    """The answer in words: for the item's body and for the message to the agent."""
+def answer_text(item: dict, answer: dict, status: str, by: str = "") -> str:
+    """The answer in words: for the item's body and for the message to the agent. `by` is who
+    decided (default: the item's decided_by, else the owner)."""
+    by = by or item.get("decided_by") or OWNER
     if status == DROPPED:
-        lines = ["Dropped: the owner doesn't want to act on it."]
+        lines = ["Dropped: the owner doesn't want to act on it." if by == OWNER else f"Dropped by {by}."]
     else:
         lines = []
         if answer["choice"]:
@@ -582,7 +589,7 @@ def close(queue: Path, item: dict, body: str, status: str, answer: dict, via: st
                else f"Decided by {decided_by}")
     body = (body.rstrip() + "\n\n" if body.strip() else "") + \
         f"## {heading} ({now_iso(stamp)}, {via})\n\n" + \
-        answer_text(item, answer, status).replace("\n", "\n\n")
+        answer_text(item, answer, status, decided_by).replace("\n", "\n\n")
     dest = queue / CLOSED / f"{item['id']}-{stamp:%Y%m%d-%H%M%S}.md"
     n = 1
     while dest.exists():
@@ -599,8 +606,11 @@ def close(queue: Path, item: dict, body: str, status: str, answer: dict, via: st
 # manager, or to the manager for an item of no initiative (or of an initiative without one), never
 # straight to the agent that raised it. The message names that agent, whether it runs, its session
 # and the item, so the manager relays the answer, resumes it, or briefs a worker (the
-# attention-answer skill). A manager that isn't running gets it when its session starts: the answer
-# waits in pending/, and that session's hub (cos-mcp) puts it in, oldest first, once. The
+# attention-answer skill). When the initiative manager isn't running and the manager is, it goes to
+# the manager now (`absent` names that initiative): the manager does what the answer says, or starts
+# that initiative manager with it; the message's todo says which it looks like. When neither runs,
+# the answer waits in pending/, and the first of the two whose session starts takes it: its hub
+# (cos-mcp) puts it in, oldest first, once (a claim by rename, and a ledger entry in the spool). The
 # attention_pending source tells the manager of one that has waited too long.
 
 MANAGER_ROLE, IM_ROLE = "manager", "initiative-manager"     # hub.MANAGER, hub.INITIATIVE_MANAGER
@@ -650,48 +660,98 @@ def open_id(record: dict) -> str:
     return m.group(1) if m else record.get("id", "")
 
 
-def answer_message(record: dict, to: str, role: str, initiative: str, d=None) -> dict:
+IM_KINDS = {"merge": "a merge", "approve": "a permission it asked for", "decision": "a decision it asked for"}
+
+
+def start_im(initiative: str) -> str:
+    return f"`cos run {initiative} manager`, or the hub's `start` {initiative} with words [\"manager\"]"
+
+
+def absent_todo(record: dict, initiative: str, mine: bool, raiser: str, live, drop: bool) -> str:
+    """What the manager does with an answer for `initiative`'s initiative manager, which isn't
+    running: which case it looks like, when the item tells (the attention-answer skill)."""
+    im = f"{initiative}'s initiative manager"
+    head = f"This answer is for {im}, which isn't running, so it came to you. "
+    start = (f"start {im} with the task ({start_im(initiative)}) and send it this answer, word for word, "
+             f"once it runs (the {SKILL} skill). Never change the answer.")
+    if raiser and record.get("recorded_by") == raiser:
+        return head + (f"{raiser} recorded this answer itself, from the owner's chat with it: it has it. "
+                       "Nothing to relay; take it into your records.")
+    if drop:
+        return head + (f"A drop: nothing to start. Close what waited on it, journal it (the {SKILL} skill); "
+                       f"{im} sees it in its Attention history.")
+    if raiser and live is not None:
+        return head + (f"It looks like yours to do: relay it to {raiser}, which runs, with send (kind answer), "
+                       f"as the {SKILL} skill says. Never change the answer.")
+    kind = IM_KINDS.get(record.get("kind") or "")
+    if mine or kind:
+        why = f"{kind}" if kind else "it raised the item itself"
+        return head + f"It looks like work for {im} ({why}): " + start
+    return head + (f"Load the {SKILL} skill. When the work is yours (file a ticket, tell an agent, a small "
+                   f"action), do what the answer says. When it needs {im} (its branch, its board, its "
+                   "agents' context), " + start)
+
+
+def decider(record: dict) -> Tuple[str, str, str]:
+    """Who decided a closed record, three ways: (the message's opening, its from_desc, kind of
+    decider: owner, shell or dispatcher)."""
+    decided_by = record.get("decided_by") or OWNER
+    if decided_by == OWNER:
+        return "The owner", "the owner, through Attention", "owner"
+    if record.get("answered_via") == CLI:
+        return (f"Not the owner: {decided_by}, from a shell, without the panel's click,",
+                f"{decided_by}, through Attention's CLI: not the owner", "shell")
+    return (f"{decided_by} (Attention's decision dispatcher, for the owner)",
+            f"{decided_by}, for the owner, through Attention's decision dispatcher", "dispatcher")
+
+
+def answer_message(record: dict, to: str, role: str, initiative: str, d=None, absent: str = "") -> dict:
     """The hub message that takes an answer (a closed record, with its `id` and `path`) to the
     manager it is for: the answer, who raised the item (running now or not, its session), and
-    what to do with it. `d`, the live agents, says who runs; None when Herdr can't tell."""
+    what to do with it. `d`, the live agents, says who runs; None when Herdr can't tell.
+    `absent` is the initiative whose initiative manager the answer is for when it isn't running
+    and the manager takes it instead (`role` is then the manager's)."""
     status = record.get("status", ANSWERED)
     drop = status == DROPPED
-    decided_by = record.get("decided_by") or OWNER
-    owner = decided_by == OWNER
-    who = "The owner" if owner else f"{decided_by} (Attention's decision dispatcher, for the owner)"
+    who, from_desc, _ = decider(record)
     raiser = record.get("raised_by") or ""
     desc = record.get("raised_by_desc") or ""
     session = record.get("session") or ""
-    mine = raised_by_it(record, role, initiative, to)
-    if mine:
+    mine = raised_by_it(record, IM_ROLE, absent, "") if absent else raised_by_it(record, role, initiative, to)
+    live = d.get(raiser) if d is not None and raiser else None
+    if mine and absent:
+        by = f"{absent}'s initiative manager, which isn't running"
+        by += f"; its session {session}" if session else ""
+    elif mine:
         by = "you."
-        todo = "You raised it: act on it, within what it asked (the attention-answer skill)."
     elif raiser:
-        live = d.get(raiser) if d is not None else None
         state = ("running now" if live is not None else "which has ended" if d is not None
                  else "running or not: Herdr can't tell")
         by = f"{raiser} ({live.describe() if live is not None else desc or 'an agent'}), {state}"
         by += f"; its session {session}" if session else "; no session id, so it can't be resumed"
-        if record.get("recorded_by") == raiser:
-            todo = (f"{raiser} recorded this answer itself, from the owner's chat with it: it has it. "
-                    "Nothing to relay; take it into your records.")
-        else:
-            todo = (f"Load the {SKILL} skill and follow it: relay this answer to {raiser} with send (kind "
-                    "answer) while it runs; if it has ended, resume it, brief a worker, or do it yourself. "
-                    "Never change the answer.")
     else:
         by = "no agent that is running: " + (desc or "it was raised without the hub")
         if record.get("source"):
             by += f", from {record['source']}"
+    if absent:
+        todo = absent_todo(record, absent, mine, raiser, live, drop)
+    elif mine:
+        todo = "You raised it: act on it, within what it asked (the attention-answer skill)."
+    elif raiser and record.get("recorded_by") == raiser:
+        todo = (f"{raiser} recorded this answer itself, from the owner's chat with it: it has it. "
+                "Nothing to relay; take it into your records.")
+    elif raiser:
+        todo = (f"Load the {SKILL} skill and follow it: relay this answer to {raiser} with send (kind "
+                "answer) while it runs; if it has ended, resume it, brief a worker, or do it yourself. "
+                "Never change the answer.")
+    else:
         todo = (f"Load the {SKILL} skill and follow it: nobody waits for this answer, so brief a worker "
                 "or do it yourself, within what the item asked.")
     words = answer_text(record, record.get("answer") or {"choice": "", "answers": {}, "note": ""}, status)
     key = record.get("key") or open_id(record).partition(".")[2]
     body = (f"{who} {'dropped' if drop else 'answered'} “{record.get('title', '')}” in Attention.\n\n{words}\n\n"
             f"Raised by: {by}\nThe item: {open_id(record)} (key {key}), answered in {record['path']}\n\n{todo}")
-    return {"from": OWNER, "to": to,
-            "from_desc": "the owner, through Attention" if owner else
-            f"{decided_by}, for the owner, through Attention's decision dispatcher",
+    return {"from": OWNER, "to": to, "from_desc": from_desc,
             "kind": "dropped" if drop else "answer", "title": record.get("title", ""), "body": body, "file": "",
             "sent": now_iso()}
 
@@ -712,26 +772,41 @@ def respond(home: Path, queue: Path, id: str, payload: dict, drop: bool, via: st
     status = DROPPED if drop else ANSWERED
     role, ini = manager_for(home, item)
     target, d, why = route(home, item, herdr)
+    absent = ""                                  # the initiative whose initiative manager isn't running
+    if target is None and role == IM_ROLE and d is not None:
+        target = d.manager()
+        if target is None:
+            why = f"neither {whose(role, ini)} nor the manager is running"
+        else:
+            absent = ini
+    instead = f", for {whose(role, ini)}, which isn't running" if absent else ""
     if target is not None and recorder and target.id == recorder:
-        sent_to, send = f"{target.id} ({target.describe()}, recorded it)", False
+        sent_to, send = f"{target.id} ({target.describe()}, recorded it{instead})", False
     elif target is not None:
-        sent_to, send = f"{target.id} ({target.describe()})", True
+        sent_to, send = f"{target.id} ({target.describe()}{instead})", True
     else:
-        sent_to, send = f"{whose(role, ini)}, pending ({why}): it gets it when it starts", False
+        sent_to, send = f"{whose(role, ini)}, pending ({why}): the first manager to start gets it", False
     closed = close(queue, item, body, status, answer, via, sent_to, now, decided_by, recorder,
                    delivered=target is not None)
     record, _ = loads(closed.read_text(encoding="utf-8"))
     record["id"], record["path"] = closed.stem, str(closed)
     raiser = item.get("raised_by") or ""
-    if raiser and (raiser == recorder or raised_by_it(item, role, ini, target.id if target is not None else "")):
+    if raiser and (raiser == recorder or raised_by_it(item, role, ini, "" if absent or target is None else target.id)):
         raiser = ""                              # nobody to relay it to
     if target is None:
         path = keep_pending(queue, closed, role, ini)
-        return (f"{status}: {closed}. {whose(role, ini)} isn't running ({why}): the answer waits in {path}, "
-                "and its hub delivers it when its session starts")
+        later = (f"the first of {whose(role, ini)} and the manager to start gets it" if role == IM_ROLE
+                 else "its hub delivers it when its session starts")
+        return f"{status}: {closed}. {whose(role, ini)} isn't running ({why}): the answer waits in {path}, and {later}"
     if not send:
+        if absent:
+            return (f"{status}: {closed}. Not sent: you are the manager and recorded it, and {whose(role, ini)} "
+                    f"isn't running: act on it, or start it with the answer (the {SKILL} skill)")
         relay = f"; relay it to {raiser}, which raised it (the {SKILL} skill)" if raiser else ""
         return f"{status}: {closed}. Not sent: you are {whose(role, ini)} and recorded it{relay}"
+    if absent:
+        deliver(home, herdr, spool, target, answer_message(record, target.id, MANAGER_ROLE, "", d, absent=absent))
+        return f"{status}: {closed}. Sent to {sent_to}"
     deliver(home, herdr, spool, target, answer_message(record, target.id, role, ini, d))
     return f"{status}: {closed}. Sent to {sent_to}" + (f", which relays it to {raiser}" if raiser else "")
 
@@ -1027,13 +1102,19 @@ def pending(queue: Path) -> List[dict]:
 
 
 def take_pending(home: Path, role: str, initiative: str, me: str, spool, d=None,
-                 now: Optional[datetime.datetime] = None) -> List[str]:
+                 now: Optional[datetime.datetime] = None, absent=()) -> List[str]:
     """Put the answers kept for this manager (role, initiative) into its own mailbox in the spool,
     oldest first, each once (its hub then pushes them into the session), and note in each item whom
-    it reached. `me` is the manager's terminal; `d`, the live agents, if known. The items' paths."""
+    it reached. `me` is the manager's terminal; `d`, the live agents, if known. `absent` (the
+    manager only): initiatives whose initiative manager isn't running, whose answers the manager
+    takes too, as answers it acts on or hands over (answer_message's `absent`). Each answer is
+    claimed by a rename, so of a manager and an initiative manager starting together only one gets
+    it. The items' paths."""
     queue = queue_dir(home)
-    mine = [p for p in pending(queue) if not p.get("error") and p["for"] == role
-            and (p.get("initiative") or "") == (initiative if role == IM_ROLE else "")]
+    absent = set(absent) if role == MANAGER_ROLE else set()
+    mine = [p for p in pending(queue) if not p.get("error") and (
+        (p["for"] == role and (p.get("initiative") or "") == (initiative if role == IM_ROLE else ""))
+        or (p["for"] == IM_ROLE and (p.get("initiative") or "") in absent))]
     done = []
     for entry in mine:
         path = Path(entry["path"])
@@ -1052,11 +1133,13 @@ def take_pending(home: Path, role: str, initiative: str, me: str, spool, d=None,
             continue
         record.update(id=closed.stem, path=str(closed))
         if spool.mark(f"attention-pending:{path.name}"):
-            spool.put(me, answer_message(record, me, role, initiative, d))
+            other = entry["initiative"] if entry["for"] != role else ""
+            spool.put(me, answer_message(record, me, role, initiative, d, absent=other))
             what = f"{me} ({whose(role, initiative)})" if d is None or d.get(me) is None else \
                 f"{me} ({d.get(me).describe()})"
+            what += f", for {whose(IM_ROLE, other)}, which wasn't running" if other else ", when it started"
             write(closed, {**{k: v for k, v in record.items() if k in FIELDS},
-                           "sent_to": f"{what}, when it started", "delivered": now_iso(now)}, body)
+                           "sent_to": what, "delivered": now_iso(now)}, body)
             done.append(str(closed))
         claimed.unlink()
     return done
