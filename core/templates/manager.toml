@@ -39,3 +39,11 @@ env = "{{env}}"
 access = "owner-session"
 # What the owner runs when there is no session (the manager hands it over in a command-for-owner pane)
 login = "{{login}}"
+
+[slack]
+# The Slack workspaces your sessions may use, each its own MCP server, and how: "write" (every
+# tool) or "read" (only the tools that read; for a client's workspace). The manager's sessions get
+# all of them; an initiative only those in its initiative.toml `slack` list. A Slack server not
+# listed here is refused everywhere. The hook that enforces it: `cos slack install` (guide section 16).
+# slack-shop = "write"
+# slack-acme-client = "read"

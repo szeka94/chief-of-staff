@@ -1,0 +1,6 @@
+id = "slack-scoping"
+question = "Keep each initiative to its own Slack workspaces, and your clients' workspaces read only, in every Claude session on this machine?"
+why = "Each Slack workspace is its own MCP server, usually at user scope, so every session sees every workspace: an agent on one client can read another's channels, and post in them."
+recommended = "Yes: list each Slack server in manager.toml under [slack] as \"write\" or \"read\" (read for a client's), add slack = [\"<server>\", …] to each initiative.toml that uses Slack, run cos check, then cos slack install (it shows the change to ~/.claude/settings.json). Check a folder with python3 core/bin/slack-guard.py --home . --explain <folder>."
+record_to = "manager.toml"
+done_when = "python3 core/bin/cos.py slack install --check >/dev/null"

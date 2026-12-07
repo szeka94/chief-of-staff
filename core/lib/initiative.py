@@ -9,6 +9,7 @@ charter. docs/design/cos-cli.md has the schema; in short:
     space_by = "services"              # the part whose command builds that space (default: cos does)
     launcher = "claude-shop --local"   # how its agents start; a part may override
     env      = { SHOP_ENV = "local" }  # for every part; a part's env is merged over it
+    slack    = ["slack-shop"]          # its Slack servers, from manager.toml [slack] (default: none)
 
     [parts.services]                   # a command part: `run` (+ `up`, `stop`, `wait`)
     [parts.agent]                      # an agent part: no `run` (`launcher`, `prompt`|`task`, `mcp`,
@@ -39,7 +40,7 @@ MANAGER = "manager"            # the one fixed part name: the initiative manager
 DEFAULT = "default"            # the profile `run` and `stop` use with no words
 WAIT = 60                      # default seconds `up` may take after `run`
 NAME = re.compile(r"[A-Za-z0-9_-]+")
-TOP_KEYS = ("folder", "repos", "space", "space_by", "launcher", "env", "parts", "profiles", "mcp")
+TOP_KEYS = ("folder", "repos", "space", "space_by", "launcher", "env", "slack", "parts", "profiles", "mcp")
 COMMAND_KEYS = ("run", "up", "stop", "wait", "tab", "folder", "env", "needs")
 AGENT_KEYS = ("launcher", "prompt", "task", "mcp", "tab", "folder", "env", "needs", "resume")
 
@@ -287,6 +288,7 @@ def load(home: Path, name: str) -> Initiative:
     ini.space_by = _string(raw, "space_by", "", ini)
     ini.launcher = _string(raw, "launcher", "", ini)
     ini.env = _env(raw.get("env", {}), "env", ini)
+    _slack(home, raw, ini)
 
     mcp = raw.get("mcp", {})
     if not isinstance(mcp, dict) or not all(isinstance(v, dict) for v in mcp.values()):
@@ -323,6 +325,27 @@ def load(home: Path, name: str) -> Initiative:
 
     _check_parts(ini)
     return ini
+
+
+def _slack(home: Path, raw: dict, ini: Initiative) -> None:
+    """Its `slack` list; each server must be one manager.toml [slack] lists."""
+    import slack
+    try:
+        mine = slack.initiative_slack(raw, "slack")
+    except ValueError as exc:
+        ini.problem(str(exc))
+        return
+    if not mine:
+        return
+    try:
+        known = slack.servers(home)
+    except slack.ConfigError as exc:
+        ini.problem(f"slack: {exc}")
+        return
+    for server in mine:
+        if server not in known:
+            ini.problem(f"slack: {server} is not in the manager's manager.toml [slack]; list it there "
+                        "as \"read\" or \"write\"")
 
 
 def _check_parts(ini: Initiative) -> None:

@@ -754,3 +754,35 @@ manager; `python3 core/bin/attention.py install-mod --check` says what is wrong.
 for `keys.json`: `attention:toggle` (what the palette does), `attention:open`, `attention:next`,
 `attention:prev`, `attention:discuss`, `attention:drop`, `attention:close` (ends Discuss).
 
+
+## 16. Slack: each initiative sees only its own workspaces
+
+Each Slack workspace is its own MCP server (the Slack MCP, signed in to that workspace), usually
+added at user scope, so every Claude session sees every workspace. Two lines in your own files
+narrow that down:
+
+```toml
+# manager.toml
+[slack]
+slack-shop = "write"
+slack-acme = "read"          # a client's workspace: read, never post
+
+# initiatives/shop/initiative.toml
+slack = ["slack-shop", "slack-acme"]
+```
+
+- The manager's own sessions get every listed server, at its mode. An initiative gets the servers
+  in its `slack` list (none without one). A `read` server allows only the tools that read.
+- A session belongs to an initiative by its folder: the initiative's `folder`, one of its `repos`,
+  its notes folder, or a git worktree of one of them. A folder that is no one's reads every listed
+  server, read only. A Slack server not in `[slack]` is refused everywhere.
+- The enforcement is a hook, `core/bin/slack-guard.py`, in your `~/.claude/settings.json`, so it
+  covers every session on the machine, ticket agents included. `cos slack install` adds it and shows
+  the change; `cos slack install --check` says whether it is there and current. Run it again after
+  adding a server whose name has no "slack" in it.
+- The sessions the manager starts (agent parts, `open_agent`, the Attention assistant) don't even
+  see the tools they may not use.
+- To see what a session in a folder may use, and what a call would get:
+  `python3 core/bin/slack-guard.py --home . --explain <folder> mcp__slack-acme__slack_send_message`.
+
+Design and the list of read tools: [design/slack.md](design/slack.md).

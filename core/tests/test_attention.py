@@ -1783,6 +1783,14 @@ class Assistant(SplitBase):
                          (address, session, out["brief"]))
         self.assertEqual(item["raised_by"], "t3")
 
+    def test_it_does_not_see_the_slack_tools_its_initiative_may_not_use(self) -> None:
+        (self.home / "manager.toml").write_text('[slack]\nslack-shop = "write"\nslack-acme = "read"\n')
+        toml = self.shop / "initiative.toml"
+        toml.write_text(toml.read_text().replace('launcher = "sh -l"', 'launcher = "sh -l"\nslack = ["slack-shop"]'))
+        out = self.discuss()
+        argv = self.opened()[0]["argv"]
+        self.assertEqual(argv[-2:], ["--disallowedTools=mcp__slack-acme__*", f"Read {out['brief']} and follow it."])
+
     def test_the_launcher_s_env_goes_first(self) -> None:
         toml = self.shop / "initiative.toml"
         toml.write_text(toml.read_text().replace('launcher = "sh -l"', 'launcher = "sh -l"\nenv = { SHOP_ENV = "local" }'))

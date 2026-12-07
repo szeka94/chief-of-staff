@@ -16,6 +16,9 @@
     cos status [<i>]           what runs: one line per initiative, or part by part
     cos new <i> [--folder F]   scaffold initiatives/<i>/ (charter, state, initiative.toml) and its space
     cos check [<i>]            validate initiative.toml (every initiative's when no name)
+    cos slack install [--check]
+                               add the Slack guard hook to ~/.claude/settings.json, showing the
+                               change (--check: only say whether it is there and current)
 
 A word is a part or a profile from initiatives/<i>/initiative.toml (docs/design/cos-cli.md has the
 schema). The manager's home is found from this file's place, or $MANAGER_HOME. A part Discuss moved
@@ -26,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import datetime
+import difflib
 import fcntl
 import json
 import os
@@ -46,6 +50,7 @@ import attention  # noqa: E402
 import hub  # noqa: E402
 import initiative as ini_lib  # noqa: E402
 import instance  # noqa: E402
+import slack  # noqa: E402
 import watch  # noqa: E402
 from herdr import Herdr, HerdrError, Snapshot, clean_env, pass_channels_warning  # noqa: E402
 from initiative import Initiative, Part  # noqa: E402
@@ -288,6 +293,7 @@ class Cos:
             if part.name == ini_lib.MANAGER:
                 cmd += home_args(cmd, ini.notes)
                 cmd += hub.claude_args(ini.notes)  # it talks to the manager through the hub
+            cmd += slack.hide_args(self.home, ini.name)   # the Slack tools it may not use, removed
         return (["env"] + env + cmd) if env else cmd
 
     def start_tab(self, ini: Initiative, part: Part, snap: Snapshot, argv: Optional[List[str]] = None,
@@ -820,6 +826,42 @@ def detach(cmd: List[str], env: dict, log: Path) -> None:
                          start_new_session=True, close_fds=True)
 
 
+def slack_install(home: Path, path: Path, check: bool, out) -> int:
+    """Put the Slack guard hook in the owner's settings (once, replacing an older copy), showing the
+    change; with check, only say whether it is there as it should be now."""
+    try:
+        config = slack.load(home)
+    except slack.ConfigError as exc:
+        print(f"cos slack: {exc}", file=out)
+        return 1
+    try:
+        text = path.read_text(encoding="utf-8") if path.exists() else "{}"
+        settings = json.loads(text or "{}")
+        if not isinstance(settings, dict):
+            raise ValueError("not a JSON object")
+    except (OSError, ValueError) as exc:
+        print(f"cos slack: {path} can't be read ({exc}); left it as it is", file=out)
+        return 1
+    want = slack.hook_entry(home, config)
+    wrong = slack.installed(settings, want)
+    if check:
+        print(f"cos slack: {wrong} ({path})" if wrong else f"cos slack: installed in {path}", file=out)
+        return 1 if wrong else 0
+    if not wrong:
+        print(f"cos slack: already installed in {path}; nothing changed", file=out)
+        return 0
+    new = json.dumps(slack.with_hook(settings, want), indent=2, ensure_ascii=False) + "\n"
+    old = text if path.exists() else ""
+    out.writelines(difflib.unified_diff(old.splitlines(True), new.splitlines(True), str(path), str(path)))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".cos-tmp")
+    tmp.write_text(new, encoding="utf-8")
+    os.replace(tmp, path)
+    print(f"cos slack: installed in {path}. Sessions started from now on run it before every Slack call.",
+          file=out)
+    return 0
+
+
 def manager_home(home: Path) -> Path:
     """The manager's home, also when $MANAGER_HOME names an initiative manager's (its shell's)."""
     try:
@@ -857,7 +899,12 @@ def main(argv=None) -> int:
     p.add_argument("--folder", help="the initiative's own folder (default: none, its notes folder)")
     p = sub.add_parser("check", help="validate initiative.toml (every initiative's when no name)")
     p.add_argument("initiative", nargs="?")
+    p = sub.add_parser("slack", help="the Slack guard hook in ~/.claude/settings.json (docs/design/slack.md)")
+    p.add_argument("action", choices=["install"])
+    p.add_argument("--check", action="store_true", help="only say whether it is installed and current; exit 1 if not")
     args = ap.parse_args(argv)
+    if args.cmd == "slack":
+        return slack_install(manager_home(HOME), slack.settings_path(), args.check, sys.stdout)
     cos = Cos(manager_home(HOME), me=os.environ.get("HC_TERMINAL_ID", ""))
     if args.cmd == "run":
         return cos.run(args.initiative, args.words, light=args.light)
