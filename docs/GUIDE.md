@@ -19,6 +19,27 @@ your attention. The manager is the one session you talk to about all of them:
 You can look away from any initiative and trust that nothing falls through. When you look back, one
 message tells you where things stand.
 
+**What it keeps track of**, in plain files it keeps up to date (section 5):
+- **The business:** your goals, your priorities, and what to say no to.
+- **People:** who owns what, how each person works best, open threads, what they promised and by
+  when. Your own notes, written from what you tell it and from your meetings.
+- **Commitments:** every promise made in a meeting, an email or a chat, by you or to you, tracked
+  until it's done.
+- **Rhythm:** a daily briefing, weekly priorities, meeting prep, a short brief before each 1:1.
+
+**It shapes itself.** You don't configure it. Tell it how you want things done ("brief me at 8",
+"never email clients without me", "track hiring as its own initiative"), and it works out where that
+belongs: its mission, an initiative's notes, a skill, or a signal. Then it changes itself and tells
+you what changed (section 10).
+
+**What makes it work:**
+1. **It acts on signals** (calendar, email, boards, CI, whatever you plug in) instead of waiting to
+   be asked. Silence is the default; it interrupts only for what matters (section 8).
+2. **Memory you own:** markdown files in git, on your machine. Readable, auditable, portable.
+3. **A clear trust model:** what it may do alone, hard limits, and nothing goes out (email,
+   messages, payments) until you say so (section 4).
+4. **It closes loops:** it hands real work to agents and follows it to the end (sections 7 and 12).
+
 ## 2. The layout
 
 ```
