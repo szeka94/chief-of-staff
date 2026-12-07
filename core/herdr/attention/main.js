@@ -634,14 +634,16 @@ export default class Attention extends View {
     return { choice: this.choice, answers, note: this.note ? this.note.value().trim() : "" };
   }
 
+  // Send what `args()` makes (an answer, a drop) to the CLI, one at a time. All of it runs in a
+  // task, whoever's cx started it: busy is set there and cleared whatever throws.
   act(label, args, cx, after) {
-    if (this.busy) return;
-    this.busy = true;
-    this.flash = { text: `${label}…`, error: false };
-    cx.notify();
     cx.spawn(async (cx) => {
+      if (this.busy) return;
+      this.busy = true;
       try {
-        const out = await this.cli_json(args);
+        this.flash = { text: `${label}…`, error: false };
+        cx.notify();
+        const out = await this.cli_json(await args());
         this.flash = { text: out.ok || "done", error: false };
         if (after) after(out, cx);
       } catch (e) {
@@ -665,19 +667,20 @@ export default class Attention extends View {
     return (text || "").trim();
   }
 
-  async submit(cx, drop) {
+  submit(cx, drop) {
     if (this.follow(cx) && !drop && this.selected) {       // what was picked was for another item
       this.flash = { text: "This is the item shown now: nothing was sent. Pick its answer, then Submit.", error: false };   // load() keeps it
       return;
     }
     const id = this.selected;
     if (!id || this.busy || this.gone?.id === id) return;
-    let token = "";
-    try { token = await this.token(); } catch { /* without it, an ordinary item is answered all the same */ }
-    const pass = token ? ["--panel-token", token] : [];
-    const args = drop ? ["drop", id, "--note", this.note ? this.note.value().trim() : "", ...pass]
-      : ["answer", id, "--data", JSON.stringify(this.payload()), ...pass];
-    this.act(drop ? "Dropping" : "Sending", args, cx, (_out, cx) => {
+    const args = drop ? ["drop", id, "--note", this.note ? this.note.value().trim() : ""]     // as shown at the click
+      : ["answer", id, "--data", JSON.stringify(this.payload())];
+    this.act(drop ? "Dropping" : "Sending", async () => {
+      let token = "";
+      try { token = await this.token(); } catch { /* without it, an ordinary item is answered all the same */ }
+      return token ? [...args, "--panel-token", token] : args;
+    }, cx, (_out, cx) => {
       const before = (this.items || []).map((i) => i.id), said = this.flash;
       this.items = (this.items || []).filter((i) => i.id !== id);
       this.moveOn(id, before, cx);
@@ -741,11 +744,19 @@ export default class Attention extends View {
       .text_color(color).text_size(small ? 10 : 10.5).font_medium().child(kind || "?");
   }
 
+  // A click's cx is good only until its handler returns: kept past an await, it throws (Herdr's
+  // stale context), and nothing reports it. So a button's action runs in a task, on the task's cx,
+  // and may await (send an answer, send an agent back, close the pane).
+  clicked(action) {
+    return (_e, cx) => { cx.spawn((cx) => action(cx)); };
+  }
+
   icon(t, id, glyph, tip, action) {
+    const click = this.clicked(action);
     return h_flex().id(id).size(24).flex_none().items_center().justify_center().rounded(6).text_color(t.dim)
       .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => { cx.stop_propagation(); action(cx); }).child(glyph);
+      .on_click((e, cx) => { cx.stop_propagation(); click(e, cx); }).child(glyph);
   }
 
   // --- the sidebar section --------------------------------------------------------------------------
@@ -924,7 +935,7 @@ export default class Attention extends View {
       .when(solid, (el) => el.bg(t.solid).text_color(t.solid_foreground).hover((s) => s.opacity(0.9)))
       .when(!solid, (el) => el.border_1().border_color(t.input).text_color(t.foreground).hover((s) => s.bg(t.hover)))
       .when(this.busy, (el) => el.opacity(0.5))
-      .tooltip(tip).on_click(action).child(label);
+      .tooltip(tip).on_click(this.clicked(action)).child(label);
     const d = this.discussing;
     const endable = Boolean(d && !d.here);
     const row = h_flex().px(22).pt(10).pb(this.flash?.text ? 4 : 10).gap(8).items_center().flex_wrap();
@@ -933,20 +944,20 @@ export default class Attention extends View {
     const buttons = gone
       ? row.child(button("attention-move-on", more ? "Next item" : "Close", true,
         `${more ? "On to the next item" : "Close Attention"}: what you typed here goes`,
-        (_e, cx) => this.moveOn(gone.id, gone.before, cx)))
+        (cx) => this.moveOn(gone.id, gone.before, cx)))
       : row
         .child(button("attention-submit", "Submit", true, "Send the answer to its initiative manager (or the manager), which relays it",
-          (_e, cx) => this.submit(cx, false)))
+          (cx) => this.submit(cx, false)))
         .child(endable && d.item === this.selected
           ? button("attention-discuss", "End", false, d.assistant ? "Close the assistant below (Discuss resumes it)"
             : d.resumed ? "Close the resumed conversation below"
-            : "Send the agent back to its own tab (closing its pane here would end it)", (_e, cx) => this.discuss(cx))
+            : "Send the agent back to its own tab (closing its pane here would end it)", (cx) => this.discuss(cx))
           : button("attention-discuss", "Discuss", false, "Talk it over with the agent that raised it (or an assistant in its initiative), below the item",
-            (_e, cx) => this.discuss(cx)))
+            (cx) => this.discuss(cx)))
         .child(button("attention-drop", "Drop", false, "Take it off the list; the agent is told",
-          (_e, cx) => this.submit(cx, true)))
+          (cx) => this.submit(cx, true)))
         .when(endable && d.item !== this.selected, (el) => el.child(button("attention-end", "End discussion",
-          false, "Send the agent below back to its own tab", (_e, cx) => this.sendBack(cx))));
+          false, "Send the agent below back to its own tab", (cx) => this.sendBack(cx))));
     return v_flex().flex_none().border_t(1).border_color(t.border).bg(t.chrome)
       .child(buttons)
       .when(Boolean(this.flash?.text), (el) => el.child(div().px(22).pb(10).text_size(12)
