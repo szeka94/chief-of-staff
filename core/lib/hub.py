@@ -256,7 +256,9 @@ class Folders:
 
 
 def discover(herdr, home: Path, git: Callable[[Path], GitInfo] = git_info) -> Directory:
-    """The live agents: the registry's labels where an agent has the hub, its place where not."""
+    """The live agents: the registry's labels where an agent has the hub, its place where not. An
+    agent Discuss moved below an Attention item is placed by the home on its labels (its space's and
+    tab's names), so an initiative manager there is still its initiative's."""
     snap = herdr.snapshot()
     registered = herdr.labeled()
     inis = initiatives(home)
@@ -269,7 +271,6 @@ def discover(herdr, home: Path, git: Callable[[Path], GitInfo] = git_info) -> Di
     found: List[Agent] = []
     for space in snap.spaces:
         sname = space.get("name") or ""
-        own = by_space.get(sname, "")           # the initiative whose own space this is
         placed: Optional[str] = None            # by folder, looked up once, when an agent needs it
         for tab in space.get("tabs", []):
             tname = tab.get("name") or ""
@@ -278,14 +279,18 @@ def discover(herdr, home: Path, git: Callable[[Path], GitInfo] = git_info) -> Di
                 labels = registered.get(tid, {})
                 if not term.get("app") and not labels:
                     continue                    # a shell or a server: not an agent
+                hname, htab = sname, tname      # its own place: where it is, or where Discuss took it from
+                if labels.get("attention.space_name") and labels.get("attention.name"):
+                    hname, htab = labels["attention.space_name"], labels["attention.name"]
+                own = by_space.get(hname, "")   # the initiative whose own space that is
                 ini = labels.get("cos.initiative") or own
-                if not ini and sname != MANAGER_SPACE:
+                if not ini and hname == sname != MANAGER_SPACE:
                     if placed is None:
                         placed = folders.initiative(snap.folders(space))
                     ini = placed
                 role = labels.get("cos.role") or (
-                    MANAGER if sname == MANAGER_SPACE and tname == MANAGER_TAB else
-                    INITIATIVE_MANAGER if own and ini == own and tname == im_tab.get(ini) else
+                    MANAGER if hname == MANAGER_SPACE and htab == MANAGER_TAB else
+                    INITIATIVE_MANAGER if own and ini == own and htab == im_tab.get(ini) else
                     TICKET_AGENT if ini else OTHER)
                 try:
                     pid = int(labels.get("cos.pid") or 0)

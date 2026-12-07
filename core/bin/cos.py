@@ -18,7 +18,8 @@
     cos check [<i>]            validate initiative.toml (every initiative's when no name)
 
 A word is a part or a profile from initiatives/<i>/initiative.toml (docs/design/cos-cli.md has the
-schema). The manager's home is found from this file's place, or $MANAGER_HOME.
+schema). The manager's home is found from this file's place, or $MANAGER_HOME. A part Discuss moved
+below an Attention item counts as running; stop and restart send it home first.
 """
 
 from __future__ import annotations
@@ -41,6 +42,7 @@ CODE = Path(os.path.abspath(__file__)).resolve().parents[2]      # this checkout
 HOME = Path(os.environ.get("MANAGER_HOME") or CODE)              # the manager's home: initiatives/
 sys.path.insert(0, str(CODE / "core" / "lib"))
 
+import attention  # noqa: E402
 import hub  # noqa: E402
 import initiative as ini_lib  # noqa: E402
 import instance  # noqa: E402
@@ -105,13 +107,46 @@ class Cos:
         if snap is None:
             return UNKNOWN, "no Herdr to look in"
         tab = snap.tab(ini.space, part.tab)
+        terms = snap.live_terminals(tab)
+        if not terms:
+            try:
+                away = attention.parked(self.herdr, snap, ini.space, part.tab)
+            except HerdrError as exc:
+                return UNKNOWN, f"can't tell whether Discuss moved it: {exc}"
+            if away:
+                return RUNNING, below(away) + (f", {away['status']}" if away["status"] else "")
         if tab is None:
             return STOPPED, f"no tab {part.tab}"
-        terms = snap.live_terminals(tab)
         if not terms:
             return STOPPED, f"tab {part.tab}, its program ended"
         status = ", ".join(sorted({t.get("status") or "" for t in terms} - {""}))
         return RUNNING, f"tab {part.tab}" + (f", {status}" if status else "")
+
+    def bring_home(self, ini: Initiative, part: Part, label: str, busy: str) -> bool:
+        """Send the part's agent back to its own tab when Discuss moved it below an Attention item,
+        so stop and restart act on it there, where they look (and restart reopens it). True when it
+        is in its own tab now, or was never away; False when it was left where it is, said why.
+        `busy`: refuse an agent that is working, with this hint ("": don't check)."""
+        snap = self.herdr.snapshot()
+        away = attention.parked(self.herdr, snap, ini.space, part.tab)
+        if away is None:
+            return True
+        if busy and away["status"] == "working" and away["terminal"] != self.me:
+            self.say(f"{label}: its agent is working {below(away)}; left it ({busy})")
+            return False
+        try:
+            attention.send_back(self.herdr, away["terminal"], self.sleep, self.clock)
+        except HerdrError as exc:
+            self.say(f"{label}: it is {below(away)} and didn't go back to tab {part.tab} ({exc}); "
+                     f"nothing done. End the discussion in the Attention pane, then try again")
+            return False
+        found = attention.locate(self.herdr.snapshot().spaces, away["terminal"])
+        if not found or found[0].get("name") != ini.space or found[1].get("name") != part.tab:
+            self.say(f"{label}: it was {below(away)} and didn't come back to tab {part.tab} in the "
+                     f"{ini.space} space; nothing done")
+            return False
+        self.say(f"{label}: it was {below(away)}; sent it back to tab {part.tab} first")
+        return True
 
     def load(self, name: str) -> Optional[Initiative]:
         ini = ini_lib.load(self.home, name)
@@ -205,6 +240,10 @@ class Cos:
                 state, why = self.state(ini, part, snap)
                 if state == RUNNING:
                     self.say(f"{name} {part.name}: already running ({why})")
+                    continue
+                if state == UNKNOWN:
+                    self.say(f"{name} {part.name}: not started, it may be running: {why}")
+                    failed.append(part.name)
                     continue
                 ok = self.start_tab(ini, part, snap) if part.in_tab else self.start_command(name, part)
             except HerdrError as exc:
@@ -368,6 +407,9 @@ class Cos:
         label = f"{ini.name} {part.name}"
         if not self.herdr.available():
             self.say(f"{label}: herdr-app and hc aren't on PATH; it runs in a Herdr tab")
+            return 1
+        if not self.bring_home(ini, part, label, "" if when_idle or force else
+                               "--when-idle waits, --force restarts it now"):
             return 1
         snap = self.herdr.snapshot()
         tab = snap.tab(ini.space, part.tab)
@@ -624,6 +666,8 @@ class Cos:
         if not self.herdr.available():
             self.say(f"{label}: herdr-app and hc aren't on PATH; can't close tab {part.tab}")
             return False
+        if not self.bring_home(ini, part, label, "" if force else "--force closes it"):
+            return False
         snap = self.herdr.snapshot()
         tab = snap.tab(ini.space, part.tab)
         if tab is None:
@@ -708,6 +752,13 @@ class Cos:
         self.say("Next: fill the charter, add the parts and a default profile to initiative.toml, "
                  f"then cos check {name}. Commit by name: git -C {self.home} add -- {' '.join(added)}")
         return 0
+
+
+def below(away: dict) -> str:
+    """Where Discuss put a part (attention.parked), in a few words."""
+    if not away["space"]:
+        return "moved out of its tab by Attention, in no tab now"
+    return f"below an Attention item in {away['space']} / {away['tab']}"
 
 
 def home_args(launcher: List[str], notes: Path) -> List[str]:
