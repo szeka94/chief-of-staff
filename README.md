@@ -12,7 +12,7 @@ agents for them. The agents aren't the bottleneck any more; your attention is. c
 manager between you and them: it keeps the picture, starts and follows the work, and brings you
 only the decisions that are yours.
 
-It is real: its author runs eight initiatives on it every day, from a product to client work to the
+It is real: its author runs nine initiatives on it every day, from a product to client work to the
 back office.
 
 It is not a framework for building agents. It's a manager for the agents you already run.
