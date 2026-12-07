@@ -1,9 +1,10 @@
 """Attention pending: an owner's answer has waited too long for the manager it is for.
 
 A default source, on the manager's side (in an initiative manager's home it does nothing). Every
-Attention answer goes to the item's initiative manager, or to the manager (core/lib/attention.py).
-When that manager isn't running, the answer waits in `attention/pending/`, and its hub delivers it
-when its session starts. This source is the backstop for a manager that doesn't start:
+Attention answer goes to the item's initiative manager, or to the manager (core/lib/attention.py);
+to the manager at once when that initiative manager isn't running. When nobody that can take it
+runs, the answer waits in `attention/pending/`, and the first manager's hub that may take it
+delivers it when its session starts. This source is the backstop for an answer nobody took:
 
     attention_pending   (important) an answer has waited WAIT seconds: for which item, for whom,
                         whether that manager runs, and what to do. Once per answer
@@ -83,9 +84,10 @@ class AttentionPending(Source):
             "which runs but hasn't taken it" if running else "which isn't running" if running is False
             else "running or not (Herdr can't tell)")
         if role == attention.IM_ROLE and not running:
-            action = (f"start it (the hub's `start` {ini} with words [\"manager\"], or `cos run {ini} manager`): "
-                      f"its hub delivers the answer when it starts. If it can't start, relay it yourself "
-                      f"(the attention-answer skill; the item: {entry['item']}), then delete {entry['path']}")
+            action = (f"your hub takes the answers of an initiative manager that isn't running, and didn't take "
+                      f"this one (a session of an older release: `cos restart`). Act on it yourself: the "
+                      f"attention-answer skill, step 2 (yours to do, or start {ini}'s manager with it: "
+                      f"{attention.start_im(ini)}; the item: {entry['item']}), then delete {entry['path']}")
         elif running:
             action = (f"its session has no hub of this release (restart it: `cos restart`), or no Herdr id; "
                       f"meanwhile relay it yourself (the attention-answer skill; the item: {entry['item']}), "

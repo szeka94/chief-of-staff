@@ -96,6 +96,7 @@ class Hub:
         self.prompts: Dict[str, dict] = {}       # request id -> {id: the item, blocked, clear}
         self.verdict: Callable[[str, str], None] = lambda request_id, behavior: None
         self.swept = False
+        self.left: set = set()        # pending answers for an initiative manager that runs: its own
         try:                          # which prompts are relayed: none unless the session is on the channel
             self.relay = attention.relay_rules(self.manager_home) if channel else []
         except (OSError, ValueError) as exc:
@@ -434,19 +435,36 @@ class Hub:
 
     def take_pending(self) -> int:
         """The answers kept for this manager while it wasn't running (attention.take_pending), put in
-        its own mailbox: the next pass pushes them into the session. A manager's session only."""
+        its own mailbox: the next pass pushes them into the session. A manager's session only. The
+        manager also takes those kept for an initiative manager that isn't running (the first of the
+        two to start gets it); one whose initiative manager runs is left to it, and not looked at
+        again (the attention_pending source is the backstop)."""
         if not self.me or self.role not in (MANAGER, INITIATIVE_MANAGER):
             return 0
         initiative = self.inst.initiative if self.role == INITIATIVE_MANAGER else ""
         queue = attention.queue_dir(self.manager_home)
-        if not any(p.get("for") == self.role and (p.get("initiative") or "") == initiative
-                   for p in attention.pending(queue)):
+        waiting = [p for p in attention.pending(queue) if not p.get("error")]
+        mine = any(p["for"] == self.role and (p.get("initiative") or "") == initiative for p in waiting)
+        theirs = [p for p in waiting if self.role == MANAGER and p["for"] == attention.IM_ROLE
+                  and p["name"] not in self.left]
+        self.left &= {p["name"] for p in waiting}
+        if not mine and not theirs:
             return 0                            # the usual case: one listing, nothing more
         try:
             d: Optional[Directory] = hub.discover(self.herdr, self.manager_home) if self.herdr.available() else None
         except (HerdrError, OSError, ValueError):
             d = None
-        return len(attention.take_pending(self.manager_home, self.role, initiative, self.me, self.spool, d))
+        absent = set()
+        if d is not None:                       # Herdr can't tell: leave them, look again next pass
+            for p in theirs:
+                if d.initiative_manager(p.get("initiative") or "") is None:
+                    absent.add(p.get("initiative") or "")
+                else:
+                    self.left.add(p["name"])    # its initiative manager runs: its own hub takes it
+        if not mine and not absent:
+            return 0
+        return len(attention.take_pending(self.manager_home, self.role, initiative, self.me, self.spool, d,
+                                          absent=absent))
 
     def attention(self, state: str = "open", initiative: str = "", limit: int = 20, id: str = "") -> str:
         me = self.me_or_role()

@@ -4,10 +4,11 @@
     attention.py list [--json]              every open item, newest first (the panel filters by initiative
                                             itself, when the owner asks it to)
     attention.py show <id> [--json]         one item, with its file as the panel shows it
-    attention.py answer <id> [--data JSON] [--panel-token T]
+    attention.py answer <id> [--data JSON] [--panel-token T | --by NAME]
                                             the answer, {choice, answers, note} (default: JSON on stdin);
-                                            a relayed permission prompt needs the panel's token
-    attention.py drop <id> [--note TEXT] [--panel-token T]
+                                            only with the panel's token is it the owner's (a relayed
+                                            permission prompt needs it); without, a shell's, or NAME's
+    attention.py drop <id> [--note TEXT] [--panel-token T | --by NAME]
     attention.py token                      make the panel's token if there is none (never prints it)
     attention.py discuss <id> [--into S:T --below P]
                                             the agent that raised it below the item (moved into tab T
@@ -318,6 +319,18 @@ def tab_ids(value: str):
     return space, tab
 
 
+def who_answers(token: str, by: str = "") -> Tuple[str, str]:
+    """(answered_via, decided_by) of an answer or a drop from this CLI. Only the panel is the owner,
+    and only its token shows it is the panel: without it, a shell decided (or whom `--by` names,
+    never the owner)."""
+    if attention.panel_ok(token):
+        return "panel", attention.OWNER
+    by = " ".join((by or "").split())
+    if by.lower() in (attention.OWNER, "the owner"):
+        raise ValueError("only the panel's click is the owner's: --by can't name the owner")
+    return attention.CLI, by or attention.SHELL
+
+
 def hub_parts():
     import hub
     from herdr import Herdr
@@ -338,14 +351,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     p = sub.add_parser("show")
     p.add_argument("id")
     p.add_argument("--json", action="store_true")
-    p = sub.add_parser("answer")
-    p.add_argument("id")
-    p.add_argument("--data", help="the answer as JSON (default: read from stdin)")
-    p.add_argument("--panel-token", default="", help="the panel's (a relayed permission prompt needs it)")
-    p = sub.add_parser("drop")
-    p.add_argument("id")
-    p.add_argument("--note", default="")
-    p.add_argument("--panel-token", default="", help="the panel's (a relayed permission prompt needs it)")
+    for name in ("answer", "drop"):
+        p = sub.add_parser(name)
+        p.add_argument("id")
+        if name == "answer":
+            p.add_argument("--data", help="the answer as JSON (default: read from stdin)")
+        else:
+            p.add_argument("--note", default="")
+        p.add_argument("--panel-token", default="",
+                       help="the panel's: only with it is the answer the owner's (a relayed permission prompt needs it)")
+        p.add_argument("--by", default="", help="without the panel's token: who decided (default: a shell)")
     sub.add_parser("token", help="make the panel's token in Herdr's home if there is none")
     p = sub.add_parser("discuss")
     p.add_argument("id")
@@ -458,13 +473,16 @@ def main(argv: Optional[List[str]] = None) -> int:
             out = attention.discuss(home, queue, args.id, herdr, spool, into=into, below=args.below)
             print(json.dumps(out, ensure_ascii=False))
             return 1 if "error" in out else 0
+        via, by = who_answers(args.panel_token, args.by)
         if args.command == "answer":
             payload = json.loads(args.data if args.data is not None else sys.stdin.read() or "{}")
-            text = attention.respond(home, queue, args.id, payload, False, "panel", herdr, spool,
-                                     panel_token=args.panel_token)
+            text = attention.respond(home, queue, args.id, payload, False, via, herdr, spool,
+                                     decided_by=by, panel_token=args.panel_token)
         else:
-            text = attention.respond(home, queue, args.id, {"note": args.note}, True, "panel", herdr, spool,
-                                     panel_token=args.panel_token)
+            text = attention.respond(home, queue, args.id, {"note": args.note}, True, via, herdr, spool,
+                                     decided_by=by, panel_token=args.panel_token)
+        if by != attention.OWNER:
+            text += f" (recorded as {by}'s, not the owner's: only the panel's click, with its token, is the owner's)"
         print(json.dumps({"ok": text}, ensure_ascii=False))
         return 0
     except (ValueError, OSError, UnicodeDecodeError, HerdrError) as exc:

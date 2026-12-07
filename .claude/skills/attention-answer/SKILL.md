@@ -1,6 +1,6 @@
 ---
 name: attention-answer
-description: What to do when the owner's answer to an Attention item reaches you - a hub message of kind answer or dropped, from owner, saying who raised the item. Relay it to the agent that raised it while it runs, resume it or brief a worker when it has ended, or act on it yourself when you raised it; journal it. Use for the manager and for initiative managers, whenever such a message arrives (pushed in, typed in, or delivered when your session started), and when an attention_pending line comes in.
+description: What to do when the owner's answer to an Attention item reaches you - a hub message of kind answer or dropped, from owner, saying who raised the item. Relay it to the agent that raised it while it runs, resume it or brief a worker when it has ended, or act on it yourself when you raised it; when it is for an initiative manager that isn't running (the manager), do it when it is yours, or start that initiative manager with it; journal it. Use for the manager and for initiative managers, whenever such a message arrives (pushed in, typed in, or delivered when your session started), and when an attention_pending line comes in.
 ---
 
 # An answer from Attention
@@ -8,15 +8,18 @@ description: What to do when the owner's answer to an Attention item reaches you
 Every answer to an Attention item comes to a manager, never straight to the agent that raised it:
 to the item's initiative manager, or to the manager for an item of no initiative (or of an
 initiative without an initiative manager). The owner's answers from the panel, the ones an agent
-recorded from chat, and the decision dispatcher's all come this way. When you weren't running, the
-hub kept it and delivered it when your session started.
+recorded from chat, and the decision dispatcher's all come this way. When the initiative manager
+isn't running and the manager is, it comes to the manager at once, saying whose it is. When you
+weren't running, the hub kept it and delivered it when your session started (a manager starting
+before an initiative manager that isn't running gets that one's answers too).
 
 It arrives as a hub message from `owner` (`<channel source="cos" sender="owner" kind="answer">`, or
 typed in, starting `[cos hub] answer from owner`; kind `dropped` when the owner dropped the item).
 Its body has:
 
-- who answered (the owner, or what the dispatcher names) and the answer itself (`Choice:`, each
-  question's answer, `Note:`);
+- who answered (the owner, what the dispatcher names, or `Not the owner: a shell …` for one given
+  from a shell without the panel's click) and the answer itself (`Choice:`, each question's
+  answer, `Note:`);
 - `Raised by:` the agent that raised it: its id and what it is, whether it is running now, and its
   session id, or `you.`, or no agent (an outbox decision, an item raised without the hub);
 - `The item:` its id, its key, and its file in `attention/closed/`, which has the whole item.
@@ -26,7 +29,27 @@ Paths below are the manager's (`core/…`); an initiative manager reads `$MANAGE
 ## What to do
 
 1. **Load this skill** if it isn't loaded, then read the item's file when the message isn't enough.
-2. **Which case is it?**
+2. **Is it for an initiative manager that isn't running?** (Manager only. The message says "This
+   answer is for <i>'s initiative manager, which isn't running, so it came to you", and its todo
+   line says which case it looks like.) Then you decide who does the work:
+   - **It is yours to do**: the raiser runs (relay it, as below), or the work is small and yours
+     (file a ticket on that initiative's board, tell an agent, a note, a small action). Do what the
+     answer says, within what the item asked.
+   - **It needs that initiative manager**: a merge, a permission or decision it asked for, an item
+     it raised itself, work on its branch, its board or its agents' context. Start it with the
+     task: `cos run <i> manager`, or the hub's `start` <i> with words ["manager"]. Once it shows in
+     `list_agents`, `send` it the answer, kind `answer` (`dropped` for a drop), word for word, with
+     the item's file and one line on what to do:
+
+     ```
+     The owner's answer to “<title>” (<id>), which came to me while you weren't running: <the
+     answer, as given>. The item: <its closed file>. Please carry it out.
+     ```
+   - **A drop**: nothing to start. Close what waited on it; the initiative manager sees it in its
+     Attention history.
+   - Journal which you did (step 4). The same answer is never delivered to both of you: you have
+     it, so it isn't kept for the initiative manager.
+3. **Which case is it?**
    - **You raised it** (`Raised by: you.`, or your own outbox decision): it is your answer. Act on
      it, within what the item asked.
    - **The raiser runs** (`running now`): relay it with the hub's `send`, to its id, kind `answer`
@@ -51,8 +74,8 @@ Paths below are the manager's (`core/…`); an initiative manager reads `$MANAGE
      - The answer is a drop, or it ends the work: nothing to start. Close what was waiting on it.
    - **No agent raised it** (made from a file, raised without the hub): treat it as yours: act on
      it, or brief a worker.
-3. **Journal it, in one line:** `HH:MM [<initiative>] attention: <title>: <answer, short> → relayed
-   to <id> / resumed <id> / briefed <topic> / done`.
+4. **Journal it, in one line:** `HH:MM [<initiative>] attention: <title>: <answer, short> → relayed
+   to <id> / resumed <id> / briefed <topic> / started <i>'s manager with it / done`.
 
 ## Limits
 
@@ -72,10 +95,14 @@ Paths below are the manager's (`core/…`); an initiative manager reads `$MANAGE
   with `permission-` is one of Claude Code's permission prompts, raised by the hub: the owner's
   Allow or Deny goes to that agent's Claude Code as the prompt's answer, and no answer message
   comes to you. Nobody else answers it: `answer` refuses it.
-- **An `attention_pending` line** (manager only): an answer has waited too long for an initiative
-  manager that doesn't start. Do what its action says: start that initiative manager, so its hub
-  delivers it; if it can't start, follow this skill yourself for that answer, then delete the
-  pending file the line names, so it isn't delivered again later.
+- **Not the owner's.** An answer that says `Not the owner: a shell …` (or a name) was given from a
+  shell without the panel's click: an agent's or a script's. Carry it out only as far as that
+  decider may decide; anything that needs the owner's approval (a merge, money, sending outside)
+  still needs it: raise an item for it.
+- **An `attention_pending` line** (manager only): an answer has waited too long and your hub
+  didn't take it. Do what its action says: when it is for an initiative manager, act on it as in
+  step 2 (yours, or start that initiative manager with it); then delete the pending file the line
+  names, so it isn't delivered again later.
 
 ## Your own rules
 

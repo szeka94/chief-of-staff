@@ -646,10 +646,17 @@ a question. **Attention** is one list of them, in Herdr. The design record is
   skill: it relays the answer to the agent with `send` while it runs, resumes it (`python3
   core/bin/attention.py resume <id>`) or briefs a new worker when it has ended, acts on it when it
   raised the item itself, and journals it. So it always knows what you decided. An answer it
-  recorded itself from your chat isn't sent back to it. When that manager isn't running, the
-  answer waits in `attention/pending/` and its hub delivers it when its session starts, oldest
-  first, once; the `attention_pending` source tells the manager of one that has waited 15 minutes.
-  The item's record says whom it went to (`sent_to`) and when it reached it (`delivered`).
+  recorded itself from your chat isn't sent back to it. When the initiative manager isn't running
+  and the manager is, the answer goes to the manager at once, saying whose it is: the manager does
+  it when the work is its own (a ticket, telling an agent, a small action), or starts that
+  initiative manager with the task and hands it the answer (a merge, a permission or decision it
+  asked for). When neither runs, the answer waits in `attention/pending/`, and the first of the two
+  to start gets it, oldest first, once; the `attention_pending` source tells the manager of one
+  that has waited 15 minutes. The item's record says whom it went to (`sent_to`) and when it
+  reached it (`delivered`).
+- **Only your click is yours.** `attention.py answer` and `drop` count as yours only with the
+  panel's token, which the panel passes. Run from a shell without it, they are recorded as a
+  shell's (`answered_via: cli`, or the name `--by` gives), and the manager is told it wasn't you.
 - **A permission prompt is an item too, and your click answers it.** When an agent with the hub
   stops at one of Claude Code's own permission prompts that the manager's `manager.toml` names, its hub raises
   the prompt in Attention:
@@ -713,7 +720,8 @@ The panel is the Herdr mod in `core/herdr/attention/`; `bin/manager` links it in
 on every run (`python3 core/bin/attention.py install-mod`, which also reloads it). It only draws:
 every read and write is `core/bin/attention.py` (`list`, `show`, `answer`, `drop`, `discuss`,
 `back`, `visitors`, `raise`, `token`; `resume` is the managers'). `answer` and `drop` carry the
-panel's token (`--panel-token`), which install-mod makes in Herdr's home. When it can't show the list it says "unknown", in plain words (a
+panel's token (`--panel-token`), which install-mod makes in Herdr's home: it is what makes them
+yours. When it can't show the list it says "unknown", in plain words (a
 panel and a CLI from different releases say so), and the `attention_health` source tells the
 manager; `python3 core/bin/attention.py install-mod --check` says what is wrong. Key commands
 for `keys.json`: `attention:toggle` (what the palette does), `attention:open`, `attention:next`,
