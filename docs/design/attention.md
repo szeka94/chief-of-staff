@@ -630,5 +630,13 @@ an agent of the item's initiative whose one job is to talk the item over with th
   `discuss` did nothing. Next, prev and a pane just opened now select the item themselves, and
   Discuss, Drop and Submit catch up with the item shown before they act. Submit, whose answer was
   picked for the item before, sends nothing then and says so.
+- **Work a click starts runs in `cx.spawn`, never on the click's cx past an await.** Herdr's cx for
+  a click is good only until the handler returns; kept past an await it throws, and a handler's
+  promise isn't adopted, so nothing reports it. The relay's token read put an await before Submit
+  and Drop sent anything: they did nothing, the pane stayed busy, and every button after them did
+  nothing too (End and × had the same flaw, after the CLI call). Every button's action now runs in
+  a task on the task's cx, and the answer's busy is set and cleared inside its task.
+  `core/tests/test_attention_mod.py` clicks the buttons under Node with a cx that goes stale as
+  Herdr's does.
 - **Items made automatically (agents Herdr shows as waiting), TODO.md, remote machines and a browser
   page are out of scope.**
