@@ -276,18 +276,23 @@ class InitiativeWatchdogTest(Base):
         self.assertEqual(len(self.watchdog({}).poll({})), 1, report)
 
     def test_its_session_is_the_terminal_that_names_its_home(self) -> None:
-        """It runs in the initiative's own folder, like its workers: `--add-dir <home>` tells it."""
+        """It runs in the initiative's own folder, like its workers: `--add-dir <home>` tells it, or
+        `--add-dir=<home>`."""
         repo = self.root / "shop"
         repo.mkdir()
+        blog = self.root / "blog-home"
+        blog.mkdir()
         fake = self.root / "bin" / "hc"
         fake.parent.mkdir()
         terminals = [
             {"address": "t1", "agent": "claude-code", "state": "live", "status": "working", "cwd": str(repo)},
             {"address": "t2", "agent": "claude-code", "state": "live", "status": "idle", "cwd": str(repo)},
             {"address": "t3", "agent": "zsh", "state": "live", "cwd": str(self.shop)},
+            {"address": "t4", "agent": "claude-code", "state": "live", "status": "idle", "cwd": str(repo)},
         ]
         argv = {"t1": ["claude", "Read .manager/briefs/x.md and follow it."],
-                "t2": ["claude", "--add-dir", str(self.shop), "--settings", str(self.shop / "s.json")]}
+                "t2": ["claude", "--add-dir", str(self.shop), "--settings", str(self.shop / "s.json")],
+                "t4": ["claude", f"--add-dir={blog}"]}
         fake.write_text("#!%s\nimport json, sys\n"
                         "if sys.argv[1] == 'ls':\n    print(json.dumps({'terminals': %r}))\n"
                         "else:\n    print(json.dumps({'foreground': {'argv': %r[sys.argv[2]]}}))\n"
@@ -301,6 +306,7 @@ class InitiativeWatchdogTest(Base):
             os.environ["PATH"] = path
         self.assertEqual(sessions[os.path.realpath(self.shop)]["address"], "t2")
         self.assertEqual(sessions[os.path.realpath(repo)]["address"], "t1")
+        self.assertEqual(sessions[os.path.realpath(blog)]["address"], "t4")
         self.quiet_for(2 * 3600)
         self.assertIn("session idle (t2)", self.watchdog(sessions).poll({})[0].text)
 
