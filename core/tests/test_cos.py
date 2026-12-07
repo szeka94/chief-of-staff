@@ -124,9 +124,10 @@ class FakeHerdr:
     def labels_of(self, address):
         return dict(self.labels.get(address, {}))
 
-    def labeled(self):
+    def labeled(self, label="cos=1"):
+        key, value = label.split("=", 1)
         live = self.snapshot().live
-        return {a: dict(l) for a, l in self.labels.items() if l.get("cos") == "1" and a in live}
+        return {a: self.labels_of(a) for a, l in self.labels.items() if l.get(key) == value and a in live}
 
     def tabs(self, space):
         s = next((s for s in self.spaces if s["name"] == space), None)

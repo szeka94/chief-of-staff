@@ -514,8 +514,9 @@ pull and `./bin/manager` are enough.
 `discuss <id> --into S:T --below P` (S and T the space and tab of the Attention pane, P the pane):
 
 1. records where the agent is on its own terminal: `attention.space`, `attention.tab`,
-   `attention.index` (its tab's place, 1 = first) and `attention.name` (empty for a tab Herdr
-   names by its place);
+   `attention.index` (its tab's place, 1 = first), `attention.name` (empty for a tab Herdr
+   names by its place) and `attention.space_name` (the space's name: the space may close behind
+   it, and `cos` and the hub know a space by its name);
 2. `terminal.park`s it (its pane goes, it keeps running; a tab left empty closes) and waits until
    Herdr has let go of it (its `herdr.tab` label is gone);
 3. focuses the Attention pane (`pane.focus`) and `terminal.keep`s the agent "down" of it: below the
@@ -553,9 +554,14 @@ While it is there:
   stop it: closing a terminal pane calls no mod. So the pane's name, the flash line and End next
   to Submit say it;
 - the agent's `herdr.space` is the owner's space. The hub knows the agents it registered by their
-  `cos.*` labels, so they are found as before; an unregistered one counts as that space's until it
-  is back;
-- `cos run` doesn't see the initiative manager's tab while it is moved (don't start one then).
+  `cos.*` labels, and places one whose labels don't name its initiative by its home
+  (`attention.space_name` and `attention.name`), so an initiative manager below an item is still
+  its initiative's; an unregistered one counts as that space's until it is back;
+- `cos` counts a part below an item as running, by the same home labels: `cos status` says
+  "running (below an Attention item in <space> / <tab>)" and `cos run` doesn't start a second one.
+  `cos stop` and `cos restart` send it home first (`back`), then close or reopen its tab as usual;
+  a working agent is left below without `--force` (restart: or `--when-idle`), and one that doesn't
+  get home is left where it is, with nothing done.
 
 ## Starting a stopped initiative manager
 
@@ -707,6 +713,13 @@ an agent of the item's initiative whose one job is to talk the item over with th
   else a worker resumed; else the assistant. The start doesn't block the pane, since a stack can
   take a minute. `resume = false` is honoured wherever a conversation is resumed, and a
   reopened conversation must last 2 s.
+- **A part below an item is running, and goes home before cos stops it (2026-12-07).** `cos
+  status` looked for an initiative manager in its own tab only, so one Discuss had moved below an
+  item read "stopped, no tab", and `cos run` would have started a second one. cos now finds it by
+  its home labels (`attention.parked`); the space's name joined them because Herdr closes a space
+  whose last tab went. For `stop` and `restart` the choice was sending it home first or refusing:
+  home first, since `restart` reopens the tab where it was anyway and the owner asked for the stop
+  or restart, not for the discussion to go on; a working agent and a failed move still refuse.
 - **A raiser is told once per discussion.** The hub's "discussing" fyi woke an initiative manager
   four times in a few minutes when the owner clicked Discuss again on the item it was already
   discussing. The terminal now keeps the item it was last told about (`attention.told`), and

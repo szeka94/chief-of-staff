@@ -26,6 +26,7 @@ import attention  # noqa: E402
 import hub  # noqa: E402
 import instance  # noqa: E402
 from test_cos import Clock, FakeHerdr  # noqa: E402
+from test_cos import cos as cos_bin  # noqa: E402
 from test_cos_mcp import OLD, Base, cos_mcp  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("attention_cli", ROOT / "core" / "bin" / "attention.py")
@@ -2071,3 +2072,117 @@ class NoResumeLaunchers(SplitBase):
         self.assertIn(f"Its assistant didn't start either: {MovingHerdr.REFUSED}", out["error"])
         item, _ = attention.load(self.queue, "shop.pricing-page")
         self.assertNotIn("assistant_session", item)                      # nothing to resume next time
+
+
+class CosParked(SplitBase):
+    """`cos` on a part Discuss moved below an Attention item: shop's initiative manager (t2, tab im)
+    sits in the owner's tab (desk). It runs: status says where, run starts no second one, stop and
+    restart send it home first, and the hub still finds it as shop's initiative manager."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.raise_as("t2", agent=False, opened_by="", key="launch", kind="question")
+        self.herdr.labels["t2"]["cos.session"] = "sess-im"
+        self.out = io.StringIO()
+        self.cos = cos_bin.Cos(self.home, herdr=self.herdr, out=self.out, child_out=-3,
+                               sleep=self.clock.sleep, clock=self.clock)
+
+    def park(self) -> None:
+        self.assertEqual(self.discuss("shop.launch")["moved"], "t2")
+        self.assertEqual(self.tabs(hub.MANAGER_SPACE)[1], ("desk", ["t2"]))
+        self.assertEqual(self.herdr.labels["t2"]["attention.space_name"], "shop")
+
+    def said(self) -> str:
+        return self.out.getvalue()
+
+    def test_status_says_it_runs_below_the_item(self) -> None:
+        self.park()
+        self.assertEqual(self.cos.status_one("shop"), 0)
+        self.assertIn(f"manager  running  agent, below an Attention item in {hub.MANAGER_SPACE} / desk", self.said())
+        self.cos.status(None)
+        self.assertIn("shop  2/2 running (manager, web)", self.said())
+
+    def test_run_starts_no_second_one(self) -> None:
+        self.park()
+        self.assertEqual(self.cos.run("shop", ["manager"], light=True), 0)
+        self.assertIn("shop manager: already running (below an Attention item in", self.said())
+        self.assertFalse([c for c, _ in self.herdr.calls if c in ("tab.new", "space.new")])
+
+    def test_its_space_closed_behind_it(self) -> None:
+        shop = next(s for s in self.herdr.spaces if s["name"] == "shop")
+        shop["tabs"] = shop["tabs"][:1]                                    # im was the space's only tab
+        self.park()
+        self.herdr.spaces.remove(shop)                                     # Herdr closes a space left empty
+        self.assertEqual(self.cos.state(self.cos.load("shop"), self.cos.load("shop").parts["manager"],
+                                        self.herdr.snapshot())[0], cos_bin.RUNNING)
+
+    def test_only_its_own_initiative_s_tab(self) -> None:
+        self.park()
+        self.herdr.labels["t2"]["attention.space_name"] = "blog"          # a tab named im in another space
+        self.cos.status_one("shop")
+        self.assertIn("manager  stopped  agent, no tab im", self.said())
+
+    def test_a_move_made_before_the_space_name_label(self) -> None:
+        self.park()
+        del self.herdr.labels["t2"]["attention.space_name"]               # found by the open space's id
+        self.cos.status_one("shop")
+        self.assertIn("manager  running  agent, below an Attention item", self.said())
+
+    def test_back_home_it_is_in_its_tab_again(self) -> None:
+        self.park()
+        self.back()
+        self.cos.status_one("shop")
+        self.assertIn("manager  running  agent, tab im", self.said())
+
+    def test_stop_sends_it_home_then_closes_its_tab(self) -> None:
+        self.park()
+        self.assertEqual(self.cos.stop("shop", ["manager"]), 0)
+        self.assertIn(f"shop manager: it was below an Attention item in {hub.MANAGER_SPACE} / desk; "
+                      "sent it back to tab im first", self.said())
+        self.assertIn("shop manager: stopped (closed tab im)", self.said())
+        self.assertNotIn("im", [t for t, _ in self.tabs("shop")])
+        self.assertEqual(self.tabs(hub.MANAGER_SPACE)[1], ("desk", []))
+        self.assertNotIn("t2", self.herdr.snapshot().live)
+
+    def test_stop_leaves_a_working_one_below_without_force(self) -> None:
+        self.park()
+        self.herdr.statuses["t2"] = "working"
+        self.assertEqual(self.cos.stop("shop", ["manager"]), 1)
+        self.assertIn(f"its agent is working below an Attention item in {hub.MANAGER_SPACE} / desk; "
+                      "left it (--force closes it)", self.said())
+        self.assertEqual(self.tabs(hub.MANAGER_SPACE)[1], ("desk", ["t2"]))
+        self.assertEqual(self.cos.stop("shop", ["manager"], force=True), 0)
+        self.assertNotIn("t2", self.herdr.snapshot().live)
+
+    def test_restart_sends_it_home_then_reopens_its_tab(self) -> None:
+        self.park()
+        self.assertEqual(self.cos.restart("shop", []), 0, self.said())
+        self.assertIn("sent it back to tab im first", self.said())
+        self.assertIn("shop manager: resuming conversation sess-im", self.said())
+        self.assertEqual(self.tabs(hub.MANAGER_SPACE)[1], ("desk", []))
+        im = self.tabs("shop")[0]
+        self.assertEqual(im[0], "im")
+        self.assertNotEqual(im[1], ["t2"])                                # a new terminal, on its conversation
+        self.assertIn("--resume=sess-im", self.herdr.tab_argv("shop", "im"))
+
+    def test_restart_leaves_a_working_one_below(self) -> None:
+        self.park()
+        self.herdr.statuses["t2"] = "working"
+        self.assertEqual(self.cos.restart("shop", []), 1)
+        self.assertIn("left it (--when-idle waits, --force restarts it now)", self.said())
+        self.assertEqual(self.tabs(hub.MANAGER_SPACE)[1], ("desk", ["t2"]))
+
+    def test_a_home_that_will_not_take_it_back_leaves_it_below(self) -> None:
+        self.park()
+        with mock.patch.object(attention, "send_back", side_effect=cos_bin.HerdrError("no such tab")):
+            self.assertEqual(self.cos.stop("shop", ["manager"]), 1)
+        self.assertIn("didn't go back to tab im (no such tab); nothing done", self.said())
+        self.assertEqual(self.tabs(hub.MANAGER_SPACE)[1], ("desk", ["t2"]))
+
+    def test_the_hub_finds_it_as_shop_s_initiative_manager(self) -> None:
+        self.park()
+        self.assertNotIn("cos.initiative", self.herdr.labels["t2"])     # placed by its home, not its labels
+        im = hub.discover(self.herdr, self.home).initiative_manager("shop")
+        self.assertEqual((im.id, im.space, im.tab), ("t2", hub.MANAGER_SPACE, "desk"))
+        self.herdr.labels["t2"]["cos.initiative"] = "shop"               # as cos-mcp registers it today
+        self.assertEqual(hub.discover(self.herdr, self.home).initiative_manager("shop").id, "t2")

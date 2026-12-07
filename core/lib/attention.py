@@ -1703,10 +1703,11 @@ def tell_manager(home: Path, herdr, spool, d, item: dict, address: str, brief: P
 # again, then its own space and tab named in its labels (herdr.space, herdr.tab): Herdr shows a
 # terminal without a pane in the tab those name, and remakes a tab that closed with the same id,
 # last in its space, so it is renamed and moved to where it was. Where it was is kept on the
-# terminal (HOME_LABELS), so it can go back from any process, after a restart too. A conversation
-# Discuss resumed (RESUMED, the tab it was opened in) has no home: it is closed instead.
+# terminal (HOME_LABELS), so it can go back from any process, after a restart too, and so `cos` can
+# tell a part that is away from one that stopped (`parked`). A conversation Discuss resumed
+# (RESUMED, the tab it was opened in) has no home: it is closed instead.
 
-HOME_LABELS = ("attention.space", "attention.tab", "attention.index", "attention.name")
+HOME_LABELS = ("attention.space", "attention.tab", "attention.index", "attention.name", "attention.space_name")
 RESUMED = "attention.resumed"
 TOLD = "attention.told"                 # the item a running raiser was last told it is discussing
 PANE_WARNING = "closing ends it; End sends it back"
@@ -1769,7 +1770,8 @@ def move_below(herdr, terminal: str, space: str, tab: str, pane: str = "", sleep
     if not herdr.labels_of(terminal).get("attention.tab"):        # a second move keeps the first home
         name = home_tab.get("name") or ""
         herdr.label(terminal, {"attention.space": home_space.get("id", ""), "attention.tab": home_tab.get("id", ""),
-                               "attention.index": str(index), "attention.name": "" if name == str(index) else name})
+                               "attention.index": str(index), "attention.name": "" if name == str(index) else name,
+                               "attention.space_name": home_space.get("name") or ""})
     _park(herdr, terminal, sleep, clock)
     if pane:
         herdr.do("pane.focus", {"pane": pane})
@@ -1820,6 +1822,28 @@ def send_back(herdr, terminal: str, sleep=time.sleep, clock=time.monotonic) -> s
             herdr.do("tab.move", {"id": tab, "index": min(index, len(found[0].get("tabs", [])))})
     herdr.label(terminal, {k: "" for k in HOME_LABELS + (TOLD,)})
     return ""
+
+
+def parked(herdr, snap, space: str, tab: str) -> Optional[dict]:
+    """The running terminal Discuss moved out of the tab named `tab` in the space named `space`, while
+    it is still away: {"terminal", "space", "tab" (the names of where it is now, "" for both when it
+    has no pane), "status"}; None when there is none. Its home tab is usually gone (Herdr closes a
+    tab left empty, and a space with no tab), so it is found by the names on its labels: the tab's
+    (attention.name), and the space's (attention.space_name; for a move made before that label, the
+    id of a space still open by that name)."""
+    open_ids = {s.get("id") for s in snap.spaces if s.get("name") == space}
+    for address, labels in herdr.labeled(f"attention.name={tab}").items():
+        named = labels.get("attention.space_name")
+        if address not in snap.live or not (named == space if named else labels.get("attention.space") in open_ids):
+            continue
+        found = locate(snap.spaces, address)
+        if found and found[1].get("id") == labels.get("attention.tab"):
+            continue                                   # back home already
+        where, there, _ = found or ({}, {}, 0)
+        term = next((t for t in there.get("terminals", []) if t.get("terminal") == address), {})
+        return {"terminal": address, "space": where.get("name") or "", "tab": there.get("name") or "",
+                "status": term.get("status") or ""}
+    return None
 
 
 def visitors(herdr, space: str, tab: str) -> List[str]:

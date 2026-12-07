@@ -127,10 +127,11 @@ class Herdr:
         """One terminal's labels."""
         return dict(self._call("hc", "get", address, "--json").get("labels") or {})
 
-    def labeled(self) -> Dict[str, Dict[str, str]]:
-        """The live terminals the hub registered (label cos=1): address → their labels."""
+    def labeled(self, label: str = "cos=1") -> Dict[str, Dict[str, str]]:
+        """The live terminals carrying a label (`key=value`; by default the hub's registry, cos=1):
+        address → their labels."""
         out = {}
-        for t in self._call("hc", "ls", "--json", "--label", "cos=1").get("terminals", []):
+        for t in self._call("hc", "ls", "--json", "--label", label).get("terminals", []):
             address = t.get("address")
             if address and t.get("state", "live") == "live":
                 out[address] = self.labels_of(address)
