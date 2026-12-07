@@ -3,6 +3,10 @@
 ## TL;DR
 One AI manager you talk to about everything you run, so your attention goes only where it's needed.
 
+![Attention: items land in one list, Discuss brings the agent below the item, it updates the item, you answer, and the manager relays it](docs/attention-demo.gif)
+
+*Attention, in 30 seconds. The agents in this demo are scripted.*
+
 **Requirements:** macOS (Apple silicon) or Linux, [Claude Code](https://claude.com/claude-code),
 the [Herdr](https://herdr.dev) GUI (`/install` installs it), git, and python3 3.9 or newer.
 Optional: a secrets manager CLI (Infisical, 1Password, Doppler or Bitwarden).
