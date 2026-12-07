@@ -793,60 +793,20 @@ class AttentionTool(AttentionBase):
             self.hub(self.home, "t1").call("attention", {"state": "closed"})
 
 
-class Discuss(AttentionBase):
-    def setUp(self) -> None:
-        super().setUp()
-        self.raise_as("t3")
-
-    def test_a_running_agent_is_shown_and_told(self) -> None:
-        out = attention.discuss(self.home, self.queue, "shop.pricing-page", self.herdr, self.spool)
-        self.assertEqual((out["show"], out["space"], out["tab"]), ("t3", "shop", "review"))
-        msg = self.messages("t3")[-1]
-        self.assertEqual((msg["from"], msg["kind"]), ("owner", "fyi"))
-        self.assertIn("shop.pricing-page", msg["body"])
-
-    def test_an_ended_agent_is_resumed_beside_the_item_with_the_hub(self) -> None:
-        self.herdr.dead.add(self.tab_id("review"))
-        out = attention.discuss(self.home, self.queue, "shop.pricing-page", self.herdr, self.spool)
-        command, args = self.herdr.calls[-1]
-        self.assertEqual(command, "terminal.open")
-        self.assertEqual((args["place"], args["folder"]), ("right", os.getcwd()))
-        argv = args["argv"]
-        self.assertEqual(argv[:4], ["sh", "-l", "--resume", "sess-123"])     # shop's launcher is "sh -l"
-        self.assertIn(hub.CHANNELS, argv)
-        cfg = json.loads(next(a for a in argv if a.startswith("--mcp-config="))[len("--mcp-config="):])
-        self.assertIn("--agent", cfg["mcpServers"]["cos"]["args"])
-        self.assertEqual(cfg["mcpServers"]["cos"]["args"][-2:], ["--opened-by", "t2"])
-        self.assertEqual(out["argv"], argv)
-
-    def test_without_a_session_id_an_assistant_starts_instead(self) -> None:
-        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": ""}):
-            self.raise_as("t5", opened_by="", key="other")
-        self.herdr.dead.add(self.tab_id("draft"))
-        out = attention.discuss(self.home, self.queue, "blog.other", self.herdr, self.spool)
-        self.assertEqual(out["assistant"], "new")
-        self.assertEqual(self.herdr.calls[-1][0], "terminal.open")
-
-
 class MovingHerdr(FakeHerdr):
-    """FakeHerdr with Herdr's park, keep and adoption: `terminal.park` takes a terminal's pane away (a
-    tab left with nothing closes, unless a mod pane holds it: `mod_tabs`); `terminal.keep` (and
-    `terminal.open`) puts one in the focused pane's tab (`pane.focus`); setting herdr.space and
-    herdr.tab on a terminal without a pane shows it there, in a tab remade with that id, last and
-    unnamed, when it is gone. `stuck`: parking never finishes."""
+    """FakeHerdr with panes, and Herdr's park, keep and adoption (what an earlier release's Discuss
+    moved agents with). A new tab's terminal has a pane; `pane.close` and `terminal.kill` take it
+    away, and a tab left with nothing closes (unless a mod pane holds it: `mod_tabs`), and a space
+    with no tab. `terminal.park` takes a terminal's pane away; `terminal.keep` puts one in the
+    focused pane's tab (`pane.focus`); setting herdr.space and herdr.tab on a terminal without a
+    pane shows it there, in a tab remade with that id, last and unnamed, when it is gone.
+    `exits`: a new tab's program exits at once (a launcher refusing its arguments)."""
 
     mod_tabs = ()
     mod_panes = {}               # a mod pane's id → its tab (the Attention pane)
     focused_tab = ""
-    stuck = False
-    exits = False                # terminal.open: its program exits at once (a launcher refusing its arguments)
+    exits = False
     REFUSED = "claude-shop-pm: --resume refused: the initiative manager always starts a new session"
-
-    def snapshot(self):
-        snap = super().snapshot()
-        for address in getattr(self, "finished", ()):
-            snap.live.pop(address, None)
-        return snap
 
     def where(self, address):
         for s in self.spaces:
@@ -863,7 +823,26 @@ class MovingHerdr(FakeHerdr):
             out.update({"herdr.space": found[0]["id"], "herdr.tab": found[1]["id"]})
         return out
 
+    def drop(self, test) -> None:
+        """Take away the terminals `test` picks; close the tabs and spaces left empty."""
+        for s in self.spaces:
+            for t in s["tabs"]:
+                t["terminals"] = [x for x in t["terminals"] if not test(x)]
+            s["tabs"] = [t for t in s["tabs"] if t["terminals"] or t["id"] in self.mod_tabs]
+        self.spaces = [s for s in self.spaces if s["tabs"]]
+
     def do(self, command, args):
+        if command in ("tab.new", "space.new"):
+            out = super().do(command, args)
+            space = next(s for s in self.spaces if s["name"] == args["name"]) if command == "space.new" else \
+                next(s for s in self.spaces if s["id"] == args["space"])
+            tab = space["tabs"][-1]
+            for term in tab["terminals"]:
+                term["pane"] = f"p-{term['terminal']}"
+                if self.exits:
+                    self.dead.add(tab["id"])
+                    self.screens[term["terminal"]] = f"\n{self.REFUSED}\n\n"
+            return out
         if command == "pane.focus":
             self.calls.append((command, args))
             if args.get("pane") in self.mod_panes:
@@ -875,28 +854,22 @@ class MovingHerdr(FakeHerdr):
                 if found:
                     self.focused_tab = found[1]["id"]
             return {"ok": True}
-        if command in ("terminal.keep", "terminal.open"):
+        if command == "terminal.keep":
             self.calls.append((command, args))
             tab = next(t for s in self.spaces for t in s["tabs"] if t["id"] == self.focused_tab)
-            if command == "terminal.keep":
-                address = args["terminal"]
-                term = self.parked.pop(address)
-            else:
-                address, term = f"t-open{len(self.calls)}", {"terminal": f"t-open{len(self.calls)}", "status": None}
-                if self.exits:
-                    self.finished = getattr(self, "finished", set()) | {address}
-                    self.screens[address] = f"\n{self.REFUSED}\n\n"
-            tab["terminals"].append({**term, "pane": f"{command}:p:{address}"})
-            return {"terminal": address} if command == "terminal.open" else {"pending": True}
+            tab["terminals"].append({**self.parked.pop(args["terminal"]), "pane": f"keep:p:{args['terminal']}"})
+            return {"pending": True}
         if command == "pane.close":
             self.calls.append((command, args))
-            for s in self.spaces:
-                for t in s["tabs"]:
-                    t["terminals"] = [x for x in t["terminals"] if x.get("pane") != args["pane"]]
+            self.drop(lambda x: x.get("pane") == args["pane"])
+            return {"ok": True}
+        if command == "terminal.kill":
+            self.calls.append((command, args))
+            self.drop(lambda x: x["terminal"] == args["terminal"])
             return {"ok": True}
         if command == "terminal.park":
             self.calls.append((command, args))
-            found = None if self.stuck else self.where(args["terminal"])
+            found = self.where(args["terminal"])
             if found:
                 s, t, term = found
                 t["terminals"].remove(term)
@@ -923,8 +896,9 @@ class MovingHerdr(FakeHerdr):
         return {"ok": True}
 
 
-class SplitBase(AttentionBase):
-    """The Attention pane (p-att) in the owner's tab (desk, in the manager's space), and t3's item."""
+class DiscussBase(AttentionBase):
+    """t3's item, and the owner's tab (desk, in the manager's space) with the Attention pane (p-att)
+    in it: Discuss must leave both where they are."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -934,159 +908,147 @@ class SplitBase(AttentionBase):
         self.herdr.mod_panes = {"p-att": "tb-desk"}       # the Attention pane, in the owner's tab
         self.manager_space = next(s for s in self.herdr.spaces if s["name"] == hub.MANAGER_SPACE)
         self.manager_space["tabs"].append({"id": "tb-desk", "name": "desk", "terminals": []})
-        self.into = (self.manager_space["id"], "tb-desk")
+        self.desk = (self.manager_space["id"], "tb-desk")
         self.clock = Clock()
         self.raise_as("t3")
 
-    def discuss(self, id: str = "shop.pricing-page", into=None, **kw):
-        return attention.discuss(self.home, self.queue, id, self.herdr, self.spool,
-                                 into=into or self.into, below="p-att", sleep=self.clock.sleep, clock=self.clock, **kw)
+    def discuss(self, id: str = "shop.pricing-page", **kw):
+        return attention.discuss(self.home, self.queue, id, self.herdr, self.spool, sleep=self.clock.sleep,
+                                 clock=self.clock, **kw)
 
-    def back(self):
-        return attention.send_all_back(self.herdr, *self.into, sleep=self.clock.sleep, clock=self.clock)
+    def end(self, terminal: str) -> dict:
+        return attention.end(self.herdr, terminal)
 
     def tabs(self, space: str):
-        s = next(s for s in self.herdr.spaces if s["name"] == space)
-        return [(t["name"], [x["terminal"] for x in t["terminals"]]) for t in s["tabs"]]
+        s = next((s for s in self.herdr.spaces if s["name"] == space), None)
+        return [(t["name"], [x["terminal"] for x in t["terminals"]]) for t in (s or {}).get("tabs", [])]
+
+    def moved(self):
+        """Every call that would move a terminal: Discuss makes none."""
+        return [(c, a) for c, a in self.herdr.calls if c in ("terminal.park", "terminal.keep", "terminal.open")]
 
 
+class Discuss(DiscussBase):
+    """A running raiser is pointed at, never moved; End forgets it, leaving it running."""
 
-class DiscussSplit(SplitBase):
-    """Discuss with the Attention pane's tab and id: the running agent's terminal moves below the
-    pane, and back."""
-
-    def test_the_agent_moves_below_the_item_and_comes_back_where_it_was(self) -> None:
-        review = self.tab_id("review")
+    def test_a_running_agent_is_shown_where_it_is_and_told(self) -> None:
+        before = json.loads(json.dumps(self.herdr.spaces))
         out = self.discuss()
-        self.assertEqual(out["moved"], "t3")
-        self.assertEqual(self.tabs(hub.MANAGER_SPACE), [("manager", ["t1"]), ("desk", ["t3"])])
-        self.assertEqual(self.tabs("shop"), [("im", ["t2"]), ("web", ["t4"])])
-        self.assertEqual(self.herdr.labels["t3"]["attention.tab"], review)
-        self.assertEqual(self.herdr.labels["t3"]["attention.index"], "2")
-        moves = [(c, a) for c, a in self.herdr.calls if c in ("terminal.park", "pane.focus", "terminal.keep")]
-        self.assertEqual(moves[:3], [("terminal.park", {"terminal": "t3"}), ("pane.focus", {"pane": "p-att"}),
-                                     ("terminal.keep", {"terminal": "t3", "place": "down"})])    # below the item
-        self.assertEqual(moves[-1], ("pane.focus", {"pane": "terminal.keep:p:t3"}))            # Attila types at once
-        rename = [a for c, a in self.herdr.calls if c == "pane.rename"]
-        self.assertEqual(rename[-1]["name"], f"review · {attention.PANE_WARNING}")      # its header warns
-
-        self.assertEqual(self.back(), ["t3"])
-        self.assertEqual(self.tabs("shop"), [("im", ["t2"]), ("review", ["t3"]), ("web", ["t4"])])
-        self.assertEqual(self.tab_id("review"), review)                  # the same tab id
-        self.assertEqual(self.tabs(hub.MANAGER_SPACE), [("manager", ["t1"]), ("desk", [])])
-        labels = self.herdr.labels["t3"]
-        self.assertFalse([k for k in labels if k.startswith("attention.")])
-        self.assertEqual((labels["cos"], labels["cos.role"]), ("1", hub.AGENT))    # its hub labels stay
-
-    def test_the_agent_is_told_once_per_discussion(self) -> None:
-        for _ in range(4):                                                # clicked again, already below
-            self.assertEqual(self.discuss()["moved"], "t3")
-        self.assertEqual(len([m for m in self.messages("t3") if m["title"].startswith("discussing:")]), 1)
-        self.back()                                                        # ended: the next one tells again
-        self.discuss()
-        self.assertEqual(len([m for m in self.messages("t3") if m["title"].startswith("discussing:")]), 2)
-
-    def test_an_agent_in_its_own_tab_is_told_once_too(self) -> None:
-        shop = next(s for s in self.herdr.spaces if s["name"] == "shop")
-        for _ in range(3):
-            self.assertEqual(self.discuss(into=(shop["id"], self.tab_id("review")))["here"], "t3")
-        self.assertEqual(len(self.messages("t3")), 1)
+        self.assertEqual((out["show"], out["space"], out["tab"], out["ends"]), ("t3", "shop", "review", False))
+        self.assertEqual(out["who"], "agent of shop, opened by t2")
+        self.assertEqual(out["title"], "Pricing page: ship the new tiers?")
+        self.assertEqual(self.moved(), [])
+        self.assertEqual(self.herdr.spaces, before)                      # nothing moved, opened or closed
+        msg = self.messages("t3")[-1]
+        self.assertEqual((msg["from"], msg["kind"]), ("owner", "fyi"))
+        self.assertIn("shop.pricing-page", msg["body"])
 
     def test_the_first_message_says_which_item_and_how_to_change_it(self) -> None:
         self.discuss()
-        msg = self.messages("t3")[-1]
-        self.assertEqual((msg["from"], msg["kind"]), ("owner", "fyi"))
-        self.assertIn("id shop.pricing-page, key pricing-page", msg["body"])
-        self.assertIn("raise it again with the hub's raise and the same key (pricing-page)", msg["body"])
-        self.assertIn("Don't answer it for them", msg["body"])
+        body = self.messages("t3")[-1]["body"]
+        self.assertIn("id shop.pricing-page, key pricing-page", body)
+        self.assertIn("in a window over the item", body)
+        self.assertIn("raise it again with the hub's raise and the same key (pricing-page)", body)
+        self.assertIn("Don't answer it for them", body)
 
-    def test_an_agent_already_in_the_tab_stays_and_is_focused(self) -> None:
-        shop = next(s for s in self.herdr.spaces if s["name"] == "shop")
-        review = self.tab_id("review")
-        out = self.discuss(into=(shop["id"], review))
-        self.assertEqual(out["here"], "t3")
-        self.assertNotIn("terminal.park", [c for c, _ in self.herdr.calls])
-        self.assertIn(("pane.focus", {"terminal": "t3"}), self.herdr.calls)
-        self.assertNotIn("attention.tab", self.herdr.labels["t3"])
-        self.assertEqual(attention.send_all_back(self.herdr, shop["id"], review), [])       # nothing to send back
-
-    def test_an_agent_already_there_goes_home_first(self) -> None:
-        self.herdr.focused_tab = "tb-desk"
-        self.assertEqual(attention.move_below(self.herdr, "t5", *self.into, pane="p-att", sleep=self.clock.sleep,
-                                              clock=self.clock), "")
-        self.assertEqual(self.tabs("blog"), [])
-        self.assertEqual(self.discuss()["moved"], "t3")
-        self.assertEqual(self.tabs("blog"), [("draft", ["t5"])])
-        self.assertEqual(self.tabs(hub.MANAGER_SPACE)[1], ("desk", ["t3"]))
-
-    def test_a_second_move_keeps_the_first_home(self) -> None:
-        review = self.tab_id("review")
+    def test_the_agent_is_told_once_per_discussion(self) -> None:
+        for _ in range(4):                                                # clicked again, the window shown again
+            self.assertEqual(self.discuss()["show"], "t3")
+        self.assertEqual(len([m for m in self.messages("t3") if m["title"].startswith("discussing:")]), 1)
+        self.assertEqual(self.end("t3"), {"closed": ""})                  # End: it keeps running, forgets
+        self.assertIn("t3", self.herdr.snapshot().live)
+        self.assertEqual(self.tabs("shop"), [("im", ["t2"]), ("review", ["t3"]), ("web", ["t4"])])
         self.discuss()
-        self.assertEqual(self.discuss()["moved"], "t3")                  # already there: stays
-        self.assertEqual(self.herdr.labels["t3"]["attention.tab"], review)
-        self.back()
-        self.assertEqual(self.tabs("shop")[1], ("review", ["t3"]))
+        self.assertEqual(len([m for m in self.messages("t3") if m["title"].startswith("discussing:")]), 2)
 
-    def test_an_unnamed_tab_stays_unnamed(self) -> None:
-        shop = next(s for s in self.herdr.spaces if s["name"] == "shop")
-        shop["tabs"][1]["name"] = "2"                                     # Herdr calls it by its place
-        self.discuss()
-        self.assertNotIn("attention.name", self.herdr.labels["t3"])      # no name to give back
-        self.back()
-        self.assertNotIn("tab.rename", [c for c, _ in self.herdr.calls])
-        self.assertEqual(self.tabs("shop")[1][1], ["t3"])
+    def test_an_initiative_manager_is_called_its_initiative_s_manager(self) -> None:
+        self.raise_as("t2", agent=False, opened_by="", key="launch", kind="question")
+        out = self.discuss("shop.launch")
+        self.assertEqual((out["show"], out["who"], out["space"], out["tab"]), ("t2", "shop manager", "shop", "im"))
+        self.assertEqual(self.end("t2"), {"closed": ""})
+        self.assertEqual(self.tabs("shop")[0], ("im", ["t2"]))
 
-    def test_a_tab_with_other_panes_stays_and_takes_it_back(self) -> None:
-        shop = next(s for s in self.herdr.spaces if s["name"] == "shop")
-        shop["tabs"][1]["terminals"].append({"terminal": "t9", "status": None})
-        self.discuss()
-        self.assertEqual(self.tabs("shop")[1], ("review", ["t9"]))
-        self.back()
-        self.assertEqual(self.tabs("shop")[1], ("review", ["t9", "t3"]))
-        self.assertNotIn("tab.move", [c for c, _ in self.herdr.calls])
-
-    def test_an_ended_agent_is_resumed_below_and_closed_when_it_ends(self) -> None:
-        self.herdr.dead.add(self.tab_id("review"))
-        out = self.discuss()
-        opened = out["opened"]
-        focus, (command, args) = self.herdr.calls[-2], self.herdr.calls[-1]
-        self.assertEqual(focus, ("pane.focus", {"pane": "p-att"}))
-        self.assertEqual((command, args["place"]), ("terminal.open", "down"))
-        self.assertEqual(self.herdr.labels[opened][attention.RESUMED], "tb-desk")
-        self.assertEqual(self.tabs(hub.MANAGER_SPACE)[1], ("desk", [opened]))
-        self.assertEqual(self.back(), [opened])
-        self.assertEqual(self.herdr.calls[-1], ("pane.close", {"pane": f"terminal.open:p:{opened}"}))
-        self.assertEqual(self.tabs(hub.MANAGER_SPACE)[1], ("desk", []))
-
-    def test_another_discuss_replaces_a_resumed_one(self) -> None:
-        self.herdr.dead.add(self.tab_id("review"))
-        opened = self.discuss()["opened"]
-        self.herdr.dead.discard(self.tab_id("review"))
-        self.raise_as("t5", opened_by="", key="draft")
-        self.assertEqual(self.discuss("blog.draft")["moved"], "t5")
-        self.assertEqual(self.tabs(hub.MANAGER_SPACE)[1], ("desk", ["t5"]))
-        self.assertIn(("pane.close", {"pane": f"terminal.open:p:{opened}"}), self.herdr.calls)
-
-    def test_when_it_can_not_move_the_window_shows_it(self) -> None:
-        self.herdr.stuck = True
-        out = self.discuss()
-        self.assertEqual(out["show"], "t3")
-        self.assertIn("still not done", out["why"])
-
-    def test_without_the_tab_it_is_only_shown(self) -> None:
-        out = attention.discuss(self.home, self.queue, "shop.pricing-page", self.herdr, self.spool)
-        self.assertEqual(out["show"], "t3")
-        self.assertNotIn("terminal.park", [c for c, _ in self.herdr.calls])
-
-    def test_the_cli_passes_the_pane(self) -> None:
+    def test_the_cli_says_it_as_json(self) -> None:
         out = io.StringIO()
         with redirect_stdout(out), mock.patch.dict(os.environ, {"MANAGER_HOME": str(self.home)}), \
-                mock.patch.object(cli, "hub_parts", return_value=(self.herdr, self.spool)), \
-                mock.patch.object(attention, "MOVE_WAIT", 0.0), mock.patch("time.sleep"):
-            self.assertEqual(cli.main(["discuss", "shop.pricing-page", "--into", ":".join(self.into),
+                mock.patch.object(cli, "hub_parts", return_value=(self.herdr, self.spool)):
+            self.assertEqual(cli.main(["discuss", "shop.pricing-page"]), 0)
+            # a panel of the release before passes where to move it: accepted, and nothing moves
+            self.assertEqual(cli.main(["discuss", "shop.pricing-page", "--into", ":".join(self.desk),
                                        "--below", "p-att"]), 0)
-        self.assertEqual(json.loads(out.getvalue())["moved"], "t3")
-        self.assertIn(("pane.focus", {"pane": "p-att"}), self.herdr.calls)
+            self.assertEqual(cli.main(["end", "t3"]), 0)
+        first, second, ended = [json.loads(line) for line in out.getvalue().splitlines()]
+        self.assertEqual((first["show"], second["show"]), ("t3", "t3"))
+        self.assertEqual((ended["closed"], ended["ok"]), ("", "left it running"))
+        self.assertEqual(self.moved(), [])
+
+
+class DiscussOpens(DiscussBase):
+    """A raiser that has ended: its conversation is resumed in a tab of its own in its initiative's
+    space, never in the owner's tab; End closes that tab."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.herdr.dead.add(self.tab_id("review"))
+
+    def test_an_ended_agent_is_resumed_in_a_tab_of_its_space_with_the_hub(self) -> None:
+        out = self.discuss()
+        address = out["opened"]
+        command, args = next((c, a) for c, a in self.herdr.calls if c == "tab.new")
+        self.assertEqual((args["space"], args["focus"], args["folder"]), ("sp-shop", False, os.getcwd()))
+        self.assertEqual(args["name"], "discuss: Pricing page: ship the new tiers?")
+        argv = args["argv"]
+        self.assertEqual(argv[:4], ["sh", "-l", "--resume", "sess-123"])     # shop's launcher is "sh -l"
+        self.assertIn(hub.CHANNELS, argv)
+        cfg = json.loads(next(a for a in argv if a.startswith("--mcp-config="))[len("--mcp-config="):])
+        self.assertIn("--agent", cfg["mcpServers"]["cos"]["args"])
+        self.assertEqual(cfg["mcpServers"]["cos"]["args"][-2:], ["--opened-by", "t2"])
+        self.assertEqual((out["show"], out["space"], out["tab"], out["ends"]),
+                         (address, "shop", "discuss: Pricing page: ship the new tiers?", True))
+        self.assertEqual(self.herdr.labels[address][attention.OPENED], "shop.pricing-page")
+        self.assertEqual(self.tabs(hub.MANAGER_SPACE), [("manager", ["t1"]), ("desk", [])])   # the owner's tab
+        self.assertEqual(self.moved(), [])
+
+    def test_end_closes_its_tab(self) -> None:
+        address = self.discuss()["opened"]
+        self.assertEqual(self.end(address), {"closed": address})
+        self.assertNotIn("discuss: Pricing page: ship the new tiers?", [t for t, _ in self.tabs("shop")])
+        self.assertIn(("pane.close", {"pane": f"p-{address}"}), self.herdr.calls)
+
+    def test_the_next_discuss_shows_the_one_it_opened(self) -> None:
+        address = self.discuss()["opened"]
+        again = self.discuss()
+        self.assertEqual((again["show"], again["ends"]), (address, True))
+        self.assertNotIn("opened", again)
+        self.assertEqual(len([c for c, _ in self.herdr.calls if c == "tab.new"]), 1)
+
+    def test_a_second_one_is_numbered(self) -> None:
+        shop = next(s for s in self.herdr.spaces if s["name"] == "shop")
+        shop["tabs"].append({"id": "tb-x", "name": "discuss: Pricing page: ship the new tiers?", "terminals": []})
+        self.assertEqual(self.discuss()["tab"], "discuss: Pricing page: ship the new tiers? (2)")
+
+    def test_an_item_of_no_initiative_opens_in_the_manager_s_space(self) -> None:
+        attention.raise_item(self.queue, item(key="loose"), {"role": "other", "raised_by": "t66", "session": "s-9",
+                                                             "folder": str(self.folder)})
+        out = self.discuss("other.loose")
+        self.assertEqual(out["space"], hub.MANAGER_SPACE)
+        self.assertEqual(self.tabs(hub.MANAGER_SPACE)[2][1], [out["opened"]])
+        self.assertEqual(self.tabs(hub.MANAGER_SPACE)[1], ("desk", []))
+
+    def test_a_space_closed_since_is_made_again(self) -> None:
+        self.herdr.spaces = [s for s in self.herdr.spaces if s["name"] != "shop"]
+        out = self.discuss()
+        self.assertEqual(out["space"], "shop")
+        self.assertIn("space.new", [c for c, _ in self.herdr.calls])
+
+    def test_a_space_its_stack_builds_is_never_made_here(self) -> None:
+        (self.shop / "initiative.toml").write_text(
+            f'folder = "{self.folder}"\nlauncher = "sh -l"\nspace = "shop-stack"\nspace_by = "services"\n'
+            '[parts]\nmanager = { tab = "im" }\nservices = { run = "true", up = "true" }\n')
+        out = self.discuss()
+        self.assertEqual(out["space"], hub.MANAGER_SPACE)
+        self.assertIn("shop-stack isn't open, and shop's services builds it", out["why"])
+        self.assertNotIn("space.new", [c for c, _ in self.herdr.calls])
 
 
 class Listing(AttentionBase):
@@ -1743,9 +1705,10 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class Assistant(SplitBase):
+class Assistant(DiscussBase):
     """Discuss when nobody that raised the item can be reached: an assistant in its initiative, briefed
-    from core/templates/attention-assistant.md, below the item; resumed by the next Discuss."""
+    from core/templates/attention-assistant.md, in a tab of its own in the initiative's space; End
+    closes it, the next Discuss resumes it."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -1754,17 +1717,18 @@ class Assistant(SplitBase):
         self.herdr.dead.add(self.tab_id("review"))                # and its agent has ended
 
     def opened(self):
-        return [a for c, a in self.herdr.calls if c == "terminal.open"]
+        return [a for c, a in self.herdr.calls if c in ("tab.new", "space.new")]
 
     def mcp_args(self, argv):
         cfg = json.loads(next(a for a in argv if a.startswith("--mcp-config="))[len("--mcp-config="):])
         return cfg["mcpServers"]["cos"]["args"]
 
-    def test_an_assistant_starts_in_the_initiative_below_the_item(self) -> None:
+    def test_an_assistant_starts_in_a_tab_of_its_initiative_s_space(self) -> None:
         out = self.discuss()
         self.assertEqual((out["assistant"], out["initiative"]), ("new", "shop"))
         (args,) = self.opened()
-        self.assertEqual((args["folder"], args["place"]), (str(self.folder), "down"))     # shop's folder
+        self.assertEqual((args["folder"], args["space"], args["focus"]), (str(self.folder), "sp-shop", False))
+        self.assertEqual(args["name"], "assistant: Pricing page: ship the new tiers?")
         argv = args["argv"]
         session = argv[argv.index("--session-id") + 1]
         self.assertEqual(argv[:4], ["sh", "-l", "--session-id", session])                 # shop's launcher
@@ -1775,9 +1739,11 @@ class Assistant(SplitBase):
         self.assertEqual(cos[-2:], ["--initiative", "shop"])                              # its place won't say
         self.assertNotIn("--opened-by", cos)
         address = out["opened"]
-        self.assertEqual(self.tabs(hub.MANAGER_SPACE)[1], ("desk", [address]))
-        self.assertEqual(self.herdr.labels[address][attention.RESUMED], "tb-desk")       # ends with it
+        self.assertEqual((out["show"], out["space"], out["who"], out["ends"]), (address, "shop", "shop assistant", True))
+        self.assertEqual(self.tabs(hub.MANAGER_SPACE)[1], ("desk", []))                  # never the owner's tab
+        self.assertEqual(self.herdr.labels[address][attention.OPENED], "shop.pricing-page")   # End closes it
         self.assertEqual(self.herdr.labels[address][attention.ASSISTANT_LABEL], "shop.pricing-page")
+        self.assertEqual(self.moved(), [])
         item, _ = attention.load(self.queue, "shop.pricing-page")
         self.assertEqual((item["assistant"], item["assistant_session"], item["assistant_brief"]),
                          (address, session, out["brief"]))
@@ -1808,15 +1774,15 @@ class Assistant(SplitBase):
         self.assertEqual((msg["from"], msg["kind"]), ("owner", "fyi"))
         self.assertIn(out["opened"], msg["body"])
         self.assertIn(out["brief"], msg["body"])
-        self.back()
+        self.end(out["opened"])
         self.discuss()                                                    # resumed: not news
         self.assertEqual(len(self.messages("t2")), 1)
 
     def test_the_next_discuss_resumes_it(self) -> None:
         first = self.discuss()
         session = first["argv"][first["argv"].index("--session-id") + 1]
-        self.assertEqual(self.back(), [first["opened"]])                  # End closes it
-        self.assertEqual(self.tabs(hub.MANAGER_SPACE)[1], ("desk", []))
+        self.assertEqual(self.end(first["opened"]), {"closed": first["opened"]})    # End closes it
+        self.assertNotIn("assistant: Pricing page: ship the new tiers?", [t for t, _ in self.tabs("shop")])
         again = self.discuss()
         self.assertEqual(again["assistant"], "resumed")
         argv = self.opened()[-1]["argv"]
@@ -1830,7 +1796,7 @@ class Assistant(SplitBase):
         first = self.discuss()
         hub.register(self.herdr, first["opened"], hub.AGENT, channel=True, initiative="shop")
         again = self.discuss()
-        self.assertEqual((again["here"], again["assistant"]), (first["opened"], "running"))
+        self.assertEqual((again["show"], again["assistant"], again["ends"]), (first["opened"], "running", True))
         self.assertEqual(len(self.opened()), 1)
 
     def test_its_raise_changes_the_item_and_keeps_the_raiser(self) -> None:
@@ -1877,8 +1843,7 @@ class Assistant(SplitBase):
         entry.parent.mkdir()
         entry.write_text("---\nkind: decision\n---\nWhich host?\n", encoding="utf-8")
         id = attention.from_decision(self.queue, entry, "shop", {"title": "Pick a host"})
-        self.assertEqual(self.discuss(id)["moved"], "t2")                # it raised it: the live owner
-        self.back()
+        self.assertEqual(self.discuss(id)["show"], "t2")                 # it raised it: the live owner
         self.herdr.dead.add(self.tab_id("im"))
         self.assertEqual(self.discuss(id)["starting"], "shop")           # down: started light
         attention.clear_start(self.queue, "shop")
@@ -1902,18 +1867,18 @@ class HubInitiative(Base):
         self.assertEqual(h.me_or_role().initiative, "shop")
 
 
-class DiscussIm(SplitBase):
+class DiscussIm(DiscussBase):
     """Discuss on an item shop's initiative manager raised (t2, in tab im): a live owner first. It
-    runs under its id or a newer one: brought below; it is down: started light, then brought; never
-    its old conversation resumed as a second initiative manager."""
+    runs under its id or a newer one: shown; it is down: started light, then shown; never its old
+    conversation resumed as a second initiative manager. End leaves it running in its tab."""
 
     def setUp(self) -> None:
         super().setUp()
         self.raise_as("t2", agent=False, opened_by="", key="launch", kind="question")
         self.wall = [1000.0]
 
-    def discuss(self, id: str = "shop.launch", into=None, **kw):
-        return super().discuss(id, into, wall=lambda: self.wall[0], **kw)
+    def discuss(self, id: str = "shop.launch", **kw):
+        return super().discuss(id, wall=lambda: self.wall[0], **kw)
 
     def argvs(self):
         return [a.get("argv") or [] for c, a in self.herdr.calls if c in ("terminal.open", "tab.new", "space.new")]
@@ -1931,14 +1896,13 @@ class DiscussIm(SplitBase):
     def test_a_restarted_initiative_manager_is_brought_not_resumed(self) -> None:
         self.restart_im()
         out = self.discuss()
-        self.assertEqual(out["moved"], "t9")
-        self.assertEqual(self.tabs(hub.MANAGER_SPACE)[1], ("desk", ["t9"]))
+        self.assertEqual((out["show"], out["who"], out["tab"]), ("t9", "shop manager", "im"))
         self.assertEqual(self.argvs(), [])
         msg = self.messages("t9")[-1]
         self.assertIn("id shop.launch, key launch", msg["body"])
         self.assertIn("You raised it in an earlier session", msg["body"])
         self.assertNotIn("started you light", msg["body"])
-        self.back()                                                       # End: home, still running
+        self.end("t9")                                                    # End: still running in its tab
         self.assertEqual(self.tabs("shop")[0], ("im", ["t9"]))
 
     def test_a_down_initiative_manager_is_started_light_then_brought(self) -> None:
@@ -1958,12 +1922,13 @@ class DiscussIm(SplitBase):
         self.assertEqual(self.discuss()["starting"], "shop")             # its tab runs, Claude Code not yet
         new["app"] = "claude-code"
         out = self.discuss()
-        self.assertEqual(out["moved"], new["terminal"])
+        self.assertEqual((out["show"], out["tab"], out["ends"]), (new["terminal"], "im", False))
         self.assertIn("Discuss started you light", self.messages(new["terminal"])[-1]["body"])
         self.assertFalse(attention.start_path(self.queue, "shop").exists())
         self.assertFalse(any("--resume" in a or any(x.startswith("--resume") for x in a) for a in self.argvs()))
-        self.back()
-        self.assertEqual(self.tabs("shop")[0], ("im", [new["terminal"]]))   # End: home, still running
+        self.assertEqual(self.end(new["terminal"]), {"closed": ""})       # End never ends it
+        self.assertEqual(self.tabs("shop")[0], ("im", [new["terminal"]]))
+        self.assertEqual(self.moved(), [])
 
     def test_with_resume_false_it_is_started_light_never_resumed(self) -> None:
         self.resume_false()
@@ -2014,7 +1979,7 @@ class DiscussIm(SplitBase):
         self.assertEqual(attention.read_start(self.queue, "shop")["rc"], 1)
 
 
-class NoResumeLaunchers(SplitBase):
+class NoResumeLaunchers(DiscussBase):
     """resume = false (its launcher refuses --resume) is honoured: no argv ever has --resume with it."""
 
     def setUp(self) -> None:
@@ -2026,7 +1991,7 @@ class NoResumeLaunchers(SplitBase):
             f'folder = "{self.folder}"\nlauncher = "sh -l"\n[parts]\nmanager = {{ {manager} }}\n')
 
     def opened(self):
-        return [a["argv"] for c, a in self.herdr.calls if c == "terminal.open"]
+        return [a["argv"] for c, a in self.herdr.calls if c in ("tab.new", "space.new")]
 
     def test_a_worker_on_a_launcher_that_refuses_gets_the_assistant(self) -> None:
         self.write('tab = "im", resume = false')                         # inherits sh -l: it refuses too
@@ -2063,7 +2028,7 @@ class NoResumeLaunchers(SplitBase):
         out = self.discuss()
         self.assertNotIn("opened", out)
         self.assertEqual(out["error"], f"Its conversation didn't start: {MovingHerdr.REFUSED}")
-        self.assertEqual(self.tabs(hub.MANAGER_SPACE)[1], ("desk", []))  # nothing left below the item
+        self.assertNotIn("discuss: Pricing page: ship the new tiers?", [t for t, _ in self.tabs("shop")])   # closed
 
     def test_an_assistant_that_exits_at_once_is_an_error_too(self) -> None:
         self.write('tab = "im", resume = false')
@@ -2074,10 +2039,82 @@ class NoResumeLaunchers(SplitBase):
         self.assertNotIn("assistant_session", item)                      # nothing to resume next time
 
 
-class CosParked(SplitBase):
-    """`cos` on a part Discuss moved below an Attention item: shop's initiative manager (t2, tab im)
-    sits in the owner's tab (desk). It runs: status says where, run starts no second one, stop and
-    restart send it home first, and the hub still finds it as shop's initiative manager."""
+class LegacyBase(DiscussBase):
+    """What an earlier release's Discuss left: an agent moved into the owner's tab (desk), below the
+    Attention pane, its home kept on its labels (attention.HOME_LABELS), or a conversation resumed
+    there (attention.RESUMED). This release moves nothing, but sends those home."""
+
+    def legacy_move(self, terminal: str) -> None:
+        """What that release's move_below did."""
+        h = self.herdr
+        space, tab, term = h.where(terminal)
+        index = space["tabs"].index(tab) + 1
+        name = tab["name"]
+        h.label(terminal, {"attention.space": space["id"], "attention.tab": tab["id"], "attention.index": str(index),
+                           "attention.name": "" if name == str(index) else name,
+                           "attention.space_name": space["name"], attention.TOLD: "shop.pricing-page"})
+        h.do("terminal.park", {"terminal": terminal})
+        h.do("pane.focus", {"pane": "p-att"})
+        h.do("terminal.keep", {"terminal": terminal, "place": "down"})
+
+    def back(self):
+        return attention.send_all_back(self.herdr, *self.desk, sleep=self.clock.sleep, clock=self.clock)
+
+
+class LegacyBack(LegacyBase):
+    def test_a_moved_agent_comes_back_where_it_was(self) -> None:
+        review = self.tab_id("review")
+        self.legacy_move("t3")
+        self.assertEqual(self.tabs(hub.MANAGER_SPACE), [("manager", ["t1"]), ("desk", ["t3"])])
+        self.assertEqual(self.tabs("shop"), [("im", ["t2"]), ("web", ["t4"])])
+        self.assertEqual(self.back(), ["t3"])
+        self.assertEqual(self.tabs("shop"), [("im", ["t2"]), ("review", ["t3"]), ("web", ["t4"])])
+        self.assertEqual(self.tab_id("review"), review)                  # the same tab id
+        self.assertEqual(self.tabs(hub.MANAGER_SPACE), [("manager", ["t1"]), ("desk", [])])
+        labels = self.herdr.labels["t3"]
+        self.assertFalse([k for k in labels if k.startswith("attention.")])
+        self.assertEqual((labels["cos"], labels["cos.role"]), ("1", hub.AGENT))    # its hub labels stay
+        self.assertEqual(self.back(), [])                                 # once
+
+    def test_an_unnamed_tab_stays_unnamed(self) -> None:
+        shop = next(s for s in self.herdr.spaces if s["name"] == "shop")
+        shop["tabs"][1]["name"] = "2"                                     # Herdr calls it by its place
+        self.legacy_move("t3")
+        self.back()
+        self.assertNotIn("tab.rename", [c for c, _ in self.herdr.calls])
+        self.assertEqual(self.tabs("shop")[1][1], ["t3"])
+
+    def test_a_tab_with_other_panes_takes_it_back(self) -> None:
+        shop = next(s for s in self.herdr.spaces if s["name"] == "shop")
+        shop["tabs"][1]["terminals"].append({"terminal": "t9", "status": None})
+        self.legacy_move("t3")
+        self.back()
+        self.assertEqual(self.tabs("shop")[1], ("review", ["t9", "t3"]))
+        self.assertNotIn("tab.move", [c for c, _ in self.herdr.calls])
+
+    def test_a_conversation_it_resumed_there_is_closed(self) -> None:
+        tab = next(t for t in self.manager_space["tabs"] if t["id"] == "tb-desk")
+        tab["terminals"].append({"terminal": "t-old", "status": None, "pane": "p-old"})
+        self.herdr.labels["t-old"] = {attention.RESUMED: "tb-desk"}
+        self.assertEqual(self.back(), ["t-old"])
+        self.assertEqual(self.tabs(hub.MANAGER_SPACE)[1], ("desk", []))
+
+    def test_the_cli_sends_them_home(self) -> None:
+        self.legacy_move("t3")
+        out = io.StringIO()
+        with redirect_stdout(out), mock.patch.dict(os.environ, {"MANAGER_HOME": str(self.home)}), \
+                mock.patch.object(cli, "hub_parts", return_value=(self.herdr, self.spool)), \
+                mock.patch.object(attention, "MOVE_WAIT", 0.0), mock.patch("time.sleep"):
+            self.assertEqual(cli.main(["back", "--from", ":".join(self.desk)]), 0)
+        self.assertEqual(json.loads(out.getvalue())["back"], ["t3"])
+        self.assertEqual(self.tabs("shop")[1], ("review", ["t3"]))
+
+
+class CosParked(LegacyBase):
+    """`cos` on a part an earlier release's Discuss moved below an Attention item: shop's initiative
+    manager (t2, tab im) sits in the owner's tab (desk). It runs: status says where, run starts no
+    second one, stop and restart send it home first, and the hub still finds it as shop's initiative
+    manager."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -2088,7 +2125,7 @@ class CosParked(SplitBase):
                                sleep=self.clock.sleep, clock=self.clock)
 
     def park(self) -> None:
-        self.assertEqual(self.discuss("shop.launch")["moved"], "t2")
+        self.legacy_move("t2")
         self.assertEqual(self.tabs(hub.MANAGER_SPACE)[1], ("desk", ["t2"]))
         self.assertEqual(self.herdr.labels["t2"]["attention.space_name"], "shop")
 

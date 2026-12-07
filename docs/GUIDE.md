@@ -704,31 +704,32 @@ a question. **Attention** is one list of them, in Herdr. The design record is
   prompts".
 - **It moves on by itself.** After Submit or Drop, or when the item it shows is answered or
   dropped elsewhere, it shows the next item in the sidebar's order; when none is left, it closes
-  (an agent Discuss put below it goes home first). Not while you have typed something in it: then
+  (the discussion ends first). Not while you have typed something in it: then
   the item stays, marked "answered elsewhere", until you move on.
-- **Discuss** opens the conversation below the item, so the item is on top and the agent below
-  it, and the pane you were in stays as it was. The agent that raised it, if it still runs, is
-  moved there and focused, so you type to it at once; it is told which item it is, to change the
-  item by raising it again with the same key, and not to answer it for you. When it changes the
-  item, the item on top changes at once. End, answering or dropping it, another item's Discuss, or
-  closing the pane send the agent back to its own tab, in its place. Closing the agent's pane
-  itself ends it (nothing can stop that), so use End. If it is already in the tab you are in (you
-  are in that initiative manager's tab), it stays where it is and is focused. An item an
-  initiative manager raised (an outbox decision too) brings that initiative manager, even when it
+- **Discuss** shows the agent in a window over the bottom of the item: a pointer, so the agent
+  stays in its own tab, in its own space, and the pane you were in stays as it was. The window's
+  bar says who it is and where it runs ("shop manager · from shop / im"); **Its tab** goes there,
+  **×** closes only the window. Click in it to type. The agent that raised it, if it still runs, is
+  the one shown; it is told which item it is, to change the item by raising it again with the same
+  key, and not to answer it for you. When it changes the item, the item changes at once. If it is
+  in the tab you are in (you are in that initiative manager's tab), it is focused instead. An item
+  an initiative manager raised (an outbox decision too) shows that initiative manager, even when it
   has restarted since; when it is down, Discuss **starts it light** (`cos run <i> manager --light`:
   tab 1 of its space, without the services it needs, unless they build its space), says "Starting
-  <i>'s manager…", and brings it below once it runs; End sends it home, still running. If any
-  other agent that raised it has ended, its conversation is resumed where it stopped, below the
-  item (`<launcher> --resume <session>`, with the hub), and closed when you end the discussion; if
-  it exits at once, the pane says what it printed. If there is nothing to resume (the item came
-  from a file, its agent ended without a session id, or its launcher refuses `--resume`:
-  `resume = false` in `initiative.toml`), an **assistant**
-  starts there instead: an agent of the item's initiative (its launcher, folder and env, with the
+  <i>'s manager…", and shows it once it runs. If any other agent that raised it has ended, its
+  conversation is resumed where it stopped (`<launcher> --resume <session>`, with the hub) in a new
+  tab of the initiative's space; if it exits at once, the pane says what it printed. If there is
+  nothing to resume (the item came from a file, its agent ended without a session id, or its
+  launcher refuses `--resume`: `resume = false` in `initiative.toml`), an **assistant** starts in a
+  new tab there instead: an agent of the item's initiative (its launcher, folder and env, with the
   hub), briefed on the item from `core/templates/attention-assistant.md`. It answers your
   questions, changes the item when you ask, and tells its initiative manager what it changed; it
-  never answers the item for you. End closes it; the next Discuss resumes it. An item of no
-  initiative gets none: answer it, or ask the manager. Your answer goes to the initiative manager,
-  as always.
+  never answers the item for you. **End**, showing another item, or closing the pane close the
+  window: a tab Discuss opened (the resumed conversation, the assistant) is closed with it, and the
+  next Discuss resumes the assistant; an agent that runs on its own keeps running. The window
+  belongs to the pane's tab: show another tab or space and it closes; come back and it opens again.
+  An item of no initiative gets no assistant: answer it, or ask the manager. Your answer goes to
+  the initiative manager, as always.
 - **The briefing lists what is open** (`python3 core/bin/attention.py list`), so an item nobody
   opened in Herdr is still seen.
 - **Agents can read the list** with the hub's `attention`, scoped by the hub: the manager sees
@@ -746,7 +747,7 @@ a question. **Attention** is one list of them, in Herdr. The design record is
 The panel is the Herdr mod in `core/herdr/attention/`; `bin/manager` links it into Herdr's mods
 on every run (`python3 core/bin/attention.py install-mod`, which also reloads it). It only draws:
 every read and write is `core/bin/attention.py` (`list`, `show`, `answer`, `drop`, `discuss`,
-`back`, `visitors`, `raise`, `token`; `resume` is the managers'). `answer` and `drop` carry the
+`end`, `back`, `raise`, `token`; `resume` is the managers'). `answer` and `drop` carry the
 panel's token (`--panel-token`), which install-mod makes in Herdr's home: it is what makes them
 yours. When it can't show the list it says "unknown", in plain words (a
 panel and a CLI from different releases say so), and the `attention_health` source tells the

@@ -8,6 +8,7 @@ export const world = {
   files: {},
   calls: [],      // the CLI's arguments, per call (after the script's path)
   runs: [],       // run(command, args)
+  overlays: [],   // ["open", spec, id] and ["close", id], in order
   cli: () => ({ code: 1, stdout: "", stderr: "no CLI" }),
   spaces: [{ id: "s1", active: true, tabs: [{ id: "t1", active: true }] }],
   panes: [{ mod: "attention", terminal: null, tab: "t1", pane: "p1" }],
@@ -33,8 +34,9 @@ export const spaces = () => world.spaces;
 export const panes = () => world.panes;
 export const run = (command, args) => { world.runs.push([command, args]); };
 export const watchFolder = () => new Promise(() => {});
-export const openOverlay = () => {};
-export const closeOverlay = () => {};
+let overlays = 0;
+export const openOverlay = (spec) => { const id = `ov${++overlays}`; world.overlays.push(["open", spec, id]); return id; };
+export const closeOverlay = (id) => { world.overlays.push(["close", id]); return null; };
 export const window = () => ({ visible: true });
 export const checking = () => false;
 export const nextCommand = () => new Promise(() => {});

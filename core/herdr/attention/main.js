@@ -11,7 +11,7 @@
 //                       closed first. A click on another item switches it (shared SHOWN). When the
 //                       item leaves the list (answered here or elsewhere) it moves on to the next,
 //                       and closes when none is left, unless something typed would be lost
-//   {part: "titlebar"}  the bar of the window Discuss falls back to when it can't move the agent
+//   {part: "titlebar"}  the bar of the window Discuss shows the agent in
 // {queue: "<folder>"} reads another queue (tests, trying it out). Earlier releases' faces,
 // {part: "button"}, {part: "panel"} (or "summary"), draw nothing: install-layout takes them out.
 //
@@ -20,21 +20,24 @@
 // shared "space.colors"), or a colour of its own from the name.
 // Key commands (keys.json, "<key>": "attention:<command>", or `herdr-app do attention.<command>`):
 // toggle (the palette's entry: the pane on the newest item, or closed), open, next, prev, discuss,
-// drop, close (ends Discuss: the agent goes back to its tab).
+// drop, close (ends Discuss).
 //
-// Discuss moves a running agent's terminal below the item, in the pane's tab (the CLI's `discuss
-// --into --below`: park it, keep it "down" of the pane); "End", `close`, answering or dropping that
-// item, another item's Discuss, or closing the pane sends it back to its own tab, with its name and
-// place (`back --from`). An agent already in this tab stays where it is and is focused. An ended one
-// is resumed below the item, and that terminal is closed when the discussion ends; with nothing to
-// resume, an assistant briefed on the item starts there instead, in its initiative (the CLI's
-// `assistant`), and the next Discuss resumes it. An item whose initiative manager raised it, while
-// that is down: the CLI starts it light in the background and answers {starting}; the pane says so
-// and asks again every STARTING_MS until it comes below (or the CLI gives up). The pane sends
-// back any agent left in its tab when it starts (after a restart, say). Closing the agent's pane, or
-// the tab, while it is here ends the agent, as closing its own tab would: its pane's name says so.
-// While Discuss is open the agent may raise the item again with the same key: the queue is watched,
-// and the item shown is read again, keeping what was picked and typed.
+// Discuss points at the agent; it never moves one (2026-12-07). The CLI's `discuss` names a live
+// agent to talk the item over with, and the pane shows its terminal in a Herdr window over the
+// bottom of the item ({kind: "window"}, a titlebar face and the terminal), while the terminal stays
+// in its own tab and space. A click in the window gives it the keyboard. An agent already in the pane's
+// own tab is focused instead. An ended one is resumed in a new tab of its initiative's space, and
+// with nothing to resume an assistant briefed on the item starts there (the CLI's `assistant`): End
+// closes that tab (`end`), and the next Discuss resumes the assistant. An item whose initiative
+// manager raised it, while that is down: the CLI starts it light in the background and answers
+// {starting}; the pane says so and asks again every STARTING_MS until it can show it (or the CLI
+// gives up); End leaves it running in its tab. "End", `close`, another item shown, or closing the
+// pane close the window and end the discussion. The window goes with the pane's tab: shown another
+// tab or space, it closes, and it opens again when the pane's tab is shown (DISCUSS, shared, says
+// which window is open and why it closed). Its × only closes the window. While Discuss is open the
+// agent may raise the item again with the same key: the queue is watched, and the item shown is
+// read again, keeping what was picked and typed. An earlier release moved the agent below the
+// item; a pane sends home whatever that left in its tab, once, when it starts (`back --from`).
 //
 // The mod draws only: every read and write is core/bin/attention.py, found from where this mod's
 // folder links to (bin/manager links ~/.config/herdr-app/mods/attention to the home's
@@ -52,12 +55,15 @@ import { exec, appHome, props, theme, settings, spaces, panes, run, watchFolder,
   closeOverlay, window, checking, nextCommand, shared, setShared, layout, readTextFile,
   writeTextFile, focused } from "herdr";
 
-const PROTOCOL = 5;             // what this mod needs of the CLI: core/lib/attention.py PROTOCOL, raised together
+const PROTOCOL = 6;             // what this mod needs of the CLI: core/lib/attention.py PROTOCOL, raised together
 const NAME = "attention";       // this mod's folder in mods/ (a trial copy under another name says its own)
 const SHOWN = `${NAME}.shown`;  // shared: the id of the item the pane shows
+const DISCUSS = `${NAME}.discuss`;   // shared: Discuss's window, {item, terminal, tab, pane, overlay, open, hidden}
+const WINDOW = "attention-discuss";  // its key: one at a time, and Herdr remembers where it was dropped
 const SECTION = "attention-section";   // the sidebar block's id in the layout (install-layout)
 const REFRESH_MS = 30000;
 const STARTING_MS = 2000;       // Discuss asks again this often while an initiative manager starts
+const HIDE_MS = 250;            // Discuss's window looks this often whether its pane's tab is still shown
 const WIDTH = 0.45;             // a new pane's share of the pane it split (then resizable)
 const FRESH_MS = 15000;         // a pane opened this recently is new: it sizes itself
 const NARROW = 160;             // a sidebar narrower than this is a rail (sheet-side)
@@ -139,7 +145,9 @@ export default class Attention extends View {
     this.queueArgs = p.queue ? ["--queue", p.queue] : [];
     if (!["pane", "sidebar", "titlebar"].includes(this.part)) return;     // a retired face: nothing to do
     if (this.part === "titlebar") {            // `attention.close` closes the Discuss window too
-      cx.spawn(async () => { for (;;) { if (await nextCommand() === "close") closeOverlay(p.overlay); } });
+      cx.spawn(async () => { for (;;) { if (await nextCommand() === "close") this.closeWindow(false); } });
+      // Herdr doesn't draw a window's face again when another tab is shown: it looks for itself.
+      cx.timer.every(HIDE_MS, () => this.followTab());
       return;
     }
     this.items = null;          // the open items; null until the first read
@@ -152,7 +160,7 @@ export default class Attention extends View {
     this.busy = false;
     this.origin = null;         // the pane's top left, in window px (for the Discuss window)
     this.size = null;
-    this.discussing = null;     // {terminal, item, here, resumed}: the agent Discuss put below the item
+    this.discussing = null;     // {item, terminal, ends, here, out}: the agent Discuss shows (out: the CLI's answer)
     this.starting = null;       // the item whose initiative manager Discuss is starting (it asks again)
     this.folded = new Set(this.part === "sidebar" ? (stored("sidebar.folded") || []) : []);
     this.spaceNames = {};       // initiative → its space's name (from the CLI)
@@ -193,12 +201,16 @@ export default class Attention extends View {
     });
   }
 
-  // The pane closes (its × or Herdr's): an agent Discuss put below it goes home first.
+  // The pane closes (its × or Herdr's): the discussion ends, its window with it. The window's own
+  // face closing (×, its terminal ended, a tab switch) says the window is shut.
   async close(_cx) {
+    if (this.part === "titlebar") {
+      const w = shared(DISCUSS), p = props() || {};
+      if (w?.overlay === p.overlay && w.open) setShared(DISCUSS, { ...w, open: false });
+      return;
+    }
     if (this.part !== "pane" || !this.mine) return;
-    await this.ready;
-    if (!this.cli) return;
-    try { await this.cli_json(["back", "--from", `${this.mine.space}:${this.mine.tab}`]); } catch { /* nothing more to do */ }
+    await this.endDiscussion(null, true);
   }
 
   command(c, cx) {
@@ -223,7 +235,7 @@ export default class Attention extends View {
     } else if (c === "drop") {
       this.submit(cx, true);
     } else if (c === "close") {
-      this.sendBack(cx);
+      this.endDiscussion(cx);
     }
   }
 
@@ -378,8 +390,9 @@ export default class Attention extends View {
     });
   }
 
-  // The pane: show this item (it follows SHOWN).
+  // The pane: show this item (it follows SHOWN). Another item ends the discussion of the one before.
   select(id, cx) {
+    if (this.discussing && this.discussing.item !== id) this.endDiscussion(cx, true);
     this.selected = id;
     this.gone = null;
     this.flash = null;
@@ -438,14 +451,13 @@ export default class Attention extends View {
   }
 
   // On from `gone` (answered, dropped, closed elsewhere): the next item in the list's order, else
-  // the first; nothing left, the pane closes as its × would (an agent below goes home first).
+  // the first; nothing left, the pane closes as its × would (the discussion ends first).
   moveOn(gone, before, cx) {
     const next = following(before, gone, this.items || []);
     if (!next) {
       if (this.mine) { this.closing = true; this.closePane(cx); }   // not drawn yet: drawing settles it
       return;
     }
-    if (gone && this.discussing?.item === gone) this.sendBack(cx, true);
     this.show(next);
     this.select(next, cx);
   }
@@ -472,13 +484,14 @@ export default class Attention extends View {
       ? `${m.space}:${m.tab}` : null;
   }
 
-  // Close an Attention pane: an agent Discuss put in its tab goes home first (closing the pane
-  // doesn't end it, but it would stay in a tab that isn't its own).
+  // Close an Attention pane, its discussion first: Herdr calls no close() for a pane in a tab not
+  // shown, so its window and what Discuss opened for it are closed from here.
   async closeOne(pane) {
-    const space = spaceOf(pane.tab);
-    await this.ready;
-    if (space && this.cli) {
-      try { await this.cli_json(["back", "--from", `${space}:${pane.tab}`]); } catch { /* closed all the same */ }
+    const w = shared(DISCUSS);
+    if (w?.pane === pane.pane) {
+      setShared(DISCUSS, null);
+      if (w.overlay) { try { closeOverlay(w.overlay); } catch { /* gone already */ } }
+      if (w.terminal) { try { await this.cli_json(["end", w.terminal]); } catch { /* closed all the same */ } }
     }
     run("pane.close", { pane: pane.pane });
   }
@@ -514,7 +527,7 @@ export default class Attention extends View {
   // The pane's ×.
   async closePane(cx) {
     if (!this.mine) return;
-    await this.sendBack(cx, true);
+    await this.endDiscussion(cx, true);
     run("pane.close", { pane: this.mine.pane });
   }
 
@@ -529,33 +542,53 @@ export default class Attention extends View {
 
   // --- the pane: Discuss -----------------------------------------------------------------------------
 
-  // One move at a time: a quick switch of items must not park the same terminal twice.
+  // One CLI call about Discuss at a time: a quick switch of items must not end and open out of order.
   serial(job) {
     const run = (this.moving || Promise.resolve()).then(job, job);
     this.moving = run.catch(() => {});
     return run;
   }
 
-  // Every agent Discuss put in this pane's tab, back to its own (quiet: when nobody asked).
-  async sendBack(cx, quiet) {
+  // An earlier release moved agents into the pane's tab: whatever it left here goes home, once, when
+  // the pane starts.
+  async legacyBack() {
     const here = this.here();
-    const was = this.discussing;
-    this.discussing = null;
     if (!here) return;
     await this.ready;
     if (!this.cli) return;
-    if (!quiet) { this.flash = { text: "Sending the agent back to its tab…", error: false }; cx.notify(); }
+    try { await this.serial(() => this.cli_json(["back", "--from", here])); } catch { /* nothing more to do */ }
+  }
+
+  // Whether Discuss's window is open on the agent this pane discusses.
+  windowOpen() {
+    const w = shared(DISCUSS), d = this.discussing;
+    return Boolean(d && !d.here && w?.open && w.terminal === d.terminal && w.pane === this.mine?.pane);
+  }
+
+  // The discussion is over (End, `close`, another item, the pane closing): its window closes, and a
+  // tab Discuss opened for it is closed (the CLI's `end`); an agent that runs on its own keeps
+  // running in its tab. Quiet: when nobody asked. `cx` may be null (the pane's close()).
+  async endDiscussion(cx, quiet) {
+    const was = this.discussing;
+    this.discussing = null;
+    this.starting = null;
+    const w = shared(DISCUSS);
+    if (w && (!this.mine || w.pane === this.mine.pane)) {
+      setShared(DISCUSS, null);
+      if (w.overlay) { try { closeOverlay(w.overlay); } catch { /* gone already */ } }
+    }
+    if (!was?.terminal) return;
     try {
-      const out = await this.serial(() => this.cli_json(["back", "--from", here]));
-      if (!quiet || out.back?.length) {
-        this.flash = { text: !out.back?.length ? "" : was?.assistant ? "Closed the assistant: Discuss resumes it."
-          : was?.resumed ? "Closed the resumed conversation."
-          : `${out.back.join(", ")} is back in its own tab.`, error: false };
+      const out = await this.serial(() => this.cli_json(["end", was.terminal]));
+      if (!quiet) {
+        this.flash = { text: out.closed ? (was.out?.assistant ? "Closed the assistant: Discuss resumes it."
+          : "Closed the conversation Discuss opened.")
+          : `${was.out?.who || was.terminal} keeps running in its tab.`, error: false };
       }
     } catch (e) {
-      this.flash = { text: `Couldn't send ${was?.terminal || "the agent"} back: ${String(e?.message ?? e)}`, error: true };
+      if (!quiet) this.flash = { text: `Couldn't end the discussion with ${was.terminal}: ${String(e?.message ?? e)}`, error: true };
     }
-    cx.notify();
+    cx?.notify();
   }
 
   // `again`: the pane asking once more while an initiative manager starts (the owner didn't click).
@@ -565,7 +598,7 @@ export default class Attention extends View {
     if (again && this.starting !== id) return;          // the owner moved on, or it was answered
     this.starting = null;
     if (!id || this.busy || this.gone?.id === id) return;
-    if (this.discussing?.item === id && !this.discussing.here) { this.sendBack(cx); return; }   // the button reads "End"
+    if (this.discussing?.item === id && this.windowOpen()) { this.endDiscussion(cx); return; }   // the button reads "End"
     this.busy = true;
     if (!again) this.flash = { text: "Opening the conversation…", error: false };
     cx.notify();
@@ -573,44 +606,45 @@ export default class Attention extends View {
       try {
         await this.ready;
         if (!this.cli) throw new Error(this.unknown || "the CLI wasn't found");
-        const here = this.here();
-        const r = await this.serial(() => exec("python3", [this.cli, ...this.queueArgs, "discuss", id,
-          ...(here ? ["--into", here, "--below", this.mine.pane] : [])], { timeout: 60000 }));
+        const r = await this.serial(() => exec("python3", [this.cli, ...this.queueArgs, "discuss", id], { timeout: 60000 }));
         let out = null;
         try { out = JSON.parse(r.stdout); } catch { /* below */ }
         if (!out) throw new Error(r.stderr.trim().split("\n").pop() || `exit ${r.code}`);
         if (out.error) throw new Error(out.error);
+        if (this.selected !== id) {                         // the owner moved on meanwhile: nothing left open
+          if (out.ends && out.show) await this.serial(() => this.cli_json(["end", out.show])).catch(() => {});
+          return;
+        }
         if (out.starting) {                                   // started light, in the background: ask again
-          this.discussing = null;
           this.starting = id;
           this.flash = { text: out.services
-            ? `Starting ${out.starting}'s services (${out.services}) and its manager… it comes below when it's ready.`
-            : `Starting ${out.starting}'s manager… it comes below when it's ready.`, error: false };
+            ? `Starting ${out.starting}'s services (${out.services}) and its manager… it shows here when it's ready.`
+            : `Starting ${out.starting}'s manager… it shows here when it's ready.`, error: false };
           cx.timer.after(STARTING_MS, (cx) => this.discuss(cx, true));
           return;
         }
-        const why = out.why ? `${out.why}. ` : "";
-        if (out.assistant && (out.moved || out.here)) {          // the item's assistant, still running
-          this.discussing = { terminal: out.moved || out.here, item: id, resumed: true, assistant: true };
-          this.flash = { text: "The item's assistant is below. End closes it; Discuss again resumes it.", error: false };
-        } else if (out.moved) {
-          this.discussing = { terminal: out.moved, item: id };
-          this.flash = { text: `${out.moved} (${out.space} / ${out.tab}) is below. End sends it back to its tab; closing its pane would end it.`, error: false };
-        } else if (out.here) {
-          this.discussing = { terminal: out.here, item: id, here: true };
-          this.flash = { text: `${out.here} is in this tab already: it stays where it is, focused.`, error: false };
-        } else if (out.show) {
-          this.discussing = null;
-          this.showAgent(out);
-          this.flash = { text: `${out.show} (${out.space} / ${out.tab}) is beside the item, in a window`
-            + (out.why ? ` (it couldn't move: ${out.why})` : "") + ".", error: false };
-        } else {
-          this.discussing = { terminal: out.opened, item: id, resumed: true, assistant: Boolean(out.assistant) };
-          this.flash = { text: why + (out.assistant === "new"
-            ? `Nobody that raised it can be reached, so an assistant in ${out.initiative} is below, briefed on this item. End closes it; Discuss again resumes it.`
-            : out.assistant ? "The item's assistant is resumed below. End closes it."
-            : "Its conversation is resumed below. End closes it."), error: false };
+        if (!out.show) throw new Error("the CLI named no agent to show");
+        this.here();                                          // where the pane is, drawn or not: the window's tab
+        if (this.discussing && this.discussing.terminal !== out.show) await this.endDiscussion(cx, true);
+        const why = out.why ? ` (${out.why})` : "";
+        if (this.mine && panes().some((p) => p.tab === this.mine.tab && p.terminal === out.show)) {
+          this.discussing = { item: id, terminal: out.show, ends: Boolean(out.ends), here: true, out };
+          run("pane.focus", { terminal: out.show });
+          this.flash = { text: `${out.who || out.show} is in this tab already: focused.`, error: false };
+          return;
         }
+        this.discussing = { item: id, terminal: out.show, ends: Boolean(out.ends), out };
+        const shown = this.openWindow(out);
+        const where = `${out.space} / ${out.tab}`;
+        this.flash = { text: !shown ? `Herdr wouldn't open a window: this is ${out.who || out.show}'s tab (${where}).`
+          : out.assistant === "new"
+            ? `Nobody that raised it can be reached, so an assistant in ${out.initiative} (${where}) is in the window, briefed on this item${why}. End closes it; Discuss again resumes it.`
+          : out.assistant === "resumed" ? `The item's assistant is resumed (${where})${why}. End closes it.`
+          : out.assistant ? `The item's assistant (${where}) is in the window. End closes it; Discuss again resumes it.`
+          : out.opened ? `Its conversation is resumed in ${where}${why}. End closes it.`
+          : out.ends ? `The conversation Discuss opened (${where}) is in the window. End closes it.`
+          : `${out.who || out.show} (${where}) is in the window; it stays in its tab. Click in it to type; End closes the window.`,
+          error: false };
       } catch (e) {
         this.flash = { text: String(e?.message ?? e), error: true };
       } finally {
@@ -620,24 +654,52 @@ export default class Attention extends View {
     });
   }
 
-  // The running agent in a window over the bottom of this pane: its terminal stays where it is.
-  showAgent(out) {
+  // The agent's terminal in a window over the bottom of this pane, with a bar to drag it by: the
+  // terminal stays where it is. Whether it opened (else its tab is shown instead).
+  openWindow(out) {
     const zoom = settings()?.zoom || 1;
     const w = this.size ? Math.round(this.size.width * zoom) - 8 : 0.45;
     const h = this.size ? Math.round(this.size.height * zoom * 0.55) : 0.55;
-    const spec = { kind: "window", key: "attention-discuss", width: w, height: h,
+    const title = `${out.who || out.show} · from ${out.space} / ${out.tab}`;
+    const spec = { kind: "window", key: WINDOW, width: w, height: h,
       layout: { type: "column", children: [
-        { type: "block", size: { px: 32 }, content: { mod: NAME, props: { part: "titlebar",
-          title: out.title, terminal: out.show, where: `${out.space} / ${out.tab}` } } },
+        { type: "block", size: { px: 32 }, content: { mod: NAME, props: { part: "titlebar", title,
+          item: out.title, terminal: out.show, tab: this.mine?.tab, pane: this.mine?.pane } } },
         { type: "block", content: { terminal: out.show } }] } };
     if (this.origin && this.size) {
       spec.at = { x: Math.round(this.origin.x + 4), y: Math.round(this.origin.y + this.size.height * zoom - h - 4) };
     }
+    let overlay;
     try {
-      openOverlay(spec);
+      overlay = openOverlay(spec);
     } catch {
       run("agent.focus", { terminal: out.show });          // no window: go to its tab instead
+      return false;
     }
+    setShared(DISCUSS, { item: this.discussing?.item ?? null, terminal: out.show, tab: this.mine?.tab ?? null,
+      pane: this.mine?.pane ?? null, overlay: overlay ?? null, open: true, hidden: false });
+    // Not focused: Herdr's pane.focus {terminal} picks the agent's own pane, in its own tab, and a
+    // window's terminal takes the keyboard only from a click in it.
+    return true;
+  }
+
+  // The window's face: shut the window once the pane's tab isn't shown (it opens again when it is),
+  // or the pane is gone.
+  followTab() {
+    const p = props() || {};
+    if (!p.tab || this.hiding) return;
+    const pane = attentionPanes().some((x) => x.pane === p.pane);
+    if (pane && shownTab() === p.tab) return;
+    this.hiding = true;
+    this.closeWindow(pane);
+  }
+
+  // The window's own face: shut it. `hidden`: because the pane's tab isn't shown (it opens again
+  // when it is), not because the owner closed it.
+  closeWindow(hidden) {
+    const p = props() || {}, w = shared(DISCUSS);
+    if (w?.overlay === p.overlay) setShared(DISCUSS, { ...w, open: false, hidden });
+    closeOverlay(p.overlay);
   }
 
   // --- the pane: answering ---------------------------------------------------------------------------
@@ -717,10 +779,17 @@ export default class Attention extends View {
     if (mine && (mine.pane !== this.mine?.pane || mine.tab !== this.mine?.tab || mine.space !== this.mine?.space)) {
       const first = !this.mine;
       this.mine = mine;
-      if (first && !this.fresh) {              // restarted: an agent left below it goes home
-        cx.timer.after(0, (cx) => this.sendBack(cx, true));
+      if (first) {
+        cx.timer.after(0, () => this.legacyBack());       // an earlier release's agent left below it goes home
+        cx.timer.after(0, (cx) => this.settle([], false, cx));   // nothing left: it closes
       }
-      if (first) cx.timer.after(0, (cx) => this.settle([], false, cx));   // nothing left: it closes
+    }
+    const w = shared(DISCUSS);                 // its tab is shown again: the window it hid comes back
+    if (mine && this.discussing && !this.discussing.here && w?.hidden && !w.open && w.pane === mine.pane
+      && w.terminal === this.discussing.terminal) {
+      setShared(DISCUSS, { ...w, hidden: false });
+      const out = this.discussing.out;
+      cx.timer.after(0, () => this.openWindow(out));
     }
     const want = shared(SHOWN) ?? null;
     if (want !== this.followed) {              // a click in the section, next, prev, an answer
@@ -863,8 +932,8 @@ export default class Attention extends View {
       .when(items.length > 1, (el) => el
         .child(this.icon(t, "attention-prev", "‹", "The item before", (cx) => this.command("prev", cx)))
         .child(this.icon(t, "attention-next", "›", "The next item", (cx) => this.command("next", cx))))
-      .child(this.icon(t, "attention-close", "×", this.discussing && !this.discussing.here
-        ? "Close Attention (the agent below goes back to its tab)" : "Close Attention", (cx) => this.closePane(cx)));
+      .child(this.icon(t, "attention-close", "×", this.discussing
+        ? "Close Attention (and its discussion)" : "Close Attention", (cx) => this.closePane(cx)));
   }
 
   item(t) {
@@ -954,7 +1023,8 @@ export default class Attention extends View {
       .when(this.busy, (el) => el.opacity(0.5))
       .tooltip(tip).on_click(this.clicked(action)).child(label);
     const d = this.discussing;
-    const endable = Boolean(d && !d.here);
+    const on = Boolean(d && !d.here && d.item === this.selected);   // a discussion of this item, in a window
+    const open = on && this.windowOpen();
     const row = h_flex().px(22).pt(10).pb(this.flash?.text ? 4 : 10).gap(8).items_center().flex_wrap();
     const gone = this.gone;                 // closed elsewhere, kept for what was typed: one way on
     const more = Boolean(gone && this.items?.length);
@@ -965,22 +1035,27 @@ export default class Attention extends View {
       : row
         .child(button("attention-submit", "Submit", true, "Send the answer to its initiative manager (or the manager), which relays it",
           (cx) => this.submit(cx, false)))
-        .child(endable && d.item === this.selected
-          ? button("attention-discuss", "End", false, d.assistant ? "Close the assistant below (Discuss resumes it)"
-            : d.resumed ? "Close the resumed conversation below"
-            : "Send the agent back to its own tab (closing its pane here would end it)", (cx) => this.discuss(cx))
-          : button("attention-discuss", "Discuss", false, "Talk it over with the agent that raised it (or an assistant in its initiative), below the item",
+        .child(open
+          ? button("attention-discuss", "End", false, d.ends ? "End the discussion: close the window and the tab Discuss opened"
+            + (d.out?.assistant ? " (Discuss resumes the assistant)" : "")
+            : "End the discussion: close the window (the agent keeps running in its tab)", (cx) => this.discuss(cx))
+          : button("attention-discuss", "Discuss", false, on ? "Show the agent's window again"
+            : "Talk it over with the agent that raised it (or an assistant in its initiative), in a window over the item",
             (cx) => this.discuss(cx)))
         .child(button("attention-drop", "Drop", false, "Take it off the list; the agent is told",
           (cx) => this.submit(cx, true)))
-        .when(endable && d.item !== this.selected, (el) => el.child(button("attention-end", "End discussion",
-          false, "Send the agent below back to its own tab", (cx) => this.sendBack(cx))));
+        .when(on && !open, (el) => el.child(button("attention-end", "End discussion", false,
+          d.ends ? "Close the tab Discuss opened" : "End the discussion (the agent keeps running in its tab)",
+          (cx) => this.endDiscussion(cx))));
     return v_flex().flex_none().border_t(1).border_color(t.border).bg(t.chrome)
       .child(buttons)
       .when(Boolean(this.flash?.text), (el) => el.child(div().px(22).pb(10).text_size(12)
         .text_color(this.flash.error ? t.blocked : t.muted).child(this.flash.text)));
   }
 
+  // The bar of Discuss's window: who it is and where it runs, its tab, ×. The window belongs to the
+  // pane's tab: shown another tab or space, or the pane gone, it closes (followTab; the pane opens
+  // it again when its tab is shown).
   titlebar(t) {
     const p = props() || {};
     const button = (id, label, tip, action) => div().id(id).h(22).px(8).flex_none().flex().items_center()
@@ -990,13 +1065,12 @@ export default class Attention extends View {
     return h_flex().id("attention-titlebar").size_full().px(10).gap(8).items_center().bg(t.chrome)
       .border_b(1).border_color(t.border).text_color(t.foreground).text_size(12.5)
       .child(div().flex_none().text_color(t.accent).child("Discuss"))
-      .child(div().flex_1().min_w(0).truncate().font_medium().child(p.title || ""))
-      .child(div().flex_none().text_size(11).text_color(t.dim).child(p.where || ""))
+      .child(div().flex_1().min_w(0).truncate().font_medium().tooltip(p.item || "").child(p.title || ""))
       .child(button("attention-go", "Its tab", "Show the agent's own tab", () => {
         run("agent.focus", { terminal: p.terminal });
-        closeOverlay(p.overlay);
+        this.closeWindow(true);
       }))
-      .child(button("attention-close", "×", "Close (the agent keeps running)", () => closeOverlay(p.overlay)));
+      .child(button("attention-close", "×", "Close the window (the agent keeps running)", () => this.closeWindow(false)));
   }
 
   preview(pv, t) {

@@ -40,7 +40,7 @@ the agent that raised it.
    in the section's order (the one after it that is still open, else the first). It does the same
    when the item it shows leaves the list another way (answered in chat, dropped elsewhere, decided by
    the dispatcher) while the pane is idle, or when none is shown. When nothing is left it closes,
-   as its × would: an agent Discuss put below goes home, a resumed one or an assistant is closed.
+   as its × would: the discussion ends (its window closes, and a tab Discuss opened).
    Never over something typed: when the note or a typed answer would be lost, the item stays,
    marked "answered elsewhere", with one button to the next item (or Close). An empty queue never
    leaves an empty pane: the palette's toggle doesn't open one, and a pane drawn with nothing to
@@ -54,26 +54,30 @@ the agent that raised it.
    the file shows only its path and "open". A web address anywhere in the item opens in the
    browser when clicked (`show` makes a bare one a link; a link to anything else, a file path say,
    does nothing). Three buttons: **Submit**, **Discuss**, **Drop**.
-7. **Discuss** puts the conversation below the item, as a horizontal split inside the pane's
-   column: the item on top, the agent below, the pane on the left untouched. When the agent that
-   raised it is still running, its terminal moves there, focused, so the owner types to it at once,
-   and the hub tells it which item it is (id and key), that it changes the item by raising it again
-   with the same key, and that it answers nothing for the owner (once: Discuss again on the same
-   item, while it is there, tells it nothing new). Its pane's name warns: "<its tab> ·
-   closing ends it; End sends it back". **End** (the Discuss button while it is open), the key
-   command `close`, answering or dropping that item, another item's Discuss, or closing the pane
-   send it back to its own tab, with that tab's name and place. When it is already in the tab
-   shown (the owner is in an initiative manager's tab and discusses that manager's item), it stays
-   where it is and is focused, and the item says so. When its initiative manager raised it (an
-   outbox decision too) and runs under another id now (it restarted), that one is told and moved
-   the same way. When that initiative manager is down, it is **started light** ("Starting a
-   stopped initiative manager", below) and comes below once it runs. When any other agent that
-   raised it has ended, its conversation is resumed where it stopped, below the item:
-   `<launcher> --resume <session id>` with the hub, in the folder it ran in; End (or any of the
-   above) closes that terminal. When there is nobody to move or resume (the item was made from a
-   file, raised without the hub, its agent ended without a session id, or its launcher refuses
-   `--resume`), an **assistant** briefed on the item starts there instead, in the item's
-   initiative ("The assistant", below); the next Discuss resumes it.
+7. **Discuss** shows the agent to talk the item over with in a window over the bottom of the item:
+   a Herdr window (`openOverlay {kind: "window"}`) with a bar ("<who> · from <space> / <tab>",
+   **Its tab**, **×**) and the agent's terminal. It is a pointer: the terminal stays in its own tab,
+   in its own space, and nothing is moved. A click in the window gives it the keyboard. When the
+   agent that raised it is still running, that is the agent shown, and the hub tells it which item
+   it is (id and key), that it changes the item by raising it again with the same key, and that it
+   answers nothing for the owner (once: Discuss again on the same item tells it nothing new). When
+   it is in the tab the pane is in (the owner is in an initiative manager's tab and discusses that
+   manager's item), it is focused instead, with no window. When its initiative manager raised it (an
+   outbox decision too) and runs under another id now (it restarted), that one is told and shown
+   the same way, called "<initiative> manager". When that initiative manager is down, it is
+   **started light** ("Starting a stopped initiative manager", below) in its own tab, and shown
+   once it runs. When any other agent that raised it has ended, its conversation is resumed where
+   it stopped, `<launcher> --resume <session id>` with the hub, in the folder it ran in, in a new
+   tab of the initiative's own space ("Where Discuss opens a conversation", below). When there is
+   nobody to show or resume (the item was made from a file, raised without the hub, its agent ended
+   without a session id, or its launcher refuses `--resume`), an **assistant** briefed on the item
+   starts in a new tab there instead ("The assistant", below); the next Discuss resumes it.
+   **End** (the Discuss button while the window is open), the key command `close`, showing another
+   item, or closing the pane close the window and end the discussion: a tab Discuss opened (a
+   resumed conversation, the assistant) is closed; an agent that runs on its own (the raiser, an
+   initiative manager, one started light) keeps running in its tab. The window's **×** closes only
+   the window: Discuss shows it again, and **End discussion** ends it. The window belongs to the
+   pane's tab: shown another tab or space, it closes, and it opens again when that tab is shown.
 8. **The item changes as they talk.** The queue folder is watched: when the agent raises the item
    again, the pane reads it again at once and says so, keeping the choice, the answers and what
    was typed where they still fit.
@@ -396,12 +400,13 @@ python3 core/bin/attention.py answer <id> [--panel-token T | --by NAME]   the an
                                                       permission prompt needs it), else a shell's or NAME's
 python3 core/bin/attention.py drop <id> [--note …] [--panel-token T | --by NAME]
 python3 core/bin/attention.py token                   make the panel's token if there is none (never prints it)
-python3 core/bin/attention.py discuss <id> [--into S:T --below P]   what Discuss should do, as JSON;
-                                                      with the space and tab ids of the Attention pane's
-                                                      tab and the pane's id, it moves the agent below it
-python3 core/bin/attention.py back --from S:T         every agent Discuss moved into that tab, back home;
-                                                      a conversation it resumed there, closed
-python3 core/bin/attention.py visitors --from S:T     which terminals in that tab Discuss put there
+python3 core/bin/attention.py discuss <id>            the agent to show, as JSON ({"show": its terminal,
+                                                      "space", "tab", "who", "ends"}); it may open a tab
+                                                      for it in the initiative's space; nothing is moved
+python3 core/bin/attention.py end <terminal>          the discussion with it is over: a tab Discuss opened
+                                                      is closed, any other agent left running
+python3 core/bin/attention.py back --from S:T         what an earlier release's Discuss moved into that tab,
+                                                      back home (the pane runs it once when it starts)
 python3 core/bin/attention.py resume <id>             the raiser of an answered item, which has ended, resumed
                                                       in a new tab of its initiative's space (a manager
                                                       relaying an answer; works from an initiative manager's home)
@@ -428,19 +433,19 @@ updates it, and Herdr reloads it. The mod finds the CLI from where its link poin
 
 - `{"part": "sidebar"}`: the sidebar's section.
 - no `part`: the Attention pane (`pane.split {mod: "attention"}`, which the section does).
-- `{"part": "titlebar"}`: the bar of the window Discuss falls back to when the move fails.
+- `{"part": "titlebar"}`: the bar of Discuss's window; it closes the window when the pane's tab
+  isn't shown (it looks every 250 ms: Herdr doesn't draw a window's face again on a tab switch).
 - `{"part": "button"}`, `{"part": "panel"}` (or `summary`): earlier releases' button and column;
   they draw nothing now, until install-layout takes them out of the layout.
 - `{"queue": "<folder>"}`: another queue (passed through to the CLI).
 - Key commands (`keys.json`: `"<key>": "attention:<command>"`): `toggle` (the palette's: the pane
   on the item shown last, else the newest, or closed), `open` (the same, never closing), `next`,
-  `prev`, `discuss`, `drop`; `close` ends Discuss (the agent goes back; the fallback window
-  closes). The section answers `toggle` and `open` when the layout has it; without it, the pane in
+  `prev`, `discuss`, `drop`; `close` ends Discuss (the window closes, and a tab Discuss opened). The section answers `toggle` and `open` when the layout has it; without it, the pane in
   the tab shown closes on `toggle` (a mod command reaches only a copy Herdr draws).
 - The item the pane shows is shared (`attention.shown`): the section sets it, the pane follows
   it, so a click switches an open pane without opening another.
 
-The mod draws only; every read and write is the CLI, and so is every move of a terminal. It
+The mod draws only; every read and write is the CLI, and so is every tab Discuss opens or closes. It
 re-reads when the queue folder changes (`watchFolder`) and every 30 s while the window is visible.
 
 ### Failures are loud
@@ -509,59 +514,64 @@ place: Herdr follows an edit of a layout file while it runs, so the change shows
 or a switch. `bin/manager` runs it on every start when the layout exists (never to make one), so a
 pull and `./bin/manager` are enough.
 
-## Discuss as a split
+## Discuss as a pointer
 
-`discuss <id> --into S:T --below P` (S and T the space and tab of the Attention pane, P the pane):
+`discuss <id>` answers with the agent to show, `{"show": <terminal>, "space", "tab" (the names of
+where it runs), "who" (what the window calls it: "<initiative> manager" for an initiative manager,
+"<initiative> assistant", else the hub's description), "title", "ends"}`, and the pane shows that
+terminal in a window over the bottom of the item (a Herdr `{kind: "window"}` with a column layout:
+the `titlebar` face, then `{terminal}`). Herdr shows the same terminal there and in its own tab;
+nothing is parked or kept anywhere else, so the agent's tab, its space, the hub's idea of where it
+is and `cos status` are all as they were.
 
-1. records where the agent is on its own terminal: `attention.space`, `attention.tab`,
-   `attention.index` (its tab's place, 1 = first), `attention.name` (empty for a tab Herdr
-   names by its place) and `attention.space_name` (the space's name: the space may close behind
-   it, and `cos` and the hub know a space by its name);
-2. `terminal.park`s it (its pane goes, it keeps running; a tab left empty closes) and waits until
-   Herdr has let go of it (its `herdr.tab` label is gone);
-3. focuses the Attention pane (`pane.focus`) and `terminal.keep`s the agent "down" of it: below the
-   item, in the pane's column; then names its pane with the warning and focuses it.
+- **Where Discuss opens a conversation.** A resumed worker and the item's assistant open with
+  `tab.new` (not focused) as the last tab of the initiative's own space, the one cos uses
+  (`space` in `initiative.toml`, else its name), made with `space.new` when it isn't open; the
+  manager's space for an item of no initiative. A space that a stack builds (`space_by`) is never
+  made here, since the stack would build a second one beside it: while it isn't open, the tab opens
+  in the manager's space, and the pane says why. The tab is "discuss: <title>" or "assistant:
+  <title>", numbered when the space has one by that name. Its terminal is labelled
+  `attention.opened` = the item's id: the next Discuss on the item finds it while it runs and shows
+  it again, and `end` closes it (its pane; Herdr closes the tab left empty). One that isn't running
+  2 s after it opened is closed and reported (below).
+- **`end <terminal>`.** The pane runs it at End, on another item, and when it closes: a terminal
+  labelled `attention.opened` is closed; any other forgets the item it was told about
+  (`attention.told`), so the next Discuss tells it again, and keeps running.
+- **The window.** `key: "attention-discuss"` (one at a time; Herdr remembers where it was dropped),
+  at the bottom of the pane when the pane knows where it is on screen (from the pointer over it),
+  else centered. The shared value `attention.discuss` says which window is open, for which pane and
+  terminal, and why it closed. Its face looks every 250 ms whether the pane's tab is still shown
+  and the pane still there: Herdr keeps a window over whatever is shown, and doesn't draw its face
+  again on a tab or space switch. Shown another tab or space, it closes (`hidden`), and the pane
+  opens it again the next time it is drawn. "Its tab" shows the agent's own tab (`agent.focus`).
+  The terminal ending closes the window (Herdr does).
+- **The keyboard.** A window doesn't take the keyboard when it opens, and `pane.focus
+  {terminal}` prefers the agent's own pane: tried live, it showed the agent's tab and the window
+  closed itself. So the pane doesn't focus it: a click in the window does.
+- **Closing a pane in a tab not shown.** Herdr calls no `close()` for it, so the section, closing
+  it before opening another, ends its discussion from the shared value.
 
-The agent already in that tab of its own (no `attention.tab` label) isn't moved: it is focused.
+Tried live on stand-in agents in the demo window: Discuss on a running agent's item showed it in
+the window while it stayed in its tab; showing another space closed the window, and coming back
+opened it again; End closed the window and left the agent in its tab; Discuss on an item whose
+agent had ended started the assistant as a tab of the initiative's space and showed it, and End
+closed that tab; closing the pane closed the window and left the agent where it was.
 
-`back --from S:T` returns every terminal in that tab with a home elsewhere: parked again, then its
-`herdr.space`/`herdr.tab` labels set to its own tab's. Herdr shows a terminal without a pane in the
-tab its labels name, and remakes a closed tab with the same id, last in its space, so it is renamed
-and moved (`tab.move`) to where it was: an initiative manager's tab is first again. A tab that kept
-other panes takes it back as a split. Then the `attention.*` labels go; the hub's (`cos.*`) are
-never touched. Any agent already there goes home before another comes in. When the move fails,
-Discuss falls back to the window of the first version, and says why.
+### Agents an earlier release moved
 
-A conversation Discuss resumed is opened below the pane the same way (`terminal.open` "down") and
-labelled `attention.resumed` (the tab): `back` closes it (`pane.close`) instead of sending it
-anywhere, so it ends with the discussion. The ended agent's own session is not touched.
+Until 2026-12-07 Discuss moved a running agent below the Attention pane (`terminal.park`, then
+`terminal.keep` "down"), keeping where it was on the terminal (`attention.space`, `attention.tab`,
+`attention.index`, `attention.name`, `attention.space_name`), and opened what it resumed there
+(`attention.resumed`). A terminal moved that way may still be away when this release starts, so:
 
-Tried live on throwaway shells standing in for agents: the agent's tab closed when it moved below
-the item and came back with the same id, name and place; the item re-rendered as soon as the shell
-raised it again; Discuss on an item whose raiser had ended resumed it below and sent the first
-agent home; Discuss on another item closed the resumed one; closing the pane sent the agent below
-it home.
-
-Because the record is on the terminal, any process can send it back: the pane sends back whatever
-Discuss left in its tab when it is first drawn after a restart (a reload of the mod, a restart of
-Herdr), and closing the pane (its ×, the section's toggle, or Herdr's own close, through the
-mod's `close()`) sends it back first. Showing another tab leaves it there: the pane is in the
-owner's own tab now, not one of Attention's, so it stays until the owner ends the discussion.
-
-While it is there:
-
-- **closing its pane, or the tab, ends the agent**, as closing its own tab would, and nothing can
-  stop it: closing a terminal pane calls no mod. So the pane's name, the flash line and End next
-  to Submit say it;
-- the agent's `herdr.space` is the owner's space. The hub knows the agents it registered by their
-  `cos.*` labels, and places one whose labels don't name its initiative by its home
-  (`attention.space_name` and `attention.name`), so an initiative manager below an item is still
-  its initiative's; an unregistered one counts as that space's until it is back;
-- `cos` counts a part below an item as running, by the same home labels: `cos status` says
-  "running (below an Attention item in <space> / <tab>)" and `cos run` doesn't start a second one.
-  `cos stop` and `cos restart` send it home first (`back`), then close or reopen its tab as usual;
-  a working agent is left below without `--force` (restart: or `--when-idle`), and one that doesn't
-  get home is left where it is, with nothing done.
+- `back --from S:T` returns every such terminal in that tab: parked again, then its
+  `herdr.space`/`herdr.tab` labels set to its own tab's (Herdr remakes a closed tab with the same
+  id, last in its space, so it is renamed and moved back to its place), and closes what it resumed
+  there. The pane runs it once when it starts, in its tab; the old pane was the only place they
+  could be.
+- Until then the hub places such an agent by those labels, and `cos` counts it as running ("below
+  an Attention item in <space> / <tab>") and sends it home before `stop` or `restart`. Once no
+  terminal carries them, this code can go.
 
 ## Starting a stopped initiative manager
 
@@ -577,10 +587,10 @@ at End) or hand the item to an assistant. `discuss` does it in code, never throu
 - **Not blocking:** it runs in a process of its own (`attention.py start-light <i>`, started by
   `discuss`, which outlives it), since the tab, the channels warning and a stack can take a
   minute. `discuss` answers at once `{"starting": <i>, "services": <the space_by part, or "">}`;
-  the pane says "Starting <i>'s manager… it comes below when it's ready" (and its services, when
+  the pane says "Starting <i>'s manager… it shows here when it's ready" (and its services, when
   they run first) and asks again every 2 s. Once the initiative manager runs, the next call finds
   it under its new id, tells it which item the owner opened (and that it was started light), and
-  brings it below; End sends it home to tab 1, still running.
+  shows it; End closes the window and leaves it running in tab 1. Discuss never ends it.
 - **Kept in** `attention/.starting/<i>.json` (and its `.log`): when it started, then cos's exit and
   what it said. While it is there and younger than 120 s (plus the `space_by` part's `wait`),
   Discuss starts nothing more.
@@ -604,13 +614,14 @@ that exits at once is `{"error": <its last line>}`, never "resumed".
 When Discuss finds nobody that raised the item to move or resume, `discuss` starts an assistant:
 an agent of the item's initiative whose one job is to talk the item over with the owner.
 
-- **Where:** below the item, exactly where a resumed conversation goes (`terminal.open` "down",
-  labelled `attention.resumed` and `attention.assistant` = the item's id), focused. End, another
-  item's Discuss or closing the pane close its terminal, as for a resumed one.
+- **Where:** a tab of its own in the initiative's space, as a resumed conversation ("Where Discuss
+  opens a conversation", above; labelled `attention.opened` and `attention.assistant` = the item's
+  id), shown in the window. End, another item or closing the pane close its tab, as for a resumed
+  one.
 - **How it starts:** as `open_agent` starts a worker: the initiative's `launcher` from
   `initiative.toml` (its env flag, `--local` say, is on that line), its `env`, its `folder`, and the
-  hub as an agent (`--agent`) with `--initiative <name>`: it sits in the owner's tab, whose space
-  says nothing of its initiative, so the hub is told. It may then `send` to its initiative manager
+  hub as an agent (`--agent`) with `--initiative <name>`: its tab may be in the manager's space
+  (a stack's space that isn't open), so the hub is told rather than left to place it. It may then `send` to its initiative manager
   and `raise` the item with the same key. Its session id is made by `discuss` and passed as
   `--session-id`, so it is known before the session starts.
 - **Its brief:** `core/templates/attention-assistant.md`, filled by code from the item (no agent
@@ -627,7 +638,7 @@ an agent of the item's initiative whose one job is to talk the item over with th
   hub doesn't let the assistant `answer` it. The raiser's own update keeps the assistant's fields. The
   panel doesn't count these fields as a change of the item (no "the item changed").
 - **The next Discuss:** the raiser running again comes first, as always. Then the assistant, if
-  its terminal still runs (brought below the item, or focused there), else resumed
+  its terminal still runs (shown again), else resumed
   (`<launcher> --resume <assistant_session>`, with the same hub arguments and no first message).
   A new assistant only when the item has none.
 - **Its initiative manager hears of it once**, when a new one starts: an fyi from `owner` naming the
@@ -678,15 +689,15 @@ an agent of the item's initiative whose one job is to talk the item over with th
 - **A running agent is moved, not shown in a window.** The first version showed it in a window
   over the Attention tab (`openOverlay {kind: "window", layout}`), because `terminal.show` shows a
   terminal in another pane only inside its own tab. The owner wanted a real split, and park, then
-  keep below the pane (or relabel, to go home), moves it there and back reliably (above). The
-  window stays as the fallback.
+  keep below the pane (or relabel, to go home), moves it there and back reliably. The window
+  stayed as the fallback. (2026-12-07 replaced this: the window, below.)
 - **Attention's place is its own, not Herdr's panel.** A third child of `panel-body` would have no
   button (the tab bar knows Files and Changes only) and would be hidden on every space switch (the
   tab bar hides the panel unless it shows Files or Changes).
 - **The list in the sidebar, the item beside the work.** The first release had a column of the
   items as well as a tab, so the list showed twice; the next had a button that showed the tab. The
   owner works from an initiative manager's or the manager's tab, one pane, and wanted the item
-  next to it and the agent below the item: the list where Agents are, the item a split of the tab
+  next to it and the agent with the item (since 12-07, in a window over it): the list where Agents are, the item a split of the tab
   shown, never a tab of its own. The owner's flow: see the items on any page, click the next one,
   ask the agent that raised it when something isn't clear, have it change the item, watch the item
   change, close.
@@ -713,7 +724,8 @@ an agent of the item's initiative whose one job is to talk the item over with th
   else a worker resumed; else the assistant. The start doesn't block the pane, since a stack can
   take a minute. `resume = false` is honoured wherever a conversation is resumed, and a
   reopened conversation must last 2 s.
-- **A part below an item is running, and goes home before cos stops it (2026-12-07).** `cos
+- **A part below an item is running, and goes home before cos stops it (2026-12-07; only for
+  agents an earlier release moved, since Discuss is a pointer).** `cos
   status` looked for an initiative manager in its own tab only, so one Discuss had moved below an
   item read "stopped, no tab", and `cos run` would have started a second one. cos now finds it by
   its home labels (`attention.parked`); the space's name joined them because Herdr closes a space
@@ -748,5 +760,16 @@ an agent of the item's initiative whose one job is to talk the item over with th
   a task on the task's cx, and the answer's busy is set and cleared inside its task.
   `core/tests/test_attention_mod.py` clicks the buttons under Node with a cx that goes stale as
   Herdr's does.
+- **Discuss is a pointer: it never moves an agent out of its space (2026-12-07).** Discuss on an
+  initiative's item, with the Attention pane in the manager's tab, moved that initiative's
+  initiative manager into the manager's tab; Herdr then closed its now-empty tab, so the
+  initiative's space showed no manager (#40 made cos still count it, but the picture was wrong).
+  The owner: "when I'm opening an agent via item discuss, I expect that to be just a pointer to
+  the agent and that the real IM agent still exist under the workspace". So a running agent is
+  shown in the window, never moved; what Discuss starts (a resumed worker, the assistant, a light
+  start) opens in the initiative's own space; End, another item or closing the pane close the
+  window and what Discuss opened, never move anything. The window follows the pane's tab rather
+  than float over another initiative. The cost: the window covers part of the item (it can be
+  dragged, and × hides it), and a click is needed before typing.
 - **Items made automatically (agents Herdr shows as waiting), TODO.md, remote machines and a browser
   page are out of scope.**

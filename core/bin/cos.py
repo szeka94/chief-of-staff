@@ -18,8 +18,9 @@
     cos check [<i>]            validate initiative.toml (every initiative's when no name)
 
 A word is a part or a profile from initiatives/<i>/initiative.toml (docs/design/cos-cli.md has the
-schema). The manager's home is found from this file's place, or $MANAGER_HOME. A part Discuss moved
-below an Attention item counts as running; stop and restart send it home first.
+schema). The manager's home is found from this file's place, or $MANAGER_HOME. A part an earlier
+release's Discuss moved below an Attention item counts as running; stop and restart send it home
+first (Discuss moves nothing since 2026-12-07: core/lib/attention.py).
 """
 
 from __future__ import annotations

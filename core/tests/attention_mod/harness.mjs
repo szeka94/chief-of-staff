@@ -89,8 +89,8 @@ function find(el, id) {
 
 // The queue the stand-in CLI answers from.
 let items = [];
-let discussed = null;      // the agent a discuss moved below, until `back`
 let starts = 0;            // discuss answers {starting} this many times first (an initiative manager starting)
+let opens = false;         // discuss answers with a conversation it opened (End closes it)
 function answer(args) {
   const ok = (out) => ({ code: 0, stdout: JSON.stringify(out), stderr: "" });
   const [cmd, id] = args;
@@ -105,8 +105,13 @@ function answer(args) {
     return ok({ ok: cmd === "answer" ? "Sent." : "Dropped." });
   }
   if (cmd === "discuss" && starts > 0) { starts--; return ok({ starting: "shop", services: "", title: "Item A", item: id }); }
-  if (cmd === "discuss") { discussed = "agent-1"; return ok({ moved: discussed, space: "s2", tab: "t2" }); }
-  if (cmd === "back") { const back = discussed ? [discussed] : []; discussed = null; return ok({ back }); }
+  if (cmd === "discuss") {
+    return ok(opens ? { show: "agent-9", space: "shop", tab: "assistant: Item A", who: "shop assistant", title: "Item A",
+      ends: true, opened: "agent-9", assistant: "new", initiative: "shop" }
+      : { show: "agent-1", space: "shop", tab: "im", who: "shop manager", title: "Item A", ends: false });
+  }
+  if (cmd === "end") return ok({ closed: args[1] === "agent-9" ? "agent-9" : "" });
+  if (cmd === "back") return ok({ back: [] });
   if (cmd === "token") return ok({});
   return { code: 2, stdout: "", stderr: `unknown command ${cmd}` };
 }
@@ -141,14 +146,42 @@ const SCENARIOS = {
   async submit(v) { await press(v, "attention-submit"); },
   async "submit-twice"(v) { await press(v, "attention-submit", 2); },
   async drop(v) { await press(v, "attention-drop"); },
+  async start() {},                                // the pane starts: an earlier release's agents go home
+  async discuss(v) { await press(v, "attention-discuss"); },
   async end(v) {
     await press(v, "attention-discuss");          // Discuss
     await press(v, "attention-discuss");          // now it reads End
   },
-  async "end-discussion"(v) {
+  async "end-opened"(v) {                          // an assistant Discuss opened: End closes its tab
+    opens = true;
+    await press(v, "attention-discuss");
+    await press(v, "attention-discuss");
+  },
+  async "next-shown"(v) {                          // another item shown: the discussion ends
     await press(v, "attention-discuss");
     await press(v, "attention-next");
+  },
+  async "window-closed"(v) {                       // its × shut the window: Discuss shows it again, End discussion ends it
+    await press(v, "attention-discuss");
+    world.shared["attention.discuss"] = { ...world.shared["attention.discuss"], open: false };
+    if (!find(draw(v), "attention-end")) throw new Error("no End discussion with the window closed");
+    await press(v, "attention-discuss");
+    world.shared["attention.discuss"] = { ...world.shared["attention.discuss"], open: false };
     await press(v, "attention-end");
+  },
+  async "tab-hidden"(v) {                          // another tab shown: the window hid itself; back: it opens again
+    await press(v, "attention-discuss");
+    world.shared["attention.discuss"] = { ...world.shared["attention.discuss"], open: false, hidden: true };
+    draw(v);
+    await idle();
+  },
+  async "here"(v) {                                // the agent is in the pane's own tab: focused, no window
+    world.panes.push({ mod: null, terminal: "agent-1", tab: "t1", pane: "p2" });
+    await press(v, "attention-discuss");
+  },
+  async "close-discussing"(v) {
+    await press(v, "attention-discuss");
+    await press(v, "attention-close");
   },
   async "next-item"(v) {                           // A, discussed and typed in, is answered elsewhere
     await press(v, "attention-discuss");
@@ -184,8 +217,12 @@ if (!SCENARIOS[name]) {
 const view = await start(name === "refresh" ? { part: "sidebar" } : {});
 const setup = world.calls.length;
 await SCENARIOS[name](view);
+await idle();
 console.log(JSON.stringify({
+  started: world.calls.slice(0, setup).filter((a) => !["version", "list", "show"].includes(a[0])),
   calls: world.calls.slice(setup).filter((a) => !["version", "list", "show"].includes(a[0])),
+  overlays: world.overlays,
+  shared: world.shared["attention.discuss"] ?? null,
   lists: world.calls.slice(setup).filter((a) => a[0] === "list").length,
   runs: world.runs,
   busy: view.busy,

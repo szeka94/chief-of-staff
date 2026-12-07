@@ -257,8 +257,8 @@ class Folders:
 
 def discover(herdr, home: Path, git: Callable[[Path], GitInfo] = git_info) -> Directory:
     """The live agents: the registry's labels where an agent has the hub, its place where not. An
-    agent Discuss moved below an Attention item is placed by the home on its labels (its space's and
-    tab's names), so an initiative manager there is still its initiative's."""
+    agent an earlier release's Discuss moved below an Attention item is placed by the home on its
+    labels (its space's and tab's names), so an initiative manager there is still its initiative's."""
     snap = herdr.snapshot()
     registered = herdr.labeled()
     inis = initiatives(home)

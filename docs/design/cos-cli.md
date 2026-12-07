@@ -156,8 +156,9 @@ what `run` and `stop` use with no words; an initiative with no `default` needs w
   own way (`shop-local`) and an initiative.toml that doesn't say so left two spaces for one
   initiative.
 - **Running** means: for a tab part, a tab of that name in the space with a live terminal (`hc ls
-  --json`), or its terminal below an Attention item, moved there by Discuss (its `attention.*`
-  home labels name this space and tab: docs/design/attention.md); for a command part with `up`,
+  --json`), or its terminal below an Attention item, moved there by an earlier release's Discuss
+  (its `attention.*` home labels name this space and tab: docs/design/attention.md, "Agents an
+  earlier release moved"; Discuss moves nothing since 2026-12-07); for a command part with `up`,
   its `up` exits 0 within 10 s.
 - **Stop** closes the part's tab (`tab.close`, confirmed) or runs its `stop`. Nothing else. cos
   never closes a space, but Herdr does when its last tab goes. A part below an Attention item is
@@ -198,7 +199,8 @@ The template `core/templates/initiative.toml` is what `cos new` writes.
   to a running stack: `cos run` says so and exits 1. The stack CLI can grow a way to add it.
 - **`up` checks** are whatever exits 0 when the part runs: a port probe works; a stack CLI's own
   "is it up" command is better.
-- **A part Discuss moved below an Attention item runs (2026-12-07).** `cos status` said "stopped,
+- **A part Discuss moved below an Attention item runs (2026-12-07; Discuss stopped moving agents
+  the same day, so this is for those an earlier release moved).** `cos status` said "stopped,
   no tab manager" for an initiative manager sitting below an item in another tab, and `cos run`
   would have started a second one. `stop` and `restart` send it home first rather than refuse: the
   owner asked for them, and restart reopens it in its own tab either way. When Herdr can't be asked

@@ -89,9 +89,10 @@ def queue_dir(home: Optional[Path] = None) -> Path:
 # to: after a pull without a reload, or a link moved without one, the two can be from different
 # releases. PROTOCOL says which; the mod has its own copy and compares them (`attention.py version`).
 # Raise both together whenever one side needs something new of the other. 1 was the first release,
-# which had no `version` command; 4 added the panel's token (`--panel-token`).
+# which had no `version` command; 4 added the panel's token (`--panel-token`); 6, Discuss as a pointer
+# (`discuss` shows, never moves; `end`).
 
-PROTOCOL = 5
+PROTOCOL = 6
 HEALTH = ".health.json"                  # in the queue: what the panel last saw (written by the mod)
 MOD_PROTOCOL = re.compile(r"^const PROTOCOL = (\d+);", re.M)
 
@@ -1149,33 +1150,42 @@ def take_pending(home: Path, role: str, initiative: str, me: str, spool, d=None,
 
 
 # --- discuss ----------------------------------------------------------------------------------------
+#
+# Discuss points at the agent: it never moves one (2026-12-07). The panel shows the agent's terminal
+# in a window over the bottom of the item, and the terminal stays in its own tab, in its own space.
+# What Discuss starts (a worker's conversation resumed, the item's assistant) opens as a tab of its
+# own in the initiative's space (the manager's, for an item of no initiative), labelled OPENED with
+# the item's id: End closes that tab (`end`), and the next Discuss on the item finds it while it
+# runs. An initiative manager Discuss starts light is that manager in its own tab: End leaves it.
 
-def discuss(home: Path, queue: Path, id: str, herdr, spool, into: Optional[Tuple[str, str]] = None,
-            below: str = "", sleep=time.sleep, clock=time.monotonic, spawn=None, wall=time.time) -> dict:
-    """What Discuss does: make sure the item has a live owner, then bring it below the Attention pane.
-    In this order:
+OPENED = "attention.opened"             # on a terminal Discuss opened: the item it is for; End closes it
+TOLD = "attention.told"                 # the item a running raiser was last told it is discussing
 
-    1. The agent that raised it still runs: it is told which item the owner opened and how to change
-       it, and, given `into` (the space and tab ids of the Attention pane's tab) and `below` (that
-       pane's id), its terminal moves into that tab, below the pane: {"moved": its id, ...}; any
-       other agent Discuss put there goes home first. Already in that tab of its own: it stays and
-       is focused, {"here": its id, ...}. Without `into`, or when the move fails: {"show": its id,
-       ...} (the panel shows it in a window; "why" says why it didn't move).
+
+def discuss(home: Path, queue: Path, id: str, herdr, spool, sleep=time.sleep, clock=time.monotonic,
+            spawn=None, wall=time.time) -> dict:
+    """What Discuss shows: a live agent to talk the item over with, as {"show": its terminal,
+    "space", "tab" (the names of where it runs), "who" (what the panel's window calls it), "title"
+    (the item's), "ends": whether End closes it (Discuss opened it)}. The panel shows that terminal
+    in a window; nothing is moved. In this order:
+
+    1. The agent that raised it still runs: it is told which item the owner opened and how to
+       change it, and shown.
     2. Its initiative manager raised it and runs under another id (it restarted since): that one is
-       told and brought, the same way; never its old conversation resumed as a second one.
-    3. Its initiative manager raised it and is down: a light start (`cos run <i> manager --light`:
+       told and shown; never its old conversation resumed as a second one.
+    3. A conversation Discuss opened for this item still runs (its assistant, a resumed worker):
+       shown again, "ends".
+    4. Its initiative manager raised it and is down: a light start (`cos run <i> manager --light`:
        the initiative manager in tab 1 of its space, nothing it needs; the space_by part first when
        that builds the space and it isn't open), in the background, and {"starting": the
-       initiative, "services": that part or ""} at once. The panel asks again until case 2 brings
-       it. When it can't start: the assistant (5), with "why".
-    4. Any other agent that raised it has ended: its conversation is resumed below the pane (right
-       of the focused one without `below`), {"opened": the new terminal}, and closed when the
-       discussion ends.
-    5. Nobody to bring or resume (the item was made from a file, raised without the hub, its agent
-       ended without a session id, or its launcher refuses --resume): an
-       assistant is started in the item's initiative, briefed on it, in the same place,
-       {"opened": ..., "assistant": "new"}; the next Discuss resumes it ("resumed"), or brings it
-       while it runs ("running").
+       initiative, "services": that part or ""} at once. The panel asks again until case 2 shows
+       it. When it can't start: the assistant (6), with "why".
+    5. Any other agent that raised it has ended: its conversation is resumed in a new tab of its
+       initiative's space (space_for), {"opened": the new terminal, "ends": true}.
+    6. Nobody to show or resume (the item was made from a file, raised without the hub, its agent
+       ended without a session id, or its launcher refuses --resume): an assistant is started in
+       the item's initiative, briefed on it, in a new tab of its space, {"assistant": "new"}; the
+       next Discuss shows it while it runs ("running") or resumes it ("resumed").
     What can't work: {"error": what to do}. `spawn` and `wall` stand in for the light start's
     process and the time, in the tests."""
     import hub
@@ -1187,45 +1197,170 @@ def discuss(home: Path, queue: Path, id: str, herdr, spool, into: Optional[Tuple
         d = hub.discover(herdr, home)
     except (HerdrError, OSError, ValueError) as exc:
         return {"error": f"Herdr: {exc}"}
-    running = d.get(item["raised_by"]) if item.get("raised_by") else None
-    if running is not None:
-        if herdr.labels_of(running.id).get(TOLD) != id and not item.get("relay"):    # a prompt: nothing to change
-            tell_raiser(spool, herdr, running, item)
-        return bring(herdr, running, item["title"], into, below, sleep, clock)
-    name = item.get("initiative") or ""
-    by_im = bool(name) and item.get("role") == IM_ROLE
-    if by_im:
-        im = d.initiative_manager(name)
-        if im is not None:
-            light = start_path(queue, name).is_file()
-            clear_start(queue, name)
-            if herdr.labels_of(im.id).get(TOLD) != id:
-                tell_raiser(spool, herdr, im, item, note=again_note(name, light))
-            return bring(herdr, im, item["title"], into, below, sleep, clock)
-    helper = d.get(item["assistant"]) if item.get("assistant") else None
-    if helper is not None and herdr.labels_of(helper.id).get(ASSISTANT_LABEL) == id:
-        return {**bring(herdr, helper, item["title"], into, below, sleep, clock), "assistant": "running"}
+    try:
+        running = d.get(item["raised_by"]) if item.get("raised_by") else None
+        if running is not None:
+            if herdr.labels_of(running.id).get(TOLD) != id and not item.get("relay"):   # a prompt: nothing to change
+                tell_raiser(spool, herdr, running, item)
+            return pointer(running, item)
+        name = item.get("initiative") or ""
+        by_im = bool(name) and item.get("role") == IM_ROLE
+        if by_im:
+            im = d.initiative_manager(name)
+            if im is not None:
+                light = start_path(queue, name).is_file()
+                clear_start(queue, name)
+                if herdr.labels_of(im.id).get(TOLD) != id:
+                    tell_raiser(spool, herdr, im, item, note=again_note(name, light))
+                return pointer(im, item)
+        mine = opened_for(herdr, id)
+        if mine:
+            helper = herdr.labels_of(mine).get(ASSISTANT_LABEL) == id
+            return {**opened_pointer(herdr, mine, item, f"{name} assistant" if helper else resumed_who(item)),
+                    **({"assistant": "running", "initiative": name} if helper else {})}
+    except HerdrError as exc:
+        return {"error": f"Herdr: {exc}"}
     if by_im:
         out = light_start(home, queue, item, herdr, spawn or spawn_light, wall)
         if "starting" in out:
             return out
-        return assistant(home, queue, item, d, herdr, spool, into, below, sleep, clock, gone=out["why"])
+        return assistant(home, queue, item, d, herdr, spool, sleep, clock, gone=out["why"])
     if not item.get("session"):
-        return assistant(home, queue, item, d, herdr, spool, into, below, sleep, clock)
+        return assistant(home, queue, item, d, herdr, spool, sleep, clock)
     try:
         argv, folder = resume_argv(home, item)
     except NoResume as exc:
         gone = f"{item.get('raised_by') or 'its agent'} has ended, and {exc}"
-        return assistant(home, queue, item, d, herdr, spool, into, below, sleep, clock, gone=gone)
+        return assistant(home, queue, item, d, herdr, spool, sleep, clock, gone=gone)
     except ValueError as exc:
         return {"error": str(exc)}
     try:
-        address = open_below(herdr, argv, folder, f"discuss: {item['title']}", into, below, sleep, clock)
+        space, why = space_for(home, item, herdr.snapshot())
+        address = open_tab(herdr, space, folder, argv, f"discuss: {item['title']}", {OPENED: item["id"]},
+                           sleep, clock)
+        out = opened_pointer(herdr, address, item, resumed_who(item))
     except Ended as exc:
         return {"error": f"Its conversation didn't start: {exc}"}
     except HerdrError as exc:
         return {"error": f"Herdr: {exc}"}
-    return {"opened": address, "argv": argv, "folder": str(folder)}
+    return {**out, "opened": address, "argv": argv, "folder": str(folder), **({"why": why} if why else {})}
+
+
+def who_is(agent) -> str:
+    """What the Discuss window calls a running agent: "<initiative> manager" for an initiative
+    manager, else the hub's description of it."""
+    import hub
+    if agent.role == hub.INITIATIVE_MANAGER and agent.initiative:
+        return f"{agent.initiative} manager"
+    return agent.describe()
+
+
+def resumed_who(item: dict) -> str:
+    return f"{item.get('raised_by_desc') or item.get('raised_by') or 'its agent'}, resumed"
+
+
+def pointer(agent, item: dict) -> dict:
+    """Discuss's answer for a running agent the hub knows: where it is, never moved."""
+    return {"show": agent.id, "space": agent.space, "tab": agent.tab, "who": who_is(agent),
+            "title": item["title"], "ends": False}
+
+
+def opened_pointer(herdr, address: str, item: dict, who: str) -> dict:
+    """Discuss's answer for a terminal it opened: where it is; End closes it."""
+    found = locate(herdr.snapshot().spaces, address)
+    space, tab = (found[0].get("name") or "", found[1].get("name") or "") if found else ("", "")
+    return {"show": address, "space": space, "tab": tab, "who": who, "title": item["title"], "ends": True}
+
+
+def opened_for(herdr, id: str) -> str:
+    """The running terminal Discuss opened for this item (OPENED), or ""."""
+    return next(iter(sorted(herdr.labeled(f"{OPENED}={id}"))), "")
+
+
+def space_for(home: Path, item: dict, snap) -> Tuple[str, str]:
+    """The space a conversation Discuss opens for an item goes in, and why it isn't the item's
+    own ("" when it is): the initiative's space (cos's: `space` in initiative.toml, else its name);
+    the manager's for an item of no initiative. A space that the space_by part builds is never made
+    here (a stack CLI would build a second one beside it): while it isn't open, the manager's."""
+    import hub
+    name = item.get("initiative") or ""
+    if not name:
+        return hub.MANAGER_SPACE, ""
+    ini = ini_lib.load(home, name) if (ini_lib.notes_folder(home, name) / ini_lib.FILE).is_file() else None
+    space = (ini.space if ini is not None else "") or name
+    if ini is not None and ini.space_by and snap.space(space) is None:
+        return hub.MANAGER_SPACE, (f"{space} isn't open, and {name}'s {ini.space_by} builds it: "
+                                   f"opened in {hub.MANAGER_SPACE} instead")
+    return space, ""
+
+
+def open_tab(herdr, space: str, folder: Path, argv: List[str], name: str, labels: Dict[str, str],
+             sleep, clock) -> str:
+    """A tab of its own for a conversation Discuss starts: last in `space` (made when it isn't
+    open), not shown, named `name` (numbered when the space has that name already), labelled.
+    Its terminal. Ended (its last line) when it isn't running START_CHECK s after it opened: a
+    launcher that refuses what it was given; its tab is closed then."""
+    import hub
+    snap = herdr.snapshot()
+    where = snap.space(space)
+    taken = {t.get("name") for t in (where or {}).get("tabs", [])}
+    tab, n = name[:60], 2
+    while tab in taken:
+        tab, n = f"{name[:54]} ({n})", n + 1
+    spec = {"name": tab, "folder": str(folder), "argv": argv, "focus": False}
+    if where is None:
+        herdr.do("space.new", {**{k: v for k, v in spec.items() if k != "name"}, "name": space, "tab": tab})
+    else:
+        herdr.do("tab.new", {**spec, "space": where["id"]})
+    deadline = clock() + MOVE_WAIT
+    while True:
+        snap = herdr.snapshot()
+        found = snap.tab(space, tab)
+        terms = (found or {}).get("terminals", [])
+        if terms or clock() >= deadline:
+            break
+        sleep(0.2)
+    if not terms:
+        raise Ended(f"the tab {tab!r} didn't open in {space}")
+    address = terms[0]["terminal"]
+    herdr.label(address, labels)
+    why = ended(herdr, address, sleep, clock)
+    if why:
+        close_opened(herdr, address)
+        raise Ended(why)
+    if hub.CHANNELS in argv:                     # pass the channels warning, without holding the panel
+        subprocess.Popen([sys.executable, str(Path(hub.__file__)), "confirm", address],
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    return address
+
+
+def close_opened(herdr, address: str) -> None:
+    """Close a terminal Discuss opened: its pane (Herdr closes a tab left empty), or the terminal
+    when it has none."""
+    from herdr import HerdrError
+    pane = pane_of(herdr, address)
+    if not pane and address not in herdr.snapshot().live:
+        return
+    if pane:
+        try:
+            herdr.do("pane.close", {"pane": pane})
+            return
+        except HerdrError:
+            pass                                 # gone meanwhile, or not a pane Herdr knows: the terminal
+    herdr.do("terminal.kill", {"terminal": address})
+
+
+def end(herdr, terminal: str) -> dict:
+    """End a discussion with `terminal` (the panel's End, the next item, the pane closing): one
+    Discuss opened (OPENED) is closed; any other is left running and forgets the item it was told
+    about (TOLD), so the next Discuss tells it again. {"closed": the terminal or ""}."""
+    labels = herdr.labels_of(terminal)
+    if labels.get(OPENED):
+        close_opened(herdr, terminal)
+        return {"closed": terminal}
+    if labels.get(TOLD):
+        herdr.label(terminal, {TOLD: ""})
+    return {"closed": ""}
 
 
 class NoResume(ValueError):
@@ -1340,8 +1475,8 @@ def resume(home: Path, queue: Path, id: str, herdr, sleep=time.sleep, clock=time
 
 def tell_raiser(spool, herdr, agent, item: dict, note: str = "") -> None:
     """Tell the running raiser which item the owner is discussing with it, once: its terminal keeps
-    the id it was last told about (TOLD), so Discuss again on that item (a second click, the agent
-    already below) sends nothing. Sending it back forgets it: the next discussion tells it again.
+    the id it was last told about (TOLD), so Discuss again on that item (a second click, the window
+    shown again) sends nothing. End forgets it: the next discussion tells it again.
     `note`: what else it should know (an initiative manager in a newer session than the raiser's)."""
     from herdr import HerdrError
     id, key = item["id"], item.get("key") or item["id"].partition(".")[2]
@@ -1349,7 +1484,8 @@ def tell_raiser(spool, herdr, agent, item: dict, note: str = "") -> None:
         "from": OWNER, "from_desc": "the owner, through Attention", "to": agent.id, "kind": "fyi",
         "title": f"discussing: {item['title']}",
         "body": (f"The owner opened your Attention item “{item['title']}” (id {id}, key {key}) and is "
-                 f"talking it over with you in this conversation, the item above you. When they ask "
+                 f"talking it over with you in this conversation, which Attention shows them in a window over "
+                 f"the item. When they ask "
                  f"you to change it, raise it again with the hub's raise and the same key ({key}): the "
                  f"item they see changes at once. Don't answer it for them (no answer tool): they "
                  f"submit it in the panel. The item: {item['path']}" + (f"\n\n{note}" if note else "")),
@@ -1358,60 +1494,6 @@ def tell_raiser(spool, herdr, agent, item: dict, note: str = "") -> None:
         herdr.label(agent.id, {TOLD: id})
     except HerdrError:
         pass                                     # then it is told again next time
-
-
-def bring(herdr, agent, title: str, into: Optional[Tuple[str, str]], below: str, sleep, clock) -> dict:
-    """A running agent below the Attention pane (Discuss's first case): moved, here, or shown."""
-    from herdr import HerdrError
-    out = {"show": agent.id, "space": agent.space, "tab": agent.tab, "title": title}
-    if into is None:
-        return out
-    try:
-        for other in visitors(herdr, *into):
-            if other != agent.id:
-                send_back(herdr, other, sleep, clock)
-        if agent.tab_id == into[1] and not herdr.labels_of(agent.id).get("attention.tab"):
-            herdr.do("pane.focus", {"terminal": agent.id})          # in this tab already: stays
-            return {"here": agent.id, "space": agent.space, "tab": agent.tab, "title": title}
-        why = move_below(herdr, agent.id, *into, pane=below, sleep=sleep, clock=clock)
-    except HerdrError as exc:
-        why = f"Herdr: {exc}"
-    if why:
-        return {**out, "why": why}
-    return {"moved": agent.id, "space": agent.space, "tab": agent.tab, "title": title}
-
-
-def open_below(herdr, argv: List[str], folder: Path, name: str, into: Optional[Tuple[str, str]], below: str,
-               sleep, clock, labels: Optional[Dict[str, str]] = None) -> str:
-    """Open a conversation below the Attention pane (right of the focused pane without one), after
-    sending back whatever Discuss put there; labelled to close when the discussion ends. Its id.
-    Ended (its last line) when it exits within START_CHECK s: a launcher that refuses what it was
-    given."""
-    import hub
-    from herdr import HerdrError
-    if into is not None:                         # the place below the item is the new one's
-        send_all_back(herdr, *into, sleep=sleep, clock=clock)
-    if below:
-        herdr.do("pane.focus", {"pane": below})
-    out = herdr.do("terminal.open", {"argv": argv, "folder": str(folder), "place": "down" if below else "right",
-                                     "name": name[:60]})
-    address = out.get("terminal", "")
-    marks = {**({RESUMED: into[1]} if into is not None else {}), **(labels or {})}
-    if address and marks:                        # it ends with the discussion
-        herdr.label(address, marks)
-    why = ended(herdr, address, sleep, clock) if address else ""
-    if why:
-        pane = pane_of(herdr, address)
-        if pane:                                 # whatever Herdr left of it
-            try:
-                herdr.do("pane.close", {"pane": pane})
-            except HerdrError:
-                pass
-        raise Ended(why)
-    if address and hub.CHANNELS in argv:         # pass the channels warning, without holding the panel
-        subprocess.Popen([sys.executable, str(Path(hub.__file__)), "confirm", address],
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-    return address
 
 
 START_CHECK = 2.0                       # s: a conversation reopened or an assistant opened must last this long
@@ -1571,7 +1653,8 @@ def run_light(home: Path, queue: Path, initiative: str, herdr, sleep=time.sleep,
 #
 # Started like an agent `open_agent` opens: the initiative's launcher (its env flag is on that line,
 # as `cos run` and open_agent use it), its env, its folder, and the hub as an agent of that initiative
-# (`--initiative`: it sits in the owner's tab, whose space says nothing of it). A fixed session id
+# (`--initiative`: its tab is in the initiative's space, but may be in the manager's while a space
+# that a stack builds isn't open, so its place can't be relied on to say it). A fixed session id
 # (`--session-id`, made here) is recorded on the item before it starts, so the next Discuss resumes
 # it. Its updates (`raise`, same key) keep the item its raiser's (raise_item).
 
@@ -1579,9 +1662,9 @@ ASSISTANT_LABEL = "attention.assistant"         # on its terminal: the item it i
 TEMPLATE = Path(__file__).resolve().parents[1] / "templates" / "attention-assistant.md"
 
 
-def assistant(home: Path, queue: Path, item: dict, d, herdr, spool, into: Optional[Tuple[str, str]],
-              below: str, sleep, clock, gone: str = "") -> dict:
-    """Start, or resume, the item's assistant below the Attention pane; {"error": …} when it can't.
+def assistant(home: Path, queue: Path, item: dict, d, herdr, spool, sleep, clock, gone: str = "") -> dict:
+    """Start, or resume, the item's assistant in a tab of its own in the initiative's space
+    (space_for), labelled to close at End; Discuss's answer for it, or {"error": …} when it can't.
     `gone`: why nobody that raised it can talk, when it isn't the plain case (no session id); the
     answer then says it ("why")."""
     import hub
@@ -1627,17 +1710,20 @@ def assistant(home: Path, queue: Path, item: dict, d, herdr, spool, into: Option
     if ini.env:
         argv = ["env"] + [f"{k}={v}" for k, v in ini.env.items()] + argv
     try:
-        address = open_below(herdr, argv, ini.folder, f"assistant: {item['title']}", into, below, sleep,
-                             clock, labels={ASSISTANT_LABEL: item["id"]})
+        space, elsewhere = space_for(home, item, herdr.snapshot())
+        address = open_tab(herdr, space, ini.folder, argv, f"assistant: {item['title']}",
+                           {OPENED: item["id"], ASSISTANT_LABEL: item["id"]}, sleep, clock)
+        out = opened_pointer(herdr, address, item, f"{name} assistant")
     except Ended as exc:
         return {"error": f"{gone}. Its assistant didn't start either: {exc}"}
     except HerdrError as exc:
         return {"error": f"Herdr: {exc}"}
     record(queue, item["id"], {"assistant": address, "assistant_session": session, "assistant_brief": str(brief)})
-    out = {"opened": address, "assistant": "resumed" if tail[0] == "--resume" else "new", "initiative": name,
-           "brief": str(brief), "argv": argv, "folder": str(ini.folder)}
+    out.update(opened=address, assistant="resumed" if tail[0] == "--resume" else "new", initiative=name,
+               brief=str(brief), argv=argv, folder=str(ini.folder))
     if out["assistant"] == "new":
         out["told"] = tell_manager(home, herdr, spool, d, item, address, brief)
+    why = "; ".join(w for w in (why, elsewhere) if w)
     if why:
         out["why"] = why
     return out
@@ -1688,7 +1774,7 @@ def tell_manager(home: Path, herdr, spool, d, item: dict, address: str, brief: P
         "from": OWNER, "from_desc": "the owner, through Attention", "to": im.id, "kind": "fyi",
         "title": f"assistant on: {item['title']}",
         "body": (f"The owner is discussing {name}'s Attention item “{item['title']}” (id {item['id']}) with an "
-                 f"assistant that Discuss started below it (terminal {address}), because {raiser} can't be "
+                 f"assistant that Discuss started in a tab of its own (terminal {address}), because {raiser} can't be "
                  f"reached. Its brief: {brief}. It may change the item (raise, the same key) and tell you "
                  f"what it changed or learned; it answers nothing for the owner. Their answer, when they "
                  f"submit it, comes to you, naming who raised it. The item: {item['path']}"),
@@ -1696,22 +1782,21 @@ def tell_manager(home: Path, herdr, spool, d, item: dict, address: str, brief: P
     return im.id
 
 
-# --- Discuss as a split: the agent's terminal below the item, and back ------------------------------
+# --- an earlier release's Discuss: agents moved below the item, sent home ---------------------------
 #
-# A running agent moves below the Attention pane by `terminal.park` (its pane goes, it keeps running;
-# a tab left empty closes), then `terminal.keep` "down" of that pane, focused first. Back is park
-# again, then its own space and tab named in its labels (herdr.space, herdr.tab): Herdr shows a
-# terminal without a pane in the tab those name, and remakes a tab that closed with the same id,
-# last in its space, so it is renamed and moved to where it was. Where it was is kept on the
-# terminal (HOME_LABELS), so it can go back from any process, after a restart too, and so `cos` can
-# tell a part that is away from one that stopped (`parked`). A conversation Discuss resumed
-# (RESUMED, the tab it was opened in) has no home: it is closed instead.
+# Until 2026-12-07 Discuss moved a running agent below the Attention pane (`terminal.park`, then
+# `terminal.keep` "down" of it), keeping where it was on the terminal (HOME_LABELS), and opened what
+# it resumed there (RESUMED, the tab it was opened in). Nothing is moved any more, but a terminal
+# moved by that release may still be away when this one starts. So `back` stays, for those only:
+# the pane sends its tab's home once when it starts (park again, then its own space and tab named in
+# its labels, herdr.space and herdr.tab: Herdr shows a terminal without a pane in the tab those
+# name, and remakes a tab that closed with the same id, last in its space, so it is renamed and
+# moved to where it was); one it resumed is closed. Until then `cos` and the hub find such a part by
+# those labels (`parked`, hub.discover). Once no terminal carries them, this section can go.
 
 HOME_LABELS = ("attention.space", "attention.tab", "attention.index", "attention.name", "attention.space_name")
 RESUMED = "attention.resumed"
-TOLD = "attention.told"                 # the item a running raiser was last told it is discussing
-PANE_WARNING = "closing ends it; End sends it back"
-MOVE_WAIT = 8.0                         # s: how long a park or an adoption may take
+MOVE_WAIT = 8.0                         # s: how long a park, an adoption or a new tab may take
 
 
 def locate(spaces: List[dict], terminal: str) -> Optional[Tuple[dict, dict, int]]:
@@ -1752,44 +1837,9 @@ def _arrived(herdr, terminal: str, tab: str, sleep, clock) -> None:
     _wait(there, sleep, clock, f"showing {terminal} in its new tab")
 
 
-def move_below(herdr, terminal: str, space: str, tab: str, pane: str = "", sleep=time.sleep,
-               clock=time.monotonic) -> str:
-    """Move a running terminal into the tab `tab` of space `space`, below `pane` (below the focused
-    pane without one), keeping where it was on the terminal; name its new pane with a warning and
-    focus it. "" when it is there, else why not."""
-    from herdr import HerdrError
-    snap = herdr.snapshot()
-    if terminal not in snap.live:
-        return f"{terminal} isn't running"
-    found = locate(snap.spaces, terminal)
-    if found is None:
-        return f"{terminal} has no pane in any tab"
-    home_space, home_tab, index = found
-    if home_tab.get("id") == tab:
-        return ""
-    if not herdr.labels_of(terminal).get("attention.tab"):        # a second move keeps the first home
-        name = home_tab.get("name") or ""
-        herdr.label(terminal, {"attention.space": home_space.get("id", ""), "attention.tab": home_tab.get("id", ""),
-                               "attention.index": str(index), "attention.name": "" if name == str(index) else name,
-                               "attention.space_name": home_space.get("name") or ""})
-    _park(herdr, terminal, sleep, clock)
-    if pane:
-        herdr.do("pane.focus", {"pane": pane})
-    herdr.do("terminal.keep", {"terminal": terminal, "place": "down"})
-    _arrived(herdr, terminal, tab, sleep, clock)
-    mine = pane_of(herdr, terminal)
-    if mine:                       # its header says what closing it does: nothing can stop that
-        try:
-            herdr.do("pane.rename", {"pane": mine, "name": f"{home_tab.get('name') or terminal} · {PANE_WARNING}"})
-            herdr.do("pane.focus", {"pane": mine})
-        except HerdrError:
-            pass
-    return ""
-
-
 def send_back(herdr, terminal: str, sleep=time.sleep, clock=time.monotonic) -> str:
-    """Return a terminal Discuss moved to its own tab, with its name and place, then forget the
-    move; close one Discuss resumed. "" when it is home (or was never moved), else why not."""
+    """Return a terminal an earlier release's Discuss moved to its own tab, with its name and place,
+    then forget the move; close one it resumed. "" when it is home (or was never moved)."""
     labels = herdr.labels_of(terminal)
     if labels.get(RESUMED):
         snap = herdr.snapshot()

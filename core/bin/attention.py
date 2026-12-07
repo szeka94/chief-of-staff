@@ -10,20 +10,22 @@
                                             permission prompt needs it); without, a shell's, or NAME's
     attention.py drop <id> [--note TEXT] [--panel-token T | --by NAME]
     attention.py token                      make the panel's token if there is none (never prints it)
-    attention.py discuss <id> [--into S:T --below P]
-                                            the agent that raised it below the item (moved into tab T
-                                            of space S, below the Attention pane P), or resumed there;
-                                            with neither, an assistant in the item's initiative,
-                                            briefed on it; an initiative manager that raised it and
-                                            is down, started light, {"starting"} (JSON out)
+    attention.py discuss <id>               the agent to talk it over with, for the panel to show in a
+                                            window (JSON out, {"show": its terminal, ...}): the one
+                                            that raised it, running; or resumed in a new tab of its
+                                            initiative's space; or an assistant there, briefed on it;
+                                            an initiative manager that raised it and is down, started
+                                            light, {"starting"}. Nothing is moved
+    attention.py end <terminal>             the discussion with it is over: a tab Discuss opened is
+                                            closed, any other agent is left running (JSON out)
     attention.py start-light <initiative>   what Discuss runs in the background for that: cos run
                                             <initiative> manager --light, the result kept for Discuss
     attention.py resume <id>                the agent that raised an answered item, which has ended,
                                             resumed in a new tab of its initiative's space (JSON out:
                                             its terminal); run from an initiative manager's home too
-    attention.py back --from S:T            every agent Discuss moved into that tab, back to its own;
-                                            a conversation it resumed there, closed
-    attention.py visitors --from S:T        the terminals Discuss put in that tab (JSON)
+    attention.py back --from S:T            every agent an earlier release's Discuss moved into that
+                                            tab, back to its own; a conversation it resumed there,
+                                            closed (the pane runs it once when it starts)
     attention.py raise [--data JSON]        an item (the hub's `raise` fields; default: JSON on stdin)
                                             then the decision dispatcher (core/lib/dispatch.py)
     attention.py version [--json]           the protocol this CLI speaks; the panel checks it against its own
@@ -367,8 +369,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     sub.add_parser("token", help="make the panel's token in Herdr's home if there is none")
     p = sub.add_parser("discuss")
     p.add_argument("id")
-    p.add_argument("--into", help="SPACE:TAB, the ids of the Attention pane's tab: move a running agent there")
-    p.add_argument("--below", default="", help="the Attention pane's id: the agent goes below it")
+    # Accepted and ignored: a panel of the release that moved the agent below the item passes them.
+    p.add_argument("--into", help=argparse.SUPPRESS)
+    p.add_argument("--below", default="", help=argparse.SUPPRESS)
+    p = sub.add_parser("end", help="the discussion with a terminal is over: close it if Discuss opened it")
+    p.add_argument("terminal")
     p = sub.add_parser("start-light", help=argparse.SUPPRESS)
     p.add_argument("initiative")
     p = sub.add_parser("resume", help="resume the agent that raised an answered item, in a new tab of its space")
@@ -377,8 +382,6 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--from", dest="source", required=True, help="SPACE:TAB, the ids of the Attention pane's tab")
     p = sub.add_parser("raise")
     p.add_argument("--data", help="the item as JSON (default: read from stdin)")
-    p = sub.add_parser("visitors")
-    p.add_argument("--from", dest="source", required=True, help="SPACE:TAB, the ids of the Attention pane's tab")
     p = sub.add_parser("install-mod")
     p.add_argument("--check", action="store_true", help="change nothing: say where it links and whether all is well")
     p = sub.add_parser("version")
@@ -390,7 +393,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.command == "resume" and instance.load(home).kind == "initiative":
         home = instance.load(home).parent             # an initiative manager's: the list is its manager's
     queue = Path(os.path.expanduser(args.queue)).resolve() if args.queue else attention.queue_dir(home)
-    as_json = getattr(args, "json", False) or args.command in ("answer", "drop", "discuss", "raise", "back", "visitors",
+    as_json = getattr(args, "json", False) or args.command in ("answer", "drop", "discuss", "end", "raise", "back",
                                                               "resume")
 
     def fail(why: str) -> int:
@@ -419,7 +422,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         if args.command == "install-layout":
             print(install_layout(do=herdr_do if running() else None, switch=args.switch))
             return 0
-        if not args.queue and args.command not in ("back", "visitors"):
+        if not args.queue and args.command not in ("back", "end"):
             attention.check_home(home)
         if args.command == "list":
             found = attention.in_order(attention.items(queue))
@@ -462,8 +465,9 @@ def main(argv: Optional[List[str]] = None) -> int:
                              ensure_ascii=False))
             return 0
         herdr, spool = hub_parts()
-        if args.command == "visitors":
-            print(json.dumps({"visitors": attention.visitors(herdr, *tab_ids(args.source))}))
+        if args.command == "end":
+            out = attention.end(herdr, args.terminal)
+            print(json.dumps({"ok": "closed it" if out["closed"] else "left it running", **out}))
             return 0
         if args.command == "back":
             gone = attention.send_all_back(herdr, *tab_ids(args.source))
@@ -478,8 +482,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(json.dumps(out, ensure_ascii=False))
             return 1 if "error" in out else 0
         if args.command == "discuss":
-            into = tab_ids(args.into) if args.into else None
-            out = attention.discuss(home, queue, args.id, herdr, spool, into=into, below=args.below)
+            out = attention.discuss(home, queue, args.id, herdr, spool)
             print(json.dumps(out, ensure_ascii=False))
             return 1 if "error" in out else 0
         via, by = who_answers(args.panel_token, args.by)
