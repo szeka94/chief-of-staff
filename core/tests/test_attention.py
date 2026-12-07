@@ -56,6 +56,10 @@ class AttentionBase(Base):
         self.addCleanup(env.stop)
         hub.register(self.herdr, "t3", hub.AGENT, channel=False, opened_by="t2")
         (self.home / "manager.toml").write_text('[instance]\nkind = "manager"\n', encoding="utf-8")
+        self.spawned = []                        # light starts: never a real process (run_light stands in)
+        spawn = mock.patch.object(attention, "spawn_light", side_effect=lambda h, q, n: self.spawned.append(n))
+        spawn.start()
+        self.addCleanup(spawn.stop)
 
     def raise_as(self, me: str, agent: bool = True, opened_by: str = "t2", **extra) -> str:
         h = self.hub(self.home if me != "t2" else self.shop, me, agent=agent, channel=False, opened_by=opened_by)
@@ -834,6 +838,14 @@ class MovingHerdr(FakeHerdr):
     mod_panes = {}               # a mod pane's id → its tab (the Attention pane)
     focused_tab = ""
     stuck = False
+    exits = False                # terminal.open: its program exits at once (a launcher refusing its arguments)
+    REFUSED = "claude-shop-pm: --resume refused: the initiative manager always starts a new session"
+
+    def snapshot(self):
+        snap = super().snapshot()
+        for address in getattr(self, "finished", ()):
+            snap.live.pop(address, None)
+        return snap
 
     def where(self, address):
         for s in self.spaces:
@@ -870,6 +882,9 @@ class MovingHerdr(FakeHerdr):
                 term = self.parked.pop(address)
             else:
                 address, term = f"t-open{len(self.calls)}", {"terminal": f"t-open{len(self.calls)}", "status": None}
+                if self.exits:
+                    self.finished = getattr(self, "finished", set()) | {address}
+                    self.screens[address] = f"\n{self.REFUSED}\n\n"
             tab["terminals"].append({**term, "pane": f"{command}:p:{address}"})
             return {"terminal": address} if command == "terminal.open" else {"pending": True}
         if command == "pane.close":
@@ -922,9 +937,9 @@ class SplitBase(AttentionBase):
         self.clock = Clock()
         self.raise_as("t3")
 
-    def discuss(self, id: str = "shop.pricing-page", into=None):
+    def discuss(self, id: str = "shop.pricing-page", into=None, **kw):
         return attention.discuss(self.home, self.queue, id, self.herdr, self.spool,
-                                 into=into or self.into, below="p-att", sleep=self.clock.sleep, clock=self.clock)
+                                 into=into or self.into, below="p-att", sleep=self.clock.sleep, clock=self.clock, **kw)
 
     def back(self):
         return attention.send_all_back(self.herdr, *self.into, sleep=self.clock.sleep, clock=self.clock)
@@ -1856,13 +1871,20 @@ class Assistant(SplitBase):
         self.assertIn("not on PATH", self.discuss()["error"])
         self.assertEqual(self.opened(), [])
 
-    def test_a_decision_from_the_outbox_gets_one(self) -> None:
+    def test_a_decision_from_the_outbox_brings_its_initiative_manager(self) -> None:
         entry = self.shop / "outbox" / "2026-12-06-1200-pick-a-host.md"
         entry.parent.mkdir()
         entry.write_text("---\nkind: decision\n---\nWhich host?\n", encoding="utf-8")
         id = attention.from_decision(self.queue, entry, "shop", {"title": "Pick a host"})
-        out = self.discuss(id)
+        self.assertEqual(self.discuss(id)["moved"], "t2")                # it raised it: the live owner
+        self.back()
+        self.herdr.dead.add(self.tab_id("im"))
+        self.assertEqual(self.discuss(id)["starting"], "shop")           # down: started light
+        attention.clear_start(self.queue, "shop")
+        (self.shop / "initiative.toml").write_text(f'folder = "{self.folder}"\nlauncher = "sh -l"\n[parts]\nweb = "npm start"\n')
+        out = self.discuss(id)                                            # nothing to start it from
         self.assertEqual(out["assistant"], "new")
+        self.assertIn("no manager part", out["why"])
         self.assertIn(f"from {entry}", Path(out["brief"]).read_text())
 
 
@@ -1877,3 +1899,175 @@ class HubInitiative(Base):
     def test_whoami_takes_it_without_herdr(self) -> None:
         h = cos_mcp.Hub.session(self.home, True, herdr=self.herdr, me="", initiative="shop", spool=self.spool)
         self.assertEqual(h.me_or_role().initiative, "shop")
+
+
+class DiscussIm(SplitBase):
+    """Discuss on an item shop's initiative manager raised (t2, in tab im): a live owner first. It
+    runs under its id or a newer one: brought below; it is down: started light, then brought; never
+    its old conversation resumed as a second initiative manager."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.raise_as("t2", agent=False, opened_by="", key="launch", kind="question")
+        self.wall = [1000.0]
+
+    def discuss(self, id: str = "shop.launch", into=None, **kw):
+        return super().discuss(id, into, wall=lambda: self.wall[0], **kw)
+
+    def argvs(self):
+        return [a.get("argv") or [] for c, a in self.herdr.calls if c in ("terminal.open", "tab.new", "space.new")]
+
+    def restart_im(self, new: str = "t9") -> None:
+        """t2 restarted: tab im runs a new session under another id."""
+        self.term("shop", "im")["terminal"] = new
+        self.herdr.labels[new] = self.herdr.labels.pop("t2")
+
+    def resume_false(self, own_launcher: str = "") -> None:
+        launcher = f', launcher = "{own_launcher}"' if own_launcher else ""
+        (self.shop / "initiative.toml").write_text(
+            f'folder = "{self.folder}"\nlauncher = "sh -l"\n[parts]\nmanager = {{ tab = "im", resume = false{launcher} }}\n')
+
+    def test_a_restarted_initiative_manager_is_brought_not_resumed(self) -> None:
+        self.restart_im()
+        out = self.discuss()
+        self.assertEqual(out["moved"], "t9")
+        self.assertEqual(self.tabs(hub.MANAGER_SPACE)[1], ("desk", ["t9"]))
+        self.assertEqual(self.argvs(), [])
+        msg = self.messages("t9")[-1]
+        self.assertIn("id shop.launch, key launch", msg["body"])
+        self.assertIn("You raised it in an earlier session", msg["body"])
+        self.assertNotIn("started you light", msg["body"])
+        self.back()                                                       # End: home, still running
+        self.assertEqual(self.tabs("shop")[0], ("im", ["t9"]))
+
+    def test_a_down_initiative_manager_is_started_light_then_brought(self) -> None:
+        self.herdr.dead.add(self.tab_id("im"))
+        out = self.discuss()
+        self.assertEqual((out["starting"], out["services"]), ("shop", ""))
+        self.assertEqual(self.spawned, ["shop"])
+        self.assertEqual(self.discuss()["starting"], "shop")             # asked again: not started twice
+        self.assertEqual(self.spawned, ["shop"])
+        self.assertEqual(self.argvs(), [])                                # Discuss itself opened nothing
+
+        state = attention.run_light(self.home, self.queue, "shop", self.herdr, self.clock.sleep, self.clock,
+                                    wall=lambda: self.wall[0], poll=0.5)   # what the background process does
+        self.assertEqual(state["rc"], 0, state["said"])
+        self.assertEqual([t for t, _ in self.tabs("shop")], ["im", "review", "web"])   # tab 1; web not started
+        (new,) = [x for x in next(t for t in self.herdr.spaces if t["name"] == "shop")["tabs"][0]["terminals"]]
+        self.assertEqual(self.discuss()["starting"], "shop")             # its tab runs, Claude Code not yet
+        new["app"] = "claude-code"
+        out = self.discuss()
+        self.assertEqual(out["moved"], new["terminal"])
+        self.assertIn("Discuss started you light", self.messages(new["terminal"])[-1]["body"])
+        self.assertFalse(attention.start_path(self.queue, "shop").exists())
+        self.assertFalse(any("--resume" in a or any(x.startswith("--resume") for x in a) for a in self.argvs()))
+        self.back()
+        self.assertEqual(self.tabs("shop")[0], ("im", [new["terminal"]]))   # End: home, still running
+
+    def test_with_resume_false_it_is_started_light_never_resumed(self) -> None:
+        self.resume_false()
+        self.herdr.dead.add(self.tab_id("im"))
+        self.assertEqual(self.discuss()["starting"], "shop")
+        attention.run_light(self.home, self.queue, "shop", self.herdr, self.clock.sleep, self.clock,
+                            wall=lambda: self.wall[0], poll=0.5)
+        self.assertTrue(self.argvs())
+        for argv in self.argvs():
+            self.assertFalse([a for a in argv if a.startswith("--resume")], argv)
+
+    def test_the_services_are_said_when_they_build_the_space(self) -> None:
+        (self.shop / "initiative.toml").write_text(
+            f'folder = "{self.folder}"\nlauncher = "sh -l"\nspace = "shop-stack"\nspace_by = "services"\n'
+            '[parts]\nmanager = { tab = "im" }\nservices = { run = "true", up = "true", wait = 30 }\n')
+        self.herdr.dead.add(self.tab_id("im"))
+        out = self.discuss()
+        self.assertEqual((out["starting"], out["services"]), ("shop", "services"))
+        self.wall[0] += attention.START_WAIT + 10                        # the stack's wait counts too
+        self.assertEqual(self.discuss()["services"], "services")
+
+    def test_one_that_can_not_start_gets_the_assistant_with_why(self) -> None:
+        self.herdr.dead.add(self.tab_id("im"))
+        self.discuss()
+        attention.write_start(self.queue, "shop", {**attention.read_start(self.queue, "shop"), "rc": 1,
+                                                    "said": "shop manager: tab im opened, but its program isn't running"})
+        out = self.discuss()
+        self.assertEqual(out["assistant"], "new")
+        self.assertIn("couldn't be started (cos said: shop manager: tab im opened", out["why"])
+        self.assertFalse(attention.start_path(self.queue, "shop").exists())
+
+    def test_one_that_never_comes_up_gets_the_assistant(self) -> None:
+        self.herdr.dead.add(self.tab_id("im"))
+        self.discuss()
+        self.wall[0] += attention.START_WAIT + 1
+        out = self.discuss()
+        self.assertEqual(out["assistant"], "new")
+        self.assertIn("didn't come up within 120 s", out["why"])
+
+    def test_a_failed_light_start_is_kept_for_discuss(self) -> None:
+        self.herdr.dead.add(self.tab_id("im"))
+        self.discuss()
+        (self.shop / "initiative.toml").write_text('launcher = "no-such-launcher-x"\n[parts]\nmanager = {}\n')
+        state = attention.run_light(self.home, self.queue, "shop", self.herdr, self.clock.sleep, self.clock,
+                                    wall=lambda: self.wall[0])
+        self.assertEqual(state["rc"], 1)
+        self.assertIn("not on PATH", state["said"])
+        self.assertEqual(attention.read_start(self.queue, "shop")["rc"], 1)
+
+
+class NoResumeLaunchers(SplitBase):
+    """resume = false (its launcher refuses --resume) is honoured: no argv ever has --resume with it."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.herdr.dead.add(self.tab_id("review"))                        # t3, shop's worker, has ended
+
+    def write(self, manager: str) -> None:
+        (self.shop / "initiative.toml").write_text(
+            f'folder = "{self.folder}"\nlauncher = "sh -l"\n[parts]\nmanager = {{ {manager} }}\n')
+
+    def opened(self):
+        return [a["argv"] for c, a in self.herdr.calls if c == "terminal.open"]
+
+    def test_a_worker_on_a_launcher_that_refuses_gets_the_assistant(self) -> None:
+        self.write('tab = "im", resume = false')                         # inherits sh -l: it refuses too
+        out = self.discuss()
+        self.assertEqual(out["assistant"], "new")
+        self.assertIn("t3 has ended, and its launcher, sh -l, refuses --resume (resume = false on parts.manager",
+                      out["why"])
+        (argv,) = self.opened()
+        self.assertNotIn("--resume", argv)
+
+    def test_a_worker_is_resumed_when_only_the_manager_s_own_launcher_refuses(self) -> None:
+        self.write('tab = "im", resume = false, launcher = "sh -c true"')
+        out = self.discuss()
+        self.assertEqual(out["argv"][:4], ["sh", "-l", "--resume", "sess-123"])
+
+    def test_resume_says_how_to_start_it_instead(self) -> None:
+        self.write('tab = "im", resume = false')
+        self.respond("shop.pricing-page", {"choice": "Ship it", "answers": {"price": "$9", "who": "Ann"}})
+        out = attention.resume(self.home, self.queue, "shop.pricing-page", self.herdr, self.clock.sleep, self.clock)
+        self.assertIn("refuses --resume", out["error"])
+        self.assertIn("Start it with `cos run shop manager`, or brief a worker", out["error"])
+        self.assertNotIn("tab.new", [c for c, _ in self.herdr.calls])
+
+    def test_resume_never_makes_a_second_initiative_manager(self) -> None:
+        self.raise_as("t2", agent=False, opened_by="", key="launch", kind="question")
+        self.respond("shop.launch", {"choice": "Ship it", "answers": {"price": "$9", "who": "Ann"}})
+        self.term("shop", "im")["terminal"] = "t9"                       # it restarted
+        self.herdr.labels["t9"] = self.herdr.labels.pop("t2")
+        out = attention.resume(self.home, self.queue, "shop.launch", self.herdr, self.clock.sleep, self.clock)
+        self.assertIn("shop's initiative manager runs (t9)", out["error"])
+
+    def test_a_conversation_that_exits_at_once_is_an_error_not_resumed(self) -> None:
+        self.herdr.exits = True
+        out = self.discuss()
+        self.assertNotIn("opened", out)
+        self.assertEqual(out["error"], f"Its conversation didn't start: {MovingHerdr.REFUSED}")
+        self.assertEqual(self.tabs(hub.MANAGER_SPACE)[1], ("desk", []))  # nothing left below the item
+
+    def test_an_assistant_that_exits_at_once_is_an_error_too(self) -> None:
+        self.write('tab = "im", resume = false')
+        self.herdr.exits = True
+        out = self.discuss()
+        self.assertIn(f"Its assistant didn't start either: {MovingHerdr.REFUSED}", out["error"])
+        item, _ = attention.load(self.queue, "shop.pricing-page")
+        self.assertNotIn("assistant_session", item)                      # nothing to resume next time

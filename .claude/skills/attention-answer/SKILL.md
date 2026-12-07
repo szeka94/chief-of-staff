@@ -68,7 +68,9 @@ Paths below are the manager's (`core/…`); an initiative manager reads `$MANAGE
      - The work needs that agent's context (a half-done branch, a long investigation), and its
        session is known: resume it, `python3 core/bin/attention.py resume <item id>`, which opens
        its conversation in a new tab of its initiative's space, with the hub, and prints its id;
-       then `send` it the answer as above.
+       then `send` it the answer as above. It refuses a launcher that can't resume (`resume =
+       false`) and an initiative manager that runs in a newer session: start it with `cos run <i>
+       manager` (or send to the one that runs), or brief a worker.
      - Otherwise: brief a new worker (the `open-agent` skill: a brief in `briefs/` that quotes the
        answer and names the item's file), or do it yourself when it is small.
      - The answer is a drop, or it ends the work: nothing to start. Close what was waiting on it.

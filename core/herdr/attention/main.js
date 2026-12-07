@@ -28,7 +28,9 @@
 // place (`back --from`). An agent already in this tab stays where it is and is focused. An ended one
 // is resumed below the item, and that terminal is closed when the discussion ends; with nothing to
 // resume, an assistant briefed on the item starts there instead, in its initiative (the CLI's
-// `assistant`), and the next Discuss resumes it. The pane sends
+// `assistant`), and the next Discuss resumes it. An item whose initiative manager raised it, while
+// that is down: the CLI starts it light in the background and answers {starting}; the pane says so
+// and asks again every STARTING_MS until it comes below (or the CLI gives up). The pane sends
 // back any agent left in its tab when it starts (after a restart, say). Closing the agent's pane, or
 // the tab, while it is here ends the agent, as closing its own tab would: its pane's name says so.
 // While Discuss is open the agent may raise the item again with the same key: the queue is watched,
@@ -50,11 +52,12 @@ import { exec, appHome, props, theme, settings, spaces, panes, run, watchFolder,
   closeOverlay, window, checking, nextCommand, shared, setShared, layout, readTextFile,
   writeTextFile, focused } from "herdr";
 
-const PROTOCOL = 4;             // what this mod needs of the CLI: core/lib/attention.py PROTOCOL, raised together
+const PROTOCOL = 5;             // what this mod needs of the CLI: core/lib/attention.py PROTOCOL, raised together
 const NAME = "attention";       // this mod's folder in mods/ (a trial copy under another name says its own)
 const SHOWN = `${NAME}.shown`;  // shared: the id of the item the pane shows
 const SECTION = "attention-section";   // the sidebar block's id in the layout (install-layout)
 const REFRESH_MS = 30000;
+const STARTING_MS = 2000;       // Discuss asks again this often while an initiative manager starts
 const WIDTH = 0.45;             // a new pane's share of the pane it split (then resizable)
 const FRESH_MS = 15000;         // a pane opened this recently is new: it sizes itself
 const NARROW = 160;             // a sidebar narrower than this is a rail (sheet-side)
@@ -150,6 +153,7 @@ export default class Attention extends View {
     this.origin = null;         // the pane's top left, in window px (for the Discuss window)
     this.size = null;
     this.discussing = null;     // {terminal, item, here, resumed}: the agent Discuss put below the item
+    this.starting = null;       // the item whose initiative manager Discuss is starting (it asks again)
     this.folded = new Set(this.part === "sidebar" ? (stored("sidebar.folded") || []) : []);
     this.spaceNames = {};       // initiative → its space's name (from the CLI)
     this.fresh = Date.now() - (Number(p.opened) || 0) < FRESH_MS;     // just opened, not restarted
@@ -554,13 +558,16 @@ export default class Attention extends View {
     cx.notify();
   }
 
-  discuss(cx) {
-    this.follow(cx);
+  // `again`: the pane asking once more while an initiative manager starts (the owner didn't click).
+  discuss(cx, again) {
+    if (!again) this.follow(cx);
     const id = this.selected;
+    if (again && this.starting !== id) return;          // the owner moved on, or it was answered
+    this.starting = null;
     if (!id || this.busy || this.gone?.id === id) return;
     if (this.discussing?.item === id && !this.discussing.here) { this.sendBack(cx); return; }   // the button reads "End"
     this.busy = true;
-    this.flash = { text: "Opening the conversation…", error: false };
+    if (!again) this.flash = { text: "Opening the conversation…", error: false };
     cx.notify();
     cx.spawn(async (cx) => {
       try {
@@ -573,6 +580,16 @@ export default class Attention extends View {
         try { out = JSON.parse(r.stdout); } catch { /* below */ }
         if (!out) throw new Error(r.stderr.trim().split("\n").pop() || `exit ${r.code}`);
         if (out.error) throw new Error(out.error);
+        if (out.starting) {                                   // started light, in the background: ask again
+          this.discussing = null;
+          this.starting = id;
+          this.flash = { text: out.services
+            ? `Starting ${out.starting}'s services (${out.services}) and its manager… it comes below when it's ready.`
+            : `Starting ${out.starting}'s manager… it comes below when it's ready.`, error: false };
+          cx.timer.after(STARTING_MS, (cx) => this.discuss(cx, true));
+          return;
+        }
+        const why = out.why ? `${out.why}. ` : "";
         if (out.assistant && (out.moved || out.here)) {          // the item's assistant, still running
           this.discussing = { terminal: out.moved || out.here, item: id, resumed: true, assistant: true };
           this.flash = { text: "The item's assistant is below. End closes it; Discuss again resumes it.", error: false };
@@ -589,10 +606,10 @@ export default class Attention extends View {
             + (out.why ? ` (it couldn't move: ${out.why})` : "") + ".", error: false };
         } else {
           this.discussing = { terminal: out.opened, item: id, resumed: true, assistant: Boolean(out.assistant) };
-          this.flash = { text: out.assistant === "new"
+          this.flash = { text: why + (out.assistant === "new"
             ? `Nobody that raised it can be reached, so an assistant in ${out.initiative} is below, briefed on this item. End closes it; Discuss again resumes it.`
             : out.assistant ? "The item's assistant is resumed below. End closes it."
-            : "Its conversation is resumed below. End closes it.", error: false };
+            : "Its conversation is resumed below. End closes it."), error: false };
         }
       } catch (e) {
         this.flash = { text: String(e?.message ?? e), error: true };
