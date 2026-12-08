@@ -519,6 +519,7 @@ class Dispatcher:
 
     def mailbox(self) -> int:
         """Queue the mailbox entries not written through the hub (by hand, or by a session without it)."""
+        self.spool.baseline(self.home)          # a lost ledger is a first sight again, not a replay
         fresh = [p for p in mailbox_entries(self.home)
                  if self.now() - p.stat().st_mtime >= instance.SETTLE and not self.seen(p)]
         if not fresh:

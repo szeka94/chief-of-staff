@@ -52,7 +52,6 @@ import datetime
 import hashlib
 import os
 import re
-import tempfile
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -196,9 +195,13 @@ def write_entry(folder: Path, kind: str, initiative: str, title: str, body: str,
 
 
 def hub_dir() -> Path:
-    """The hub's queue and ledger (core/lib/hub.py): per user, gone at reboot like the terminals."""
+    """The hub's queue and ledger (core/lib/hub.py), per user. Not in $TMPDIR: macOS deletes files
+    there after three days, and a hub that loses its ledger sends old mailbox entries again."""
     run = os.environ.get("XDG_RUNTIME_DIR")
-    return Path(run) / "cos-hub" if run else Path(tempfile.gettempdir()) / f"cos-hub-{os.getuid()}"
+    if run:
+        return Path(run) / "cos-hub"
+    state = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
+    return Path(state) / "cos-hub"
 
 
 def ledger_name(key: str) -> str:

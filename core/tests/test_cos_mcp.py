@@ -8,6 +8,7 @@ import importlib.util
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -360,6 +361,23 @@ class Delivery(Base):
         self.assertEqual(meta["file"], str(new))
         self.assertEqual(im.dispatch.run_once() + manager.dispatch.run_once(), 0)
         self.assertEqual(len(self.pushed["t1"]), 1)
+
+    def test_a_lost_ledger_does_not_send_old_entries_again(self) -> None:
+        """The system may clear the hub's folder under running hubs: what is there then is old news."""
+        manager, im = self.hub(self.home, "t1"), self.hub(self.shop, "t2")
+        old = instance.write_entry(self.shop / "outbox", "escalation", "shop", "Old news", "x")
+        os.utime(old, (OLD, OLD))
+        self.assertEqual(im.dispatch.run_once() + manager.dispatch.run_once(), 1)
+        shutil.rmtree(self.spool.root / "seen")
+        self.assertEqual(im.dispatch.run_once() + manager.dispatch.run_once(), 0)
+        self.assertEqual(self.queued("t1"), [])
+        self.assertEqual(len(self.pushed["t1"]), 1)
+
+    def test_the_hub_folder_is_not_in_tmpdir(self) -> None:
+        """macOS deletes files in $TMPDIR after three days, the hub's ledger with them."""
+        with mock.patch.dict(os.environ, {"XDG_STATE_HOME": str(self.home / "state")}):
+            del os.environ["XDG_RUNTIME_DIR"]
+            self.assertEqual(instance.hub_dir(), self.home / "state" / "cos-hub")
 
     def test_a_report_is_queued_not_pushed(self) -> None:
         manager, im = self.hub(self.home, "t1"), self.hub(self.shop, "t2")
