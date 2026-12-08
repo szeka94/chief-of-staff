@@ -9,6 +9,7 @@ charter. docs/design/cos-cli.md has the schema; in short:
     space_by = "services"              # the part whose command builds that space (default: cos does)
     launcher = "claude-shop --local"   # how its agents start; a part may override
     env      = { SHOP_ENV = "local" }  # for every part; a part's env is merged over it
+    scoped_mcp = ["slack-shop"]        # the scoped MCP servers it sees, of manager.toml [scoped_mcp]
 
     [parts.services]                   # a command part: `run` (+ `up`, `stop`, `wait`)
     [parts.agent]                      # an agent part: no `run` (`launcher`, `prompt`|`task`, `mcp`,
@@ -39,7 +40,7 @@ MANAGER = "manager"            # the one fixed part name: the initiative manager
 DEFAULT = "default"            # the profile `run` and `stop` use with no words
 WAIT = 60                      # default seconds `up` may take after `run`
 NAME = re.compile(r"[A-Za-z0-9_-]+")
-TOP_KEYS = ("folder", "repos", "space", "space_by", "launcher", "env", "parts", "profiles", "mcp")
+TOP_KEYS = ("folder", "repos", "space", "space_by", "launcher", "env", "scoped_mcp", "parts", "profiles", "mcp")
 COMMAND_KEYS = ("run", "up", "stop", "wait", "tab", "folder", "env", "needs")
 AGENT_KEYS = ("launcher", "prompt", "task", "mcp", "tab", "folder", "env", "needs", "resume")
 
@@ -287,6 +288,7 @@ def load(home: Path, name: str) -> Initiative:
     ini.space_by = _string(raw, "space_by", "", ini)
     ini.launcher = _string(raw, "launcher", "", ini)
     ini.env = _env(raw.get("env", {}), "env", ini)
+    _scoped_mcp(home, raw, ini)
 
     mcp = raw.get("mcp", {})
     if not isinstance(mcp, dict) or not all(isinstance(v, dict) for v in mcp.values()):
@@ -323,6 +325,27 @@ def load(home: Path, name: str) -> Initiative:
 
     _check_parts(ini)
     return ini
+
+
+def _scoped_mcp(home: Path, raw: dict, ini: Initiative) -> None:
+    """Its `scoped_mcp` list; each server must be one manager.toml [scoped_mcp] lists."""
+    import mcp_scope
+    try:
+        mine = mcp_scope.initiative_list(raw, mcp_scope.KEY)
+    except ValueError as exc:
+        ini.problem(str(exc))
+        return
+    if not mine:
+        return
+    try:
+        good, broken = mcp_scope.servers(home)
+    except mcp_scope.ConfigError as exc:
+        ini.problem(f"{mcp_scope.KEY}: {exc}")
+        return
+    for server in mine:
+        if server not in good and server not in broken:
+            ini.problem(f"{mcp_scope.KEY}: {server} is not in the manager's manager.toml [{mcp_scope.SECTION}]; "
+                        "list it there (\"all\", \"read:<preset>\" or a list of read tools), or take it out")
 
 
 def _check_parts(ini: Initiative) -> None:

@@ -1585,6 +1585,7 @@ def assistant(home: Path, queue: Path, item: dict, d, herdr, spool, into: Option
     `gone`: why nobody that raised it can talk, when it isn't the plain case (no session id); the
     answer then says it ("why")."""
     import hub
+    import mcp_scope
     from herdr import HerdrError
     why = gone
     gone = gone or (f"{item['raised_by']} has ended without a session id to resume" if item.get("raised_by") else
@@ -1621,7 +1622,7 @@ def assistant(home: Path, queue: Path, item: dict, d, herdr, spool, into: Option
         except OSError as exc:
             return {"error": f"the assistant's brief can't be written: {exc}"}
         tail = ["--session-id", session]
-    argv = launcher + tail + hub.claude_args(home, opened_by="", initiative=name)
+    argv = launcher + tail + hub.claude_args(home, opened_by="", initiative=name) + mcp_scope.hide_args(home, name)
     if tail[0] == "--session-id":
         argv.append(f"Read {brief} and follow it.")
     if ini.env:
