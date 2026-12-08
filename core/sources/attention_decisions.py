@@ -7,7 +7,9 @@ so it is made once (an item answered or dropped is never made again), and passes
 dispatcher (core/lib/dispatch.py) like any other item. The answer goes back through the hub to that
 initiative manager, or waits for it in attention/pending/ until it runs.
 
-It makes no lines of its own: initiative_report already brings the decision in. An entry it can't
+The first poll is a baseline: what is in the outboxes then was there before this source, and may
+be settled long since, so it is remembered, not made. It makes no lines of its own:
+initiative_report already brings the decision in. An entry it can't
 read is initiative_report's to report. It never changes the outbox.
 """
 
@@ -52,8 +54,8 @@ class AttentionDecisions(Source):
                 if age < instance.SETTLE:
                     continue                    # maybe still being written
                 made.add(key)
-                if first and age > instance.STALE:
-                    continue                    # from before this source: not news
+                if first:
+                    continue                    # baseline: from before this source, not news
                 try:
                     meta = instance.read_entry(path, "outbox")
                 except (ValueError, UnicodeDecodeError):

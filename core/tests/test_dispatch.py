@@ -162,12 +162,13 @@ class Deciding(DispatchBase):
 
     def test_a_decision_from_an_outbox_goes_to_its_initiative_manager(self) -> None:
         self.use("autopilot", DECIDES_DECISIONS)
+        from test_attention import Decisions
+        src, memory = Decisions.source(self), {}
+        src.herdr, src.spool = self.herdr, self.spool
+        src.poll(memory)                                                    # the baseline
         path = instance.write_entry(self.shop / "outbox", "decision", "shop", "Which provider?", "A or B?")
         os.utime(path, (time_now() - 60, time_now() - 60))
-        from test_attention import Decisions
-        src = Decisions.source(self)
-        src.herdr, src.spool = self.herdr, self.spool
-        src.poll({})
+        src.poll(memory)
         self.assertEqual(attention.items(self.queue), [])
         it, _ = self.closed()
         self.assertEqual((it["decided_by"], it["answer"]["note"]), ("manager", "A."))

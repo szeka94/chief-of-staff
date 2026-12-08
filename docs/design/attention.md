@@ -325,8 +325,8 @@ Every outbox entry of kind `decision` (an initiative manager's `send` to the man
 item, without the sender doing anything new: the `attention_decisions` source
 (`core/sources/attention_decisions.py`) runs in the manager's signal watch, a fresh process each
 wake, so it works for sessions already running. It keys the item on the entry's file
-(`<initiative>.decision-<file name>`), so it is made once, never again after an answer, and an
-entry older than a week isn't news on its first poll. The item is kind `decision`, its body the
+(`<initiative>.decision-<file name>`), so it is made once, never again after an answer; its first
+poll is a baseline, so what was in the outboxes before it ran isn't news. The item is kind `decision`, its body the
 entry's (without its front matter), its file the entry, its About the entry's first paragraph (a
 generic line when it starts with a list); it records no raiser, so the answer goes to that
 initiative manager as its own (to the manager, when that one isn't running: work for it to start).

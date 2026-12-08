@@ -1131,13 +1131,19 @@ class Decisions(AttentionBase):
         src.name, src.home = "attention_decisions", self.home
         return src
 
+    def baselined(self):
+        """A source past its first poll, and its memory: the first poll only records what is there."""
+        src, memory = self.source(), {}
+        src.poll(memory)
+        return src, memory
+
     def entry(self, kind: str, title: str) -> Path:
         path = instance.write_entry(self.shop / "outbox", kind, "shop", title, "Option A or B? I recommend A.")
         os.utime(path, (time_now() - 60, time_now() - 60))
         return path
 
     def test_a_decision_becomes_an_item_once(self) -> None:
-        src, memory = self.source(), {}
+        src, memory = self.baselined()
         path = self.entry("decision", "Which payment provider?")
         self.entry("report", "Shipped the checkout")
         self.assertEqual(src.poll(memory), [])
@@ -1155,10 +1161,11 @@ class Decisions(AttentionBase):
         self.assertEqual([m["kind"] for m in self.messages("t2")], ["answer"])     # to its initiative manager
 
     def test_the_about_is_the_entry_s_first_paragraph_and_the_text_shows_once(self) -> None:
+        src, memory = self.baselined()
         path = instance.write_entry(self.shop / "outbox", "decision", "shop", "Which provider?",
                                     "Stripe costs less; Adyen has the local methods.\n- A: Stripe\n- B: Adyen\n")
         os.utime(path, (time_now() - 60, time_now() - 60))
-        self.source().poll({})
+        src.poll(memory)
         [it] = attention.items(self.queue)
         self.assertEqual(it["about"], "Stripe costs less; Adyen has the local methods.")
         out = io.StringIO()
@@ -1170,16 +1177,26 @@ class Decisions(AttentionBase):
         self.assertEqual(shown["preview"]["path"], str(path))                 # its "open" link stays
 
     def test_an_entry_that_starts_with_a_list_keeps_the_plain_about(self) -> None:
+        src, memory = self.baselined()
         path = instance.write_entry(self.shop / "outbox", "decision", "shop", "Which?", "- A\n- B\n")
         os.utime(path, (time_now() - 60, time_now() - 60))
-        self.source().poll({})
+        src.poll(memory)
         self.assertEqual(attention.items(self.queue)[0]["about"], "shop's initiative manager asks for a decision.")
 
-    def test_old_entries_are_not_news_on_the_first_poll(self) -> None:
-        path = self.entry("decision", "Old question")
-        os.utime(path, (OLD, OLD))
+    def test_what_is_there_at_the_first_poll_is_not_news(self) -> None:
+        """A decision from before this source ran may be settled long since: the first poll only
+        remembers it, old or recent, and a lost memory does the same again."""
+        old = self.entry("decision", "Old question")
+        os.utime(old, (OLD, OLD))
+        self.entry("decision", "Settled yesterday")
+        src, memory = self.source(), {}
+        self.assertEqual(src.poll(memory), [])
+        src.poll(memory)
         self.source().poll({})
         self.assertEqual(attention.items(self.queue), [])
+        self.entry("decision", "New question")
+        src.poll(memory)
+        self.assertEqual([it["title"] for it in attention.items(self.queue)], ["New question"])
 
 
 def time_now() -> float:
