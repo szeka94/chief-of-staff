@@ -358,7 +358,7 @@ class NewInitiativeManagerTest(unittest.TestCase):
 
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
-        root = Path(self.tmp.name)
+        root = Path(self.tmp.name).resolve()  # macOS: /var/folders is /private/var/folders, as the script prints it
         self.manager, self.repo = root / "manager", root / "shop"
         self.home = self.manager / "initiatives" / "shop"
         shutil.copytree(ROOT / "core", self.manager / "core",

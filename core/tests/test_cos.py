@@ -152,8 +152,9 @@ class Clock:
 class Base(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
-        self.home = Path(self.tmp.name) / "home"
-        self.folder = Path(self.tmp.name) / "shop"
+        root = Path(self.tmp.name).resolve()  # macOS: /var/folders is /private/var/folders, as cos prints it
+        self.home = root / "home"
+        self.folder = root / "shop"
         self.folder.mkdir(parents=True)
         (self.home / "initiatives" / "shop").mkdir(parents=True)
         self.herdr = FakeHerdr()
