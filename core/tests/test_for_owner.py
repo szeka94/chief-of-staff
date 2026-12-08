@@ -65,14 +65,20 @@ class PureTest(unittest.TestCase):
         self.assertLess(len(long.text), 120)
 
 
-def drive(argv: list, env: dict, *keys: bytes, hangup: bool = False) -> str:
-    """Run the runner in a pseudo-terminal with these arguments; MANAGER_HOME only if `env` has it."""
+def drive(argv: list, env: dict, *keys: bytes, hangup: bool = False,
+          then: tuple = (b"", b"")) -> str:
+    """Run the runner in a pseudo-terminal with these arguments; MANAGER_HOME only if `env` has it.
+
+    `then` = (marker, typed): once the command prints `marker` after Enter, the owner types
+    `typed`. Typing at a fixed delay races the command's start (it was lost on macOS)."""
     pid, fd = pty.fork()
     if pid == 0:
         os.environ.pop("MANAGER_HOME", None)
         os.environ.update(env, SHELL="true")  # the closing shell exits
         os.execv(sys.executable, [sys.executable, *argv])
+    marker, typed = then
     out, sent, deadline = b"", False, time.time() + 20
+    entered = 0  # where the output after Enter starts
     while time.time() < deadline:
         ready, _, _ = select.select([fd], [], [], 0.2)
         if ready:
@@ -91,6 +97,10 @@ def drive(argv: list, env: dict, *keys: bytes, hangup: bool = False) -> str:
             for key in keys:
                 os.write(fd, key)
                 time.sleep(0.2)
+            entered = len(out)
+        if sent and marker and marker in out[entered:]:
+            marker = b""
+            os.write(fd, typed)
     os.close(fd)
     os.waitpid(pid, 0)
     return out.decode("utf-8", "replace")
@@ -108,8 +118,9 @@ class PaneTest(unittest.TestCase):
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
-    def pane(self, command: str, *keys: bytes, hangup: bool = False) -> str:
-        return drive([str(RUNNER), command], {"MANAGER_HOME": str(self.home)}, *keys, hangup=hangup)
+    def pane(self, command: str, *keys: bytes, hangup: bool = False, then: tuple = (b"", b"")) -> str:
+        return drive([str(RUNNER), command], {"MANAGER_HOME": str(self.home)}, *keys,
+                     hangup=hangup, then=then)
 
     def outcome(self) -> tuple:
         drops = list((self.home / ".signals" / "inbox").glob("*.json"))
@@ -131,7 +142,9 @@ class PaneTest(unittest.TestCase):
         self.assertNotIn("s3cr3t", record + json.dumps(line))
 
     def test_the_command_gets_a_terminal_and_the_owners_typing(self) -> None:
-        self.pane("test -t 0 && test -t 1 && read -r name && echo hi $name", b"\r", b"owner\r")
+        # the owner types once the command asks: `name?` is printed only when it runs, just before read
+        self.pane("test -t 0 && test -t 1 && printf 'name%s ' '?' && read -r name && echo hi $name", b"\r",
+                  then=(b"name? ", b"owner\r"))
         line, record = self.outcome()
         self.assertIn("exit 0", line["text"])
         self.assertIn("hi owner", record)
