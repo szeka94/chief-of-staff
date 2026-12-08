@@ -15,7 +15,8 @@ How it tells:
 - **Its session** comes from Herdr: a live claude-code terminal (`hc ls --json`) that names the
   initiative's folder in the manager's home. An initiative manager runs in the initiative's own
   folder, beside its workers, so the terminal's folder doesn't tell them apart: what does is the
-  home among its program's arguments (`--add-dir <home>`; `hc get <t> --json`, `foreground.argv`).
+  home among its program's arguments (`--add-dir <home>` or `--add-dir=<home>`; `hc get <t> --json`,
+  `foreground.argv`).
   A terminal whose folder is the home counts too. Its `status` (working, idle, blocked, …) says
   whether it is busy. One that is working but has written nothing is busy, not silent.
 - **Has run** (once is enough, and it is remembered in this source's memory): a live session of
@@ -83,7 +84,9 @@ def hc_sessions() -> Optional[Dict[str, dict]]:
             if t.get("state") != "live" or t.get("agent") != "claude-code":
                 continue
             argv = (hc("get", t["address"]).get("foreground") or {}).get("argv") or []
-            for folder in [t.get("cwd", ""), *argv]:
+            # `--add-dir=<path>` names a folder too: take what follows the `=`.
+            joined = [a.split("=", 1)[1] for a in argv if a.startswith("--") and "=" in a]
+            for folder in [t.get("cwd", ""), *argv, *joined]:
                 if os.path.isabs(folder) and os.path.isdir(folder):
                     found.setdefault(os.path.realpath(folder), t)
     except (OSError, subprocess.SubprocessError, ValueError, KeyError):
