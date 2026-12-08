@@ -754,35 +754,40 @@ manager; `python3 core/bin/attention.py install-mod --check` says what is wrong.
 for `keys.json`: `attention:toggle` (what the palette does), `attention:open`, `attention:next`,
 `attention:prev`, `attention:discuss`, `attention:drop`, `attention:close` (ends Discuss).
 
+## 16. Scoped MCP servers: an account only where it belongs
 
-## 16. Slack: each initiative sees only its own workspaces
-
-Each Slack workspace is its own MCP server (the Slack MCP, signed in to that workspace), usually
-added at user scope, so every Claude session sees every workspace. Two lines in your own files
-narrow that down:
+Optional, and most owners never need it. It is for an MCP server that is signed in to one account,
+when you have several: a Slack workspace per client, say, each its own server, usually added at
+user scope, so every Claude session sees every account. You can scope any of them:
 
 ```toml
 # manager.toml
-[slack]
-slack-shop = "write"
-slack-acme = "read"          # a client's workspace: read, never post
+[scoped_mcp]
+slack-shop = "all"                              # every tool
+slack-acme = "read:slack"                       # read only: the Slack preset's read tools
+crm-acme = ["get_contact", "search_contacts"]   # read only: exactly these tools
 
 # initiatives/shop/initiative.toml
-slack = ["slack-shop", "slack-acme"]
+scoped_mcp = ["slack-shop", "slack-acme", "crm-acme"]
 ```
 
-- The manager's own sessions get every listed server, at its mode. An initiative gets the servers
-  in its `slack` list (none without one). A `read` server allows only the tools that read.
+- A server's name is the one in its tool names, `mcp__<name>__<tool>`; a claude.ai connector's is
+  `claude_ai_<Name>` (`claude_ai_Slack`). A server you don't list is not touched, anywhere.
+- The manager's own sessions get every scoped server, at its access. An initiative gets those in its
+  `scoped_mcp` list, none without one. A folder that is no initiative's gets none.
+- Read only needs the read tools by exact name, never a guess from a name (Slack's
+  `slack_get_file_upload_url` posts a file): a preset (`read:slack`) or your own list. A tool the
+  server adds later is refused until you list it. `"read"` alone is an error: that server is refused
+  everywhere until it is fixed, and `cos check` says so.
 - A session belongs to an initiative by its folder: the initiative's `folder`, one of its `repos`,
-  its notes folder, or a git worktree of one of them. A folder that is no one's reads every listed
-  server, read only. A Slack server not in `[slack]` is refused everywhere.
-- The enforcement is a hook, `core/bin/slack-guard.py`, in your `~/.claude/settings.json`, so it
-  covers every session on the machine, ticket agents included. `cos slack install` adds it and shows
-  the change; `cos slack install --check` says whether it is there and current. Run it again after
-  adding a server whose name has no "slack" in it.
+  its notes folder, or a git worktree of one of them.
+- The enforcement is a hook, `core/bin/mcp-guard.py`, in your `~/.claude/settings.json`, so it covers
+  every session on the machine, ticket agents included. `cos mcp install` adds it and shows the
+  change; `cos mcp install --check` says whether it is there and current. Its matcher names the
+  scoped servers, so run it again after changing the list in `[scoped_mcp]`.
 - The sessions the manager starts (agent parts, `open_agent`, the Attention assistant) don't even
-  see the tools they may not use.
+  see the scoped tools they may not use.
 - To see what a session in a folder may use, and what a call would get:
-  `python3 core/bin/slack-guard.py --home . --explain <folder> mcp__slack-acme__slack_send_message`.
+  `python3 core/bin/mcp-guard.py --home . --explain <folder> mcp__slack-acme__slack_send_message`.
 
-Design and the list of read tools: [design/slack.md](design/slack.md).
+Design, and the Slack preset's tools: [design/mcp-scoping.md](design/mcp-scoping.md).

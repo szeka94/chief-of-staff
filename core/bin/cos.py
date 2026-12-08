@@ -16,9 +16,8 @@
     cos status [<i>]           what runs: one line per initiative, or part by part
     cos new <i> [--folder F]   scaffold initiatives/<i>/ (charter, state, initiative.toml) and its space
     cos check [<i>]            validate initiative.toml (every initiative's when no name)
-    cos slack install [--check]
-                               add the Slack guard hook to ~/.claude/settings.json, showing the
-                               change (--check: only say whether it is there and current)
+    cos mcp install [--check]  add the MCP guard hook to ~/.claude/settings.json, showing the change
+                               (--check: only say whether it is there and current)
 
 A word is a part or a profile from initiatives/<i>/initiative.toml (docs/design/cos-cli.md has the
 schema). The manager's home is found from this file's place, or $MANAGER_HOME. A part Discuss moved
@@ -50,7 +49,7 @@ import attention  # noqa: E402
 import hub  # noqa: E402
 import initiative as ini_lib  # noqa: E402
 import instance  # noqa: E402
-import slack  # noqa: E402
+import mcp_scope  # noqa: E402
 import watch  # noqa: E402
 from herdr import Herdr, HerdrError, Snapshot, clean_env, pass_channels_warning  # noqa: E402
 from initiative import Initiative, Part  # noqa: E402
@@ -293,7 +292,7 @@ class Cos:
             if part.name == ini_lib.MANAGER:
                 cmd += home_args(cmd, ini.notes)
                 cmd += hub.claude_args(ini.notes)  # it talks to the manager through the hub
-            cmd += slack.hide_args(self.home, ini.name)   # the Slack tools it may not use, removed
+            cmd += mcp_scope.hide_args(self.home, ini.name)   # the scoped MCP tools it may not use, removed
         return (["env"] + env + cmd) if env else cmd
 
     def start_tab(self, ini: Initiative, part: Part, snap: Snapshot, argv: Optional[List[str]] = None,
@@ -689,11 +688,17 @@ class Cos:
     # --- check -----------------------------------------------------------------------------
 
     def check(self, name: Optional[str]) -> int:
+        bad = 0
+        scoped = mcp_scope.problems(self.home) if (self.home / "manager.toml").is_file() else []
+        if scoped:                     # the scoped MCP servers (guide section 16): only when listed
+            bad += 1
+            self.say(f"manager.toml [{mcp_scope.SECTION}]: {len(scoped)} problem(s):")
+            for p in scoped:
+                self.say(f"  - {p}")
         names = [name] if name else ini_lib.names(self.home)
         if not names:
             self.say(f"cos: no initiative has an initiative.toml yet (in {self.home}/initiatives)")
-            return 0
-        bad = 0
+            return 1 if bad else 0
         for n in names:
             ini = ini_lib.load(self.home, n)
             if not ini.problems:
@@ -826,13 +831,13 @@ def detach(cmd: List[str], env: dict, log: Path) -> None:
                          start_new_session=True, close_fds=True)
 
 
-def slack_install(home: Path, path: Path, check: bool, out) -> int:
-    """Put the Slack guard hook in the owner's settings (once, replacing an older copy), showing the
+def mcp_install(home: Path, path: Path, check: bool, out) -> int:
+    """Put the MCP guard hook in the owner's settings (once, replacing an older copy), showing the
     change; with check, only say whether it is there as it should be now."""
     try:
-        config = slack.load(home)
-    except slack.ConfigError as exc:
-        print(f"cos slack: {exc}", file=out)
+        config = mcp_scope.load(home)
+    except mcp_scope.ConfigError as exc:
+        print(f"cos mcp: {exc}", file=out)
         return 1
     try:
         text = path.read_text(encoding="utf-8") if path.exists() else "{}"
@@ -840,25 +845,33 @@ def slack_install(home: Path, path: Path, check: bool, out) -> int:
         if not isinstance(settings, dict):
             raise ValueError("not a JSON object")
     except (OSError, ValueError) as exc:
-        print(f"cos slack: {path} can't be read ({exc}); left it as it is", file=out)
+        print(f"cos mcp: {path} can't be read ({exc}); left it as it is", file=out)
         return 1
-    want = slack.hook_entry(home, config)
-    wrong = slack.installed(settings, want)
+    want = mcp_scope.hook_entry(home, config) if config.scoped else None
+    wrong = mcp_scope.installed(settings, want)
     if check:
-        print(f"cos slack: {wrong} ({path})" if wrong else f"cos slack: installed in {path}", file=out)
+        if not wrong:
+            print(f"cos mcp: installed in {path}" if want else
+                  f"cos mcp: manager.toml scopes no MCP server, and no hook is installed", file=out)
+        else:
+            print(f"cos mcp: {wrong} ({path})", file=out)
         return 1 if wrong else 0
+    if want is None:
+        print(f"cos mcp: manager.toml scopes no MCP server ([{mcp_scope.SECTION}]), so there is nothing "
+              "to install (guide section 16)", file=out)
+        return 1
     if not wrong:
-        print(f"cos slack: already installed in {path}; nothing changed", file=out)
+        print(f"cos mcp: already installed in {path}; nothing changed", file=out)
         return 0
-    new = json.dumps(slack.with_hook(settings, want), indent=2, ensure_ascii=False) + "\n"
+    new = json.dumps(mcp_scope.with_hook(settings, want), indent=2, ensure_ascii=False) + "\n"
     old = text if path.exists() else ""
     out.writelines(difflib.unified_diff(old.splitlines(True), new.splitlines(True), str(path), str(path)))
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".cos-tmp")
     tmp.write_text(new, encoding="utf-8")
     os.replace(tmp, path)
-    print(f"cos slack: installed in {path}. Sessions started from now on run it before every Slack call.",
-          file=out)
+    print(f"cos mcp: installed in {path}. Sessions started from now on run it before every call to "
+          f"{', '.join(sorted(config.scoped))}.", file=out)
     return 0
 
 
@@ -899,12 +912,12 @@ def main(argv=None) -> int:
     p.add_argument("--folder", help="the initiative's own folder (default: none, its notes folder)")
     p = sub.add_parser("check", help="validate initiative.toml (every initiative's when no name)")
     p.add_argument("initiative", nargs="?")
-    p = sub.add_parser("slack", help="the Slack guard hook in ~/.claude/settings.json (docs/design/slack.md)")
+    p = sub.add_parser("mcp", help="the MCP guard hook in ~/.claude/settings.json (docs/design/mcp-scoping.md)")
     p.add_argument("action", choices=["install"])
     p.add_argument("--check", action="store_true", help="only say whether it is installed and current; exit 1 if not")
     args = ap.parse_args(argv)
-    if args.cmd == "slack":
-        return slack_install(manager_home(HOME), slack.settings_path(), args.check, sys.stdout)
+    if args.cmd == "mcp":
+        return mcp_install(manager_home(HOME), mcp_scope.settings_path(), args.check, sys.stdout)
     cos = Cos(manager_home(HOME), me=os.environ.get("HC_TERMINAL_ID", ""))
     if args.cmd == "run":
         return cos.run(args.initiative, args.words, light=args.light)

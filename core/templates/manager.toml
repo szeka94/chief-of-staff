@@ -40,10 +40,14 @@ access = "owner-session"
 # What the owner runs when there is no session (the manager hands it over in a command-for-owner pane)
 login = "{{login}}"
 
-[slack]
-# The Slack workspaces your sessions may use, each its own MCP server, and how: "write" (every
-# tool) or "read" (only the tools that read; for a client's workspace). The manager's sessions get
-# all of them; an initiative only those in its initiative.toml `slack` list. A Slack server not
-# listed here is refused everywhere. The hook that enforces it: `cos slack install` (guide section 16).
-# slack-shop = "write"
-# slack-acme-client = "read"
+# Optional, and only if you need it: MCP servers each signed in to one account (a Slack workspace
+# per client, say) that every session would otherwise see. A server listed here is scoped: the
+# manager's sessions get it, an initiative only when its initiative.toml `scoped_mcp` names it, any
+# other folder not at all. A server not listed is untouched. The name is the one in its tool names,
+# mcp__<name>__… (a claude.ai connector: claude_ai_<Name>). Access: "all" (every tool), or read only:
+# "read:slack" (a preset's read tools) or a list of the read tools by exact name. Then
+# `cos mcp install` adds the hook that enforces it (guide section 16).
+# [scoped_mcp]
+# slack-shop = "all"
+# slack-acme = "read:slack"
+# crm-acme = ["get_contact", "search_contacts"]

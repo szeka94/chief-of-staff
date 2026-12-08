@@ -7,7 +7,7 @@
 # repos = ["~/src/other-repo"]       # repositories outside the folder whose worktrees (ticket runs) are its too
 # space_by = "services"              # if a part's command builds that space (a stack CLI): cos never makes it
 # launcher = "claude-{{name}} --local"   # how its agents start (any agent part needs one, set here: plain "claude" is fine)
-# slack = ["slack-shop"]            # its Slack servers, from manager.toml [slack]; none without this line
+# scoped_mcp = ["slack-shop"]       # the scoped MCP servers it sees (manager.toml [scoped_mcp]); none without
 
 [parts]
 # A command part with an up check: cos runs it, waits for up (exit 0 = running), stop undoes it.

@@ -21,7 +21,7 @@ cos restart --manager   the same for the manager's own tab (👑 manager)
 cos status [<i>]        what runs: every initiative, one line each, or one initiative part by part
 cos new <i> [--folder F] scaffold initiatives/<i>/ (charter, state, initiative.toml) and its space
 cos check [<i>]         validate initiative.toml (every initiative when no name)
-cos slack install [--check]  the Slack guard hook in ~/.claude/settings.json (slack.md)
+cos mcp install [--check]  the MCP guard hook in ~/.claude/settings.json (mcp-scoping.md)
 ```
 
 - **Words** after the name are part names or profile names, mixed freely: `cos run shop`,
@@ -56,7 +56,7 @@ repos    = ["~/code/shop-api"]           # repositories outside it whose worktre
 space    = "shop"                        # its Herdr space; default: the initiative's name
 space_by = "services"                    # the part whose command builds the space; default: cos does
 launcher = "claude-shop --local --new"   # how its agents start; parts may override
-slack    = ["slack-shop"]               # its Slack servers (docs/design/slack.md); default: none
+scoped_mcp = ["slack-shop"]             # its scoped MCP servers (mcp-scoping.md); default: none
 
 # A command part that manages itself: cos runs it and waits, `up` says whether it runs.
 [parts.services]
@@ -102,9 +102,10 @@ worktree of a repository there (section "Which initiative a space is", below). I
 when the initiative's runs branch from a repository outside `folder`. Each must be a folder;
 relative paths are from this notes folder, as for `folder`. `cos check` says when one isn't.
 
-**`slack`** (optional) lists the Slack MCP servers the initiative's sessions may use, each one that
-the manager's `manager.toml [slack]` lists (`cos check` says when one isn't). Every agent part cos
-starts gets the others hidden; the hook refuses them everywhere. [slack.md](slack.md).
+**`scoped_mcp`** (optional) lists the scoped MCP servers the initiative's sessions may use, each one
+that the manager's `manager.toml [scoped_mcp]` lists (`cos check` says when one isn't). Every agent
+part cos starts gets the other scoped servers hidden; the hook refuses them everywhere. Servers
+nobody scoped are not affected. [mcp-scoping.md](mcp-scoping.md).
 
 **Parts.** A part is either a command part (`run`) or an agent part (no `run`). Keys:
 

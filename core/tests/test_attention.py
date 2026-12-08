@@ -1783,10 +1783,10 @@ class Assistant(SplitBase):
                          (address, session, out["brief"]))
         self.assertEqual(item["raised_by"], "t3")
 
-    def test_it_does_not_see_the_slack_tools_its_initiative_may_not_use(self) -> None:
-        (self.home / "manager.toml").write_text('[slack]\nslack-shop = "write"\nslack-acme = "read"\n')
+    def test_it_does_not_see_the_scoped_mcp_tools_its_initiative_may_not_use(self) -> None:
+        (self.home / "manager.toml").write_text('[scoped_mcp]\nslack-shop = "all"\nslack-acme = "read:slack"\n')
         toml = self.shop / "initiative.toml"
-        toml.write_text(toml.read_text().replace('launcher = "sh -l"', 'launcher = "sh -l"\nslack = ["slack-shop"]'))
+        toml.write_text(toml.read_text().replace('launcher = "sh -l"', 'launcher = "sh -l"\nscoped_mcp = ["slack-shop"]'))
         out = self.discuss()
         argv = self.opened()[0]["argv"]
         self.assertEqual(argv[-2:], ["--disallowedTools=mcp__slack-acme__*", f"Read {out['brief']} and follow it."])
