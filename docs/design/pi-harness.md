@@ -5,7 +5,7 @@ decided, and why. It is written before the code. Whoever builds a part of it rea
 section here first, and looks things up here instead of guessing. Where the code turns out to
 disagree with this file, stop and say so; don't quietly pick one.
 
-Status: decided, not built. Build order and "done when" for each phase: [Build order](#build-order).
+Status: decided, not built. Build order, and "not here" and "done when" for each phase: [Build order](#build-order).
 
 ## Why
 
@@ -587,15 +587,18 @@ accepted as an agent name, the session id read from more than one place.
 
 ## Build order
 
-Each phase leaves the tests green and changes nothing for a fork that switches nothing on. Each is
-one change on the `dev` branch.
+Eight phases, each small enough to review in one sitting. Each leaves the tests green and changes
+nothing for a fork that switches nothing on. Each is one change on the `dev` branch. "Not here"
+names what a phase must leave alone, however close it sits to the code being changed: a reviewer
+holds a phase to what it delivers, and notes the rest for the phase that owns it.
 
-**P0. Fixes that help either way.**
-Quote the two skill descriptions and add `test_skills.py`. Accept `pi` where the code checks for
-`claude-code` in `cos.py` and the watchdog, through one helper in a new `core/lib/harness.py`.
-`bin/manager` keeps looking for Claude Code only (the manager is never pi) and takes the name from
-the same file. Read the session id from `CLAUDE_CODE_SESSION_ID`, else
-`<hub dir>/sessions/<terminal>` (hub and `session_of`). Add `policies/` to `FORK_LOCAL`.
+**P0. Skills and names.**
+Quote the two skill descriptions and add `test_skills.py`. A new `core/lib/harness.py` holds the
+agent names Herdr reports (`claude-code`, `pi`) and one helper. `cos.py` and the watchdog accept
+either name for an initiative manager's or an agent's terminal; the manager's own terminal stays
+Claude Code only, in `cos.py` and in `bin/manager`, which takes the name from the same file. Add
+`policies` to the folders in `FORK_LOCAL`, changing nothing else on that line.
+*Not here:* the session id, anything in how `restart` finds or resumes a conversation, settings.
 *Done when:* the new tests fail before the change and pass after; nothing else changed.
 
 **P1. The signal watch in the hub.**
@@ -604,46 +607,72 @@ Everything in [The signal watch in the hub](#the-signal-watch-in-the-hub), with 
 pushed once and flushed only after the push was written; no push path, or a role that isn't
 manager or initiative-manager, or an agent's session: no watch; a source that raises doesn't stop
 the thread; a fake clock, no sleeping.
+*Not here:* anything about pi.
 *Done when:* those pass, and with the flag unset no code path changes.
 
-**P2. The harness: settings, wrapper, stand-in, bridge.**
-[Choosing the harness](#choosing-the-harness), [Starting a pi session](#starting-a-pi-session) and
-[The hub in a pi session](#the-hub-in-a-pi-session), without the gate (the stand-in doesn't load
-it yet, and says so in its log).
+**P2. Settings, the wrapper and the stand-in.**
+[Choosing the harness](#choosing-the-harness) and [Starting a pi session](#starting-a-pi-session):
+the keys and `harness.resolve`; `cos check`; `harness.wrap` and `core/bin/cos-harness.py` at the
+three call sites; the stand-in, without the gate (it doesn't load it yet, and says so in its log)
+and passing `-e` for a bridge file that P3 adds; `cos.py` waits for the agent name the harness
+gives and skips the channel-warning step for pi; `open_agent`'s `harness`. All of it is Python and
+needs no pi to test.
 *Tests:* `resolve` for every level of the order; `cos check` on each bad value; the stand-in with
 `COS_HARNESS_PROBE=1` for every row of its table, the refusal included; `wrap` at each of the three
-call sites; the session-id file. One test drives a real pi in RPC mode with no model and a stand-in
-hub: the hub starts with the session, a push becomes a message. It is skipped when `pi` or the
-adapter isn't installed.
+call sites.
+*Not here:* the bridge, the session id, restart.
 *Done when:* those pass and `harness = "claude"` everywhere gives byte-identical argv to before.
 
-**P3. The policy.**
+**P3. The bridge and the session id.**
+[The hub in a pi session](#the-hub-in-a-pi-session): `core/pi/cos-bridge.ts` and `package.json`.
+The session id for a pi session: the bridge writes `<hub dir>/sessions/<terminal>`; the hub and
+`session_of` read it **only for a session that has no `CLAUDE_CODE_SESSION_ID`**; `cos restart`
+resumes a pi session from it. A session that has the variable behaves exactly as before: the file
+is never read for it, and no restart path of a Claude Code session changes.
+*Tests:* the file is read when there is no variable and ignored when there is one; a malformed
+file is ignored and never stops the hub; restart of a pi session resumes the id in the file as it
+is at the moment the tab is closed. One test drives a real pi in RPC mode with no model and a
+stand-in hub: the hub starts with the session, a push becomes a message, the id file appears. It is
+skipped when `pi` or the adapter isn't installed.
+*Not here:* the gate.
+*Done when:* those pass, and every restart test that exists today passes unchanged.
+
+**P4. The policy.**
 `core/lib/policy.py` and `core/bin/policy.py`: `check`, `grant`, `revoke`, `show`, `explain`,
 `expire`, `seed`; the never-list; the defaults template.
 *Tests:* the order of a check, one test per step; the tool-name translation, MCP names with
 underscores included; compound commands and the unsplittable ones; a grant that expires; `grant`
 refusing the never-list and a bad rule; the write is atomic and logged; `seed` on made-up session
 logs proposes rules and lists what it left out, and stores no command text.
+*Not here:* anything in the hub or in `core/pi/`.
 *Done when:* those pass. Nothing calls the policy yet.
 
-**P4. The gate and the chain.**
-`cos-gate.ts`; denials; `request_permission`, `decide_permission`, `restart_agent`; kind
-`permission`; the chain and moving up by itself; the owner's item in plain words; the
-`grant-permission` skill, and the reviewing part of the `initiative-manager` skill; the
-`policy_requests` source. The stand-in now loads the gate.
+**P5. The gate and the request.**
+`cos-gate.ts` and the denial record; `request_permission` and `decide_permission`; kind
+`permission`; who reviews a request, and what each role may grant, checked by the hub from the
+caller's registered role. The stand-in now loads the gate.
 *Tests:* a request reaches the initiative manager, or the manager when there is none or it isn't
 running; an initiative manager's grant inside and outside `im_may_grant`; an agent can't decide its
-own request; `done` and `deny` reach the asker; a request moves up after the wait (fake clock); at
-the top it becomes an Attention item whose text holds no raw call outside "details"; a Claude Code
-caller is refused. With pi installed: a blocked call returns the message, and the same call passes
-after a grant, with no restart and no model.
+own request; `done` and `deny` reach the asker; a Claude Code caller is refused. With pi installed:
+a blocked call returns the message, and the same call passes after a grant, with no restart and no
+model.
+*Not here:* moving up after a wait, the owner's item, `restart_agent`, the skills, the source.
 *Done when:* those pass.
 
-**P5. What the owner and the agents read.**
+**P6. Moving up, the owner, and the manager's routine.**
+A request moves up by itself after `escalate_after`; calls only the owner may allow; the owner's
+Attention item in plain words and the one-use grant from their click; `restart_agent`; the
+`grant-permission` skill and the reviewing part of the `initiative-manager` skill; the
+`policy_requests` source with `expire`; a news note (the new hub tools need a restart).
+*Tests:* a request moves up after the wait (fake clock); at the top it becomes an Attention item
+whose text holds no raw call outside "details"; an owner-only call skips the initiative manager and
+can't be granted by the manager; the owner's click allows that exact call once.
+*Done when:* those pass.
+
+**P7. What the owner and the agents read.**
 The settings in both templates, commented, with made-up names. A GUIDE section: switching a role
-to pi, going back, what the gate is and isn't, how a request reaches them. A news note for the
-agents (the new hub tools need a restart). A recommendation only for `COS_HUB_SIGNALS` on Claude
-sessions. This file's status line.
+to pi, going back, what the gate is and isn't, how a request reaches them. A recommendation only
+for `COS_HUB_SIGNALS` on Claude sessions. This file's status line.
 *Done when:* `cos check` on the template passes and the notes' own tests pass.
 
 **After, and not built by an unattended run:** a day with `COS_HUB_SIGNALS=1` on one Claude
@@ -662,7 +691,9 @@ live setup.
   no real initiative, client, person, hostname, address or home path, in code, tests, messages or
   this file.
 - Tests: `env -u MANAGER_HOME python3 -m unittest discover -s core/tests`. A test makes its own
-  home and its own hub folder in a temp dir, as `core/tests/test_cos_mcp.py` does. A session
+  home and its own hub folder in a temp dir, as `core/tests/test_cos_mcp.py` does. Code that reads
+  a place on the machine (`/proc`, the hub folder, a home) takes that place as a parameter, and its
+  tests point it at a temp dir: a test never reads the machine's own. A session
   without `MANAGER_HOME` may guess the owner's real home: never start one.
 - **Never run** `bin/manager`, `/install`, `core/tests/e2e.py`, `cos run`, `cos stop` or
   `cos restart`; never `attention.py install-mod`; never answer a real Attention item; never
