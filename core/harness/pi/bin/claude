@@ -1,0 +1,240 @@
+#!/usr/bin/env python3
+"""Translate the initiative launcher's Claude Code arguments, then exec pi."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import tempfile
+import uuid
+from collections import deque
+from pathlib import Path
+
+CORE = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(CORE / "lib"))
+
+import harness  # noqa: E402
+import instance  # noqa: E402
+
+CHANNELS = "--dangerously-load-development-channels"
+VALUES = {"--settings", "--agent", "--add-dir", "--resume", "--session-id",
+          "--append-system-prompt", "--model", "--permission-mode"}
+LISTS = {"--mcp-config", "--tools", "--allowedTools", "--disallowedTools", CHANNELS}
+FLAGS = {"--continue", "-p", "--print", "--chrome", "--fork-session"}
+OPTIONAL = {"--teleport", "--from-pr"}
+WARN = {"--chrome", CHANNELS, "--teleport", "--from-pr", "--fork-session"}
+IMPORT = re.compile(r"`+[^`]*`+|(?<![\w@])@([^\s`<>()]+)")
+COMPACT_IM = ('The context was just compacted: load the initiative-manager skill and follow its '
+              '"Starting" part.')
+COMPACT_AGENT = 'The context was just compacted: read your brief and records, then carry on where you left off.'
+
+
+def arguments(argv):
+    """(option, its values), keeping prompts and refusing unrecognised switches."""
+    rest = deque(argv)
+    while rest:
+        arg = rest.popleft()
+        if arg == "--":
+            yield "", [arg, *rest]
+            return
+        if not arg.startswith("-"):
+            yield "", [arg]
+            continue
+        flag, eq, inline = arg.partition("=")
+        if flag in VALUES:
+            if not eq and (not rest or rest[0].startswith("--")):
+                raise ValueError(f"{flag} needs a value")
+            yield flag, [inline if eq else rest.popleft()]
+        elif flag in LISTS or flag in OPTIONAL:
+            values = [inline] if eq else []
+            # The attached form takes one value, so cos can append a task after it.
+            while not eq and rest and not rest[0].startswith("-"):
+                values.append(rest.popleft())
+                if flag in OPTIONAL:
+                    break
+            if flag == "--mcp-config" and not values:
+                raise ValueError(f"{flag} needs a value")
+            yield flag, values
+        elif flag in FLAGS and not eq:
+            yield flag, []
+        else:
+            raise ValueError(f"unknown argument {arg!r}; remove it from the launcher or choose Claude Code")
+
+
+def absolute(text: str, folder: Path, home: Path) -> Path:
+    path = home / text[2:] if text.startswith("~/") else Path(text)
+    return path if path.is_absolute() else folder / path
+
+
+def json_object(text: str, what: str) -> dict:
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError(f"{what} must contain a JSON object")
+    return data
+
+
+def put(path: Path, text: str) -> Path:
+    """Publish a complete file, readable only by the owner."""
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as out:
+        temporary = Path(out.name)
+        out.write(text)
+    try:
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return path
+
+
+def agent_prompt(name: str, settings: list, dirs: list, folder: Path) -> str:
+    if Path(name).name != name or name in ("", ".", ".."):
+        raise ValueError(f"not an agent name: {name!r}")
+    roots = [p.parent if p.parent.name == ".claude" else p.parent / ".claude" for p in reversed(settings)]
+    roots += [p / ".claude" for p in [*dirs, folder]]
+    for root in roots:
+        path = root / "agents" / f"{name}.md"
+        if path.is_file():
+            text = path.read_text(encoding="utf-8")
+            return re.sub(r"\A\ufeff?---[ \t]*\n.*?^---[ \t]*(?:\n|$)", "", text, count=1, flags=re.S | re.M)
+    raise ValueError(f"no .claude/agents/{name}.md beside the settings, in an --add-dir or in the folder")
+
+
+def instructions(path: Path, home: Path, seen: set) -> str:
+    key = path.resolve()
+    if key in seen:
+        return ""
+    seen.add(key)
+    def expand(match) -> str:
+        if match[1] is None:  # a Markdown code span
+            return match[0]
+        word = match[1]
+        target = absolute(word, path.parent, home)
+        if target.is_file():
+            return instructions(target, home, seen).rstrip("\n")
+        bare = word.rstrip(".,;:!?")
+        target = absolute(bare, path.parent, home)
+        if bare != word and target.is_file():
+            return instructions(target, home, seen).rstrip("\n") + word[len(bare):]
+        return match[0]  # not an import of a file
+
+    out, fence = [], ""
+    for line in path.read_text(encoding="utf-8").splitlines(keepends=True):
+        marker = re.match(r"\s*(`{3,}|~{3,})", line)
+        if marker and (not fence or marker[1].startswith(fence)):
+            fence = "" if fence else marker[1]
+            out.append(line)
+        else:
+            out.append(line if fence else IMPORT.sub(expand, line))
+    return "".join(out)
+
+
+def translate(argv, env: dict, folder: Path, home: Path, run: Path, terminal: str, log: dict) -> list:
+    options = json_object(env.get("COS_HARNESS_OPTIONS", "{}"), "wrapper options")
+    if env.get("COS_HARNESS") != "pi" or not options.get("model"):
+        raise ValueError("start this stand-in through cos with a pi model set")
+    servers, settings, dirs, prompts, tail = {}, [], [], [], []
+    has_mcp = False
+    agent = settings_agent = ""
+    session = []
+    exported = {}
+    for flag, values in arguments(argv):
+        value = values[0] if values else ""
+        if flag == "--mcp-config":
+            has_mcp = True
+            for config in values:
+                text = (config if config.lstrip().startswith("{") else
+                        absolute(config, folder, home).read_text(encoding="utf-8"))
+                found = json_object(text, flag).get("mcpServers")
+                if not isinstance(found, dict) or not all(isinstance(server, dict) for server in found.values()):
+                    raise ValueError("--mcp-config needs a mcpServers object with one object per server")
+                servers.update(found)
+        elif flag == "--settings":
+            path = absolute(value, folder, home)
+            settings.append(path)
+            data = json_object(path.read_text(encoding="utf-8"), flag)
+            extra = data.get("env", {})
+            if not isinstance(extra, dict) or not all(isinstance(v, str) for v in extra.values()):
+                raise ValueError("--settings env must be an object of strings")
+            exported.update(extra)
+            settings_agent = data.get("agent", settings_agent)
+            if not isinstance(settings_agent, str):
+                raise ValueError("--settings agent must be a name")
+        elif flag == "--add-dir":
+            dirs.append(absolute(value, folder, home))
+        elif flag == "--agent":
+            agent = value
+        elif flag in ("--resume", "--session-id"):
+            session = ["--session-id", value]
+        elif flag == "--continue":
+            session = [flag]
+        elif flag == "--append-system-prompt":
+            prompts += [flag, value]
+        elif flag in ("-p", "--print"):
+            tail.append(flag)
+        elif not flag:
+            tail.extend(values)
+        else:
+            log["dropped"].append(flag)
+            if flag in WARN:
+                print(f"cos-harness: pi dropped {flag}", file=sys.stderr)
+
+    role = env["COS_ROLE"]
+    env.update(exported)
+    env["COS_COMPACT_MESSAGE"] = COMPACT_IM if role == "initiative-manager" else COMPACT_AGENT
+    if role == "initiative-manager":
+        env["COS_HUB_SIGNALS"] = "1"
+    adapter = harness.adapter_path(options.get("adapter", ""), home, env)
+    cmd = ["pi", "--no-extensions", "-e", str(adapter), "-e", str(CORE / "pi" / "cos-bridge.ts"),
+           "--model", options["model"], "--approve"]
+    if has_mcp:
+        if "cos" in servers:
+            servers["cos"].update(lifecycle="keep-alive", directTools=True)
+        path = put(run / f"{terminal}.mcp.json", json.dumps({"mcpServers": servers}) + "\n")
+        cmd += ["--mcp-config", str(path)]
+    for root in dict.fromkeys([*dirs, folder, *([home] if options.get("user_skills", True) else [])]):
+        skills = root / ".claude" / "skills"
+        if skills.is_dir():
+            cmd += ["--skill", str(skills)]
+    agent = agent or settings_agent
+    if agent:
+        path = put(run / f"{terminal}.agent.md", agent_prompt(agent, settings, dirs, folder))
+        cmd += ["--append-system-prompt", str(path)]
+    global_prompt = home / ".claude" / "CLAUDE.md"
+    if global_prompt.is_file():
+        path = put(run / f"{terminal}.global.md", instructions(global_prompt, home, set()))
+        cmd += ["--append-system-prompt", str(path)]
+    return cmd + (session or ["--session-id", str(uuid.uuid4())]) + prompts + tail
+
+
+def main() -> int:
+    env, argv = dict(os.environ), sys.argv[1:]
+    probe = env.get("COS_HARNESS_PROBE") == "1"
+    terminal = env.get("HC_TERMINAL_ID", "")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", terminal):
+        print("cos-harness: pi needs a Herdr terminal id (HC_TERMINAL_ID)", file=sys.stderr)
+        return 2
+    run = instance.hub_dir() / "harness"
+    log = {"received": argv, "ran": [], "dropped": [], "note": "The pi gate is not loaded in this phase."}
+    try:
+        run.mkdir(parents=True, exist_ok=True)
+        try:
+            log["ran"] = translate(argv, env, Path.cwd(), Path.home(), run, terminal, log)
+        except (OSError, ValueError) as exc:
+            log["error"] = str(exc)
+            raise
+        finally:
+            text = json.dumps(log, ensure_ascii=False, indent=2) + "\n"
+            put(run / f"{terminal}.json", text)
+            if probe:
+                print(text, end="")
+        if probe:
+            return 0
+        os.execvpe("pi", log["ran"], env)
+    except (OSError, ValueError) as exc:
+        print(f"cos-harness: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

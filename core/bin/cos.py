@@ -250,6 +250,9 @@ class Cos:
             except HerdrError as exc:
                 self.say(f"{name} {part.name}: Herdr: {exc}")
                 ok = False
+            except (OSError, ValueError) as exc:
+                self.say(f"{name} {part.name}: {exc} (cos check {name})")
+                ok = False
             if not ok:
                 failed.append(part.name)
         return 1 if failed else 0
@@ -278,6 +281,13 @@ class Cos:
             self.sleep(self.poll)
 
     def argv(self, ini: Initiative, part: Part) -> List[str]:
+        argv = self.part_argv(ini, part)
+        if part.kind == "command":
+            return argv
+        return harness.wrap(argv, harness.resolve(instance.load(self.home), ini, part), ini.name)
+
+    def part_argv(self, ini: Initiative, part: Part) -> List[str]:
+        """The launcher and its arguments, before selecting the harness."""
         env = [f"{k}={v}" for k, v in part.env.items()]
         if part.kind == "command":
             cmd = ["sh", "-c", part.run]
@@ -299,6 +309,7 @@ class Cos:
             self.herdr.do("tab.close", {"id": old["id"], "confirmed": True})
             snap = self.herdr.snapshot()          # its space is gone too if that was its last tab
         spec = {"name": part.tab, "folder": str(part.folder), "argv": argv or self.argv(ini, part), "focus": False}
+        pi = harness.wrapped(spec["argv"])
         task = part.first_message() if task is None else task
         if task:
             spec["task"] = task
@@ -321,13 +332,16 @@ class Cos:
             snap = self.herdr.snapshot()
             tab = snap.tab(ini.space, part.tab)
             if snap.is_live(tab):
-                break
+                if not pi or any(snap.live[t["terminal"]].get("agent") == harness.AGENT_NAMES["pi"]
+                                 for t in snap.live_terminals(tab)):
+                    break
             if self.clock() >= deadline:
-                self.say(f"{label}: tab {part.tab} opened, but its program isn't running "
+                program = "pi" if pi else "its program"
+                self.say(f"{label}: tab {part.tab} opened, but {program} isn't running "
                          f"after {TAB_TIMEOUT} s (look at the tab)")
                 return False
             self.sleep(self.poll)
-        if any(a == hub.CHANNELS for a in spec["argv"]):      # the hub's channel: pass its startup warning
+        if not pi and hub.CHANNELS in spec["argv"]:           # pass Claude Code's channel warning
             address = snap.live_terminals(tab)[0]["terminal"]
             if pass_channels_warning(self.herdr, address, CONFIRM_WAIT, self.sleep, self.clock,
                                      self.poll) == "trust":
@@ -502,9 +516,11 @@ class Cos:
 
     def start_claude(self, ini: Initiative, part: Part, argv: List[str],
                      task: Optional[str] = None) -> Tuple[bool, str]:
-        """Open the part's tab and wait until its terminal runs Claude Code: (True, "") or (False,
+        """Open the part's tab and wait for its harness: (True, "") or (False,
         why). A launcher that exits (one that refuses --resume, say) leaves the tab's shell live,
         which Herdr counts as running, so a live terminal is not enough."""
+        selected = "pi" if harness.wrapped(argv) else "claude"
+        expected = harness.AGENT_NAMES[selected]
         deadline = self.clock() + CLAUDE_WAIT
         if not self.start_tab(ini, part, self.herdr.snapshot(), argv, task):
             return False, f"its program isn't running after {TAB_TIMEOUT} s"
@@ -513,14 +529,16 @@ class Cos:
             terms = snap.live_terminals(snap.tab(ini.space, part.tab))
             info = snap.live.get(terms[0]["terminal"], {}) if terms else {}
             agent = info.get("agent", CLAUDE)    # no `agent`: this Herdr can't tell
-            if terms and (agent == CLAUDE if ini.name == "👑" else harness.is_agent(agent)):
+            if terms and (agent == expected or
+                          (selected == "claude" and ini.name != "👑" and harness.is_agent(agent))):
                 return True, ""
             if self.clock() >= deadline:
                 break
             self.sleep(self.poll)
         if not terms:
             return False, "its tab is gone or its program ended"
-        why = f"its terminal runs {info.get('agent') or 'no agent'}, not Claude Code"
+        program = "pi" if selected == "pi" else "Claude Code"
+        why = f"its terminal runs {info.get('agent') or 'no agent'}, not {program}"
         try:
             screen = [line.strip() for line in self.herdr.read(terms[0]["terminal"]).splitlines() if line.strip()]
         except HerdrError:
@@ -560,7 +578,11 @@ class Cos:
         if part is None:
             self.say(f"cos: {name} has no manager part in initiative.toml: no initiative manager to restart")
             return None
-        return ini, part, self.argv(ini, part), ini.notes
+        try:
+            return ini, part, self.argv(ini, part), ini.notes
+        except (OSError, ValueError) as exc:
+            self.say(f"cos: {name}: {exc} (cos check {name})")
+            return None
 
     def end_old_watch(self, home: Path, label: str) -> None:
         """A signal watch the closed session left running still holds its home's lock: the new
@@ -688,12 +710,35 @@ class Cos:
 
     def check(self, name: Optional[str]) -> int:
         names = [name] if name else ini_lib.names(self.home)
+        try:
+            inst = instance.load(self.home)
+            defaults = [harness.resolve(inst, None, role, light=light) for role, light in
+                        ((hub.INITIATIVE_MANAGER, False), (hub.AGENT, False), (hub.AGENT, True))]
+            if not names:
+                for choice in defaults:
+                    harness.check(choice, Path.home(), clean_env())
+        except (OSError, ValueError) as exc:
+            self.say(f"cos: {self.home / 'manager.toml'}: {exc}")
+            return 1
         if not names:
             self.say(f"cos: no initiative has an initiative.toml yet (in {self.home}/initiatives)")
             return 0
         bad = 0
         for n in names:
             ini = ini_lib.load(self.home, n)
+            if ini.path.is_file():
+                # The two roles opened by name also matter when there is no matching part.
+                plans = [(hub.AGENT, False, ini.env), (hub.AGENT, True, ini.env)] if ini.launcher else []
+                if ini_lib.MANAGER not in ini.parts:  # Attention can resume this role without a part.
+                    plans.append((hub.INITIATIVE_MANAGER, False, ini.env))
+                plans += [(p, False, p.env) for p in ini.parts.values() if p.kind == "agent"]
+                for target, light, env in plans or [(hub.MANAGER, False, ini.env)]:
+                    try:
+                        choice = harness.resolve(inst, ini, target, light=light)
+                        harness.check(choice, Path.home(), clean_env(env))
+                    except (OSError, ValueError) as exc:
+                        if str(exc) not in ini.problems:
+                            ini.problem(str(exc))
             if not ini.problems:
                 default = " ".join(ini.profiles.get(ini_lib.DEFAULT, [])) or "none (cos run needs words)"
                 self.say(f"{n}: ok · parts: {', '.join(ini.parts)} · default: {default}")

@@ -29,8 +29,11 @@ same steps by hand, for a session without it. `open_agent` (initiative, tab = th
 the initiative's launcher in `initiative.toml`, with the hub, and returns the agent's id: it can
 message you and its initiative manager. `list_agents` lists the agents by id; `send` to an id
 answers or nudges one, `read_agent` and `close_agent` take the id (section 4 and "Following it");
-`start` starts an initiative's parts, its initiative manager included. No `initiative.toml`
-(`open_agent` refuses): open the agent by hand with the commands below, and propose making one.
+`start` starts an initiative's parts, its initiative manager included. Use `open_agent` for the
+initiative's chosen harness. An agent that needs the browser or a Claude Code connector can be
+opened with `harness: "claude"`. A bare launcher started by hand doesn't pick up the harness setting.
+No `initiative.toml` (`open_agent` refuses): open the agent by hand with the commands below, and
+propose making one.
 
 Where the agent starts:
 - **an initiative with its own folder:** that folder. The brief is at `.manager/briefs/<topic>.md`.
@@ -71,7 +74,7 @@ herdr-app do space.new '{"name": "<initiative>", "folder": "<where>", "tab": "<t
 
 ## 4. Confirm, journal, tell
 
-- `hc ls --json`: a `claude-code` terminal whose `cwd` is where you started it, and whose `where` is
+- `hc ls --json`: a `claude-code` or `pi` terminal whose `cwd` is where you started it, and whose `where` is
   `<initiative> / <topic>`. Note its address (`t7`).
 - **Read its screen** after a few seconds (`hc read <t>`), and check its status in `hc ls`. Say it's
   working only when it is. `blocked` means it waits on a person: Claude Code's "do you trust this

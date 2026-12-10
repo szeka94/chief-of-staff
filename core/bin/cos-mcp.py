@@ -44,6 +44,7 @@ import importlib.util  # noqa: E402
 
 import attention  # noqa: E402
 import dispatch  # noqa: E402
+import harness as harness_lib  # noqa: E402
 import hub  # noqa: E402
 import initiative as ini_lib  # noqa: E402
 import instance  # noqa: E402
@@ -242,7 +243,9 @@ class Hub:
                  "can message you and its initiative manager." + mine,
                  _schema({"initiative": S, "tab": {**S, "description": "the tab's name: the topic"},
                           "task": {**S, "description": "its first message, one line"},
-                          "folder": {**S, "description": "where it starts; default: the initiative's folder"}},
+                          "folder": {**S, "description": "where it starts; default: the initiative's folder"},
+                          "harness": {**S, "enum": list(harness_lib.AGENT_NAMES),
+                                      "description": "override the initiative's setting for this agent"}},
                          ["initiative", "tab", "task"]), self.open_agent),
                 ("read_agent", "An agent's screen (and history above it).",
                  _schema({"id": ID, "lines": {"type": "integer", "minimum": 0, "maximum": 2000, "default": READ_LINES}},
@@ -705,7 +708,8 @@ class Hub:
                           + "; ".join(ini.problems) + " (check)")
         return ini
 
-    def open_agent(self, initiative: str, tab: str, task: str, folder: str = "") -> str:
+    def open_agent(self, initiative: str, tab: str, task: str, folder: str = "",
+                   harness: Optional[str] = None) -> str:
         ini = self.load(self.mine(initiative))
         if not ini.launcher:
             raise Refused(f"{initiative}: initiative.toml has no launcher, and an agent never starts as a "
@@ -729,7 +733,13 @@ class Hub:
         part.env = dict(ini.env)
         if not part.folder.is_dir():
             raise Refused(f"{part.folder} is not a folder")
-        out = self.cos(lambda c: 0 if c.start_tab(ini, part, snap) else 1)
+        try:
+            inst = instance.load(self.manager_home)
+            choice = harness_lib.resolve(inst, ini, AGENT, override=harness)
+        except (OSError, ValueError) as exc:
+            raise Refused(str(exc)) from None
+        out = self.cos(lambda c: 0 if c.start_tab(
+            ini, part, snap, harness_lib.wrap(c.part_argv(ini, part), choice, ini.name)) else 1)
         after = self.herdr.snapshot()
         live = after.live_terminals(after.tab(ini.space, tab))
         return out + (f"\nits id: {live[0]['terminal']}" if live else "")

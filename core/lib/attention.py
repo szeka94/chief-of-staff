@@ -44,6 +44,7 @@ import uuid
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+import harness
 import initiative as ini_lib
 import instance
 
@@ -1217,7 +1218,7 @@ def discuss(home: Path, queue: Path, id: str, herdr, spool, into: Optional[Tuple
     except NoResume as exc:
         gone = f"{item.get('raised_by') or 'its agent'} has ended, and {exc}"
         return assistant(home, queue, item, d, herdr, spool, into, below, sleep, clock, gone=gone)
-    except ValueError as exc:
+    except (OSError, ValueError) as exc:
         return {"error": str(exc)}
     try:
         address = open_below(herdr, argv, folder, f"discuss: {item['title']}", into, below, sleep, clock)
@@ -1249,11 +1250,15 @@ def resume_argv(home: Path, item: dict) -> Tuple[List[str], Path]:
         raise ValueError(f"{item.get('raised_by') or 'its agent'} left no session id: it can't be resumed")
     launcher, env = "claude", {}
     ini_name = item.get("initiative") or ""
+    ini = None
+    role = item.get("role") or hub.AGENT
+    target = role
     if ini_name and (ini_lib.notes_folder(home, ini_name) / ini_lib.FILE).is_file():
         ini = ini_lib.load(home, ini_name)
         launcher, env = ini.launcher or "claude", dict(ini.env)
-        if item.get("role") == hub.INITIATIVE_MANAGER and ini_lib.MANAGER in ini.parts:
-            launcher = ini.parts[ini_lib.MANAGER].launcher or launcher
+        if role == hub.INITIATIVE_MANAGER and ini_lib.MANAGER in ini.parts:
+            target = ini.parts[ini_lib.MANAGER]
+            launcher = target.launcher or launcher
         part = refuses_resume(ini, launcher)
         if part is not None:
             raise NoResume(f"its launcher, {launcher}, refuses --resume (resume = false on parts.{part.name} "
@@ -1268,7 +1273,8 @@ def resume_argv(home: Path, item: dict) -> Tuple[List[str], Path]:
                                 if item.get("role") == hub.AGENT else None)
     if env:
         argv = ["env"] + [f"{k}={v}" for k, v in env.items()] + argv
-    return argv, folder
+    inst = instance.load(home)
+    return harness.wrap(argv, harness.resolve(inst, ini, target), ini_name), folder
 
 
 def resume(home: Path, queue: Path, id: str, herdr, sleep=time.sleep, clock=time.monotonic) -> dict:
@@ -1296,7 +1302,7 @@ def resume(home: Path, queue: Path, id: str, herdr, sleep=time.sleep, clock=time
     except NoResume as exc:
         return {"error": f"{item.get('raised_by') or 'its agent'} can't be resumed: {exc}. Start it with "
                          f"`cos run {name} manager`, or brief a worker"}
-    except ValueError as exc:
+    except (OSError, ValueError) as exc:
         return {"error": str(exc)}
     space = (ini_lib.load(home, name).space or name) if name and (ini_lib.notes_folder(home, name) /
                                                                    ini_lib.FILE).is_file() else name
@@ -1332,7 +1338,7 @@ def resume(home: Path, queue: Path, id: str, herdr, sleep=time.sleep, clock=time
         return {"error": f"Herdr: {exc}"}
     if why:
         return {"error": f"the tab {tab!r} opened in {space}, but its conversation didn't start: {why}"}
-    if hub.CHANNELS in argv:                     # pass the channels warning, in the background
+    if not harness.wrapped(argv) and hub.CHANNELS in argv:   # pass Claude Code's warning in the background
         subprocess.Popen([sys.executable, str(Path(hub.__file__)), "confirm", address],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     return {"opened": address, "space": space, "tab": tab, "argv": argv, "folder": str(folder)}
@@ -1408,7 +1414,7 @@ def open_below(herdr, argv: List[str], folder: Path, name: str, into: Optional[T
             except HerdrError:
                 pass
         raise Ended(why)
-    if address and hub.CHANNELS in argv:         # pass the channels warning, without holding the panel
+    if address and not harness.wrapped(argv) and hub.CHANNELS in argv:  # don't hold the panel
         subprocess.Popen([sys.executable, str(Path(hub.__file__)), "confirm", address],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     return address
@@ -1605,9 +1611,13 @@ def assistant(home: Path, queue: Path, item: dict, d, herdr, spool, into: Option
         launcher = shlex.split(ini.launcher)
     except ValueError as exc:
         return {"error": f"{gone}. {name}'s launcher in {toml} can't be read ({exc}): fix it (cos check {name})"}
+    try:
+        choice = harness.resolve(instance.load(home), ini, hub.AGENT, light=True)
+    except (OSError, ValueError) as exc:
+        return {"error": f"{gone}. Its assistant can't start: {exc} (cos check {name})"}
     search = os.pathsep.join([os.path.expanduser("~/.local/bin"),            # as herdr.clean_env
                               ini.env.get("PATH") or os.environ.get("PATH", "")])
-    if not shutil.which(launcher[0], path=search):
+    if not (launcher[0] == "claude" and choice.name == "pi") and not shutil.which(launcher[0], path=search):
         return {"error": f"{gone}. {name}'s launcher, {launcher[0]}, is not on PATH: fix `launcher` in {toml}"}
     if not ini.folder.is_dir():
         return {"error": f"{gone}. {name}'s folder, {ini.folder}, isn't a folder: fix `folder` in {toml}"}
@@ -1626,6 +1636,7 @@ def assistant(home: Path, queue: Path, item: dict, d, herdr, spool, into: Option
         argv.append(f"Read {brief} and follow it.")
     if ini.env:
         argv = ["env"] + [f"{k}={v}" for k, v in ini.env.items()] + argv
+    argv = harness.wrap(argv, choice, name)
     try:
         address = open_below(herdr, argv, ini.folder, f"assistant: {item['title']}", into, below, sleep,
                              clock, labels={ASSISTANT_LABEL: item["id"]})

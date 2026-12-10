@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import test_cos
 
@@ -17,12 +19,38 @@ harness = test_cos.cos.harness
 
 
 class HarnessTest(test_cos.Base):
+    def setUp(self) -> None:
+        super().setUp()
+        env = mock.patch.dict(os.environ, {"HOME": str(self.home), "XDG_RUNTIME_DIR": str(self.home / "run")})
+        env.start()
+        self.addCleanup(env.stop)
+
     def test_names(self) -> None:
         self.assertEqual(harness.AGENT_NAMES, {"claude": "claude-code", "pi": "pi"})
         for name in ("claude-code", "pi"):
             self.assertTrue(harness.is_agent(name))
         for name in ("claude", "zsh", "", None):
             self.assertFalse(harness.is_agent(name))
+
+    def test_wait_checks_the_selected_harness_and_does_not_confirm_pi(self) -> None:
+        self.manager_toml()
+        self.write('launcher = "sh"\n[parts]\nmanager = { harness = "pi", model = "acme/heavy" }\n')
+        ini = self.load()
+        part = ini.parts["manager"]
+        snapshot = self.herdr.snapshot
+
+        def pi_snapshot():
+            snap = snapshot()
+            if self.clock() >= 2:
+                for info in snap.live.values():
+                    info["agent"] = "pi"
+            return snap
+
+        self.herdr.snapshot = pi_snapshot
+        with mock.patch.object(test_cos.cos, "pass_channels_warning") as confirm:
+            self.assertEqual(self.cos.start_claude(ini, part, self.cos.argv(ini, part)), (True, ""))
+            confirm.assert_not_called()
+        self.assertEqual(self.clock(), 2)
 
     def test_restart_wait_accepts_pi_only_for_an_initiative(self) -> None:
         self.manager_toml()
@@ -39,6 +67,7 @@ class HarnessTest(test_cos.Base):
         self.herdr.snapshot = pi_snapshot
         self.assertEqual(self.cos.start_claude(ini, ini.parts["manager"], ["sh"]), (True, ""))
         manager, part, argv, _ = self.cos.restart_target(None, [])
+        self.assertFalse(harness.wrapped(argv))
         ok, why = self.cos.start_claude(manager, part, argv)
         self.assertFalse(ok)
         self.assertIn("pi, not Claude Code", why)

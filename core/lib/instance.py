@@ -82,9 +82,11 @@ class Instance:
 
     def __init__(self, home: Path, kind: str = "manager", initiative: str = "",
                  parent: Optional[Path] = None, repo: Optional[Path] = None,
-                 silent_after: int = SILENT_AFTER) -> None:
+                 silent_after: int = SILENT_AFTER, *, harness=None, pi=None) -> None:
         self.home, self.kind, self.initiative = home, kind, initiative
         self.parent, self.repo, self.silent_after = parent, repo, silent_after
+        self.harness = {} if harness is None else harness
+        self.pi = {} if pi is None else pi
 
     @property
     def scope(self) -> str:
@@ -99,7 +101,8 @@ def load(home: Optional[Path] = None) -> Instance:
     """The instance `<home>/manager.toml` describes; raises ValueError on a bad [instance]."""
     home = home or default_home()
     path = home / "manager.toml"
-    inst = (loads(path.read_text(encoding="utf-8")) if path.exists() else {}).get("instance", {})
+    raw = loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    inst = raw.get("instance", {})
     if not isinstance(inst, dict):
         raise ValueError(f"{path}: [instance] must be a section")
     kind = str(inst.get("kind", "manager") or "manager")
@@ -113,7 +116,7 @@ def load(home: Optional[Path] = None) -> Instance:
     if isinstance(silent_after, bool) or not isinstance(silent_after, int) or silent_after <= 0:
         raise ValueError(f"{path}: [instance] initiative_silent_after must be a positive number of seconds")
     return Instance(home, kind, initiative, parent, _path(str(inst.get("repo", "") or "").strip()),
-                    silent_after)
+                    silent_after, harness=raw.get("harness"), pi=raw.get("pi"))
 
 
 def initiative_managers(home: Path) -> Dict[str, Path]:

@@ -32,6 +32,8 @@ import shutil
 from pathlib import Path
 from typing import Dict, List, Optional
 
+import harness
+import instance
 import toml_lite
 
 FILE = "initiative.toml"
@@ -39,9 +41,10 @@ MANAGER = "manager"            # the one fixed part name: the initiative manager
 DEFAULT = "default"            # the profile `run` and `stop` use with no words
 WAIT = 60                      # default seconds `up` may take after `run`
 NAME = re.compile(r"[A-Za-z0-9_-]+")
-TOP_KEYS = ("folder", "repos", "space", "space_by", "launcher", "env", "parts", "profiles", "mcp")
+TOP_KEYS = ("folder", "repos", "space", "space_by", "launcher", "env", "parts", "profiles", "mcp",
+            "harness", "model")
 COMMAND_KEYS = ("run", "up", "stop", "wait", "tab", "folder", "env", "needs")
-AGENT_KEYS = ("launcher", "prompt", "task", "mcp", "tab", "folder", "env", "needs", "resume")
+AGENT_KEYS = ("launcher", "prompt", "task", "mcp", "tab", "folder", "env", "needs", "resume", "harness", "model")
 
 
 def _path(value: str, base: Path) -> Path:
@@ -56,6 +59,7 @@ class Part:
         self.run = self.up = self.stop = ""
         self.wait = WAIT
         self.launcher = ""
+        self.harness = self.model = None
         self.prompt: Optional[Path] = None
         self.task = ""
         self.mcp: List[str] = []
@@ -85,6 +89,7 @@ class Initiative:
         self.space = name
         self.space_by = ""                  # a part whose command builds the space; cos never makes it
         self.launcher = ""
+        self.harness = self.model = None
         self.env: Dict[str, str] = {}
         self.parts: Dict[str, Part] = {}
         self.profiles: Dict[str, List[str]] = {}
@@ -217,6 +222,7 @@ def _part(name: str, raw, ini: Initiative) -> Part:
         else:
             part.wait = wait
         return part
+    part.harness, part.model = raw.get("harness"), raw.get("model")
     part.launcher = _string(raw, "launcher", what, ini) or ini.launcher
     if not part.launcher:
         ini.problem(f"{what} has no launcher (and there is no top-level launcher): "
@@ -229,7 +235,7 @@ def _part(name: str, raw, ini: Initiative) -> Part:
             argv = []
         search = part.env.get("PATH") or os.environ.get("PATH", "")
         search = os.pathsep.join([os.path.expanduser("~/.local/bin"), search])   # as herdr.clean_env
-        if argv and not shutil.which(argv[0], path=search):
+        if argv and not shutil.which(argv[0], path=search) and not _stand_in(argv[0], ini, part):
             ini.problem(f"{what}.launcher: {argv[0]} is not on PATH")
     if raw.get("prompt") and raw.get("task"):
         ini.problem(f"{what}: prompt and task are both set; keep one")
@@ -246,6 +252,15 @@ def _part(name: str, raw, ini: Initiative) -> Part:
     else:
         part.resume = resume
     return part
+
+
+def _stand_in(launcher: str, ini: Initiative, part: Part) -> bool:
+    if launcher != "claude":
+        return False
+    try:
+        return harness.resolve(instance.load(ini.notes.parents[1]), ini, part).name == "pi"
+    except (OSError, ValueError):
+        return False  # cos check reports the setting itself
 
 
 def _dot_mcp(folder: Path) -> Dict[str, dict]:
@@ -286,6 +301,7 @@ def load(home: Path, name: str) -> Initiative:
     ini.space = _string(raw, "space", "", ini) or name
     ini.space_by = _string(raw, "space_by", "", ini)
     ini.launcher = _string(raw, "launcher", "", ini)
+    ini.harness, ini.model = raw.get("harness"), raw.get("model")
     ini.env = _env(raw.get("env", {}), "env", ini)
 
     mcp = raw.get("mcp", {})
@@ -377,7 +393,6 @@ def _check_parts(ini: Initiative) -> None:
 
 
 def _has_initiative_manager(notes: Path, name: str) -> bool:
-    import instance
     try:
         inst = instance.load(notes)
     except (ValueError, OSError):
