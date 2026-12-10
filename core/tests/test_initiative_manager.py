@@ -187,9 +187,11 @@ class InitiativeReportsTest(Base):
 
 
 class InitiativeWatchdogTest(Base):
-    def watchdog(self, sessions):
+    def watchdog(self, sessions, spaces=None):
+        """`spaces`: the open spaces' names; None, Herdr didn't answer (the times alone decide)."""
         src = self.source("initiative_watchdog", self.manager)
         src.sessions = lambda: sessions
+        src.spaces = lambda: spaces
         return src
 
     def quiet_for(self, seconds: float) -> None:
@@ -309,6 +311,48 @@ class InitiativeWatchdogTest(Base):
         self.assertEqual(sessions[os.path.realpath(blog)]["address"], "t4")
         self.quiet_for(2 * 3600)
         self.assertIn("session idle (t2)", self.watchdog(sessions).poll({})[0].text)
+
+    def test_one_whose_space_is_not_open_is_not_silent(self) -> None:
+        """After a reboot no initiative's space is open yet: down on purpose, not silent."""
+        self.quiet_for(5 * 3600)
+        memory: dict = {}
+        self.assertEqual(self.watchdog({}, {"manager"}).poll(memory), [])
+        self.assertTrue(memory["shop"]["closed"])
+        self.assertEqual(self.watchdog({}, {"manager", "shop"}).poll(memory), [])   # just opened: starting
+        self.assertNotIn("closed", memory["shop"])
+        memory["shop"]["opened"] = time.time() - 2 * 3600                         # open for 2 h since
+        signals = self.watchdog({}, {"shop"}).poll(memory)
+        self.assertEqual([(s.kind, s.tag) for s in signals], [("initiative_silent", "shop")])
+        self.assertIn("nothing written since its space opened 2 h 00 min ago; no live session",
+                      signals[0].text)
+
+    def test_its_space_is_named_by_its_initiative_toml(self) -> None:
+        (self.shop / "initiative.toml").write_text('space = "storefront"\n')
+        self.quiet_for(5 * 3600)
+        self.assertEqual(self.watchdog({}, {"shop"}).poll({}), [])
+        self.assertIn("no live session", self.watchdog({}, {"storefront"}).poll({})[0].text)
+
+    def test_a_space_open_from_the_first_look_counts_from_the_writing(self) -> None:
+        self.quiet_for(5 * 3600)
+        signals = self.watchdog({}, {"shop"}).poll({})
+        self.assertIn("nothing written for 5 h 00 min; no live session", signals[0].text)
+
+    def test_open_spaces_reads_herdr(self) -> None:
+        sys.path.insert(0, str(ROOT / "core" / "sources"))
+        import initiative_watchdog  # noqa: E402
+        fake = self.root / "bin" / "herdr-app"
+        fake.parent.mkdir()
+        fake.write_text("#!%s\nimport json\nprint(json.dumps({'spaces': [{'name': 'shop', 'tabs': []},"
+                        " {'name': 'blog'}]}))\n" % sys.executable)
+        fake.chmod(0o755)
+        path = os.environ["PATH"]
+        os.environ["PATH"] = f"{fake.parent}{os.pathsep}{path}"
+        try:
+            self.assertEqual(initiative_watchdog.open_spaces(), {"shop", "blog"})
+            fake.write_text("#!/bin/sh\nexit 1\n")
+            self.assertIsNone(initiative_watchdog.open_spaces())
+        finally:
+            os.environ["PATH"] = path
 
     def test_nothing_in_an_initiative_manager_and_a_missing_outbox_raises(self) -> None:
         self.assertEqual(self.source("initiative_watchdog", self.shop).poll({}), [])

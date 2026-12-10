@@ -66,7 +66,8 @@ wake or briefing (alone, a report waits 8 hours).
 The manager's side. Sent by `core/sources/initiative_watchdog.py` (a core default) when an
 initiative manager has written nothing (outbox, journal) for `[instance] initiative_silent_after`
 seconds and its session isn't working (idle, waiting on a person, or gone), and again when it
-writes once more.
+writes once more. Never while the initiative's space isn't open in Herdr (not started yet, as
+after a reboot, or stopped); once it opens, the quiet time counts from then.
 - **Do:** read its screen (`hc read <address>`): a permission prompt or a question is {{owner}}'s
   call; a dead session is started again as the first tab of the initiative's space. Until
   `initiative_back`, the initiative's signals are yours.
