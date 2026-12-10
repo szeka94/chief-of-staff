@@ -12,7 +12,7 @@ A default source, on the manager's side, for every initiative that has an initia
 How it tells:
 - **Written** is the newest modification time of its outbox/ entries and its journal.md. It
   journals every wake (the `signals` skill), so a working initiative manager touches the journal.
-- **Its session** comes from Herdr: a live claude-code terminal (`hc ls --json`) that names the
+- **Its session** comes from Herdr: a live claude-code or pi terminal (`hc ls --json`) that names the
   initiative's folder in the manager's home. An initiative manager runs in the initiative's own
   folder, beside its workers, so the terminal's folder doesn't tell them apart: what does is the
   home among its program's arguments (`--add-dir <home>` or `--add-dir=<home>`; `hc get <t> --json`,
@@ -41,6 +41,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional
 
+import harness
 import instance
 from watch import IMPORTANT, INFO, Signal, Source
 
@@ -76,12 +77,12 @@ def hc(*args: str) -> dict:
 
 
 def hc_sessions() -> Optional[Dict[str, dict]]:
-    """Live claude-code terminals by every real folder they name (their own, and each folder among
+    """Live agent terminals by every real folder they name (their own, and each folder among
     their program's arguments), or None when Herdr can't be asked."""
     found: Dict[str, dict] = {}
     try:
         for t in hc("ls").get("terminals", []):
-            if t.get("state") != "live" or t.get("agent") != "claude-code":
+            if t.get("state") != "live" or not harness.is_agent(t.get("agent")):
                 continue
             argv = (hc("get", t["address"]).get("foreground") or {}).get("argv") or []
             # `--add-dir=<path>` names a folder too: take what follows the `=`.

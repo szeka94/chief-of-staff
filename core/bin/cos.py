@@ -43,6 +43,7 @@ HOME = Path(os.environ.get("MANAGER_HOME") or CODE)              # the manager's
 sys.path.insert(0, str(CODE / "core" / "lib"))
 
 import attention  # noqa: E402
+import harness  # noqa: E402
 import hub  # noqa: E402
 import initiative as ini_lib  # noqa: E402
 import instance  # noqa: E402
@@ -59,7 +60,7 @@ FIRST_TIMEOUT = 30       # seconds cos keeps moving it back to the front
 IDLE_WAIT = 300          # seconds `restart --when-idle` waits for the agent's turn to end
 IDLE_SETTLE = 2          # polls in a row the agent must be seen not working
 CLAUDE_WAIT = 60         # seconds a restarted tab has to run Claude Code (hc ls: its agent)
-CLAUDE = "claude-code"   # what hc calls a terminal running Claude Code; a shell is "zsh", "bash"…
+CLAUDE = harness.AGENT_NAMES["claude"]   # what hc calls a terminal running Claude Code; a shell is "zsh", "bash"…
 SCREEN_LINES = 3         # the tab's last lines a failed restart reports
 RESUMED = ("cos restart: this session was closed and opened again on the same conversation, so it "
            "has the hub's tools and the skills as they are now. Arm the signal watch again (the "
@@ -511,7 +512,8 @@ class Cos:
             snap = self.herdr.snapshot()
             terms = snap.live_terminals(snap.tab(ini.space, part.tab))
             info = snap.live.get(terms[0]["terminal"], {}) if terms else {}
-            if terms and info.get("agent", CLAUDE) == CLAUDE:    # no `agent`: this Herdr can't tell
+            agent = info.get("agent", CLAUDE)    # no `agent`: this Herdr can't tell
+            if terms and (agent == CLAUDE if ini.name == "👑" else harness.is_agent(agent)):
                 return True, ""
             if self.clock() >= deadline:
                 break
