@@ -39,6 +39,7 @@ import re
 import sys
 import time
 from pathlib import Path
+from threading import Event
 from typing import Callable, Dict, List, Optional
 
 URGENT, IMPORTANT, INFO = "urgent", "important", "info"
@@ -47,6 +48,7 @@ DEFAULT_WAIT = {URGENT: 0, IMPORTANT: 600, INFO: 3600}  # seconds a signal may w
 DOWN_AFTER = 3          # failed polls in a row before a source_down line
 TEXT_LIMIT = 300        # characters; a signal is one line
 INBOX = "inbox"         # <state_dir>/inbox/*.json: signals dropped by local tools, taken on every poll
+MAX_SLEEP = 60         # check the inbox and retry a busy watch lock at least once a minute
 
 
 class Signal:
@@ -128,14 +130,16 @@ def render(record: dict) -> str:
     return f"{record['level'].upper()}{tag} {record['kind']}: {record['text']}{action}"
 
 
-def load_sources(*folders: Path) -> List[Source]:
+def load_sources(*folders: Path, home: Optional[Path] = None,
+                 log: Optional[Callable[[str], None]] = None) -> List[Source]:
     """One instance of every Source subclass defined in each folder's *.py (files starting with _
     skipped; a folder that doesn't exist is skipped too).
 
     Folders are given in order, defaults first (`core/sources/`, then the fork's `sources/`): a file
     in a later folder replaces the earlier folder's file of the same name, so a fork overrides a
     default source by writing its own file of that name (an empty one turns it off). Two sources
-    with the same name that are not overridden this way still raise.
+    with the same name that are not overridden this way still raise. The hub supplies its session's
+    home to sources that accept one and logs a broken source file rather than losing the watch.
     """
     lib = str(Path(__file__).resolve().parent)
     if lib not in sys.path:
@@ -149,20 +153,50 @@ def load_sources(*folders: Path) -> List[Source]:
                     files[path.name] = path
     sources: List[Source] = []
     for path in files.values():
-        spec = importlib.util.spec_from_file_location(f"cos_source_{path.stem}", path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        try:
+            spec = importlib.util.spec_from_file_location(f"cos_source_{path.stem}", path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+        except Exception as exc:  # the classic CLI still reports a bad source and exits
+            if log is None:
+                raise
+            log(f"[signals] {path.name}: {exc!r}")
+            continue
         for value in vars(module).values():
             if (isinstance(value, type) and issubclass(value, Source) and value is not Source
                     and value.__module__ == module.__name__):
-                source = value()
-                source.name = source.name or path.stem
+                try:
+                    source = value()
+                    source.name = source.name or path.stem
+                    if home is not None and hasattr(source, "home") and source.home is None:
+                        source.home = home
+                except Exception as exc:
+                    if log is None:
+                        raise
+                    log(f"[signals] {path.name}: {exc!r}")
+                    continue
                 sources.append(source)
     names = [s.name for s in sources]
     dupes = sorted({n for n in names if names.count(n) > 1})
     if dupes:
         raise ValueError(f"two sources share a name: {dupes}")
     return sources
+
+
+@contextlib.contextmanager
+def watch_lock(state_dir: Path):
+    """A non-blocking lock shared by the classic watch and the hub; yield whether we hold it."""
+    state_dir.mkdir(parents=True, exist_ok=True)
+    with open(state_dir / "watch.lock", "a+") as lock:  # don't empty the holder's pid on open
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            yield False
+            return
+        lock.truncate(0)
+        lock.write(f"{os.getpid()}\n")  # cos restart uses this to identify the holder
+        lock.flush()
+        yield True
 
 
 class Watch:
@@ -196,12 +230,12 @@ class Watch:
             self.save()
 
     # --- polling --------------------------------------------------------------------------------
-    def poll(self, force: bool = False) -> List[dict]:
+    def poll(self, force: bool = False, *, catch_exit: bool = False) -> List[dict]:
         """Poll every source that is due (all of them with force); the new records."""
         with self._transaction():
-            return self._poll(force)
+            return self._poll(force, catch_exit)
 
-    def _poll(self, force: bool) -> List[dict]:
+    def _poll(self, force: bool, catch_exit: bool) -> List[dict]:
         now = self.clock()
         new: List[dict] = []
         for source in self.sources:
@@ -217,7 +251,9 @@ class Watch:
                 if not isinstance(signals, list) or not all(isinstance(s, Signal) for s in signals):
                     raise TypeError("poll() must return a list of Signal")
                 json.dumps(entry["memory"])  # memory must stay JSON
-            except Exception as exc:  # noqa: BLE001 - one source must never stop the others
+            except (Exception, SystemExit) as exc:  # one source must never stop the hub watch
+                if isinstance(exc, SystemExit) and not catch_exit:
+                    raise  # preserve the classic CLI's exit
                 entry["failures"] += 1
                 self.log(f"[signals] {source.name}: {exc!r}")
                 if entry["failures"] == DOWN_AFTER and not entry["down"]:
@@ -272,13 +308,51 @@ class Watch:
         now = self.clock()
         return any(record["due"] <= now for record in self.data["pending"])
 
-    def flush(self) -> List[str]:
-        """Every pending line, urgent first then oldest first; the queue is emptied."""
-        with self._transaction():
+    def flush(self, push: Optional[Callable[[List[str]], None]] = None, *,
+              stop: Optional[Event] = None,
+              delivery: Optional[contextlib.AbstractContextManager] = None) -> List[str]:
+        """Empty the queue, urgent first then oldest first. A push must succeed before it is emptied."""
+        with contextlib.ExitStack() as finish, self._transaction():
             pending = sorted(self.data["pending"], key=lambda r: (LEVEL_ORDER.index(r["level"]), r["ts"]))
+            if push is not None:
+                # A briefing may have flushed the due lines since due(); check again under the lock.
+                if not any(r["due"] <= self.clock() for r in pending):
+                    return []
+                # Guard the push and save, not the wait for the briefing's state lock.
+                if delivery is not None:
+                    finish.enter_context(delivery)
+                if stop is not None and stop.is_set():
+                    return []
+                push([render(r) for r in pending])
             self.data["pending"] = []
             self.data["last_flush"] = self.clock()
         return [render(r) for r in pending]
+
+    def wait(self, emit: Callable[[List[str]], None], stop: Optional[Event] = None,
+             delivery: Optional[contextlib.AbstractContextManager] = None) -> bool:
+        """Wait for a batch, or return False if the lock is busy. With stop, retry and push until stopped."""
+        while stop is None or not stop.is_set():
+            with watch_lock(self.state_dir) as held:
+                if held:
+                    while stop is None or not stop.is_set():
+                        self.poll(catch_exit=stop is not None)
+                        if self.due():
+                            if stop is None:
+                                emit(self.flush())
+                                return True
+                            if stop.is_set():
+                                break  # the session ended while polling; leave the lines queued
+                            self.flush(push=emit, stop=stop, delivery=delivery)
+                        delay = max(1.0, min(MAX_SLEEP, self.next_event() - self.clock()))
+                        if stop is None:
+                            time.sleep(delay)
+                        elif stop.wait(delay):
+                            break
+                    return True
+            if stop is None:
+                return False
+            stop.wait(MAX_SLEEP)
+        return True
 
     def next_event(self) -> float:
         """When something may next need doing: a source's next poll, or a pending signal's deadline."""

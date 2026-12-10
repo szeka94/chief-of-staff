@@ -21,10 +21,8 @@ from __future__ import annotations
 
 import argparse
 import copy
-import fcntl
 import os
 import sys
-import time
 from pathlib import Path
 
 HOME = Path(os.environ.get("MANAGER_HOME") or Path(os.path.abspath(__file__)).parents[2])
@@ -32,8 +30,6 @@ sys.path.insert(0, str(HOME / "core" / "lib"))
 
 import instance  # noqa: E402
 from watch import Watch, load_sources, render  # noqa: E402
-
-MAX_SLEEP = 60
 
 
 def main() -> int:
@@ -83,24 +79,14 @@ def main() -> int:
             print(line, flush=True)
         return 0
 
-    state.mkdir(parents=True, exist_ok=True)
-    lock = open(state / "watch.lock", "a+")       # not "w": a second watch must not empty the holder's pid
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        print("signals: a watch is already running for this repo; nothing to do", file=sys.stderr)
-        return 3
-    lock.truncate(0)
-    lock.write(f"{os.getpid()}\n")                # whose watch it is: `cos restart` ends one a closed session left
-    lock.flush()
+    def emit(lines):
+        for line in lines:
+            print(line, flush=True)
 
-    while True:
-        watch.poll()
-        if watch.due():
-            for line in watch.flush():
-                print(line, flush=True)
-            return 0
-        time.sleep(max(1.0, min(MAX_SLEEP, watch.next_event() - time.time())))
+    if watch.wait(emit):
+        return 0
+    print("signals: a watch is already running for this repo; nothing to do", file=sys.stderr)
+    return 3
 
 
 if __name__ == "__main__":

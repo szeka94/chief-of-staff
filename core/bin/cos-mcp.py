@@ -47,6 +47,7 @@ import dispatch  # noqa: E402
 import hub  # noqa: E402
 import initiative as ini_lib  # noqa: E402
 import instance  # noqa: E402
+import watch  # noqa: E402
 from herdr import Herdr, HerdrError  # noqa: E402
 from hub import AGENT, INITIATIVE_MANAGER, MANAGER, Agent, Directory  # noqa: E402
 
@@ -779,6 +780,26 @@ class Server:
         self.ready = threading.Event()       # the session has started: what waits for it may go in
         hub.notify = self.channel
         hub.verdict = self.permission
+        self.hub_signals = self.wants_signal_watch()
+        if self.hub_signals:
+            self.signal_delivery = threading.Lock()
+
+    def wants_signal_watch(self) -> bool:
+        if os.environ.get("COS_HUB_SIGNALS") != "1":
+            return False
+        h = self.hub
+        home = os.environ.get("MANAGER_HOME")
+        own_role = MANAGER if h.inst.kind == "manager" else INITIATIVE_MANAGER
+        if not h.manages:
+            why = "only a manager or initiative manager watches signals"
+        elif h.role != own_role or h.opened_by or (home and Path(home).resolve() != h.inst.home.resolve()):
+            why = "this is not the home's own session"
+        elif not h.channel:
+            why = "this session has no push path (--channel)"
+        else:
+            return True
+        print(f"cos-mcp: not watching signals: {why}; use the classic watch", file=sys.stderr)
+        return False
 
     def write(self, message: dict) -> None:
         with self.write_lock:
@@ -807,6 +828,9 @@ class Server:
         elif self.hub.role == INITIATIVE_MANAGER:
             text += (" A message with a record file from the manager is that initiative_inbox entry (the "
                      "signal skips what was delivered here).")
+        if self.hub_signals:
+            text += (" Your signal watch runs in the hub: handle messages from signals (kind signals) as "
+                     "wakes; do not start or re-arm signals.py --wait.")
         return text
 
     def handle(self, msg: dict) -> Optional[dict]:
@@ -869,9 +893,26 @@ class Server:
                 except Exception as exc:      # noqa: BLE001 - never stops the delivery
                     print(f"cos-mcp: permission prompts: {exc}", file=sys.stderr)
 
+    def watch_signals(self, stop: threading.Event) -> None:
+        home = self.hub.inst.home
+
+        def log(line: str) -> None:
+            print(line, file=sys.stderr)
+
+        def push(lines: List[str]) -> None:
+            self.channel("\n".join(lines), {"sender": "signals", "kind": "signals"})
+
+        try:
+            sources = watch.load_sources(home / "core" / "sources", home / "sources", home=home, log=log)
+            watch.Watch(sources, home / ".signals", clock=self.hub.now, log=log,
+                        scope=self.hub.inst.scope).wait(push, stop=stop, delivery=self.signal_delivery)
+        except Exception as exc:  # a failed push leaves the batch pending; the hub still serves
+            print(f"cos-mcp: signal watch stopped: {exc}", file=sys.stderr)
+
     def serve(self, lines) -> None:
         stop = threading.Event()
         threading.Thread(target=self.watch, args=(stop,), daemon=True).start()
+        watching_signals = False
         try:
             for line in lines:
                 if not line.strip():
@@ -884,8 +925,14 @@ class Server:
                 reply = self.handle(msg) if isinstance(msg, dict) else None
                 if reply is not None:
                     self.write(reply)
+                if self.hub_signals and not watching_signals and self.ready.is_set():
+                    threading.Thread(target=self.watch_signals, args=(stop,), daemon=True).start()
+                    watching_signals = True
         finally:
             stop.set()
+            if watching_signals:
+                with self.signal_delivery:
+                    pass  # Finish saving a written batch without waiting for a source poll.
             if self.hub.channel:
                 try:
                     with self.hub.lock:
@@ -955,7 +1002,17 @@ def main(argv=None) -> int:
         except HerdrError as exc:
             print(f"cos-mcp: registering {me}: {exc}", file=sys.stderr)
     try:
-        Server(h).serve(sys.stdin)
+        server = Server(h)
+        if server.hub_signals:
+            # Keep the wire separate from stdout used by sources and their subprocesses.
+            sys.stdout.flush()
+            with os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding=sys.stdout.encoding,
+                           errors=sys.stdout.errors) as out:
+                os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
+                server.out = out
+                server.serve(sys.stdin)
+        else:
+            server.serve(sys.stdin)
     finally:
         if registered:
             try:

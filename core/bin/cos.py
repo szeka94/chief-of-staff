@@ -565,8 +565,8 @@ class Cos:
     def end_old_watch(self, home: Path, label: str) -> None:
         """A signal watch the closed session left running still holds its home's lock: the new
         session's watch would exit 3, and the old one's lines would go nowhere. Only that session
-        runs its home's watch, so the one holding the lock now is the old one: end it. It saved its
-        queue before it waited, so nothing is lost."""
+        runs its home's watch, so end the old classic watch. It saved its queue before it waited.
+        Leave a hub watch alone: it ends with its session."""
         lock = home / ".signals" / "watch.lock"
         if not lock.is_file():
             return
@@ -583,6 +583,8 @@ class Cos:
                                   timeout=10).stdout if pid.isdigit() else ""
         except (OSError, subprocess.TimeoutExpired):
             args = ""
+        if re.search(r"(?:^|[/\s])cos-mcp\.py(?:\s|$)", args):
+            return
         if "signals.py" not in args:
             self.say(f"{label}: something holds {lock} that isn't a signal watch; left it")
             return

@@ -13,6 +13,8 @@ it's quiet it costs nothing.
 
 ## Arm it
 
+If the hub's instructions say it is watching signals, treat messages from `signals` (kind `signals`) as wakes and skip arming and re-arming below.
+
 At session start, and again after every wake, run it **in the background** (the harness wakes you
 when it exits):
 
