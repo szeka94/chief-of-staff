@@ -90,6 +90,10 @@ class Hub:
         self.initiative = initiative  # an agent's, given at its start (an Attention assistant's)
         self.role = role
         self.spool = spool or hub.Spool(hub.default_spool())
+        self.claude_session = os.environ.get("CLAUDE_CODE_SESSION_ID")
+        self.bridge_session = self.claude_session is None and os.environ.get("COS_HARNESS") == "pi"
+        self.registered_session: Optional[str] = None
+        self.session_lock = threading.Lock()  # a last refresh must not race unregistering
         self.dispatch = hub.Dispatcher(self.herdr, self.manager_home, self.spool, me,
                                        push=(lambda c, m: self.notify(c, m)) if channel else None, now=now)
         self.lock = threading.Lock()
@@ -111,6 +115,29 @@ class Hub:
         h = cls(home, **kw)
         h.role = AGENT if agent else (MANAGER if h.inst.kind == "manager" else INITIATIVE_MANAGER)
         return h
+
+    def register(self) -> None:
+        session = self.claude_session
+        if session is None:
+            session = hub.read_session(self.spool.root, self.me)
+        hub.register(self.herdr, self.me, self.role, self.channel, self.opened_by,
+                     self.inst.initiative if self.role == INITIATIVE_MANAGER else self.initiative,
+                     session)
+        self.registered_session = session
+
+    def refresh_session(self) -> None:
+        if self.claude_session is not None or self.registered_session is None:
+            return
+        session = hub.read_session(self.spool.root, self.me)
+        with self.session_lock:
+            if session and self.registered_session is not None and session != self.registered_session:
+                self.herdr.label(self.me, {"cos.session": session})
+                self.registered_session = session
+
+    def unregister(self) -> None:
+        with self.session_lock:
+            self.registered_session = None
+            hub.unregister(self.herdr, self.me)
 
     # --- who is asking ------------------------------------------------------------------------
 
@@ -788,6 +815,7 @@ class Server:
         self.hub, self.out = hub, out or sys.stdout
         self.write_lock = threading.Lock()
         self.ready = threading.Event()       # the session has started: what waits for it may go in
+        self.bridge_channel = hub.channel and hub.bridge_session
         hub.notify = self.channel
         hub.verdict = self.permission
         self.hub_signals = self.wants_signal_watch()
@@ -845,7 +873,10 @@ class Server:
 
     def handle(self, msg: dict) -> Optional[dict]:
         method, mid = msg.get("method"), msg.get("id")
-        if method in ("notifications/initialized", "tools/list"):
+        if self.bridge_channel and method == "claude/channel/ready":
+            self.ready.set()
+            return {"jsonrpc": "2.0", "id": mid, "result": {}} if mid is not None else None
+        if not self.bridge_channel and method in ("notifications/initialized", "tools/list"):
             self.ready.set()
         if method == PERMISSION_REQUEST and self.hub.relay:
             try:
@@ -885,6 +916,12 @@ class Server:
 
     def watch(self, stop: threading.Event) -> None:
         while not stop.wait(POLL):
+            try:
+                self.hub.refresh_session()
+            except HerdrError as exc:
+                print(f"cos-mcp: labelling its session: {exc}", file=sys.stderr)
+            if self.bridge_channel and not self.ready.is_set():
+                continue  # Leave messages in the spool until the bridge is listening.
             if self.ready.is_set():
                 try:
                     with self.hub.lock:
@@ -1005,9 +1042,7 @@ def main(argv=None) -> int:
     registered = False
     if me and h.herdr.available():
         try:
-            hub.register(h.herdr, me, h.role, args.channel, args.opened_by,
-                         h.inst.initiative if h.role == INITIATIVE_MANAGER else h.initiative,
-                         os.environ.get("CLAUDE_CODE_SESSION_ID", ""))   # what `cos restart` resumes
+            h.register()
             registered = True
         except HerdrError as exc:
             print(f"cos-mcp: registering {me}: {exc}", file=sys.stderr)
@@ -1026,7 +1061,7 @@ def main(argv=None) -> int:
     finally:
         if registered:
             try:
-                hub.unregister(h.herdr, me)
+                h.unregister()
             except HerdrError:
                 pass
     return 0

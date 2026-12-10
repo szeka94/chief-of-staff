@@ -4,7 +4,7 @@
 address (`t1x2`, what Herdr puts in `HC_TERMINAL_ID`). The **registry** is Herdr's own labels on
 those terminals: each `cos` MCP server (core/bin/cos-mcp.py) labels its session's terminal when it
 starts (`cos=1`, `cos.role`, `cos.initiative`, `cos.hub`, `cos.pid`, `cos.opened_by`, and
-`cos.session`, the Claude Code session id that `cos restart` resumes) and clears them when it ends,
+`cos.session`, the session id that `cos restart` resumes) and clears them when it ends,
 so the registry lives and dies with the terminals. An agent that never loaded the hub (a ticket
 agent a project's loop started) is still found, from where it runs:
 
@@ -59,6 +59,7 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -311,6 +312,22 @@ def register(herdr, address: str, role: str, channel: bool, opened_by: str = "",
 
 def unregister(herdr, address: str) -> None:
     herdr.label(address, {k: "" for k in LABELS})
+
+
+def read_session(root: Path, terminal: str) -> str:
+    """The bridge's UUID (one line), or no id if it hasn't written a valid one yet."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", terminal):
+        return ""
+    path = root / "sessions" / terminal
+    try:
+        if path.is_file():
+            with path.open("rb") as src:
+                data = src.read(38).removesuffix(b"\n")  # 36 for a UUID, plus room to detect extra data
+            if re.fullmatch(rb"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", data):
+                return data.decode("ascii")
+    except OSError:
+        pass
+    return ""
 
 
 # --- the spool ------------------------------------------------------------------------------------

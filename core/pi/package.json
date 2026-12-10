@@ -1,0 +1,7 @@
+{
+  "name": "cos-pi",
+  "private": true,
+  "pi": {
+    "extensions": ["./cos-bridge.ts"]
+  }
+}
