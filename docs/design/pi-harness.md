@@ -179,8 +179,12 @@ JSON and exits without starting pi: the unit tests use this, and no test starts 
 
 - `core/bin/cos.py` waits for the terminal's agent to be the one the harness gives: `claude-code`
   or `pi` (Herdr reports both by itself). Today it waits for the literal `claude-code`
-  (`CLAUDE`, `start_claude`). The watchdog (`core/sources/initiative_watchdog.py`) and `bin/manager`
-  make the same check.
+  (`CLAUDE`, `start_claude`). The watchdog (`core/sources/initiative_watchdog.py`) makes the same
+  check and accepts both.
+- `bin/manager` does not change what it looks for. Its `running_manager` finds the manager's own
+  terminal, and the manager is always Claude Code: a pi terminal in the manager's home is not the
+  manager, and `manager` starts Claude Code beside it. It takes the name from `core/lib/harness.py`
+  so the literal lives in one place.
 - The step that presses Enter on Claude Code's channel warning is skipped for pi, which shows none.
 - **The session id.** Claude Code gives its MCP servers `CLAUDE_CODE_SESSION_ID`; pi gives them
   nothing. The bridge knows pi's session id at every `session_start` (also after `/new` or
@@ -577,7 +581,7 @@ accepted as an agent name, the session id read from more than one place.
 | `core/bin/cos.py` | | `harness.wrap`; the agent name; `session_of`; `end_old_watch`; `check` |
 | `core/lib/initiative.py`, `core/lib/instance.py` | | `harness`, `model`, `sandbox` keys; `[harness]`, `[pi]` |
 | `core/lib/attention.py` | | `harness.wrap` for Discuss and resume; the owner's item for a request |
-| `core/sources/initiative_watchdog.py`, `bin/manager` | | `pi` beside `claude-code`; `policies/` fork-local |
+| `core/sources/initiative_watchdog.py`, `bin/manager` | | the watchdog: `pi` beside `claude-code`. `bin/manager`: the name from `harness.py`, still Claude Code only; `policies/` fork-local |
 | `.claude/skills/{signals,records,session-start,initiative-manager,open-agent}/SKILL.md` | | quoted descriptions; the conditional sentences; reviewing requests |
 | `core/templates/{manager.toml,initiative.toml}`, `docs/GUIDE.md`, `core/news/`, `core/recommendations/` | | the settings, a guide section, the notes |
 
@@ -588,8 +592,9 @@ one change on the `dev` branch.
 
 **P0. Fixes that help either way.**
 Quote the two skill descriptions and add `test_skills.py`. Accept `pi` where the code checks for
-`claude-code` (`cos.py`, the watchdog, `bin/manager`), through one helper in a new
-`core/lib/harness.py`. Read the session id from `CLAUDE_CODE_SESSION_ID`, else
+`claude-code` in `cos.py` and the watchdog, through one helper in a new `core/lib/harness.py`.
+`bin/manager` keeps looking for Claude Code only (the manager is never pi) and takes the name from
+the same file. Read the session id from `CLAUDE_CODE_SESSION_ID`, else
 `<hub dir>/sessions/<terminal>` (hub and `session_of`). Add `policies/` to `FORK_LOCAL`.
 *Done when:* the new tests fail before the change and pass after; nothing else changed.
 
@@ -647,6 +652,9 @@ the hub outside the box; an end-to-end test that spends money. Each needs the ow
 live setup.
 
 ## Rules for whoever builds this
+
+- **When this file contradicts itself or the code:** "What is decided" and "Why" win over a detail
+  further down. If those settle it, follow them and say what you chose. If they don't, stop.
 
 - `docs/CONTRIBUTING.md` first. Python 3.9, stdlib only. No mock data in a code path. No function
   nothing calls.
