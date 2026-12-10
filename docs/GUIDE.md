@@ -483,7 +483,10 @@ The session comes from Herdr: the live Claude Code terminal that names the home 
 arguments (`--add-dir <home>`; `hc ls --json`, then `hc get <t> --json`), and its status. Its
 folder can't tell it from its workers, which run in the initiative's folder too. Without Herdr,
 the file times alone decide. One that was made but has not run yet (no live session ever seen, no
-outbox entry, no `HH:MM` line in its journal) is never silent. Until `initiative_back`, the initiative's signals are the manager's again.
+outbox entry, no `HH:MM` line in its journal) is never silent. Nor is one whose space
+(initiative.toml `space`) isn't open in Herdr (`herdr-app ls`): it hasn't been started yet, as
+after a reboot, or it was stopped. When its space opens again, the quiet time counts from the
+moment the watchdog first saw it open. Until `initiative_back`, the initiative's signals are the manager's again.
 
 ## 13. Starting and stopping an initiative: `cos`
 

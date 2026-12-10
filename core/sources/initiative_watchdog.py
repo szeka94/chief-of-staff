@@ -6,7 +6,7 @@ A default source, on the manager's side, for every initiative that has an initia
     initiative_silent  (important) it has written nothing (no outbox entry, no journal line) for
                        [instance] initiative_silent_after seconds (default 2 h), and its session
                        isn't working: idle, waiting on a person, or not running at all. Never
-                       for one that has not run yet
+                       for one that has not run yet, nor for one whose space isn't open
     initiative_back    (info) it has written again since
 
 How it tells:
@@ -25,8 +25,13 @@ How it tells:
   core/bin/new-initiative-manager.py creates (the journal's header, outbox/.gitkeep) don't count,
   so a home that was made but not started yet stays quiet however old it is. One that ran and
   then died is reported as before.
-- Without Herdr (`hc` missing, or not answering), the session is unknown and the times alone
-  decide: silent once nothing was written for initiative_silent_after.
+- **Its space** (initiative.toml `space`, default the initiative's name) must be open in Herdr
+  (`herdr-app ls`). One whose space isn't open is down on purpose: not started yet (after a
+  reboot, every space but the manager's is gone) or stopped. It is never silent. Once its space
+  opens again, the quiet time counts from the moment this source first saw it open, so a
+  manager that is still starting up isn't called silent for the hours it was down.
+- Without Herdr (`hc` or `herdr-app` missing, or not answering), the session and the space are
+  unknown and the times alone decide: silent once nothing was written for initiative_silent_after.
 
 One initiative_silent per silent spell, one initiative_back when it ends: changes, not states.
 """
@@ -39,8 +44,9 @@ import re
 import subprocess
 import time
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Set
 
+import initiative as ini_lib
 import instance
 from watch import IMPORTANT, INFO, Signal, Source
 
@@ -94,6 +100,16 @@ def hc_sessions() -> Optional[Dict[str, dict]]:
     return found
 
 
+def open_spaces() -> Optional[Set[str]]:
+    """The names of the spaces open in Herdr's window, or None when Herdr can't be asked."""
+    try:
+        out = subprocess.run(["herdr-app", "ls"], capture_output=True, text=True,
+                             timeout=HC_TIMEOUT, check=True).stdout
+        return {str(s.get("name", "")) for s in json.loads(out).get("spaces", [])}
+    except (OSError, subprocess.SubprocessError, ValueError, AttributeError):
+        return None
+
+
 def span(seconds: float) -> str:
     minutes = int(seconds // 60)
     return f"{minutes // 60} h {minutes % 60:02d} min" if minutes >= 60 else f"{minutes} min"
@@ -106,6 +122,9 @@ class InitiativeWatchdog(Source):
     def sessions(self) -> Optional[Dict[str, dict]]:
         return hc_sessions()
 
+    def spaces(self) -> Optional[Set[str]]:
+        return open_spaces()
+
     def poll(self, memory: dict) -> List[Signal]:
         inst = instance.load(self.home)
         if inst.kind != "manager":
@@ -115,6 +134,7 @@ class InitiativeWatchdog(Source):
             return []
         now = time.time()
         sessions = self.sessions()
+        spaces = self.spaces()
         signals: List[Signal] = []
         for name, folder in managers.items():
             mem = memory.setdefault(name, {})
@@ -130,7 +150,14 @@ class InitiativeWatchdog(Source):
                     signals.append(Signal("initiative_back", f"{name}'s initiative manager is writing again",
                                           f"{name}'s signals are its own again", tag=name, level=INFO))
                 continue
-            quiet = now - last
+            if spaces is not None:
+                if ini_lib.load(inst.home, name).space not in spaces:
+                    mem["closed"] = True                 # not started, or stopped: down on purpose
+                    continue
+                if mem.pop("closed", False):
+                    mem["opened"] = now                  # count from when its space opened again
+            since = max(last, mem.get("opened", 0.0))
+            quiet = now - since
             if quiet < inst.silent_after:
                 continue
             if terminal and terminal.get("status") == "working":
@@ -143,7 +170,10 @@ class InitiativeWatchdog(Source):
                 address = terminal.get("address", "?")
                 state = f"session {terminal.get('status', 'unknown')} ({address})"
                 look = f"read its screen (hc read {address}): it may be waiting on a person"
-            never = "nothing written yet" if last == 0 else f"nothing written for {span(quiet)}"
+            if since > last:
+                never = f"nothing written since its space opened {span(quiet)} ago"
+            else:
+                never = "nothing written yet" if last == 0 else f"nothing written for {span(quiet)}"
             mem.update(silent=True, last=last)
             signals.append(Signal(
                 "initiative_silent", f"{name}'s initiative manager: {never}; {state} · {folder}",
