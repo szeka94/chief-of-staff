@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "initiative-manager": {
+    "allow": [
+      "Read(./**)", "Grep(./**)", "Glob(./**)", "LS(./**)", "Edit(./**)", "Write(./**)",
+      "Bash(cos *)", "Bash(python3 core/bin/cos.py *)", "Bash(python3 core/bin/attention.py *)",
+      "Bash(python3 core/bin/signals.py --flush)", "Bash(python3 core/bin/ask.py *)",
+      "Bash(gh pr view *)", "Bash(gh pr list *)", "Bash(gh pr checks *)", "Bash(gh issue view *)",
+      "Bash(gh issue list *)", "Bash(hc ls *)", "Bash(hc get *)", "Bash(hc read *)",
+      "Bash(git add *)", "Bash(git commit *)"
+    ],
+    "ask": ["Bash(gh pr merge *)"],
+    "deny": []
+  },
+  "agent": {
+    "allow": [
+      "Read(./**)", "Grep(./**)", "Glob(./**)", "LS(./**)", "Edit(./**)", "Write(./**)",
+      "Bash(git *)", "Bash(gh pr create *)", "Bash(gh pr view *)", "Bash(gh pr checks *)"
+    ],
+    "ask": ["Bash(gh pr merge *)"],
+    "deny": []
+  }
+}

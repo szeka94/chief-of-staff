@@ -1,0 +1,872 @@
+"""Rules for pi tool calls. A guard against mistakes, not an OS sandbox."""
+
+from __future__ import annotations
+
+import datetime as dt
+import fcntl
+import fnmatch
+import json
+import os
+import re
+import shlex
+import tempfile
+import uuid
+from collections import Counter
+from contextlib import contextmanager
+from pathlib import Path
+from typing import NamedTuple
+
+import attention
+import initiative
+from hub import SERVER
+
+DEFAULTS = Path(__file__).resolve().parents[1] / "templates" / "policy-defaults.json"
+ROLES = ("initiative-manager", "agent", "ticket-agent")
+KINDS = ("allow", "ask", "deny")
+TOOLS = dict(bash="Bash", read="Read", edit="Edit", write="Write", grep="Grep", find="Glob", ls="LS")
+READS = ("Read", "Grep", "Glob", "LS")
+WRITES = ("Edit", "Write")
+NAME = re.compile(r"[A-Za-z0-9_-]+")
+MCP_RULE = re.compile(r"mcp__[A-Za-z0-9_*-]+__[A-Za-z0-9_*-]+")
+SECRET_CLI = {"op", "bw", "bws", "infisical", "doppler", "vault", "gopass", "pass", "secret.py"}
+MERGE = "Bash(gh pr merge *)"
+PLAIN = "write it as plain commands"
+CONTROL = {"eval", "if", "then", "elif", "else", "fi", "case", "esac", "for", "while", "until",
+           "do", "done", "function", "{", "}", "!"}
+SHELL_READS = {"cat", "head", "tail", "wc", "ls", "stat", "grep", "rg", "file"}
+
+
+def _object(path: Path, missing):
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return missing
+    if not isinstance(value, dict):
+        raise ValueError(f"{path.name} must contain a JSON object")
+    return value
+
+
+def _rule(rule: str) -> tuple:
+    if isinstance(rule, str) and rule == rule.strip():
+        if MCP_RULE.fullmatch(rule):
+            return rule, None
+        match = attention.RULE.fullmatch(rule)
+        if match and match[1] in TOOLS.values() and (match[2] is None or match[2].strip()):
+            return match[1], match[2]
+    raise ValueError("bad rule: use a tool name, Bash(command pattern), a path rule, or mcp__server__tool")
+
+
+def _time(text: str) -> float:
+    try:
+        return dt.datetime.fromisoformat(text[:-1] + "+00:00" if text.endswith("Z") else text).timestamp()
+    except (AttributeError, TypeError, ValueError, OverflowError):
+        raise ValueError("until must be an ISO 8601 time") from None
+
+
+def _now(now) -> dt.datetime:
+    return dt.datetime.now().astimezone() if now is None else now
+
+
+def _active(record: dict, now: dt.datetime) -> bool:
+    return not record["until"] or now.timestamp() < _time(record["until"])
+
+
+def _validate(data: dict) -> dict:
+    if type(data.get("version")) is not int or data["version"] != 1:
+        raise ValueError("policy version must be 1")
+    for key, value in data.items():
+        if key in ROLES:
+            if not isinstance(value, dict) or set(value) - set(KINDS):
+                raise ValueError(f"{key}: use allow, ask and deny lists")
+            lists = value.values()
+        elif key == "im_may_grant":
+            lists = [value]
+        elif key == "grants":
+            if not isinstance(value, list):
+                raise ValueError("grants must be a list")
+            for grant in value:
+                if (not isinstance(grant, dict) or set(grant) !=
+                        {"rule", "role", "agent", "until", "by", "why", "request"} or
+                        not all(isinstance(v, str) for v in grant.values()) or
+                        grant["role"] not in ROLES or not grant["by"].strip() or not grant["why"].strip()):
+                    raise ValueError("a grant needs a rule, role, agent, until, by, why and request")
+                _rule(grant["rule"])
+                if grant["until"]:
+                    _time(grant["until"])
+            continue
+        elif key == "version":
+            continue
+        else:
+            raise ValueError("unknown policy field")
+        for rules in lists:
+            if not isinstance(rules, list):
+                raise ValueError("rules must be a list")
+            for rule in rules:
+                _rule(rule)
+    return data
+
+
+def _path(home: Path, name: str) -> Path:
+    if not NAME.fullmatch(name) or name == "defaults":
+        raise ValueError("give an initiative name other than defaults")
+    return home / "policies" / (name + ".json")
+
+
+def _local(home: Path, name: str) -> dict:
+    return _validate(_object(_path(home, name), {"version": 1}))
+
+
+def _defaults(home: Path) -> dict:
+    data = _object(home / "policies" / "defaults.json", None)
+    return _validate(_object(DEFAULTS, {}) if data is None else data)
+
+
+def _rules(data: dict, role: str, kind: str) -> list:
+    section = "agent" if role == "ticket-agent" and role not in data else role
+    return data.get(section, {}).get(kind, [])
+
+
+def show(home: Path, name: str) -> dict:
+    local, defaults = _local(home, name), _defaults(home)
+    return {"version": 1, **{role: {kind: list(dict.fromkeys(_rules(local, role, kind) +
+                                                            _rules(defaults, role, kind))) for kind in KINDS}
+                              for role in ROLES},
+            "im_may_grant": local.get("im_may_grant", []), "grants": local.get("grants", [])}
+
+
+def mcp_servers(path: Path) -> tuple:
+    servers = _object(path, {}).get("mcpServers", {})
+    if not isinstance(servers, dict) or not all(NAME.fullmatch(name) for name in servers):
+        raise ValueError("mcpServers must be an object keyed by server name")
+    return tuple(servers)
+
+
+class Tool(NamedTuple):
+    name: str
+    server: str = ""
+    method: str = ""
+
+
+def translate(name: str, args: dict, servers: tuple) -> Tool:
+    native = TOOLS.get(name.lower(), name)
+    if native in TOOLS.values():
+        return Tool(native)
+    proxy = name == "mcp"
+    if proxy:
+        method = args.get("tool")
+        if args.get("action", "call") != "call" or not isinstance(method, str):
+            return Tool("")
+        if "server" in args:
+            server = args["server"]
+            return (Tool(f"mcp__{server}__{method}", server, method)
+                    if server in servers and NAME.fullmatch(method) else Tool(""))
+        name = method
+    for server in sorted(servers, key=len, reverse=True):
+        prefixes = (f"mcp__{server}__", f"{server}_") + ((f"{server}/",) if proxy else ())
+        for prefix in prefixes:
+            if name.startswith(prefix) and NAME.fullmatch(name[len(prefix):]):
+                return Tool(f"mcp__{server}__{name[len(prefix):]}", server, name[len(prefix):])
+    return Tool("")
+
+
+def _history_tool(name: str) -> Tool:
+    if MCP_RULE.fullmatch(name) and "*" not in name:
+        server, method = name[5:].rsplit("__", 1)
+        return Tool(name, server, method)
+    return translate(name, {}, ())
+
+
+def _parts(command: str) -> list:
+    # Use Attention's splitter. It does not understand quoting, so refuse a split inside a
+    # quoted or escaped word. Redirections, including here-documents, aren't plain commands.
+    if not command.strip() or "`" in command or "$(" in command or "\x00" in command:
+        raise ValueError(PLAIN)
+    parts = []
+    text = command.strip().removesuffix(";").rstrip()
+    separators = attention.SEPARATOR.findall(text)
+    for i, part in enumerate(attention.SEPARATOR.split(text)):
+        if i and not part.strip() and separators[i:i + 1] == ["\n"]:
+            continue  # A newline can follow another separator without starting a command.
+        shell = part
+        if re.match(r"[ \t]*terraform[ \t]", part):
+            # Skip a trailing comment, not a hash in a word. Keep the text for rule matching.
+            comment = re.match(r"""(?:'[^']*'|"(?:[^"\\]|\\.)*"|\\.|[^'"\\])*?[ \t]#""", part)
+            if comment:
+                shell = part[:comment.end() - 1]
+        lexer = shlex.shlex(shell, posix=True, punctuation_chars="()<>|&;")
+        lexer.whitespace_split = True
+        lexer.commenters = ""
+        try:
+            words = list(lexer)
+        except ValueError:
+            raise ValueError(PLAIN) from None
+        if not words or any(re.fullmatch(r"[()<>|&;]+", word) for word in words):
+            raise ValueError(PLAIN)
+        words = _unwrapped(words)
+        if words:
+            words[0] = Path(words[0]).name
+        if not words or words[0] in CONTROL:
+            raise ValueError(PLAIN)
+        parts.append((part.strip(), words))
+    return parts
+
+
+def _unwrapped(words: list) -> list:
+    while words and (re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]) or
+                     Path(words[0]).name in ("env", "command", "exec") or words[0] == "--"):
+        words.pop(0)
+    return words
+
+
+def _git_args(words: tuple) -> list:
+    args = iter(words[1:])
+    for word in args:
+        if word in ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"):
+            next(args, None)
+        elif not word.startswith("-"):
+            return [word, *args]
+    return []
+
+
+def _push_blocked(args: list) -> bool:
+    if any((arg.startswith(("+", "--force", "--all", "--mirror", "--tags", "--repo")) or
+            re.fullmatch(r"-[A-Za-z]*f[A-Za-z]*", arg)) for arg in args):
+        return True
+    refs = [arg for arg in args if not arg.startswith("-")][1:]
+    return not refs or any(ref.rsplit(":", 1)[-1] in ("main", "refs/heads/main", "", "HEAD") or
+                           "*" in ref for ref in refs)
+
+
+def _path_at(text: str, cwd: Path, user_home: Path) -> Path:
+    return user_home / text[2:] if text.startswith("~/") else cwd / text
+
+
+def _inside(path: Path, root: Path) -> bool:
+    return path == root or root in path.parents
+
+
+def _secret(path: Path) -> bool:
+    return any(p == ".env" or p.startswith(".env.") or p in (".netrc", ".git-credentials", "auth.json")
+               for p in path.parts)
+
+
+def _protected(path: Path, launchers: set) -> bool:
+    parts = path.parts
+    return ("policies" in parts or any(parts[i:i + 2] in (("core", "pi"), ("core", "harness"))
+                                      for i in range(len(parts))) or
+            path in launchers or path.name in launchers)
+
+
+def _labels(name: str) -> set:
+    return set(re.split(r"[^a-z]+", name.lower()))
+
+
+PRODUCTION = {"prod", "production"}
+
+
+def _family(words: tuple) -> str:
+    command = words[0]
+    if command == "git" and _git_args(words)[:1] == ["push"]:
+        return "push"
+    if words[:3] == ("gh", "pr", "merge"):
+        return "merge"
+    args = words[1:]
+    if command == "terraform" and args and args[0].startswith("-chdir="):
+        args = args[1:]
+    terraform_apply = (command == "terraform" and args[:1] == ("apply",) and
+                       tuple(arg for arg in args[1:] if arg != "-no-color") not in
+                       (("-h",), ("-help",), ("--help",)))
+    if terraform_apply or any(re.match(r"(?:deploy(?:ment)?)(?:$|[-_:])", word.lower()) for word in words):
+        return "deploy"
+    if command in ("kubectl", "helm") and len(words) > 1:
+        verbs = {"apply", "replace", "rollout"} if command == "kubectl" else {"upgrade", "install"}
+        if verbs.intersection(words[1:] if words[1].startswith("-") else words[1:2]):
+            return "deploy"
+    if command == "npx":
+        while args and (args[0] in ("-y", "--yes") or args[0].startswith("--yes=")):
+            args = args[1:]
+        if args[:1] == ("--",):
+            args = args[1:]
+    if (command in ("rm", "rmdir", "unlink", "trash", "rimraf") or
+            (command == "npx" and args[:1] == ("rimraf",)) or
+            (command == "find" and "-delete" in words[1:]) or
+            any(word in ("delete", "destroy", "remove") for word in words[1:])):
+        return "delete"
+    if ((command in ("npm", "pnpm", "yarn", "pip", "pip3", "brew", "apt", "uv") and
+         any(word in ("install", "add") for word in words[1:])) or
+            (command in ("python", "python3") and words[1:3] == ("-m", "pip") and "install" in words[3:])):
+        return "install"
+    return ""
+
+
+class Part(NamedTuple):
+    command: str = ""
+    words: tuple = ()
+    paths: tuple = ()
+
+
+def _removes_protected_tree(part: Part, launchers: set, roots: tuple) -> bool:
+    words = part.words
+    if words[:1] != ("rm",) or not any(re.fullmatch(r"--recursive|-[a-zA-Z]*[rR][a-zA-Z]*", w)
+                                       for w in words[1:words.index("--") if "--" in words else len(words)]):
+        return False
+    protected = {root / sub for root in roots for sub in ("policies", "core/pi", "core/harness")}
+    protected.update(p for p in launchers if isinstance(p, Path))
+    return any(_inside(target, operand) and os.path.lexists(target)
+               for operand in part.paths for target in protected)
+
+
+def _never(tool: Tool, part: Part, launchers: set, roots: tuple = ()) -> tuple:
+    if tool.server and _labels(tool.server) & PRODUCTION:
+        read_only = re.match(r"^(?:get|list|read|search|view|describe|status)(?:$|[_-])", tool.method)
+        changes = _labels(tool.method) & {"write", "update", "create", "delete", "remove", "deploy", "set"}
+        if not read_only or changes:
+            return "never-list", "only the owner can write to a production server"
+    words = part.words
+    if words:
+        command = words[0]
+        family = _family(words)
+        if command == "sudo":
+            return "never-list", "only the owner can allow sudo"
+        if (command in SECRET_CLI or (command == "aws" and "secretsmanager" in words[1:]) or
+                (command == "gcloud" and "secrets" in words[1:]) or
+                (command.startswith("python") and any(Path(w).name == "secret.py" for w in words[1:]))):
+            return "never-list", "only the owner can allow access to secrets"
+        if family == "push" and _push_blocked(_git_args(words)[1:]):
+            return "never-list", "only the owner can allow a push to main, a force push or a push with no explicit branch"
+        if family == "deploy":
+            labels = set().union(*map(_labels, words))
+            if labels & PRODUCTION or not labels & {"dev", "development", "test", "local", "staging"}:
+                return "never-list", "only the owner can allow a production deploy"
+        if family == "merge":
+            return MERGE, "needs the owner each time"  # This owner-only ask is itself on the never-list.
+    if any(_secret(p) for p in part.paths):
+        return "never-list", "only the owner can allow access to secrets"
+    writes = tool.name in WRITES or (words and words[0] not in SHELL_READS)
+    if writes and (any(_protected(p, launchers) for p in part.paths) or
+                   _removes_protected_tree(part, launchers, roots)):
+        return "never-list", "only the owner can allow changes to policies, harness files or launchers"
+    return "", ""
+
+
+def _targets(text: str, cwd: Path, user_home: Path) -> tuple:
+    path = _path_at(text, cwd, user_home)
+    return tuple(dict.fromkeys((Path(os.path.abspath(path)), path.resolve())))
+
+
+def _literal_git_path(path: str) -> bool:
+    return not path.startswith("~") and not any(char in path for char in "$*?[]{}")
+
+
+def _git_directory(command: str, words: tuple, cwd: Path, notes: Path):
+    if words[:2] != ("git", "-C") or len(words) < 4 or not re.match(r"^git\s+-C\s", command):
+        return None
+    directory = words[2]
+    if directory == "$MANAGER_HOME" and re.match(r'^git\s+-C\s+"\$MANAGER_HOME"\s', command):
+        return notes
+    return cwd / directory if _literal_git_path(directory) else None
+
+
+def _shell_part(command, words, cwd: Path, user_home: Path, notes: Path = None) -> Part:
+    # Look at operands, including --file=path and NAME=path. We don't interpret the program.
+    words = tuple(words)
+    paths = tuple(p for word in words[1:] for p in _targets(word.split("=", 1)[-1], cwd, user_home))
+    directory = _git_directory(command, words, cwd, notes)
+    if directory is not None:
+        paths += tuple(p for word in words[4:] for p in _targets(word, directory, user_home))
+    return Part(command, words, paths)
+
+
+def _call_parts(tool: Tool, args: dict, cwd: Path, user_home: Path, notes: Path = None) -> list:
+    if tool.name == "Bash":
+        command = args.get("command")
+        if not isinstance(command, str):
+            raise ValueError(PLAIN)
+        return [_shell_part(part, words, cwd, user_home, notes) for part, words in _parts(command)]
+    if tool.name in READS + WRITES:
+        path = args.get("path", args.get("file_path", "." if tool.name in READS[1:] else None))
+        if not isinstance(path, str) or not path or "\x00" in path or path.startswith("~") and not path.startswith("~/"):
+            raise ValueError("give a file or folder path")
+        return [Part(paths=_targets(path, cwd, user_home))]
+    return [Part()]
+
+
+def _path_match(path: Path, pattern: str, cwd: Path, user_home: Path) -> bool:
+    # Claude Code uses // for an absolute path, / for a project path and ** across directories.
+    pattern = pattern[1:] if pattern.startswith("/") else pattern
+    full = Path(os.path.abspath(_path_at(pattern, cwd, user_home)))
+    if full.name == "**" and path == full.parent:
+        return True
+    glob = ""
+    for piece in re.split(r"(\*\*/|\*\*|\*)", str(full)):
+        glob += {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*"}.get(piece, re.escape(piece))
+    return re.fullmatch(glob, str(path)) is not None
+
+
+def _matches(rule: str, tool: Tool, part: Part, cwd: Path, user_home: Path, kind: str, servers: tuple) -> bool:
+    name, pattern = _rule(rule)
+    if tool.server:
+        # Prefer a configured name, longest first, before interpreting a server glob.
+        if name.startswith("mcp__"):
+            for server in sorted(servers, key=len, reverse=True):
+                prefix = f"mcp__{server}__"
+                if name.startswith(prefix):
+                    return tool.server == server and fnmatch.fnmatchcase(tool.method, name[len(prefix):])
+            for i in range(len(name) - 3, 5, -1):
+                if name.startswith("__", i) and any(fnmatch.fnmatchcase(s, name[5:i]) for s in servers):
+                    return fnmatch.fnmatchcase(tool.server, name[5:i]) and fnmatch.fnmatchcase(tool.method, name[i + 2:])
+        return False
+    if name != tool.name:
+        return False
+    if pattern is None:
+        return True
+    if name == "Bash":
+        return attention.bash_matches(pattern, part.command)
+    paths = part.paths[-1:] if kind == "allow" else part.paths
+    return any(_path_match(path, pattern, cwd, user_home) for path in paths)
+
+
+def _launchers(ini, cwd: Path, user_home: Path) -> set:
+    result = set()
+    for launcher, folder in [(ini.launcher, ini.folder), *((p.launcher, p.folder) for p in ini.parts.values())]:
+        words = _unwrapped(shlex.split(launcher))
+        if not words:
+            continue
+        paths = words[:1]
+        if Path(words[0]).name in ("sh", "bash", "zsh", "python", "python3") and len(words) > 1:
+            if not words[1].startswith("-"):
+                paths.append(words[1])
+        for raw in paths:
+            result.update(_targets(raw, folder, user_home))
+            result.update(_targets(raw, cwd, user_home))
+            if "/" not in raw:
+                result.add(raw)
+    return result
+
+
+def _git_by_path(words: tuple, cwd: Path, root: Path, user_home: Path, literal: bool = False) -> bool:
+    if not _inside(cwd.resolve(), root):
+        return False
+    if words[:2] == ("git", "add"):
+        paths = words[3:] if words[2:3] == ("--",) else words[2:]
+    elif words[:2] == ("git", "commit") and "--" in words:
+        options = words[2:words.index("--")]
+        if options and not (len(options) == 2 and options[0] in ("-m", "--message")):
+            return False
+        paths = words[words.index("--") + 1:]
+    else:
+        return False
+    return bool(paths) and all(not p.startswith(("-", ":")) and (not literal or _literal_git_path(p)) and all(
+        target != root and _inside(target, root) for target in _targets(p, cwd, user_home)
+    ) for p in paths)
+
+
+def _default_allow(rule: str, tool: Tool, part: Part, cwd: Path, user_home: Path, ini, role: str, servers: tuple) -> bool:
+    if rule == f"{tool.name}(./**)" and tool.name in READS + WRITES:
+        roots = [cwd] if role != "initiative-manager" else [ini.notes]
+        if role == "initiative-manager" and tool.name in READS:
+            roots.extend([ini.folder, *ini.repos])
+        return any(all(_inside(path, root.resolve()) for path in part.paths) for root in roots)
+    if role == "initiative-manager" and rule in ("Bash(git add *)", "Bash(git commit *)"):
+        directory = _git_directory(part.command, part.words, cwd, ini.notes)
+        if directory is not None:
+            words = ("git", *part.words[3:])
+            return (_git_by_path(words, directory, ini.notes.resolve(), user_home, literal=True) and
+                    attention.bash_matches(_rule(rule)[1], " ".join(words)))
+        if not _git_by_path(part.words, cwd, ini.notes.resolve(), user_home):
+            return False
+    if role == "initiative-manager" and rule.startswith("Bash(python3 core/bin/"):
+        command = re.sub(r'^python3\s+"\$MANAGER_HOME/(core/bin/[\w.-]+)"(?=\s|$)',
+                         r"python3 \1", part.command)
+        return attention.bash_matches(_rule(rule)[1], command)
+    return _matches(rule, tool, part, cwd, user_home, "allow", servers)
+
+
+def _result(decision: str, rule: str, reason: str) -> dict:
+    return {"decision": decision, "rule": rule, "reason": reason,
+            "denial": f"d-{uuid.uuid4().hex}" if decision == "deny" else ""}
+
+
+def check(home: Path, name: str, role: str, call: dict, *, cwd: Path, user_home: Path,
+          servers: tuple = (), agent: str = "", now=None) -> dict:
+    """Check {tool, input}; cwd and the server names come from the session, not the tool input."""
+    if not isinstance(call, dict) or not isinstance(call.get("tool"), str) or not isinstance(call.get("input"), dict):
+        raise ValueError("a call needs a tool name and an input object")
+    args = call["input"]
+    tool = translate(call["tool"], args, servers)
+    # 1. Keep the hub reachable even when an initiative's policy cannot be loaded.
+    if tool.server == SERVER:
+        return _result("allow", f"mcp__{SERVER}__*", "the hub is always allowed")
+    if role not in ROLES or not tool.name:
+        return _result("deny", "", "no rule allows this call")
+    _path(home, name)
+    ini = initiative.load(home, name)
+    try:
+        parts = _call_parts(tool, args, cwd, user_home, ini.notes if role == "initiative-manager" else None)
+    except ValueError as exc:
+        return _result("deny", "", str(exc))
+    # 2. A never-list match holds for the whole call. Before P6 there is no signed exception.
+    launchers = _launchers(ini, cwd, user_home) if tool.name in (*WRITES, "Bash") else set()
+    for part in parts:
+        rule, reason = _never(tool, part, launchers, (home, ini.notes, cwd, ini.folder, *ini.repos))
+        if rule:
+            return _result("deny", rule, reason)
+    local, defaults = _local(home, name), _defaults(home)
+    # 3. A deny in either file wins over every ordinary grant or allow.
+    for rule in _rules(local, role, "deny") + _rules(defaults, role, "deny"):
+        if any(_matches(rule, tool, part, cwd, user_home, "deny", servers) for part in parts):
+            return _result("deny", rule, "denied by policy")
+    # 4. One-use owner grants are inactive until P6 defines the signed record.
+    now = _now(now)
+    grants = [g["rule"] for g in local.get("grants", []) if g["role"] == role and
+              (not g["agent"] or g["agent"] == agent) and _active(g, now)]
+    allow = _rules(local, role, "allow")
+    default = _rules(defaults, role, "allow")
+    if tool.server:
+        if role == "initiative-manager":
+            manager = ini.parts.get(initiative.MANAGER)
+            local_servers = manager.mcp if manager else ()
+        else:
+            local_servers = set(mcp_servers(cwd / ".mcp.json")) | set(mcp_servers(ini.folder / ".mcp.json"))
+        if tool.server in local_servers:
+            default = [*default, f"mcp__{tool.server}__*"]
+    # 5. Grants, then allow rules. Each part needs its own coverage.
+    matched = []
+    uncovered = []
+    for part in parts:
+        rule = next((r for r in grants + allow if _matches(r, tool, part, cwd, user_home, "allow", servers)), "")
+        rule = rule or next((r for r in default if _default_allow(r, tool, part, cwd, user_home, ini, role, servers)), "")
+        if rule:
+            matched.append(rule)
+        else:
+            uncovered.append(part)
+    if not uncovered:
+        return _result("allow", matched[0], "allowed by policy")
+    # 6. Ask applies only to the parts still uncovered.
+    for rule in _rules(local, role, "ask") + _rules(defaults, role, "ask"):
+        if any(_matches(rule, tool, part, cwd, user_home, "ask", servers) for part in uncovered):
+            return _result("deny", rule, "needs the owner each time")
+    # 7. Fail closed.
+    return _result("deny", "", "no rule allows this call")
+
+
+def explain(home: Path, name: str, role: str, call: dict, *, cwd: Path, user_home: Path,
+            servers: tuple = (), agent: str = "") -> dict:
+    result = check(home, name, role, call, cwd=cwd, user_home=user_home, servers=servers, agent=agent)
+    tool = translate(call["tool"], call["input"], servers)
+    sentence = f"The agent wants to use the {tool.method} tool on the {tool.server} server." if tool.server else ""
+    if tool.name == "Bash":
+        try:
+            families = {_family(tuple(words)) for _, words in _parts(call["input"].get("command") or "")}
+        except (TypeError, ValueError, AttributeError):
+            families = set()
+        sentence = next((text for family, text in (
+            ("merge", "The agent wants to merge a pull request."),
+            ("push", "The agent wants to push changes to a remote repository."),
+            ("deploy", "The agent wants to deploy changes."),
+            ("delete", "The agent wants to delete something."),
+            ("install", "The agent wants to install a package."),
+        ) if family in families), "")
+    return {**result, "sentence": sentence}
+
+
+@contextmanager
+def _lock(folder: Path):
+    folder.mkdir(parents=True, exist_ok=True)
+    with (folder / ".lock").open("a", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def _write(path: Path, data: dict, entries: list, now: dt.datetime) -> None:
+    _validate(data)
+    text = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    lines = []
+    for action, by, what, why, until in entries:
+        fields = (now.isoformat(timespec="seconds"), by, action, path.stem, what, why, until or "no expiry")
+        lines.append("- " + " · ".join(" ".join(field.split()) for field in fields) + "\n")
+    # Publish the policy only after its audit entry has reached disk.
+    with (path.parent / "log.md").open("a", encoding="utf-8") as log:
+        temp = None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as out:
+                temp = Path(out.name)
+                out.write(text)
+                out.flush()
+                os.fsync(out.fileno())
+            offset = log.tell()
+            log.write("".join(lines))
+            log.flush()
+            os.fsync(log.fileno())
+            try:
+                temp.replace(path)
+            except OSError:
+                log.truncate(offset)
+                raise
+        finally:
+            if temp is not None:
+                temp.unlink(missing_ok=True)
+
+
+def _mcp_family(method: str) -> str:
+    verb = re.split(r"[_-]", method, maxsplit=1)[0]
+    return "delete" if verb in ("remove", "destroy") else verb
+
+
+def _check_grant(rule: str, cwd: Path, user_home: Path, launchers: set) -> None:
+    tool, pattern = _rule(rule)
+    if tool == "Bash" and pattern:
+        # Check what the rule names explicitly. A broad rule never overrides a runtime denial.
+        parts = [_shell_part(part, words, cwd, user_home) for part, words in _parts(pattern.removesuffix(":*"))]
+        if len(parts) != 1:
+            raise ValueError("a Bash rule must name one command")
+    elif tool in READS + WRITES and pattern:
+        target = pattern[1:] if pattern.startswith("/") else pattern
+        parts = [Part(paths=_targets(target, cwd, user_home))]
+    else:
+        parts = [Part()]
+    translated = _history_tool(tool) if not MCP_RULE.fullmatch(tool) else Tool(tool, *tool[5:].rsplit("__", 1))
+    for part in parts:
+        denied, _ = _never(translated, part, launchers, (cwd,))
+        if denied:
+            raise ValueError("cannot grant a never-list rule")
+
+
+def grant(home: Path, name: str, role: str, rule: str, *, why: str, user_home: Path, by: str = "manager",
+          until: str = "", agent: str = "", request: str = "", now=None) -> dict:
+    path = _path(home, name)
+    ini = initiative.load(home, name)
+    _check_grant(rule, ini.folder, user_home, _launchers(ini, ini.folder, user_home))
+    now = _now(now)
+    record = dict(rule=rule, role=role, agent=agent, until=until, by=by, why=why, request=request)
+    _validate({"version": 1, "grants": [record]})
+    if not _active(record, now):
+        raise ValueError("until must be in the future")
+    with _lock(path.parent):
+        data = _local(home, name)
+        records = data.setdefault("grants", [])
+        if record not in records:
+            records.append(record)
+            _write(path, data, [("grant", by, f"{role} {agent} {rule}", why, until)], now)
+    return record
+
+
+def revoke(home: Path, name: str, role: str, rule: str, *, why: str, agent: str = "", now=None) -> int:
+    _rule(rule)
+    if role not in ROLES or not why.strip():
+        raise ValueError("revoke needs a role and a reason")
+    path = _path(home, name)
+    with _lock(path.parent):
+        data = _local(home, name)
+        records = data.get("grants", [])
+        removed = [g for g in records if (g["role"], g["rule"], g["agent"]) == (role, rule, agent)]
+        if removed:
+            data["grants"] = [g for g in records if g not in removed]
+            _write(path, data, [("revoke", "manager", f"{role} {agent} {rule}", why, g["until"])
+                                for g in removed], _now(now))
+    return len(removed)
+
+
+def expire(home: Path, name: str = "", *, now=None) -> int:
+    now = _now(now)
+    count = 0
+    names = [name] if name else sorted(p.stem for p in (home / "policies").glob("*.json") if p.stem != "defaults")
+    for name in names:
+        path = _path(home, name)
+        with _lock(path.parent):
+            data = _local(home, name)
+            records = data.get("grants", [])
+            removed = [g for g in records if not _active(g, now)]
+            if removed:
+                data["grants"] = [g for g in records if g not in removed]
+                _write(path, data, [("expire", "manager", f"{g['role']} {g['agent']} {g['rule']}",
+                                     "grant reached its expiry", g["until"]) for g in removed], now)
+                count += len(removed)
+    return count
+
+
+# Keep verbs, never shell arguments. In particular, npm run does not keep the script name.
+PREFIX = {
+    "git": {"add", "branch", "commit", "diff", "fetch", "log", "show", "status"},
+    "npm": {"run", "test", "build", "lint"}, "pnpm": {"run", "test", "build", "lint"},
+    "yarn": {"run", "test", "build", "lint"}, "bun": {"run", "test", "build", "lint"},
+    "cargo": {"build", "check", "clippy", "fmt", "test"}, "go": {"build", "fmt", "test", "vet"},
+    "make": {"build", "check", "lint", "test"}, "uv": {"run"},
+}
+SIMPLE = {"pytest", "ruff", "eslint", "prettier", "find", "pwd"} | SHELL_READS
+SEED_OMIT = {"push", "merge", "deploy", "delete"}
+
+
+def _seed_rules(tool: Tool, args: dict, cwd: Path, user_home: Path, launchers: set, role: str):
+    """Yield (rule, omission); an omission is a category, never text from the log."""
+    if not tool.name:
+        yield "", "unsupported tool"
+        return
+    try:
+        parts = _call_parts(tool, args, cwd, user_home)
+    except ValueError:
+        yield "", "unrecognised call"
+        return
+    for part in parts:
+        words = part.words
+        family = _family(words) if words else _mcp_family(tool.method)
+        if family in SEED_OMIT:
+            yield "", family
+        elif _never(tool, part, launchers)[0]:
+            yield "", "never-list"
+        elif role == "initiative-manager" and words[:2] in (("git", "add"), ("git", "commit")):
+            continue  # The defaults already cover these, with paths checked.
+        elif words:
+            prefix = words[0]
+            if len(words) > 1 and words[1] in PREFIX.get(prefix, ()):
+                yield f"Bash({prefix} {words[1]} *)", ""
+            elif words[:2] in (("gh", "pr"), ("gh", "issue")) and words[2:3] in (
+                    ("create",), ("list",), ("view",), ("checks",)):
+                yield f"Bash(gh {words[1]} {words[2]} *)", ""
+            elif prefix in SIMPLE or (prefix not in PREFIX and prefix != "gh" and
+                                      re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.+-]*", prefix) and
+                                      attention.bash_matches(f"{prefix} *", part.command)):
+                yield f"Bash({prefix} *)", ""
+            else:
+                yield "", "unrecognised command prefix"
+        elif tool.name in WRITES:
+            path = part.paths[-1]
+            if not _inside(path, cwd.resolve()) or path == cwd.resolve():
+                yield "", "write outside the folder"
+                continue
+            rel = path.relative_to(cwd.resolve())
+            if len(rel.parts) == 1:
+                yield f"{tool.name}(./*)", ""  # No top-level filename ever goes into a seed.
+            elif re.fullmatch(r"[A-Za-z0-9_.-]+", rel.parts[0]):
+                yield f"{tool.name}(./{rel.parts[0]}/**)", ""
+            else:
+                yield "", "unrecognised folder"
+        elif tool.name in READS:
+            yield f"{tool.name}(./**)", ""
+        else:
+            yield tool.name, ""
+
+
+def _seed_role(folder: Path, ini) -> str:
+    # Claude Code logs do not identify COS roles. A distinct initiative manager home does.
+    notes = ini.notes.resolve()
+    return "initiative-manager" if notes != ini.folder.resolve() and _inside(folder, notes) else "agent"
+
+
+def _seed_history(ini, roots: set, user_home: Path, cutoff: float, launchers: set):
+    projects = (user_home / ".claude" / "projects").resolve()
+    slugs = {re.sub(r"[^A-Za-z0-9]", "-", str(root)) for root in roots}
+    for project in sorted(projects.glob("*")):
+        if not any(project.name == slug or project.name.startswith(slug + "-") for slug in slugs):
+            continue
+        if not _inside(project.resolve(), projects):
+            continue
+        for log in sorted([*project.glob("*.jsonl"), *project.glob("*/subagents/*.jsonl")]):
+            if not _inside(log.resolve(), projects) or not log.is_file():
+                continue
+            mtime = log.stat().st_mtime
+            if mtime < cutoff:
+                continue
+            pending = {}  # Keep proposed rules, not tool inputs, until the matching result arrives.
+            with log.open(encoding="utf-8") as stream:
+                for line in stream:
+                    try:
+                        row = json.loads(line)
+                        if not isinstance(row, dict) or row.get("type") not in ("assistant", "user"):
+                            continue
+                        blocks = row["message"]["content"]
+                        if not isinstance(blocks, list):
+                            continue
+                        if row["type"] == "user":
+                            for block in blocks:
+                                if (isinstance(block, dict) and block.get("type") == "tool_result" and
+                                        isinstance(block.get("tool_use_id"), str)):
+                                    result = pending.pop(block["tool_use_id"], None)
+                                    if result is None:
+                                        continue
+                                    role, tool, rules = result
+                                    content = block.get("content")
+                                    if not block.get("is_error") or (tool.name == "Bash" and isinstance(content, str)
+                                            and re.match(r"Exit code [1-9][0-9]*(?:\r?\n|$)", content)):
+                                        yield role, rules
+                            continue
+                        stamp = row.get("timestamp")
+                        if stamp and _time(stamp) < cutoff:
+                            continue
+                        folder = Path(row["cwd"])
+                        if not folder.is_absolute():
+                            continue
+                        folder = folder.resolve()
+                        if not any(_inside(folder, root) for root in roots):
+                            continue
+                    except (ValueError, KeyError, TypeError, AttributeError):
+                        continue
+                    role = _seed_role(folder, ini)
+                    for block in blocks:
+                        if (isinstance(block, dict) and block.get("type") == "tool_use" and
+                                isinstance(block.get("id"), str) and isinstance(block.get("name"), str) and
+                                isinstance(block.get("input"), dict)):
+                            tool = _history_tool(block["name"])
+                            pending[block["id"]] = role, tool, list(_seed_rules(
+                                tool, block["input"], folder, user_home, launchers, role))
+
+
+def seed(home: Path, name: str, *, user_home: Path, days: int = 14, write: bool = False, now=None) -> dict:
+    path = _path(home, name)
+    if days < 1:
+        raise ValueError("days must be positive")
+    ini = initiative.load(home, name)
+    if not ini.path.is_file():
+        raise ValueError("seed needs the initiative's initiative.toml")
+    if not ini.folder.is_dir():
+        raise ValueError("seed needs the initiative's folder")
+    now = _now(now)
+    agent_folders = [part.folder for part in ini.parts.values() if part.kind == "agent"]
+    roots = {p.resolve() for p in (ini.notes, ini.folder, *ini.repos, *agent_folders)}
+    launchers = _launchers(ini, ini.folder, user_home)
+    counts = {role: Counter() for role in ("agent", "initiative-manager")}
+    omitted = Counter()
+    for role, rules in _seed_history(ini, roots, user_home, now.timestamp() - days * 86400, launchers):
+        for rule, omission in rules:
+            if omission:
+                omitted[omission] += 1
+            else:
+                counts[role][rule] += 1
+    for folder in sorted(roots):
+        settings = _object(folder / ".claude" / "settings.json", {})
+        permissions = settings.get("permissions", {})
+        allow = permissions.get("allow", []) if isinstance(permissions, dict) else []
+        if not isinstance(allow, list):
+            raise ValueError("settings.json permissions.allow must be a list")
+        for rule in allow:
+            try:
+                tool, pattern = _rule(rule)
+                if tool == "Bash" and (not pattern or not pattern.endswith((" *", ":*")) or any(
+                        _family(tuple(words)) in SEED_OMIT for _, words in _parts(pattern))):
+                    omitted["risky settings rule"] += 1
+                    continue
+                if _mcp_family(_history_tool(tool).method) in SEED_OMIT:
+                    omitted["risky settings rule"] += 1
+                    continue
+                _check_grant(rule, folder, user_home, launchers)
+            except ValueError:
+                omitted["risky or unsupported settings rule"] += 1
+                continue
+            role = _seed_role(folder, ini)
+            counts[role].setdefault(rule, 0)  # Already approved; zero means it was not seen in history.
+    if write and any(counts.values()):
+        with _lock(path.parent):
+            data = _local(home, name)
+            entries = []
+            for role, rules in counts.items():
+                if not rules:
+                    continue
+                allow = data.setdefault(role, {}).setdefault("allow", [])
+                for rule in sorted(rules):
+                    if rule not in allow:
+                        allow.append(rule)
+                        entries.append(("seed", "manager", f"{role} {rule}", "starting policy from Claude Code", ""))
+            if entries:
+                _write(path, data, entries, now)
+    return {"proposed": {role: dict(sorted(rules.items())) for role, rules in counts.items()},
+            "omitted": dict(sorted(omitted.items()))}
