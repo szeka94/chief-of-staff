@@ -6,6 +6,7 @@ import datetime as dt
 import fcntl
 import fnmatch
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -29,6 +30,9 @@ READS = ("Read", "Grep", "Glob", "LS")
 WRITES = ("Edit", "Write")
 NAME = re.compile(r"[A-Za-z0-9_-]+")
 SCOPES = ("once", "task", "always")
+ASK_OWNER = "needs the owner each time"
+PANEL_SECRET = "the Attention panel's token is not available to agents"
+OWNER_GRANT_MINUTES = 10
 RECORD_ID = re.compile(r"[dr]-[0-9a-f]{32}")
 MCP_RULE = re.compile(r"mcp__[A-Za-z0-9_*-]+__[A-Za-z0-9_*-]+")
 SECRET_CLI = {"op", "bw", "bws", "infisical", "doppler", "vault", "gopass", "pass", "secret.py"}
@@ -89,10 +93,12 @@ def _validate(data: dict) -> dict:
                 raise ValueError("grants must be a list")
             for grant in value:
                 fields = {"rule", "role", "agent", "until", "by", "why", "request"}
-                if (not isinstance(grant, dict) or set(grant) - {"session", "call"} != fields or
+                if (not isinstance(grant, dict) or set(grant) - {"session", "call", "mac"} != fields or
                         not all(isinstance(v, str) for v in grant.values()) or
                         ("session" in grant and not (grant["session"] and grant["agent"])) or
                         ("call" in grant and not ("session" in grant and re.fullmatch(r"[0-9a-f]{64}", grant["call"]))) or
+                        ("mac" in grant and not (grant.get("call") and grant["until"] and
+                                                 re.fullmatch(r"[0-9a-f]{64}", grant["mac"]))) or
                         grant["role"] not in ROLES or not grant["by"].strip() or not grant["why"].strip()):
                     raise ValueError("a grant needs a rule, role, agent, until, by, why and request")
                 _rule(grant["rule"])
@@ -344,7 +350,7 @@ def _never(tool: Tool, part: Part, launchers: set, roots: tuple = ()) -> tuple:
             if labels & PRODUCTION or not labels & {"dev", "development", "test", "local", "staging"}:
                 return "never-list", "only the owner can allow a production deploy"
         if family == "merge":
-            return MERGE, "needs the owner each time"  # This owner-only ask is itself on the never-list.
+            return MERGE, ASK_OWNER  # This owner-only ask is itself on the never-list.
     if any(_secret(p) for p in part.paths):
         return "never-list", "only the owner can allow access to secrets"
     writes = tool.name in WRITES or (words and words[0] not in SHELL_READS)
@@ -493,7 +499,7 @@ def _result(decision: str, rule: str, reason: str) -> dict:
 
 
 def check(home: Path, name: str, role: str, call: dict, *, cwd: Path, user_home: Path,
-          servers: tuple = (), agent: str = "", session: str = "", now=None) -> dict:
+          servers: tuple = (), agent: str = "", session: str = "", now=None, panel_token_path: Path = None) -> dict:
     """Check {tool, input}; cwd and the server names come from the session, not the tool input."""
     if not isinstance(call, dict) or not isinstance(call.get("tool"), str) or not isinstance(call.get("input"), dict):
         raise ValueError("a call needs a tool name and an input object")
@@ -510,19 +516,27 @@ def check(home: Path, name: str, role: str, call: dict, *, cwd: Path, user_home:
         parts = _call_parts(tool, args, cwd, user_home, ini.notes if role == "initiative-manager" else None)
     except ValueError as exc:
         return _result("deny", "", str(exc))
-    # 2. A never-list match holds for the whole call. Before P6 there is no signed exception.
+    # The signing token itself is not a permission agents can request.
+    if any(attention.TOKEN in path.parts for part in parts for path in part.paths):
+        return _result("deny", "", PANEL_SECRET)
+    now = _now(now)
+    owner = (home, name, role, agent, session, cwd, user_home, servers, call, now, panel_token_path)
+    # 2. A never-list match holds for the whole call unless the owner signed it.
     launchers = _launchers(ini, cwd, user_home) if tool.name in (*WRITES, "Bash") else set()
     for part in parts:
         rule, reason = _never(tool, part, launchers, (home, ini.notes, cwd, ini.folder, *ini.repos))
         if rule:
+            if _use_owner_grant(*owner):
+                return _result("allow", rule, "one-call grant from the owner")
             return _result("deny", rule, reason)
     local, defaults = _local(home, name), _defaults(home)
     # 3. A deny in either file wins over every ordinary grant or allow.
     for rule in _rules(local, role, "deny") + _rules(defaults, role, "deny"):
         if any(_matches(rule, tool, part, cwd, user_home, "deny", servers) for part in parts):
             return _result("deny", rule, "denied by policy")
-    # 4. One-use owner grants are inactive until P6 defines the signed record.
-    now = _now(now)
+    # 4. A signed grant for a call not on the never-list still cannot override deny.
+    if _use_owner_grant(*owner, local=local):
+        return _result("allow", "owner", "one-call grant from the owner")
     active = [g for g in local.get("grants", []) if _for_session(g, role, agent, session, now)]
     grants = [g["rule"] for g in active if "call" not in g]
     allow = _rules(local, role, "allow")
@@ -548,14 +562,14 @@ def check(home: Path, name: str, role: str, call: dict, *, cwd: Path, user_home:
     if not uncovered:
         return _result("allow", matched[0], "allowed by policy")
     # A reviewer's exact-call grant is an ordinary grant, never an owner override.
-    if any("call" in g for g in active):
+    if any("call" in g and "mac" not in g for g in active):
         rule = _use_once(home, name, role, agent, session, call_key(cwd, call), now)
         if rule:
             return _result("allow", rule, "one-call grant")
     # 6. Ask applies only to the parts still uncovered.
     for rule in _rules(local, role, "ask") + _rules(defaults, role, "ask"):
         if any(_matches(rule, tool, part, cwd, user_home, "ask", servers) for part in uncovered):
-            return _result("deny", rule, "needs the owner each time")
+            return _result("deny", rule, ASK_OWNER)
     # 7. Fail closed.
     return _result("deny", "", "no rule allows this call")
 
@@ -563,21 +577,67 @@ def check(home: Path, name: str, role: str, call: dict, *, cwd: Path, user_home:
 def explain(home: Path, name: str, role: str, call: dict, *, cwd: Path, user_home: Path,
             servers: tuple = (), agent: str = "") -> dict:
     result = check(home, name, role, call, cwd=cwd, user_home=user_home, servers=servers, agent=agent)
+    action, _ = describe_call(call, servers)
+    return {**result, "sentence": f"The agent wants to {action}." if action else ""}
+
+
+def describe_call(call: dict, servers: tuple) -> tuple:
+    """What an action does, without copying its arguments into the explanation."""
     tool = translate(call["tool"], call["input"], servers)
-    sentence = f"The agent wants to use the {tool.method} tool on the {tool.server} server." if tool.server else ""
+    if tool.server:
+        return (f"use the {tool.method} tool on the {tool.server} server",
+                "This sends the specified operation to that service.")
     if tool.name == "Bash":
         try:
-            families = {_family(tuple(words)) for _, words in _parts(call["input"].get("command") or "")}
+            parts = _parts(call["input"].get("command") or "")
         except (TypeError, ValueError, AttributeError):
-            families = set()
-        sentence = next((text for family, text in (
-            ("merge", "The agent wants to merge a pull request."),
-            ("push", "The agent wants to push changes to a remote repository."),
-            ("deploy", "The agent wants to deploy changes."),
-            ("delete", "The agent wants to delete something."),
-            ("install", "The agent wants to install a package."),
-        ) if family in families), "")
-    return {**result, "sentence": sentence}
+            parts = []
+        families = set()
+        for _, words in parts:
+            elevated = words[0] == "sudo"
+            if elevated:
+                families.add("sudo")
+                words = words[1:]
+                while words and words[0] in ("-n", "--non-interactive"):
+                    words.pop(0)
+                words = _unwrapped(words)
+                if not words or words[0].startswith("-"):
+                    continue
+                words[0] = Path(words[0]).name
+                if words[0] in SHELL_READS:
+                    continue  # A search pattern or file name is not an action.
+            if words[:2] == ["npm", "install"]:
+                families.add("install")  # The arguments may name a package or folder, not an action.
+                continue
+            family = "secrets" if words[0] in SECRET_CLI else _family(tuple(words))
+            if family or not elevated:
+                families.add(family)
+        actions, effects = zip(*((action, effect) for family, action, effect in (
+            ("sudo", "run a command as an administrator", "gives that command more access than the agent has"),
+            ("secrets", "access a secrets store", "can make private credentials available to the agent"),
+            ("merge", "merge a pull request", "puts the proposed changes on the target branch"),
+            ("push", "push changes to a remote repository", "updates branches or tags on the remote"),
+            ("deploy", "deploy changes", "can change what a running service does"),
+            ("delete", "delete something", "can remove files or records"),
+            ("install", "install a package", "adds software to the working environment"),
+            ("", "run a shell command", "lets the action run from its working folder"),
+        ) if family in (families or {""})))
+        title = " and ".join(filter(None, (", ".join(actions[:-1]), actions[-1])))
+        return title, "This " + "; it also ".join(effects) + "."
+    return {"Read": ("read a file", "This makes its contents available to the agent."),
+            "Edit": ("edit a file", "This changes its contents."),
+            "Write": ("write a file", "This creates or replaces its contents."),
+            "Grep": ("search inside files", "This makes matching text available to the agent."),
+            "Glob": ("find files", "This returns matching file names."),
+            "LS": ("list a folder", "This returns the names of its contents.")}.get(tool.name, ("", ""))
+
+
+def owner_only(result: dict) -> bool:
+    return result["rule"] == "never-list" or result["reason"] == ASK_OWNER
+
+
+def denial_context(denial: dict) -> dict:
+    return dict(cwd=Path(denial["cwd"]), user_home=Path(denial["user_home"]), servers=tuple(denial["servers"]))
 
 
 @contextmanager
@@ -603,12 +663,74 @@ def _use_once(home, name, role, agent, session, key, now) -> str:
     with _lock(path.parent):
         data = _local(home, name)
         records = data.get("grants", [])
-        used = [g for g in records if g.get("call") == key and _for_session(g, role, agent, session, now)]
+        used = [g for g in records if "mac" not in g and g.get("call") == key and
+                _for_session(g, role, agent, session, now)]
         if not used:
             return ""
         data["grants"] = [g for g in records if g not in used]
         _write(path, data, [("used", agent, g["rule"], g["request"], "") for g in used], now)
         return used[0]["rule"]
+
+
+def request_identity(denial: dict) -> list:
+    return [denial[k] for k in ("home", "initiative", "role", "agent", "session")] + [
+        call_key(Path(denial["cwd"]), denial["call"])]
+
+
+def _owner_key(cwd, user_home, servers, call):
+    return call_key(cwd, {"call": call, "user_home": str(user_home.resolve()), "servers": sorted(servers)})
+
+
+def _owner_mac(token, home, name, grant):
+    text = json.dumps(["pi-owner-grant", str(home.resolve()), name,
+                       {k: v for k, v in grant.items() if k != "mac"}], sort_keys=True, separators=(",", ":"))
+    return hmac.new(token.encode(), text.encode(), hashlib.sha256).hexdigest()
+
+
+def grant_owner(home: Path, denial: dict, request: str, token: str, now: dt.datetime) -> str:
+    """Sign the recorded call, after Attention has authenticated the panel's click."""
+    if not token or denial["reason"] == PANEL_SECRET:
+        raise ValueError("this call cannot receive an owner grant")
+    name = denial["initiative"]
+    path = _path(home, name)
+    call, context = denial["call"], denial_context(denial)
+    tool = translate(call["tool"], call["input"], context["servers"])
+    until = (now + dt.timedelta(minutes=OWNER_GRANT_MINUTES)).isoformat()
+    grant = dict(rule=tool.name, role=denial["role"], agent=denial["agent"], until=until, by="owner",
+                 why="Attention click", request=request, session=denial["session"],
+                 call=_owner_key(**context, call=call))
+    grant["mac"] = _owner_mac(token, home, name, grant)
+    with _lock(path.parent):
+        data = _local(home, name)
+        grants = data.setdefault("grants", [])
+        if not any(g.get("mac") and g["request"] == request for g in grants):
+            grants.append(grant)
+            _write(path, data, [("grant once", "owner", tool.name, request, until)], now)
+    return until
+
+
+def _use_owner_grant(home, name, role, agent, session, cwd, user_home, servers, call, now, token_path, local=None):
+    if not (agent and session and token_path is not None):
+        return False
+    local = _local(home, name) if local is None else local
+    if not any(g.get("mac") and _for_session(g, role, agent, session, now) for g in local.get("grants", [])):
+        return False
+    key = _owner_key(cwd, user_home, servers, call)
+    token = attention.read_token(token_path)
+    if not token:
+        return False
+    path = _path(home, name)
+    with _lock(path.parent):
+        data = _local(home, name)
+        grants = data.get("grants", [])
+        for grant in grants:
+            if (grant.get("mac") and grant["agent"] == agent and grant["session"] == session and
+                    grant["call"] == key and _for_session(grant, role, agent, session, now) and
+                    hmac.compare_digest(grant["mac"], _owner_mac(token, home, name, grant))):
+                grants.remove(grant)
+                _write(path, data, [("used", agent, grant["rule"], grant["request"], "")], now)
+                return True
+    return False
 
 
 def _write(path: Path, data: dict, entries: list, now: dt.datetime) -> None:
@@ -665,8 +787,29 @@ def _check_grant(rule: str, cwd: Path, user_home: Path, launchers: set) -> None:
             raise ValueError("cannot grant a never-list rule")
 
 
+def _check_pending_asks(root: Path, home: Path, ini, role: str, rule: str, agent: str) -> None:
+    """A shell grant must not take a pending ask away from the owner."""
+    identity = [str(home.resolve()), ini.name, role]
+    for path in (root / "requests").glob("r-*.json"):
+        pending = record(root, "requests", path.stem)
+        if not pending or pending["state"] != "pending" or pending["identity"][:3] != identity:
+            continue
+        if agent and pending["identity"][3] != agent:
+            continue
+        denial = record(root, "denials", pending["denial"])
+        if not denial or denial["reason"] != ASK_OWNER or request_identity(denial) != pending["identity"]:
+            continue
+        cwd, user_home, servers = Path(denial["cwd"]), Path(denial["user_home"]), tuple(denial["servers"])
+        call = denial["call"]
+        tool = translate(call["tool"], call["input"], servers)
+        parts = _call_parts(tool, call["input"], cwd, user_home, ini.notes if role == "initiative-manager" else None)
+        if any(_matches(denial["rule"], tool, part, cwd, user_home, "ask", servers) and
+               _matches(rule, tool, part, cwd, user_home, "allow", servers) for part in parts):
+            raise ValueError(f"only the owner may grant the call in pending request {pending['id']}")
+
+
 def grant(home: Path, name: str, role: str, rule: str, *, why: str, user_home: Path, by: str = "manager",
-          until: str = "", agent: str = "", request: str = "", now=None) -> dict:
+          until: str = "", agent: str = "", request: str = "", now=None, root: Path = None) -> dict:
     path = _path(home, name)
     ini = initiative.load(home, name)
     _check_grant(rule, ini.folder, user_home, _launchers(ini, ini.folder, user_home))
@@ -676,12 +819,30 @@ def grant(home: Path, name: str, role: str, rule: str, *, why: str, user_home: P
     if not _active(record, now):
         raise ValueError("until must be in the future")
     with _lock(path.parent):
+        if root is not None:
+            _check_pending_asks(root, home, ini, role, rule, agent)
         data = _local(home, name)
         records = data.setdefault("grants", [])
         if record not in records:
             records.append(record)
             _write(path, data, [("grant", by, f"{role} {agent} {rule}", why, until)], now)
     return record
+
+
+def delegate(home: Path, name: str, rule: str, *, why: str, user_home: Path, now=None) -> dict:
+    """Widen the initiative manager's ceiling without allowing any call yet."""
+    if not why.strip():
+        raise ValueError("delegation needs a reason")
+    path = _path(home, name)
+    ini = initiative.load(home, name)
+    _check_grant(rule, ini.folder, user_home, _launchers(ini, ini.folder, user_home))
+    with _lock(path.parent):
+        data = _local(home, name)
+        rules = data.setdefault("im_may_grant", [])
+        if rule not in rules:
+            rules.append(rule)
+            _write(path, data, [("delegate", "manager", rule, why, "")], _now(now))
+    return {"im_may_grant": rules}
 
 
 def record(root: Path, folder: str, id: str):
@@ -724,8 +885,13 @@ def grant_request(home: Path, denial: dict, request: str, scope: str, *, reviewe
                   why: str) -> list:
     """Grant only rules derived from the recorded call, never from the reviewer's wording."""
     name, role, call = denial["initiative"], denial["role"], denial["call"]
-    path, cwd, servers = _path(home, name), Path(denial["cwd"]), tuple(denial["servers"])
-    user_home = Path(denial["user_home"])
+    context = denial_context(denial)
+    cwd, user_home, servers = context["cwd"], context["user_home"], context["servers"]
+    path = _path(home, name)
+    if denial["reason"] == PANEL_SECRET:
+        raise ValueError(PANEL_SECRET)
+    if owner_only(denial):
+        raise ValueError("only the owner may grant this call (never-list or ask rule)")
     tool = translate(call["tool"], call["input"], servers)
     if not tool.name or tool.server == SERVER:
         raise ValueError("no grantable rule for this tool")
@@ -748,6 +914,8 @@ def grant_request(home: Path, denial: dict, request: str, scope: str, *, reviewe
         rules.append(rule)
 
     with _lock(path.parent):
+        if owner_only(check(home, name, role, call, **context, agent=denial["agent"])):
+            raise ValueError("only the owner may grant this call (never-list or ask rule)")
         data, defaults = _local(home, name), _defaults(home)
         ceiling = data.get("im_may_grant", [])
         if reviewer == "initiative-manager" and scope != "once" and tool.name in READS + WRITES:

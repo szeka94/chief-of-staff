@@ -53,6 +53,16 @@ mid-flight), journal first, then `cos restart <your initiative> manager` from yo
 hub's `restart`) as the last thing in your turn, and end the turn. You come back on this
 conversation a few seconds later; arm the watch again then.
 
+## Reviewing pi permission requests
+
+A `permission` review from the hub gives the request id, exact blocked call and reason. Check that the
+work needs it. Answer with `decide_permission` (`request`, `verdict`, `note`, `scope`). Grant only
+within this initiative's `im_may_grant`, using the smallest useful scope: `once` for the exact call,
+`task` until the worker's session ends, or `always` for this role. Never edit the policy by hand.
+If your own rules let you do it, use `done` and give the result. If it is not needed, use `deny`
+and say what to do instead. Otherwise use `escalate` to pass it to the manager. A request you
+cannot get to in time moves up itself. Never raise a separate Attention item for it.
+
 ## Records
 A restart or a compaction must lose nothing: what you did, decided or learned goes in the journal
 and the state (the `records` skill), not only in chat. There is no second TODO: the manager's

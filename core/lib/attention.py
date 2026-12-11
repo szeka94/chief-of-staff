@@ -65,7 +65,7 @@ FIELDS = ("key", "title", "kind", "status", "initiative", "raised_by", "raised_b
           "folder", "session", "hub_home", "opened_by", "created", "updated", "about", "decide",
           "recommendation", "options", "questions", "file", "source", "answered", "answer",
           "answered_via", "decided_by", "recorded_by", "sent_to", "delivered", "assistant", "assistant_session",
-          "assistant_brief", "relay", "replaces")
+          "assistant_brief", "relay", "replaces", "policy_request")
 RAISER = ("initiative", "raised_by", "raised_by_desc", "role", "folder", "session", "hub_home", "opened_by",
           "source")
 ASSISTANT = ("assistant", "assistant_session", "assistant_brief")    # Discuss's, when nobody else could talk
@@ -433,6 +433,8 @@ def raise_item(queue: Path, fields: dict, raiser: dict,
             created, new = old.get("created") or stamp, False
         except (ValueError, UnicodeDecodeError):
             new = False                         # a broken file of the same id: replaced
+    if old.get("policy_request"):
+        raise ValueError(f"{id}: already an open pi permission request; pick another key")
     if is_assistant(old, raiser):
         raiser = old
     item = {**clean, "status": OPEN, "created": created, "updated": stamp,
@@ -762,16 +764,19 @@ def answer_message(record: dict, to: str, role: str, initiative: str, d=None, ab
 
 def respond(home: Path, queue: Path, id: str, payload: dict, drop: bool, via: str, herdr, spool,
             recorder: str = "", now: Optional[datetime.datetime] = None, decided_by: str = OWNER,
-            panel_token: str = "") -> str:
+            panel_token: str = "", panel_token_path: Optional[Path] = None) -> str:
     """The one way an answer comes back, from the panel, from chat, or from the decision dispatcher.
     It goes to the item's manager (manager_for), never straight to the raiser. `recorder` is the
     agent that records an answer given in chat ("" from the panel): it isn't sent its own answer.
     `decided_by` is who decided: the owner, or what a dispatcher names. A permission prompt the
     hub relayed (an item with `relay`) is answered only with the panel's token, and its answer
-    goes back to Claude Code as the prompt's verdict (answer_relay)."""
+    goes back to Claude Code as the prompt's verdict (answer_relay). A pi permission request also
+    needs the panel's token, but its answer can grant exactly one retry instead (answer_policy)."""
     item, body = load(queue, id)
     if item.get("relay"):
         return answer_relay(queue, item, body, payload, drop, via, spool, panel_token, now)
+    if item.get("policy_request"):
+        return answer_policy(home, queue, id, payload, drop, via, spool, panel_token, now, panel_token_path)
     answer = check_answer(item, payload, drop)
     status = DROPPED if drop else ANSWERED
     role, ini = manager_for(home, item)
@@ -846,6 +851,7 @@ def deliver(home: Path, herdr, spool, agent, msg: dict) -> None:
 # for an agent, it isn't proof (docs/design/attention.md, "Permission prompts").
 
 RELAY_PREFIX = "permission-"
+POLICY_PREFIX = "pi-permission-"
 REQUEST_ID = re.compile(r"[a-km-z]{5}")          # Claude Code's: five lowercase letters, never l
 ALLOW, DENY = "Allow", "Deny"
 TOKEN = "cos-panel-token"                        # in Herdr's home: what the panel shows it is the panel
@@ -1054,6 +1060,70 @@ def answer_relay(queue: Path, item: dict, body: str, payload: dict, drop: bool, 
     return f"{behavior}: {closed}. Its hub sends it to {who}'s Claude Code as the prompt's answer"
 
 
+def raise_policy(queue: Path, request: dict, denial: dict, action: str, effect: str, note: str,
+                 now: datetime.datetime) -> str:
+    """A pi request needs the owner's click, not the decision dispatcher."""
+    name = denial["initiative"]
+    who = "its initiative manager" if denial["role"] == IM_ROLE else "an agent"
+    call = json.dumps(denial["call"], ensure_ascii=False)
+    command = denial["call"]["input"].get("command")
+    note = " ".join(note.split())
+    if ("`" in note or call in note or isinstance(command, str) and command and
+            " ".join(command.split()) in note):
+        raise ValueError("describe the purpose and effect in plain words; the call is already in Details")
+    title = f"{name}: {who} wants to {action or 'run a blocked action'}"
+    about = f"{who.capitalize()} needs this action to continue work on {name}."
+    about = (note or about) + (f" {effect}" if effect else " Approval covers this action only.")
+    key = POLICY_PREFIX + request["id"]
+    id = item_id(name, key)
+    path = path_of(queue, id)
+    if not path.exists():
+        fence = "`" * max([3, *(len(run) + 1 for run in re.findall(r"`{3,}", call))])
+        write(path, dict(key=key, title=title[:TITLE_MAX], kind="approve", status=OPEN, initiative=name,
+                         role=denial["role"], raised_by=denial["agent"], raised_by_desc=who,
+                         created=now_iso(now), updated=now_iso(now), about=about,
+                         decide="Allow this action once?", options=["Allow once", "Not yet"],
+                         policy_request={"id": request["id"], "call": request["identity"][-1]}),
+              f"## Details\n\n{fence}\n{call}\n{fence}")
+    return id
+
+
+def answer_policy(home, queue, id, payload, drop, via, spool, token, now, panel_token_path) -> str:
+    import hub
+    import policy
+
+    if via != "panel" or not panel_ok(token, panel_token_path):
+        raise ValueError(f"{id}: only the owner's click in the Attention panel answers a pi permission request")
+    now = now or datetime.datetime.now().astimezone()
+    with policy.request_lock(spool.root):
+        item, body = load(queue, id)
+        ref = item["policy_request"]
+        request = policy.record(spool.root, "requests", ref["id"])
+        if not request or request["state"] != "pending" or request["reviewer_role"] != OWNER:
+            raise ValueError("this request is no longer waiting for the owner")
+        denial = policy.record(spool.root, "denials", request["denial"])
+        if (not denial or denial["home"] != str(home.resolve()) or item["initiative"] != denial["initiative"] or
+                policy.request_identity(denial) != request["identity"] or request["identity"][-1] != ref["call"] or
+                id != item_id(denial["initiative"], POLICY_PREFIX + request["id"])):
+            raise ValueError("this item does not match the blocked call")
+        answer = check_answer(item, payload, drop)
+        allowed = not drop and answer["choice"] == "Allow once"
+        if allowed:
+            until = policy.grant_owner(home, denial, request["id"], token.strip(), now)
+            text = f"Granted by the owner for this exact call once, until {until}: run it again."
+        else:
+            text = "No: the owner did not allow this call."
+        if answer["note"]:
+            text += f"\n\n{answer['note']}"
+        who = denial["agent"]
+        closed = close(queue, item, body, DROPPED if drop else ANSWERED, answer, via, who, now)
+        request.update(state="grant" if allowed else "deny", decided_by=OWNER, decided=now.timestamp(),
+                       note=answer["note"], scope="once")
+        policy.save_record(spool.root, "requests", request)
+        spool.put(who, hub.message(hub.Agent("hub", "hub"), who, text, "permission", request["id"]))
+    return f"{closed}: {text}"
+
+
 def withdraw(queue: Path, id: str, why: str, now: Optional[datetime.datetime] = None) -> Optional[Path]:
     """Take a relayed prompt off the list without a verdict (answered in the terminal, its session
     ended): dropped, sent to nobody. None when it isn't open any more."""
@@ -1241,7 +1311,7 @@ def refuses_resume(ini, launcher: str):
                  if p.kind == "agent" and not p.resume and p.launcher == launcher), None)
 
 
-def resume_argv(home: Path, item: dict) -> Tuple[List[str], Path]:
+def resume_argv(home: Path, item: dict, *, harness_override: Optional[str] = None) -> Tuple[List[str], Path]:
     """How to resume the conversation that raised an item, where it ran: (argv, folder). Its
     initiative's launcher and env, `--resume <session>`, and the hub it had. ValueError when it
     can't be resumed; NoResume when its launcher refuses --resume (refuses_resume)."""
@@ -1274,7 +1344,7 @@ def resume_argv(home: Path, item: dict) -> Tuple[List[str], Path]:
     if env:
         argv = ["env"] + [f"{k}={v}" for k, v in env.items()] + argv
     inst = instance.load(home)
-    return harness.wrap(argv, harness.resolve(inst, ini, target), ini_name), folder
+    return harness.wrap(argv, harness.resolve(inst, ini, target, override=harness_override), ini_name), folder
 
 
 def resume(home: Path, queue: Path, id: str, herdr, sleep=time.sleep, clock=time.monotonic) -> dict:

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import sys
@@ -11,9 +12,37 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
+import attention  # noqa: E402
 import hub  # noqa: E402
 import instance  # noqa: E402
 import policy  # noqa: E402
+
+
+def restart_after_grant(manager, args):
+    """Use the hub's restart operations, not a second way of starting workers."""
+    spec = importlib.util.spec_from_file_location("cos_mcp", Path(__file__).with_name("cos-mcp.py"))
+    mcp = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mcp)
+    h = mcp.Hub(manager, me=os.environ.get("HC_TERMINAL_ID", ""), role=hub.MANAGER,
+                spool=hub.Spool(args.hub or hub.default_spool()))
+    try:
+        if args.role == hub.INITIATIVE_MANAGER:
+            reviewer = h.directory().initiative_manager(args.initiative)
+            if reviewer is None or (args.agent and args.agent != reviewer.id):
+                raise ValueError("the initiative manager is not running at the requested terminal")
+            session = hub.read_session(h.spool.root, reviewer.id)
+            if (not session or h.herdr.snapshot().live.get(reviewer.id, {}).get("agent") !=
+                    mcp.harness_lib.AGENT_NAMES["pi"]):
+                raise ValueError("the initiative manager is not running pi with a conversation to resume")
+            if h.me == reviewer.id:
+                raise ValueError("run the grant and restart from the manager, not the initiative manager")
+            return h.cos(lambda c: c.restart(args.initiative, [], session=session))
+        worker = h.agent(args.agent)
+        if worker.initiative != args.initiative or worker.role != args.role:
+            raise ValueError("--agent does not match this initiative and role")
+        return h.restart_agent(args.agent)
+    except (mcp.Refused, mcp.HerdrError) as exc:
+        raise ValueError(str(exc)) from None
 
 
 def main(argv=None) -> int:
@@ -32,6 +61,8 @@ def main(argv=None) -> int:
         change.add_argument("--agent", default="")
         if action == "grant":
             change.add_argument("--until", default="", help="expiry as an ISO 8601 time")
+            change.add_argument("--restart", action="store_true", help="resume the agent after a change to its start")
+            change.add_argument("--im-may-grant", action="store_true", help="delegate this rule instead of allowing it")
     commands.add_parser("show").add_argument("initiative")
     commands.add_parser("expire").add_argument("initiative", nargs="?", default="")
     explain = commands.add_parser("explain", help="say what a call does and which rule decides it")
@@ -60,7 +91,7 @@ def main(argv=None) -> int:
                 call, cwd, user_home = json.load(sys.stdin), Path.cwd(), Path.home()
                 session = hub.read_session(run, terminal)
                 result = policy.check(manager, name, role, call, cwd=cwd, user_home=user_home, servers=servers,
-                                      agent=terminal, session=session)
+                                      agent=terminal, session=session, panel_token_path=attention.token_path())
                 if result["decision"] == "deny":
                     policy.record_denial(run, manager, name, role, call, result, cwd=cwd, user_home=user_home,
                                          servers=servers, agent=terminal, session=session)
@@ -71,8 +102,20 @@ def main(argv=None) -> int:
                 result = policy.explain(manager, args.initiative or home.initiative, role, call, cwd=Path.cwd(),
                                         user_home=Path.home(), servers=servers, agent=terminal)
         elif args.command == "grant":
-            result = policy.grant(manager, args.initiative, args.role, args.allow, why=args.why, until=args.until,
-                                  agent=args.agent, user_home=Path.home())
+            if args.im_may_grant:
+                if args.role != hub.INITIATIVE_MANAGER or args.until or args.agent or args.restart:
+                    raise ValueError("--im-may-grant needs --role initiative-manager, without --until, --agent or --restart")
+                result = policy.delegate(manager, args.initiative, args.allow, why=args.why, user_home=Path.home())
+            else:
+                if args.restart and args.role != hub.INITIATIVE_MANAGER and not args.agent:
+                    raise ValueError("--restart for a worker needs its terminal id in --agent")
+                result = policy.grant(manager, args.initiative, args.role, args.allow, why=args.why, until=args.until,
+                                      agent=args.agent, user_home=Path.home(), root=args.hub or hub.default_spool())
+                if args.restart:
+                    try:
+                        result = {**result, "restart": restart_after_grant(manager, args)}
+                    except (OSError, ValueError, RuntimeError) as exc:
+                        raise ValueError(f"the grant was written, but the restart failed: {exc}") from None
         elif args.command == "revoke":
             result = {"revoked": policy.revoke(manager, args.initiative, args.role, args.allow,
                                                why=args.why, agent=args.agent)}

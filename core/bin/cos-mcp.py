@@ -23,6 +23,7 @@ Python 3.9+, standard library only.
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import hmac
 import io
 import json
@@ -97,6 +98,7 @@ class Hub:
         self.claude_session = os.environ.get("CLAUDE_CODE_SESSION_ID")
         self.bridge_session = self.claude_session is None and os.environ.get("COS_HARNESS") == "pi"
         self.review_tool_enabled = self.bridge_session
+        self.finished_reviews: set = set()       # immutable request ids that no longer need a timer
         self.registered_session: Optional[str] = None
         self.session_lock = threading.Lock()  # a last refresh must not race unregistering
         self.dispatch = hub.Dispatcher(self.herdr, self.manager_home, self.spool, me,
@@ -287,6 +289,10 @@ class Hub:
                  "space with it.",
                  _schema({"id": ID, "force": {"type": "boolean", "default": False}}, ["id"]), self.close_agent),
             ]
+        if self.manages and (self.bridge_session or (self.spool.root / "sessions").is_dir()):
+            out.append(("restart_agent", "Restart an idle pi agent on its own conversation after a change to "
+                        "its model, MCP servers or extensions. Policy rules alone do not need a restart." + mine,
+                        _schema({"id": ID}, ["id"]), self.restart_agent))
         if self.bridge_session:
             out.append(("request_permission", "Ask for a blocked pi tool call using its denial id. "
                         "Once: this exact call once. Task: this rule for this session. Always: this rule for "
@@ -296,7 +302,8 @@ class Hub:
         if self.manages and self.reviews_pi_permissions():
             out.append(("decide_permission", "Answer a permission request waiting on you. Grant the "
                         "recorded call at the chosen scope, do it yourself (done; note gives the result), "
-                        "deny it (note explains why and what to do instead), or escalate it to the manager.",
+                        "deny it (note explains why and what to do instead), or escalate it one level. "
+                        "The manager escalates to the owner: use note for a plain sentence without the raw call.",
                         _schema({"request": S, "verdict": {**S, "enum": list(PERMISSION_VERDICTS)}, "note": S,
                                  "scope": PERMISSION_SCOPES}, ["request", "verdict", "note", "scope"]),
                         self.decide_permission))
@@ -462,11 +469,13 @@ class Hub:
 
     def offer_permission(self, pending: dict, denial: dict, target: Optional[Agent]) -> None:
         if target is None:
-            return  # The request waits with its reviewer; there is no automatic escalation here.
+            return
         call = json.dumps(denial["call"], ensure_ascii=False)
         body = (f"{pending['id']}: {denial['agent']} ({denial['initiative']}, {denial['role']}) asks for "
                 f"{pending['scope']} permission.\n\nCall: `{call}`\nWhy: {pending['why']}\n\n"
                 f"Answer with decide_permission and request {pending['id']}.")
+        if policy.owner_only(denial):
+            body += " Only the owner may allow this call; do not grant it."
         if target.hub == "tools":
             body += " If decide_permission is not listed yet, refresh the cos tools before answering."
         msg = hub.message(Agent("hub", "hub"), target.id, body, "permission", f"Review {pending['id']}")
@@ -486,23 +495,76 @@ class Hub:
                 (blocked["home"], blocked["initiative"], blocked["role"], blocked["agent"], blocked["session"]) !=
                 (str(self.manager_home.resolve()), me.initiative, me.role, me.id, session)):
             raise Refused("no recorded denial from this pi session")
-        key = policy.call_key(Path(blocked["cwd"]), blocked["call"])
-        identity = [blocked["home"], me.initiative, me.role, me.id, session, key]
+        if blocked["reason"] == policy.PANEL_SECRET:
+            raise Refused(policy.PANEL_SECRET)
+        identity = policy.request_identity(blocked)
         with policy.request_lock(root) as folder:
             for path in folder.glob("r-*.json"):
                 waiting = policy.record(root, "requests", path.stem)
                 if waiting and waiting["identity"] == identity and waiting["state"] == "pending":
-                    return (f"{waiting['id']} already waits with {waiting['reviewer_role']}"
-                            f" {waiting['reviewer'] or '(not running)'}. Carry on; the answer comes as a message.")
-            target = d.initiative_manager(me.initiative) if me.role != INITIATIVE_MANAGER else None
-            target = target or d.manager()
+                    return self.permission_waiting(waiting, "already waits")
+            target = (d.initiative_manager(me.initiative)
+                      if me.role != INITIATIVE_MANAGER and not policy.owner_only(blocked) else None)
             pending = dict(id=f"r-{uuid.uuid4().hex}", denial=denial, identity=identity, why=why.strip(),
-                           scope=scope, reviewer=target.id if target else "", state="pending", when=self.now(),
-                           reviewer_role=target.role if target else MANAGER)
-            policy.save_record(root, "requests", pending)
-            self.offer_permission(pending, blocked, target)
-        return (f"{pending['id']} waits with {pending['reviewer_role']} {pending['reviewer'] or '(not running)'}. "
-                "Carry on; the answer comes as a message.")
+                           scope=scope, state="pending", when=self.now())
+            self.route_permission(pending, blocked, target or d.manager())
+        return self.permission_waiting(pending)
+
+    @staticmethod
+    def permission_waiting(pending: dict, verb: str = "waits") -> str:
+        who = ("the owner in Attention" if pending["reviewer_role"] == attention.OWNER else
+               f"{pending['reviewer_role']} {pending['reviewer']}")
+        return f"{pending['id']} {verb} with {who}. Carry on; the answer comes as a message."
+
+    def route_permission(self, pending: dict, blocked: dict, target: Optional[Agent], note: str = "") -> None:
+        """Move a request while holding the shared lock; start a fresh wait at this level."""
+        now = self.now()
+        if target is None:
+            action, effect = policy.describe_call(blocked["call"], tuple(blocked["servers"]))
+            attention.raise_policy(attention.queue_dir(self.manager_home), pending, blocked, action, effect,
+                                   note, dt.datetime.fromtimestamp(now))
+        pending.update(reviewer=target.id if target else "", reviewer_since=now,
+                       reviewer_role=target.role if target else attention.OWNER)
+        policy.save_record(self.spool.root, "requests", pending)
+        self.offer_permission(pending, blocked, target)
+
+    def permission_pass(self) -> None:
+        """Any hub in the home can move unanswered requests, even when both reviewers are down."""
+        root = self.spool.root
+        paths = [p for p in (root / "requests").glob("r-*.json") if p.stem not in self.finished_reviews]
+        if not paths:
+            return
+        home = str(self.manager_home.resolve())
+        d = None
+        with policy.request_lock(root):
+            for path in paths:
+                try:
+                    pending = policy.record(root, "requests", path.stem)
+                    if not pending:
+                        continue
+                    if (pending["state"] != "pending" or pending["identity"][0] != home or
+                            pending["reviewer_role"] not in (INITIATIVE_MANAGER, MANAGER)):
+                        self.finished_reviews.add(path.stem)
+                        continue
+                    blocked = policy.record(root, "denials", pending["denial"])
+                    if not blocked or policy.request_identity(blocked) != pending["identity"]:
+                        continue
+                    if d is None:
+                        minutes = instance.load(self.manager_home).pi.get("escalate_after", 10)
+                        if type(minutes) is not int or minutes <= 0:
+                            raise Refused("manager.toml [pi] escalate_after must be a positive number of minutes")
+                        d = self.directory()
+                    role = pending["reviewer_role"]
+                    reviewer = d.get(pending["reviewer"])
+                    running = (reviewer is not None and reviewer.role == role and
+                               (role != INITIATIVE_MANAGER or reviewer.initiative == blocked["initiative"]))
+                    skip_im = role == INITIATIVE_MANAGER and policy.owner_only(blocked)
+                    if running and not skip_im and self.now() - pending.get("reviewer_since", pending["when"]) < 60 * minutes:
+                        continue
+                    target = d.manager() if role == INITIATIVE_MANAGER or not pending["reviewer"] else None
+                    self.route_permission(pending, blocked, target)
+                except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
+                    print(f"cos-mcp: permission request {path.stem}: {exc}", file=sys.stderr)
 
     def decide_permission(self, request: str, verdict: str, note: str, scope: str) -> str:
         if (verdict not in PERMISSION_VERDICTS or scope not in policy.SCOPES or not isinstance(note, str) or
@@ -518,20 +580,17 @@ class Hub:
             if not pending or pending["state"] != "pending":
                 raise Refused("no pending request with that id")
             blocked = policy.record(root, "denials", pending["denial"])
-            if (not blocked or blocked["home"] != str(self.manager_home.resolve()) or
+            if (not blocked or policy.request_identity(blocked) != pending["identity"] or
+                    blocked["home"] != str(self.manager_home.resolve()) or
                     me.role != pending["reviewer_role"] or pending["reviewer"] not in ("", me.id) or
                     me.id == blocked["agent"] or
                     (me.role == INITIATIVE_MANAGER and
                      (me.initiative != blocked["initiative"] or self.inst.initiative != me.initiative))):
                 raise Refused("this request is waiting on another reviewer")
             if verdict == "escalate":
-                if me.role != INITIATIVE_MANAGER:
-                    raise Refused("there is no higher reviewer here")
-                target = d.manager()
-                pending.update(reviewer=target.id if target else "", reviewer_role=MANAGER)
-                policy.save_record(root, "requests", pending)
-                self.offer_permission(pending, blocked, target)
-                return f"{request} now waits with the manager" + (f" {target.id}" if target else " (not running)")
+                target = d.manager() if me.role == INITIATIVE_MANAGER else None
+                self.route_permission(pending, blocked, target, note if me.role == MANAGER else "")
+                return self.permission_waiting(pending, "now waits")
             if verdict == "grant":
                 rules = policy.grant_request(self.manager_home, blocked, request, scope, reviewer=me.role,
                                              by=me.id, why=note.strip() or pending["why"])
@@ -915,6 +974,77 @@ class Hub:
             raise Refused(f"{id} is outside {self.inst.initiative}")
         return a
 
+    def restart_agent(self, id: str) -> str:
+        """Resume a pi worker with its launch settings, in the tab it left."""
+        if not self.manages:
+            raise Refused("only a manager restarts an agent")
+        a = self.agent(id)
+        if a.role not in (AGENT, hub.TICKET_AGENT) or not a.initiative:
+            raise Refused("restart_agent is for an initiative's workers, not its initiative manager")
+        ini = self.load(self.mine(a.initiative))
+        part = next((p for p in ini.parts.values()
+                     if a.space == ini.space and p.tab == a.tab and p.kind == "agent"), None)
+        if part is None and not ini.launcher:
+            raise Refused(f"{a.initiative} has no launcher; left {id} running")
+        if self.herdr.labels_of(id).get("attention.tab"):
+            raise Refused(f"{id} is open in Attention; end the discussion before restarting it")
+        snapshot = self.herdr.snapshot()
+        tab = snapshot.tab_by_id(a.tab_id)
+        terminals = snapshot.live_terminals(tab)
+        if len(terminals) != 1 or terminals[0]["terminal"] != id or len(tab["terminals"]) != 1:
+            raise Refused(f"{id} must be alone in its tab to restart it")
+        if terminals[0].get("status") != "idle":
+            raise Refused(f"{id} is not idle; left it running")
+        live = snapshot.live[id]
+        if live.get("agent") != harness_lib.AGENT_NAMES["pi"]:
+            raise Refused(f"{id} is not running pi")
+        session = hub.read_session(self.spool.root, id)
+        if not session or not live.get("cwd"):
+            raise Refused(f"{id} has no conversation or working folder to resume; left it running")
+        space = next((s for s in snapshot.spaces if s.get("id") == a.space_id), None)
+        if not space or tab not in space["tabs"]:
+            raise Refused(f"{id} moved to another space; try again once it is settled")
+        place = space["tabs"].index(tab) + 1
+        if part is None:
+            argv, folder = attention.resume_argv(self.manager_home, dict(
+                session=session, initiative=a.initiative, role=a.role, folder=live["cwd"],
+                hub_home=str(self.manager_home) if a.role == AGENT else "", opened_by=a.opened_by),
+                harness_override="pi")
+        else:
+            if not part.resume:
+                raise Refused(f"parts.{part.name} refuses --resume; left {id} running")
+            folder = Path(live["cwd"])
+            if not folder.is_dir():
+                raise Refused(f"{folder}, where it ran, isn't a folder any more")
+            choice = harness_lib.resolve(instance.load(self.manager_home), ini, part, override="pi")
+            argv = cos_cli.Cos(self.manager_home, herdr=self.herdr).part_argv(ini, part) + ["--resume", session]
+            argv = harness_lib.wrap(argv, choice, ini.name)
+        self.herdr.do("tab.close", {"id": a.tab_id, "confirmed": True})
+        spec = dict(argv=argv, folder=str(folder), focus=False)
+        after = self.herdr.snapshot()
+        still_here = any(s.get("id") == a.space_id for s in after.spaces)
+        old_spaces = {s.get("id") for s in after.spaces}
+        old_tabs = {t.get("id") for s in after.spaces for t in s.get("tabs", [])}
+        if still_here:
+            self.herdr.do("tab.new", {**spec, "name": a.tab, "space": a.space_id})
+        else:
+            self.herdr.do("space.new", {**spec, "name": a.space, "tab": a.tab})
+        deadline = self.clock() + cos_cli.TAB_TIMEOUT
+        while True:
+            after = self.herdr.snapshot()
+            where = next((s for s in after.spaces if (s.get("id") == a.space_id if still_here else
+                          s.get("name") == a.space and s.get("id") not in old_spaces)), {})
+            reopened = next((t for t in where.get("tabs", []) if t.get("name") == a.tab and
+                             t.get("id") not in old_tabs), None)
+            if any(after.live[t["terminal"]].get("agent") == harness_lib.AGENT_NAMES["pi"]
+                   for t in after.live_terminals(reopened)):
+                if where["tabs"].index(reopened) + 1 != place:
+                    self.herdr.do("tab.move", {"id": reopened["id"], "index": place})
+                return f"Reopened {a.tab} on the same conversation ({session})."
+            if self.clock() >= deadline:
+                raise Refused(f"{a.tab} did not come back on its conversation ({session}); check its tab")
+            self.sleep(self.poll)
+
     def read_agent(self, id: str, lines: int = READ_LINES) -> str:
         self.agent(id)
         try:
@@ -1079,6 +1209,11 @@ class Server:
                         self.hub.take_pending()  # answers kept while this manager wasn't running
                 except Exception as exc:      # noqa: BLE001 - never stops the delivery below
                     print(f"cos-mcp: pending answers: {exc}", file=sys.stderr)
+            try:
+                with self.hub.lock:
+                    self.hub.permission_pass()
+            except Exception as exc:      # noqa: BLE001 - another pass can retry a failed escalation
+                print(f"cos-mcp: moving permission requests up: {exc}", file=sys.stderr)
             try:
                 with self.hub.lock:
                     self.hub.dispatch.run_once()

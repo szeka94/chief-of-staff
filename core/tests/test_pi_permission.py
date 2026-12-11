@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import datetime as dt
+import importlib.util
 import io
 import json
 import os
@@ -15,6 +17,9 @@ from pathlib import Path
 from unittest import mock
 
 from test_cos_mcp import Base, ROOT, cos_mcp, hub
+from watch import load_sources
+
+attention, policy = cos_mcp.attention, cos_mcp.policy
 
 POLICY = ROOT / "core/bin/policy.py"
 SESSION = "a0000000-0000-4000-8000-000000000001"
@@ -51,7 +56,8 @@ class Permissions(Base):
 
     def check(self, call=CALL, terminal="t3", cwd=None, user_home=None):
         env = {"HOME": str(user_home or self.user), "PATH": os.environ["PATH"], "MANAGER_HOME": str(self.home),
-               "HC_TERMINAL_ID": terminal, "COS_INITIATIVE": "shop", "COS_ROLE": "agent"}
+               "HC_TERMINAL_ID": terminal, "COS_INITIATIVE": "shop", "COS_ROLE": "agent",
+               "HERDR_APP_HOME": str(self.user)}
         proc = subprocess.run([sys.executable, str(POLICY), "--hub", str(self.spool.root), "check", "--json"],
                               cwd=cwd or self.folder, env=env, input=json.dumps(call), text=True,
                               capture_output=True, timeout=5, check=True)
@@ -336,15 +342,350 @@ class Permissions(Base):
         self.pi_hub("t3", NEXT)
         self.assertEqual(self.check()["decision"], "deny")
 
-    def test_manual_escalation_leaves_the_manager_as_reviewer_and_never_grants_a_never_list_call(self):
-        denial = self.check({"tool": "bash", "input": {"command": "sudo printf shop"}})["denial"]
-        self.ceiling("Bash")
-        request = self.request(denial)
-        self.assertIn("never-list", self.decide(self.im, request, ok=False))
+    def test_manual_escalation_leaves_the_manager_as_reviewer(self):
+        request = self.request()
         self.assertIn("t1", self.decide(self.im, request, verdict="escalate"))
         self.assertIn(request, self.last_message("t1"))
-        self.assertIn("never-list", self.decide(self.manager, request, ok=False))
-        self.decide(self.manager, request, verdict="escalate", ok=False)
+        self.assertIn("the owner", self.decide(self.manager, request, verdict="escalate",
+                                               note="The shop team needs to see its result."))
+        item, _ = self.owner_item()
+        self.assertIn("The shop team needs to see its result.", item["about"])
+
+    def owner_item(self):
+        items = attention.items(attention.queue_dir(self.home))
+        self.assertEqual(len(items), 1)
+        return attention.load(attention.queue_dir(self.home), items[0]["id"])
+
+    def test_each_reviewer_gets_its_own_wait_then_the_owner_sees_only_plain_words(self):
+        (self.home / "manager.toml").write_text("[pi]\nescalate_after = 2\n", encoding="utf-8")
+        command = "git push origin shop"
+        request = self.request(self.check({"tool": "bash", "input": {"command": command}})["denial"])
+        self.t[0] += 119
+        self.agent.permission_pass()
+        self.assertEqual(self.queued("t1"), [])
+        self.t[0] += 1
+        stop = mock.Mock()
+        stop.wait.side_effect = [False, True]
+        server = cos_mcp.Server(self.agent, out=io.StringIO())
+        server.ready.set()
+        server.watch(stop)
+        self.assertIn(request, self.last_message("t1"))
+        self.decide(self.im, request, ok=False)
+        self.t[0] += 119
+        self.manager.permission_pass()
+        self.assertEqual(attention.items(attention.queue_dir(self.home)), [])
+        self.t[0] += 1
+        self.agent.permission_pass()
+        self.manager.permission_pass()
+        item, body = self.owner_item()
+        self.assertIn("shop: an agent wants to push", item["title"])
+        self.assertNotIn(command, json.dumps(item))
+        self.assertTrue(body.startswith("## Details\n"), body)
+        self.assertIn(command, body)
+        self.assertIn(request, self.request(self.check({"tool": "bash", "input": {"command": command}})["denial"],
+                                           reviewer="the owner"))
+
+    def test_a_reviewer_that_ends_does_not_hold_a_request(self):
+        request = self.request()
+        self.herdr.dead.add(self.tab_id("im"))
+        self.agent.permission_pass()
+        self.assertIn(request, self.last_message("t1"))
+        self.herdr.dead.add(self.tab_id("manager"))
+        self.agent.permission_pass()
+        item, _ = self.owner_item()
+        self.assertEqual(item["policy_request"]["id"], request)
+
+    def test_with_no_reviewer_the_hub_asks_the_owner_at_once(self):
+        self.herdr.dead.update((self.tab_id("im"), self.tab_id("manager")))
+        request = self.request(reviewer="the owner")
+        self.assertEqual(self.owner_item()[0]["policy_request"]["id"], request)
+
+    def test_owner_item_summarizes_both_parts_of_a_compound_call(self):
+        self.herdr.dead.update((self.tab_id("im"), self.tab_id("manager")))
+        command = "git push origin main && rm old-shop.txt"
+        self.request(self.check({"tool": "bash", "input": {"command": command}})["denial"], reviewer="the owner")
+        item, body = self.owner_item()
+        self.assertIn("push", item["title"])
+        self.assertIn("delete", item["title"])
+        self.assertIn("updates branches", item["about"])
+        self.assertIn("remove files", item["about"])
+        for part in command.split(" && "):
+            self.assertNotIn(part, json.dumps(item))
+        self.assertTrue(body.startswith("## Details\n"), body)
+        self.assertIn(command, body)
+
+    def test_owner_item_describes_the_action_run_as_administrator(self):
+        self.herdr.dead.update((self.tab_id("im"), self.tab_id("manager")))
+        command = "sudo -n rm old-shop.txt && git push origin main"
+        self.request(self.check({"tool": "bash", "input": {"command": command}})["denial"], reviewer="the owner")
+        item, body = self.owner_item()
+        for action in ("administrator", "delete", "push"):
+            self.assertIn(action, item["title"])
+        self.assertIn("remove files", item["about"])
+        self.assertNotIn("old-shop.txt", json.dumps(item))
+        self.assertTrue(body.startswith("## Details\n"), body)
+        self.assertIn(command, body)
+
+    def test_owner_item_does_not_mistake_an_administrator_search_for_deletion(self):
+        self.herdr.dead.update((self.tab_id("im"), self.tab_id("manager")))
+        command = "sudo grep remove shop.log"
+        self.request(self.check({"tool": "bash", "input": {"command": command}})["denial"], reviewer="the owner")
+        item, body = self.owner_item()
+        self.assertIn("administrator", item["title"])
+        self.assertNotIn("delete", item["title"])
+        self.assertNotIn("remove files", item["about"])
+        self.assertNotIn(command, json.dumps(item))
+        self.assertTrue(body.startswith("## Details\n"), body)
+        self.assertIn(command, body)
+
+    def test_owner_item_does_not_mistake_an_install_directory_for_deletion(self):
+        self.herdr.dead.update((self.tab_id("im"), self.tab_id("manager")))
+        command = "sudo -n npm install --prefix remove"
+        self.request(self.check({"tool": "bash", "input": {"command": command}})["denial"], reviewer="the owner")
+        item, body = self.owner_item()
+        self.assertIn("administrator", item["title"])
+        self.assertIn("install a package", item["title"])
+        self.assertIn("adds software", item["about"])
+        self.assertNotIn("delete", item["title"])
+        self.assertNotIn("remove files", item["about"])
+        self.assertNotIn(command, json.dumps(item))
+        self.assertTrue(body.startswith("## Details\n"), body)
+        self.assertIn(command, body)
+
+    def test_owner_only_calls_skip_the_initiative_manager_and_the_manager_cannot_grant_them(self):
+        self.defaults.write_text('{"version": 1, "agent": {"ask": ["Bash(printf *)"]}}', encoding="utf-8")
+        self.ceiling("Bash")
+        merge = {"tool": "bash", "input": {"command": "gh pr merge 17"}}
+        for blocked in (CALL, merge):
+            with self.subTest(call=blocked):
+                request = self.request(self.check(blocked)["denial"], reviewer="t1")
+                self.assertEqual(self.queued("t2"), [])
+                self.assertIn("only the owner", self.decide(self.manager, request, ok=False))
+                self.assertEqual(self.check(blocked)["decision"], "deny")
+        self.t[0] += 599
+        self.agent.permission_pass()
+        self.assertEqual(attention.items(attention.queue_dir(self.home)), [])
+        self.t[0] += 1
+        self.agent.permission_pass()
+        self.assertEqual(len(attention.items(attention.queue_dir(self.home))), 2)
+
+    def test_shell_grant_cannot_allow_a_request_waiting_for_the_owner(self):
+        self.defaults.write_text('{"version": 1, "agent": {"ask": ["Bash(printf *)"]}}', encoding="utf-8")
+        request = self.request(reviewer="t1")
+        self.assertIn("only the owner", self.decide(self.manager, request, ok=False))
+        self.decide(self.manager, request, verdict="escalate")
+        for rule in ("Bash(printf shop)", "Bash(printf *)", "Bash"):
+            with self.subTest(rule=rule):
+                proc = subprocess.run([sys.executable, str(POLICY), "--home", str(self.home),
+                                       "--hub", str(self.spool.root), "grant", "shop", "--role", "agent",
+                                       "--allow", rule, "--why", "Routine checks"], cwd=self.folder,
+                                      env={"HOME": str(self.user)}, text=True, capture_output=True, timeout=5)
+                self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                self.assertIn("only the owner", proc.stderr)
+        self.assertEqual(self.owner_item()[0]["policy_request"]["id"], request)
+        self.assertEqual(self.check_at(), "deny")
+
+    def panel(self, click=True):
+        path = self.user / attention.TOKEN
+        if not path.exists():
+            attention.make_token(path)
+        item, _ = self.owner_item()
+        now = dt.datetime.fromtimestamp(self.t[0]).astimezone()
+        return attention.respond(self.home, attention.queue_dir(self.home), item["id"], {"choice": "Allow once"},
+                                 False, "panel", self.herdr, self.spool, now=now,
+                                 panel_token=attention.read_token(path) if click else "", panel_token_path=path)
+
+    def check_at(self, call=CALL, **kwargs):
+        now = dt.datetime.fromtimestamp(self.t[0]).astimezone()
+        return policy.check(self.home, "shop", "agent", call, cwd=self.folder, user_home=self.user,
+                            now=now, panel_token_path=self.user / attention.TOKEN,
+                            **{"agent": "t3", "session": SESSION, **kwargs})["decision"]
+
+    def test_owner_click_allows_the_exact_never_list_call_once(self):
+        call = {"tool": "bash", "input": {"command": "gh pr merge 17"}}
+        req = self.request(self.check(call)["denial"], reviewer="t1")
+        self.decide(self.manager, req, verdict="escalate", note="The shop review is complete.")
+        item, _ = self.owner_item()
+        self.assertIn("only the owner's click", self.rpc(
+            self.manager, "answer", False, id=item["id"], choice="Allow once"))
+        with self.assertRaisesRegex(ValueError, "only the owner's click"):
+            self.panel(click=False)
+        self.assertEqual(self.check_at(call), "deny")
+        self.panel()
+        self.assertIn("Granted by the owner", self.last_message("t3"))
+        other = {"tool": "bash", "input": {"command": "gh pr merge 17", "timeout": 5}}
+        self.assertEqual(self.check_at(other), "deny")
+        self.assertEqual(self.check_at(call, agent="t5"), "deny")
+        self.assertEqual(self.check_at(call, session=NEXT), "deny")
+        self.assertEqual(self.check_at(call), "allow")
+        self.assertEqual(self.check_at(call), "deny")
+
+    def test_the_gate_reads_the_signed_grant_but_an_explicit_deny_still_wins(self):
+        self.defaults.write_text('{"version": 1, "agent": {"ask": ["Bash(printf *)"]}}', encoding="utf-8")
+        self.request(reviewer="t1")
+        self.herdr.dead.add(self.tab_id("manager"))
+        self.agent.permission_pass()
+        self.panel()
+        self.defaults.write_text('{"version": 1, "agent": {"deny": ["Bash(printf *)"]}}', encoding="utf-8")
+        self.assertEqual(self.check()["reason"], "denied by policy")
+        self.defaults.write_text('{"version": 1, "agent": {"ask": ["Bash(printf *)"]}}', encoding="utf-8")
+        self.assertEqual(self.check()["reason"], "one-call grant from the owner")
+        self.assertEqual(self.check()["reason"], "needs the owner each time")
+
+    def test_the_attention_token_cannot_be_requested(self):
+        self.ceiling("Read")
+        call = {"tool": "read", "input": {"path": str(self.user / attention.TOKEN)}}
+        denial = self.check(call)
+        self.assertEqual(denial["reason"], policy.PANEL_SECRET)
+        self.assertIn(policy.PANEL_SECRET, self.rpc(self.agent, "request_permission", False,
+                      denial=denial["denial"], why="Check the panel.", scope="once"))
+
+    def test_tampered_and_expired_owner_grants_do_not_work_and_expiry_is_logged(self):
+        self.herdr.dead.update((self.tab_id("im"), self.tab_id("manager")))
+        self.request(reviewer="the owner")
+        self.panel()
+        file = self.defaults.parent / "shop.json"
+        signed = file.read_text(encoding="utf-8")
+        bad = json.loads(signed)
+        bad["grants"][0]["mac"] = "0" * 64
+        file.write_text(json.dumps(bad), encoding="utf-8")
+        self.assertEqual(self.check_at(), "deny")
+        file.write_text(signed, encoding="utf-8")
+        self.t[0] += 600
+        self.assertEqual(self.check_at(), "deny")
+        now = dt.datetime.fromtimestamp(self.t[0]).astimezone()
+        self.assertEqual(policy.expire(self.home, now=now), 1)
+        self.assertIn("expire", (self.defaults.parent / "log.md").read_text(encoding="utf-8"))
+
+    def test_daily_line_and_expiry_are_opt_in_and_once_per_day(self):
+        start = dt.datetime(2030, 4, 5, 12).astimezone()
+        self.t[0] = start.timestamp()
+        long_command = "printf " + "a" * 400
+        for command in (long_command, long_command, long_command, "pnpm test"):
+            call = {"tool": "bash", "input": {"command": command}}
+            denied = self.check(call)
+            row = policy.record(self.spool.root, "denials", denied["denial"])
+            row["when"] = dt.datetime.fromtimestamp(self.t[0]).astimezone().isoformat()
+            policy.save_record(self.spool.root, "denials", row)
+            request = self.request(denied["denial"])
+            self.t[0] += 120
+            self.decide(self.im, request, verdict="deny")
+        policy.grant(self.home, "shop", "agent", "Bash(pnpm test *)", why="routine checks",
+                     user_home=self.user, now=start, until=(start + dt.timedelta(hours=1)).isoformat())
+        source = next(s for s in load_sources(ROOT / "core/sources", home=self.home) if s.name == "policy_requests")
+        source.root, source.clock = self.spool.root, lambda: self.t[0]
+        self.t[0] = (start + dt.timedelta(days=1)).timestamp()
+        memory = {}
+        self.assertEqual(source.poll(memory), [])
+        self.assertTrue(policy.show(self.home, "shop")["grants"])
+        source.enabled = True
+        found = {line.tag: line.text for line in source.poll(memory)}
+        self.assertIn("4 requests;", found["shop"])
+        self.assertIn("2.0 min on average (4 answered)", found["shop"])
+        self.assertRegex(found["shop"], r"most denied: printf .+ \(3\), pnpm test \(1\)")
+        self.assertEqual(source.poll(memory), [])
+        self.assertFalse(policy.show(self.home, "shop")["grants"])
+
+    def test_daily_line_keeps_distinct_calls_in_full_when_they_fit(self):
+        start = dt.datetime(2030, 4, 5, 12).astimezone()
+        self.t[0] = start.timestamp()
+        web = "pnpm test --filter @shop/shared-catalog-and-checkout-integration-tests-for-international-orders-web"
+        api = web.removesuffix("-web") + "-api"
+        commands = (web, api, "pnpm test")
+        for command in commands:
+            denial = self.check({"tool": "bash", "input": {"command": command}})["denial"]
+            row = policy.record(self.spool.root, "denials", denial)
+            row["when"] = dt.datetime.fromtimestamp(self.t[0]).astimezone().isoformat()
+            policy.save_record(self.spool.root, "denials", row)
+            request = self.request(denial)
+            self.t[0] += 120
+            self.decide(self.im, request, verdict="deny")
+        source = next(s for s in load_sources(ROOT / "core/sources", home=self.home) if s.name == "policy_requests")
+        source.enabled, source.root, source.clock = True, self.spool.root, lambda: self.t[0]
+        self.t[0] = (start + dt.timedelta(days=1)).timestamp()
+        line = next(signal.text for signal in source.poll({}) if signal.tag == "shop")
+        for command in commands:
+            self.assertIn(f"{command} (1)", line)
+        self.assertIn("3 requests;", line)
+        self.assertIn("2.0 min on average (3 answered)", line)
+
+    def test_restart_agent_resumes_the_pi_conversation_in_its_tab(self):
+        (self.home / "manager.toml").write_text('[pi]\nmodel_agent = "acme/shop"\n', encoding="utf-8")
+        self.herdr.cwd["t3"] = str(self.folder)
+        take = self.herdr.snapshot
+
+        def snapshot():
+            snap = take()
+            for tab in snap.space("shop")["tabs"]:
+                if tab["name"] == "review":
+                    for term in snap.live_terminals(tab):
+                        snap.live[term["terminal"]]["agent"] = "pi"
+            return snap
+
+        with mock.patch.object(self.herdr, "snapshot", side_effect=snapshot):
+            self.herdr.working.add("review")
+            self.assertIn("not idle", self.rpc(self.im, "restart_agent", False, id="t3"))
+            self.assertEqual(self.herdr.calls, [])
+            self.herdr.working.clear()
+            self.assertIn(SESSION, self.rpc(self.im, "restart_agent", id="t3"))
+        self.assertEqual(self.herdr.tabs("shop"), ["im", "review", "web"])
+        self.assertEqual([name for name, _ in self.herdr.calls], ["tab.close", "tab.new", "tab.move"])
+        opened = self.herdr.calls[1][1]
+        self.assertEqual(opened["folder"], str(self.folder))
+        self.assertTrue(cos_mcp.harness_lib.wrapped(opened["argv"]))
+        pos = opened["argv"].index("--resume")
+        self.assertEqual(opened["argv"][pos + 1], SESSION)
+
+    def test_restart_named_agent_preserves_its_part_launch_settings(self):
+        (self.home / "manager.toml").write_text('[pi]\nmodel_agent = "acme/shop"\n', encoding="utf-8")
+        config = self.shop / "initiative.toml"
+        with config.open("a", encoding="utf-8") as file:
+            file.write(textwrap.dedent('''\
+                [parts.review]
+                launcher = "sh -c true"
+                harness = "pi"
+                model = "acme/review"
+                env = { SHOP_MODE = "review" }
+                mcp = ["checks"]
+                [mcp.checks]
+                command = "shop-checks"
+                '''))
+        self.herdr.cwd["t3"] = str(self.folder)
+        take = self.herdr.snapshot
+
+        def snapshot():
+            snap = take()
+            for term in snap.live_terminals(snap.tab("shop", "review")):
+                snap.live[term["terminal"]]["agent"] = "pi"
+            return snap
+
+        with mock.patch.object(self.herdr, "snapshot", side_effect=snapshot):
+            self.assertIn(SESSION, self.rpc(self.im, "restart_agent", id="t3"))
+        argv = self.herdr.tab_argv("shop", "review")
+        self.assertIn("SHOP_MODE=review", argv)
+        options = next(arg.split("=", 1)[1] for arg in argv if arg.startswith("COS_HARNESS_OPTIONS="))
+        self.assertEqual(json.loads(options)["model"], "acme/review")
+        self.assertEqual(argv[argv.index("--") + 1:][:3], ["sh", "-c", "true"])
+        mcp = next(arg.split("=", 1)[1] for arg in argv if arg.startswith("--mcp-config="))
+        self.assertEqual(json.loads(mcp), {"mcpServers": {"checks": {"command": "shop-checks"}}})
+        self.assertEqual(argv[-2:], ["--resume", SESSION])
+
+    def test_grant_starts_a_restart_only_when_asked_and_delegation_does_not_allow(self):
+        spec = importlib.util.spec_from_file_location("policy_cli", POLICY)
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        rule = ("shop", "--allow", "Bash(printf *)", "--why", "Routine checks")
+        with mock.patch("sys.stdout", new_callable=io.StringIO), mock.patch.object(
+                cli, "restart_after_grant", return_value="resumed") as restart:
+            base = ["--home", str(self.home), "grant", *rule]
+            self.assertEqual(cli.main([*base, "--role", "initiative-manager", "--im-may-grant"]), 0)
+            self.assertEqual(policy.show(self.home, "shop")["im_may_grant"], ["Bash(printf *)"])
+            self.assertEqual(self.check_at(), "deny")
+            self.assertEqual(cli.main([*base, "--role", "agent", "--agent", "t3"]), 0)
+            restart.assert_not_called()
+            self.assertEqual(cli.main([*base, "--role", "agent", "--agent", "t3", "--restart"]), 0)
+            restart.assert_called_once()
+            self.assertEqual(restart.call_args.args[1].agent, "t3")
 
     def test_real_pi_blocks_then_allows_the_same_call_without_a_prompt(self):
         pi = shutil.which("pi")
