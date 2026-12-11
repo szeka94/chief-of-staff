@@ -315,11 +315,17 @@ policies/
 **The order of a check** (`policy.check`):
 
 1. The hub's own tools (the `cos` server): always allowed. An agent that can't ask can't recover.
-2. The never-list: denied, whatever else says.
+2. The never-list: denied, whatever else says — **except** a valid signed one-use grant from the
+   owner for exactly this call (step 4), which overrides the never-list once. The never-list blocks
+   everything except a verifiable owner click.
 3. `deny` rules.
-4. A one-use grant for exactly this call (see [The owner](#the-owner-in-plain-words)).
-5. Grants that haven't expired, then `allow` rules: allowed.
-6. `ask` rules: treated as denied, with the reason "needs the owner each time".
+4. A one-use grant for exactly this call (see [The owner](#the-owner-in-plain-words)). **Inactive
+   until P6 defines the signed grant record:** until then, check returns deny for never-list calls
+   (no grant exists to read), and this step is a documented no-op.
+5. Grants that haven't expired, then `allow` rules: allowed. **This wins over `ask`:** if an allow
+   rule or an unexpired grant matches, the call runs without asking.
+6. `ask` rules: treated as denied, with the reason "needs the owner each time". Applies only to
+   calls no allow rule or grant covered.
 7. Anything else: **denied.**
 
 A compound shell command is split, and every part must be allowed. A command that can't be split
@@ -644,8 +650,10 @@ skipped when `pi` or the adapter isn't installed.
 underscores included; compound commands and the unsplittable ones; a grant that expires; `grant`
 refusing the never-list and a bad rule; the write is atomic and logged; `seed` on made-up session
 logs proposes rules and lists what it left out, and stores no command text.
-*Not here:* anything in the hub or in `core/pi/`.
-*Done when:* those pass. Nothing calls the policy yet.
+*Not here:* anything in the hub or in `core/pi/`. Step 4 (the one-use owner grant) is a documented
+no-op placeholder: the signed grant record is defined in P6, so P4's check denies never-list calls
+(no grant to read) and tests step 4 as a no-op. Nothing calls the policy yet.
+*Done when:* those pass.
 
 **P5. The gate and the request.**
 `cos-gate.ts` and the denial record; `request_permission` and `decide_permission`; kind
