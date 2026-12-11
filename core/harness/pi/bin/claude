@@ -186,7 +186,7 @@ def translate(argv, env: dict, folder: Path, home: Path, run: Path, terminal: st
         env["COS_HUB_SIGNALS"] = "1"
     adapter = harness.adapter_path(options.get("adapter", ""), home, env)
     cmd = ["pi", "--no-extensions", "-e", str(adapter), "-e", str(CORE / "pi" / "cos-bridge.ts"),
-           "--model", options["model"], "--approve"]
+           "-e", str(CORE / "pi" / "cos-gate.ts"), "--model", options["model"], "--approve"]
     if has_mcp:
         if "cos" in servers:
             servers["cos"].update(lifecycle="keep-alive", directTools=True)
@@ -215,7 +215,7 @@ def main() -> int:
         print("cos-harness: pi needs a Herdr terminal id (HC_TERMINAL_ID)", file=sys.stderr)
         return 2
     run = instance.hub_dir() / "harness"
-    log = {"received": argv, "ran": [], "dropped": [], "note": "The pi gate is not loaded in this phase."}
+    log = {"received": argv, "ran": [], "dropped": []}
     try:
         run.mkdir(parents=True, exist_ok=True)
         try:

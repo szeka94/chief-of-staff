@@ -11,6 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
+import hub  # noqa: E402
 import instance  # noqa: E402
 import policy  # noqa: E402
 
@@ -18,7 +19,7 @@ import policy  # noqa: E402
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--home", type=Path, help="manager home (defaults to MANAGER_HOME)")
-    parser.add_argument("--hub", type=Path, help="hub runtime folder (for the session's MCP config)")
+    parser.add_argument("--hub", type=Path, help="hub runtime folder (MCP config and denials)")
     commands = parser.add_subparsers(dest="command", required=True)
     check = commands.add_parser("check", help="read a call ({tool, input}) from stdin")
     check.add_argument("--json", action="store_true", required=True)
@@ -48,15 +49,21 @@ def main(argv=None) -> int:
         manager = home.parent if home.kind == "initiative" else home.home
         if args.command in ("check", "explain"):
             terminal = os.environ.get("HC_TERMINAL_ID", "")
+            run = args.hub or instance.hub_dir()
             servers = ()
             if terminal:
                 if not policy.NAME.fullmatch(terminal):
                     raise ValueError("invalid Herdr terminal id")
-                servers = policy.mcp_servers((args.hub or instance.hub_dir()) / "harness" / f"{terminal}.mcp.json")
+                servers = policy.mcp_servers(run / "harness" / f"{terminal}.mcp.json")
             if args.command == "check":
-                result = policy.check(manager, os.environ.get("COS_INITIATIVE", ""), os.environ.get("COS_ROLE", ""),
-                                      json.load(sys.stdin), cwd=Path.cwd(), user_home=Path.home(), servers=servers,
-                                      agent=terminal)
+                name, role = os.environ.get("COS_INITIATIVE", ""), os.environ.get("COS_ROLE", "")
+                call, cwd, user_home = json.load(sys.stdin), Path.cwd(), Path.home()
+                session = hub.read_session(run, terminal)
+                result = policy.check(manager, name, role, call, cwd=cwd, user_home=user_home, servers=servers,
+                                      agent=terminal, session=session)
+                if result["decision"] == "deny":
+                    policy.record_denial(run, manager, name, role, call, result, cwd=cwd, user_home=user_home,
+                                         servers=servers, agent=terminal, session=session)
             else:
                 call = json.loads(args.call) if args.call.lstrip().startswith("{") else {
                     "tool": "bash", "input": {"command": args.call}}

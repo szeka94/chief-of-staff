@@ -452,6 +452,7 @@ class Dispatcher:
                  now: Callable[[], float] = time.time) -> None:
         self.herdr, self.home, self.spool, self.me = herdr, home, spool, me
         self.push, self.now = push, now
+        self.before_typed_review: Optional[Callable[[], bool]] = None
         spool.baseline(home)
 
     def run_once(self) -> int:
@@ -509,6 +510,11 @@ class Dispatcher:
                     self.bounce(msg, "its agent has ended")
                     claimed.unlink()
                     continue
+                if (msg.get("permission_review") and agent.hub == "tools" and pid_alive(agent.pid) and
+                        (to != self.me or not self.before_typed_review or not self.before_typed_review())):
+                    # Let the reviewer's hub announce the change before waking it.
+                    self.spool.release(claimed)
+                    break
                 try:
                     self.herdr.send(to, render(msg, typed=True, receiver_has_hub=bool(agent.hub),
                                                can_answer=self.can_answer(to, msg, directory)))

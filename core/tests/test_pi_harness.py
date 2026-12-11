@@ -331,7 +331,6 @@ class Probe(unittest.TestCase):
         self.assertEqual(p.stdout, text)
         log = json.loads(text)
         self.assertEqual(log["received"], list(argv))
-        self.assertIn("gate is not loaded", log["note"])
         return log, p.stderr
 
     def values(self, cmd, flag):
@@ -359,7 +358,8 @@ class Probe(unittest.TestCase):
         self.assertEqual(stderr, "")
         cmd = log["ran"]
         self.assertEqual(cmd[:2], ["pi", "--no-extensions"])
-        self.assertEqual(self.values(cmd, "-e"), [str(self.adapter), str(ROOT / "core/pi/cos-bridge.ts")])
+        self.assertEqual(self.values(cmd, "-e"), [str(self.adapter), str(ROOT / "core/pi/cos-bridge.ts"),
+                                                  str(ROOT / "core/pi/cos-gate.ts")])
         self.assertEqual(self.values(cmd, "--model"), [self.choice.model])
         self.assertIn("--approve", cmd)
         self.assertEqual(cmd[-2:], ["--print", "Read it."])

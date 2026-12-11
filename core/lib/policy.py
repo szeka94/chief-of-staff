@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import fcntl
 import fnmatch
+import hashlib
 import json
 import os
 import re
@@ -27,6 +28,8 @@ TOOLS = dict(bash="Bash", read="Read", edit="Edit", write="Write", grep="Grep", 
 READS = ("Read", "Grep", "Glob", "LS")
 WRITES = ("Edit", "Write")
 NAME = re.compile(r"[A-Za-z0-9_-]+")
+SCOPES = ("once", "task", "always")
+RECORD_ID = re.compile(r"[dr]-[0-9a-f]{32}")
 MCP_RULE = re.compile(r"mcp__[A-Za-z0-9_*-]+__[A-Za-z0-9_*-]+")
 SECRET_CLI = {"op", "bw", "bws", "infisical", "doppler", "vault", "gopass", "pass", "secret.py"}
 MERGE = "Bash(gh pr merge *)"
@@ -85,9 +88,11 @@ def _validate(data: dict) -> dict:
             if not isinstance(value, list):
                 raise ValueError("grants must be a list")
             for grant in value:
-                if (not isinstance(grant, dict) or set(grant) !=
-                        {"rule", "role", "agent", "until", "by", "why", "request"} or
+                fields = {"rule", "role", "agent", "until", "by", "why", "request"}
+                if (not isinstance(grant, dict) or set(grant) - {"session", "call"} != fields or
                         not all(isinstance(v, str) for v in grant.values()) or
+                        ("session" in grant and not (grant["session"] and grant["agent"])) or
+                        ("call" in grant and not ("session" in grant and re.fullmatch(r"[0-9a-f]{64}", grant["call"]))) or
                         grant["role"] not in ROLES or not grant["by"].strip() or not grant["why"].strip()):
                     raise ValueError("a grant needs a rule, role, agent, until, by, why and request")
                 _rule(grant["rule"])
@@ -488,7 +493,7 @@ def _result(decision: str, rule: str, reason: str) -> dict:
 
 
 def check(home: Path, name: str, role: str, call: dict, *, cwd: Path, user_home: Path,
-          servers: tuple = (), agent: str = "", now=None) -> dict:
+          servers: tuple = (), agent: str = "", session: str = "", now=None) -> dict:
     """Check {tool, input}; cwd and the server names come from the session, not the tool input."""
     if not isinstance(call, dict) or not isinstance(call.get("tool"), str) or not isinstance(call.get("input"), dict):
         raise ValueError("a call needs a tool name and an input object")
@@ -518,8 +523,8 @@ def check(home: Path, name: str, role: str, call: dict, *, cwd: Path, user_home:
             return _result("deny", rule, "denied by policy")
     # 4. One-use owner grants are inactive until P6 defines the signed record.
     now = _now(now)
-    grants = [g["rule"] for g in local.get("grants", []) if g["role"] == role and
-              (not g["agent"] or g["agent"] == agent) and _active(g, now)]
+    active = [g for g in local.get("grants", []) if _for_session(g, role, agent, session, now)]
+    grants = [g["rule"] for g in active if "call" not in g]
     allow = _rules(local, role, "allow")
     default = _rules(defaults, role, "allow")
     if tool.server:
@@ -542,6 +547,11 @@ def check(home: Path, name: str, role: str, call: dict, *, cwd: Path, user_home:
             uncovered.append(part)
     if not uncovered:
         return _result("allow", matched[0], "allowed by policy")
+    # A reviewer's exact-call grant is an ordinary grant, never an owner override.
+    if any("call" in g for g in active):
+        rule = _use_once(home, name, role, agent, session, call_key(cwd, call), now)
+        if rule:
+            return _result("allow", rule, "one-call grant")
     # 6. Ask applies only to the parts still uncovered.
     for rule in _rules(local, role, "ask") + _rules(defaults, role, "ask"):
         if any(_matches(rule, tool, part, cwd, user_home, "ask", servers) for part in uncovered):
@@ -576,6 +586,29 @@ def _lock(folder: Path):
     with (folder / ".lock").open("a", encoding="utf-8") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
+
+
+def _for_session(grant: dict, role: str, agent: str, session: str, now: dt.datetime) -> bool:
+    return (grant["role"] == role and grant["agent"] in ("", agent) and
+            grant.get("session", session) == session and _active(grant, now))
+
+
+def call_key(cwd: Path, call: dict) -> str:
+    text = json.dumps([str(cwd.resolve()), call], sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _use_once(home, name, role, agent, session, key, now) -> str:
+    path = _path(home, name)
+    with _lock(path.parent):
+        data = _local(home, name)
+        records = data.get("grants", [])
+        used = [g for g in records if g.get("call") == key and _for_session(g, role, agent, session, now)]
+        if not used:
+            return ""
+        data["grants"] = [g for g in records if g not in used]
+        _write(path, data, [("used", agent, g["rule"], g["request"], "") for g in used], now)
+        return used[0]["rule"]
 
 
 def _write(path: Path, data: dict, entries: list, now: dt.datetime) -> None:
@@ -649,6 +682,99 @@ def grant(home: Path, name: str, role: str, rule: str, *, why: str, user_home: P
             records.append(record)
             _write(path, data, [("grant", by, f"{role} {agent} {rule}", why, until)], now)
     return record
+
+
+def record(root: Path, folder: str, id: str):
+    if not isinstance(id, str) or not RECORD_ID.fullmatch(id):
+        raise ValueError("not a permission record id")
+    return _object(root / folder / (id + ".json"), None)
+
+
+def save_record(root: Path, folder: str, data: dict) -> None:
+    path = root / folder / (data["id"] + ".json")
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as out:
+        temp = Path(out.name)
+        try:
+            json.dump(data, out, ensure_ascii=False)
+            out.flush()
+            temp.replace(path)
+        finally:
+            temp.unlink(missing_ok=True)
+
+
+def record_denial(root: Path, home: Path, name: str, role: str, call: dict, result: dict, *, cwd: Path,
+                  user_home: Path, servers: tuple, agent: str, session: str) -> None:
+    save_record(root, "denials", dict(id=result["denial"], home=str(home.resolve()), initiative=name,
+                                    role=role, agent=agent, session=session, call=call, cwd=str(cwd),
+                                    user_home=str(user_home), servers=servers,
+                                    when=_now(None).isoformat(), rule=result["rule"],
+                                    reason=result["reason"]))
+
+
+@contextmanager
+def request_lock(root: Path):
+    folder = root / "requests"
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with _lock(folder):
+        yield folder
+
+
+def grant_request(home: Path, denial: dict, request: str, scope: str, *, reviewer: str, by: str,
+                  why: str) -> list:
+    """Grant only rules derived from the recorded call, never from the reviewer's wording."""
+    name, role, call = denial["initiative"], denial["role"], denial["call"]
+    path, cwd, servers = _path(home, name), Path(denial["cwd"]), tuple(denial["servers"])
+    user_home = Path(denial["user_home"])
+    tool = translate(call["tool"], call["input"], servers)
+    if not tool.name or tool.server == SERVER:
+        raise ValueError("no grantable rule for this tool")
+    ini = initiative.load(home, name)
+    parts = _call_parts(tool, call["input"], cwd, user_home, ini.notes if role == "initiative-manager" else None)
+    launchers = _launchers(ini, cwd, user_home) if tool.name in (*WRITES, "Bash") else set()
+    rules = []
+    for part in parts:
+        if _never(tool, part, launchers, (home, ini.notes, cwd, ini.folder, *ini.repos))[0]:
+            raise ValueError("cannot grant a never-list rule")
+        if tool.name == "Bash":
+            rule = f"Bash({' '.join(part.command.split())})"
+        elif part.paths:
+            rule = f"{tool.name}(/{part.paths[-1]})"  # // is an absolute path in a Claude rule.
+        else:
+            rule = tool.name
+        _rule(rule)
+        if scope != "once" and "*" in rule:
+            raise ValueError("this call contains a wildcard; grant it once or use a literal call")
+        rules.append(rule)
+
+    with _lock(path.parent):
+        data, defaults = _local(home, name), _defaults(home)
+        ceiling = data.get("im_may_grant", [])
+        if reviewer == "initiative-manager" and scope != "once" and tool.name in READS + WRITES:
+            # Home-relative authority can cover this session, but not a role-wide absolute grant.
+            ceiling = [r for r in ceiling if (pattern := _rule(r)[1]) is None or pattern.startswith("//") or
+                       (scope == "task" and pattern.removeprefix("/").startswith("~/"))]
+        for part in parts:
+            if any(_matches(r, tool, part, cwd, user_home, "deny", servers)
+                   for r in _rules(data, role, "deny") + _rules(defaults, role, "deny")):
+                raise ValueError("a deny rule would still block this call")
+            if reviewer == "initiative-manager" and not any(
+                    _matches(r, tool, part, cwd, user_home, "allow", servers) for r in ceiling):
+                raise ValueError("this rule is outside im_may_grant")
+        grants = data.setdefault("grants", [])
+        rules = list(dict.fromkeys(rules))
+        records = [dict(rule=rule, role=role, agent="", until="", by=by, why=why, request=request) for rule in rules]
+        if scope != "always":
+            for g in records:
+                g.update(agent=denial["agent"], session=denial["session"])
+                if scope == "once":
+                    g["call"] = call_key(cwd, call)
+        fresh = [g for g in records if g not in grants]
+        if fresh:
+            grants.extend(fresh)
+            _write(path, data, [("grant", by, f"{role} {g['agent']} {g['rule']} ({request})", why, scope)
+                                for g in fresh], _now(None))
+        return rules
 
 
 def revoke(home: Path, name: str, role: str, rule: str, *, why: str, agent: str = "", now=None) -> int:

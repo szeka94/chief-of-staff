@@ -34,6 +34,7 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
@@ -48,6 +49,7 @@ import harness as harness_lib  # noqa: E402
 import hub  # noqa: E402
 import initiative as ini_lib  # noqa: E402
 import instance  # noqa: E402
+import policy  # noqa: E402
 import watch  # noqa: E402
 from herdr import Herdr, HerdrError  # noqa: E402
 from hub import AGENT, INITIATIVE_MANAGER, MANAGER, Agent, Directory  # noqa: E402
@@ -61,6 +63,8 @@ POLL = 1.0                  # seconds between two passes over the spool
 READ_LINES = 40             # lines `read_agent` returns by default
 FOUND_WAIT = 30             # seconds an initiative manager just started has to show up in Herdr
 PERMISSION_REQUEST = "notifications/claude/channel/permission_request"
+PERMISSION_SCOPES = {"type": "string", "enum": list(policy.SCOPES)}
+PERMISSION_VERDICTS = ("grant", "done", "deny", "escalate")
 
 
 class Refused(Exception):
@@ -92,6 +96,7 @@ class Hub:
         self.spool = spool or hub.Spool(hub.default_spool())
         self.claude_session = os.environ.get("CLAUDE_CODE_SESSION_ID")
         self.bridge_session = self.claude_session is None and os.environ.get("COS_HARNESS") == "pi"
+        self.review_tool_enabled = self.bridge_session
         self.registered_session: Optional[str] = None
         self.session_lock = threading.Lock()  # a last refresh must not race unregistering
         self.dispatch = hub.Dispatcher(self.herdr, self.manager_home, self.spool, me,
@@ -282,6 +287,19 @@ class Hub:
                  "space with it.",
                  _schema({"id": ID, "force": {"type": "boolean", "default": False}}, ["id"]), self.close_agent),
             ]
+        if self.bridge_session:
+            out.append(("request_permission", "Ask for a blocked pi tool call using its denial id. "
+                        "Once: this exact call once. Task: this rule for this session. Always: this rule for "
+                        "the role in this initiative. Carry on; the answer comes as a permission message.",
+                        _schema({"denial": S, "why": S, "scope": PERMISSION_SCOPES}, ["denial", "why", "scope"]),
+                        self.request_permission))
+        if self.manages and self.reviews_pi_permissions():
+            out.append(("decide_permission", "Answer a permission request waiting on you. Grant the "
+                        "recorded call at the chosen scope, do it yourself (done; note gives the result), "
+                        "deny it (note explains why and what to do instead), or escalate it to the manager.",
+                        _schema({"request": S, "verdict": {**S, "enum": list(PERMISSION_VERDICTS)}, "note": S,
+                                 "scope": PERMISSION_SCOPES}, ["request", "verdict", "note", "scope"]),
+                        self.decide_permission))
         if manager:
             out.append(("new_initiative", "Scaffold initiatives/<name>/ (charter, state, initiative.toml) "
                         "and open its space (cos new).",
@@ -290,6 +308,8 @@ class Hub:
         return [{"name": n, "description": d, "inputSchema": s, "handler": h} for n, d, s, h in out]
 
     def call(self, name: str, args: dict) -> str:
+        if name == "request_permission" and not self.bridge_session:
+            raise Refused("request_permission is for pi. Claude Code has permission prompts.")
         tool = next((t for t in self.tools() if t["name"] == name), None)
         if tool is None:
             raise Refused(f"no tool {name!r} here")
@@ -412,6 +432,121 @@ class Hub:
         if not files[:limit]:
             return "no messages"
         return "\n\n".join(f"## {p}\n{p.read_text(encoding='utf-8').strip()}" for p in files[:limit])
+
+    # --- pi permission requests --------------------------------------------------------------
+
+    def reviews_pi_permissions(self) -> bool:
+        if self.review_tool_enabled:
+            return True
+        # Enable the tool on the first request; keep it listed for the rest of this session.
+        for path in (self.spool.root / "requests").glob("r-*.json"):
+            try:
+                pending = policy.record(self.spool.root, "requests", path.stem)
+                if (pending and pending["state"] == "pending" and pending["reviewer"] in ("", self.me) and
+                        pending["reviewer_role"] == self.role and
+                        pending["identity"][0] == str(self.manager_home.resolve())):
+                    self.review_tool_enabled = True
+                    return True
+            except (OSError, ValueError, KeyError, IndexError, TypeError):
+                continue
+        return False
+
+    def permission_caller(self, d: Directory) -> Agent:
+        """Require this hub's live registry entry, not a role inferred from the tab's name."""
+        me = d.get(self.me)
+        labels = self.herdr.labeled().get(self.me, {})
+        if (me is None or labels.get("cos") != "1" or labels.get("cos.pid") != str(self.pid) or
+                labels.get("cos.role") != me.role or me.role != self.role):
+            raise Refused("permission tools need this session's registered hub role")
+        return me
+
+    def offer_permission(self, pending: dict, denial: dict, target: Optional[Agent]) -> None:
+        if target is None:
+            return  # The request waits with its reviewer; there is no automatic escalation here.
+        call = json.dumps(denial["call"], ensure_ascii=False)
+        body = (f"{pending['id']}: {denial['agent']} ({denial['initiative']}, {denial['role']}) asks for "
+                f"{pending['scope']} permission.\n\nCall: `{call}`\nWhy: {pending['why']}\n\n"
+                f"Answer with decide_permission and request {pending['id']}.")
+        if target.hub == "tools":
+            body += " If decide_permission is not listed yet, refresh the cos tools before answering."
+        msg = hub.message(Agent("hub", "hub"), target.id, body, "permission", f"Review {pending['id']}")
+        self.spool.put(target.id, {**msg, "permission_review": True})
+
+    def request_permission(self, denial: str, why: str, scope: str) -> str:
+        if not self.bridge_session:
+            raise Refused("request_permission is for pi. Claude Code has permission prompts.")
+        if not isinstance(why, str) or not why.strip() or scope not in policy.SCOPES:
+            raise Refused("give a reason and a scope: once, task or always")
+        d = self.directory()
+        me = self.permission_caller(d)
+        root = self.spool.root
+        blocked = policy.record(root, "denials", denial)
+        session = hub.read_session(root, me.id)
+        if (not blocked or not session or me.role not in policy.ROLES or not me.initiative or
+                (blocked["home"], blocked["initiative"], blocked["role"], blocked["agent"], blocked["session"]) !=
+                (str(self.manager_home.resolve()), me.initiative, me.role, me.id, session)):
+            raise Refused("no recorded denial from this pi session")
+        key = policy.call_key(Path(blocked["cwd"]), blocked["call"])
+        identity = [blocked["home"], me.initiative, me.role, me.id, session, key]
+        with policy.request_lock(root) as folder:
+            for path in folder.glob("r-*.json"):
+                waiting = policy.record(root, "requests", path.stem)
+                if waiting and waiting["identity"] == identity and waiting["state"] == "pending":
+                    return (f"{waiting['id']} already waits with {waiting['reviewer_role']}"
+                            f" {waiting['reviewer'] or '(not running)'}. Carry on; the answer comes as a message.")
+            target = d.initiative_manager(me.initiative) if me.role != INITIATIVE_MANAGER else None
+            target = target or d.manager()
+            pending = dict(id=f"r-{uuid.uuid4().hex}", denial=denial, identity=identity, why=why.strip(),
+                           scope=scope, reviewer=target.id if target else "", state="pending", when=self.now(),
+                           reviewer_role=target.role if target else MANAGER)
+            policy.save_record(root, "requests", pending)
+            self.offer_permission(pending, blocked, target)
+        return (f"{pending['id']} waits with {pending['reviewer_role']} {pending['reviewer'] or '(not running)'}. "
+                "Carry on; the answer comes as a message.")
+
+    def decide_permission(self, request: str, verdict: str, note: str, scope: str) -> str:
+        if (verdict not in PERMISSION_VERDICTS or scope not in policy.SCOPES or not isinstance(note, str) or
+                (verdict in ("deny", "done") and not note.strip())):
+            raise Refused("give a verdict and scope (and a note for done or deny)")
+        d = self.directory()
+        me = self.permission_caller(d)
+        if me.role not in (MANAGER, INITIATIVE_MANAGER):
+            raise Refused("only the registered reviewer may decide a request")
+        root = self.spool.root
+        with policy.request_lock(root):
+            pending = policy.record(root, "requests", request)
+            if not pending or pending["state"] != "pending":
+                raise Refused("no pending request with that id")
+            blocked = policy.record(root, "denials", pending["denial"])
+            if (not blocked or blocked["home"] != str(self.manager_home.resolve()) or
+                    me.role != pending["reviewer_role"] or pending["reviewer"] not in ("", me.id) or
+                    me.id == blocked["agent"] or
+                    (me.role == INITIATIVE_MANAGER and
+                     (me.initiative != blocked["initiative"] or self.inst.initiative != me.initiative))):
+                raise Refused("this request is waiting on another reviewer")
+            if verdict == "escalate":
+                if me.role != INITIATIVE_MANAGER:
+                    raise Refused("there is no higher reviewer here")
+                target = d.manager()
+                pending.update(reviewer=target.id if target else "", reviewer_role=MANAGER)
+                policy.save_record(root, "requests", pending)
+                self.offer_permission(pending, blocked, target)
+                return f"{request} now waits with the manager" + (f" {target.id}" if target else " (not running)")
+            if verdict == "grant":
+                rules = policy.grant_request(self.manager_home, blocked, request, scope, reviewer=me.role,
+                                             by=me.id, why=note.strip() or pending["why"])
+                duration = {"once": "for this exact call once", "task": "until this session ends",
+                            "always": "for the role in this initiative"}[scope]
+                body = f"Granted: `{'`, `'.join(rules)}`, {duration}: run it again."
+                if note.strip():
+                    body += f"\n\n{note.strip()}"
+            else:
+                body = ("Done for you: " if verdict == "done" else "No: ") + note.strip()
+            pending.update(state=verdict, decided_by=me.id, decided=self.now(), note=note.strip(), scope=scope)
+            policy.save_record(root, "requests", pending)
+            sender = Agent("hub", "hub")
+            self.spool.put(blocked["agent"], hub.message(sender, blocked["agent"], body, "permission", request))
+        return f"{request}: {body}"
 
     # --- attention ---------------------------------------------------------------------------
 
@@ -816,6 +951,9 @@ class Server:
         self.write_lock = threading.Lock()
         self.ready = threading.Event()       # the session has started: what waits for it may go in
         self.bridge_channel = hub.channel and hub.bridge_session
+        self.review_tool_changes = hub.manages and not hub.bridge_session
+        self.review_tool_announced = False
+        hub.dispatch.before_typed_review = self.announce_review_tool
         hub.notify = self.channel
         hub.verdict = self.permission
         self.hub_signals = self.wants_signal_watch()
@@ -843,8 +981,21 @@ class Server:
         with self.write_lock:
             self.out.write(json.dumps(message, ensure_ascii=False) + "\n")
             self.out.flush()
+            if self.review_tool_changes and any(t["name"] == "decide_permission"
+                                                for t in message.get("result", {}).get("tools", [])):
+                self.review_tool_announced = True
+
+    def announce_review_tool(self) -> bool:
+        if not self.ready.is_set():
+            return False
+        if self.review_tool_changes and not self.review_tool_announced and self.hub.reviews_pi_permissions():
+            self.review_tool_announced = True
+            self.write({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
+        return True  # The client may refresh its tool list only after this wake.
 
     def channel(self, content: str, meta: Dict[str, str]) -> None:
+        if meta.get("kind") == "permission" and meta.get("sender") == "hub":
+            self.announce_review_tool()
         self.write({"jsonrpc": "2.0", "method": "notifications/claude/channel",
                     "params": {"content": content, "meta": meta}})
 
@@ -891,7 +1042,7 @@ class Server:
             version = (msg.get("params") or {}).get("protocolVersion") or PROTOCOL
             return {"jsonrpc": "2.0", "id": mid, "result": {
                 "protocolVersion": version,
-                "capabilities": {"tools": {}, "experimental": {
+                "capabilities": {"tools": {"listChanged": True} if self.review_tool_changes else {}, "experimental": {
                     "claude/channel": {}, **({"claude/channel/permission": {}} if self.hub.relay else {})}},
                 "serverInfo": {"name": hub.SERVER, "version": "2"},
                 "instructions": self.instructions()}}
