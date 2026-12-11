@@ -17,6 +17,24 @@ repo = ""
 # before initiative_silent (core/sources/initiative_watchdog.py)
 initiative_silent_after = 7200
 
+[harness]
+# The manager always runs on Claude Code. Choose "claude" or "pi" for each other role.
+initiative_manager = "claude"
+agent = "claude"
+
+[pi]
+# Models are provider/model, optionally followed by :thinking. Set the relevant models before
+# choosing pi. An agent also needs model_light for small jobs.
+model_initiative_manager = ""    # e.g. "acme/strong:medium"
+model_agent = ""                 # e.g. "acme/coder:medium"
+model_light = ""                 # e.g. "acme/light:low"
+# "" finds pi-mcp-adapter in pi's agent directory; otherwise give its path.
+adapter = ""
+# Load the owner's Claude Code skills too.
+user_skills = true
+# Minutes before a permission request moves up when its reviewer has not answered.
+escalate_after = 10
+
 [attention]
 # The decision dispatcher every Attention item passes before it reaches you (core/lib/dispatch.py):
 # passthrough (every item to you), or the name of a file of your own, dispatchers/<name>.py.

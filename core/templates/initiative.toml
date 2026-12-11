@@ -3,6 +3,8 @@
 # docs/design/cos-cli.md in the manager's repo.
 
 {{folder_line}}
+# harness = "claude"                 # override manager.toml for the whole initiative: "claude" or "pi"
+# model = "acme/coder:medium"        # override the pi model for the whole initiative
 # space = "{{name}}"                 # its Herdr space; default: the initiative's name
 # repos = ["~/src/other-repo"]       # repositories outside the folder whose worktrees (ticket runs) are its too
 # space_by = "services"              # if a part's command builds that space (a stack CLI): cos never makes it
@@ -17,6 +19,8 @@
 # agent = { needs = ["services"], prompt = "agents/agent.md" }
 # The initiative manager, if it has one (initiatives/{{name}}/manager.toml); always tab 1.
 # manager = { launcher = "...", task = "Load the initiative-manager skill and follow its Starting part." }
+# To override the harness and model, add these keys inside the existing part's braces. Keep its launcher.
+# harness = "pi", model = "acme/strong:high"
 # Add resume = false to it if the launcher refuses --resume: cos restart then starts it afresh.
 
 [profiles]

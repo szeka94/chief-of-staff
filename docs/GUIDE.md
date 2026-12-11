@@ -754,3 +754,61 @@ manager; `python3 core/bin/attention.py install-mod --check` says what is wrong.
 for `keys.json`: `attention:toggle` (what the palette does), `attention:open`, `attention:next`,
 `attention:prev`, `attention:discuss`, `attention:drop`, `attention:close` (ends Discuss).
 
+## 16. Choosing Claude Code or pi
+
+The manager always runs on Claude Code. Initiative managers and their agents can run on Claude
+Code or the pi coding agent. Both roles use Claude Code unless you change them. In the manager's
+`manager.toml`, set the role you want to move and its pi model:
+
+```toml
+[harness]
+initiative_manager = "claude"
+agent = "pi"
+
+[pi]
+model_agent = "acme/coder:medium"
+model_light = "acme/light:low"
+```
+
+Use models your pi setup can reach, in `provider/model` form. The part after `:` is an optional
+thinking level. For initiative managers, set `model_initiative_manager` instead. Small jobs use
+`model_light`. Install pi and pi-mcp-adapter first. If the adapter is not in pi's agent directory,
+set `[pi] adapter` to its path. `[pi] user_skills = false` leaves out your own Claude Code skills.
+
+A setting in an initiative's `initiative.toml` overrides the role setting for that initiative.
+A part's setting overrides both. For example, add `harness = "claude"` at the top to keep one
+initiative on Claude Code, or add `harness = "pi"` and `model = "acme/strong:high"` to its
+manager part. Before switching, check that your launcher finds `claude` on `PATH`. An absolute
+path to Claude Code bypasses pi. Run `cos check` after editing; it checks the settings and what
+pi needs.
+
+Before moving an initiative to pi, ask the manager to review its starting policy. The command
+`python3 core/bin/policy.py seed shop` proposes rules from its recent Claude Code history and
+approved settings. It also lists what it left out. After review, running it with `--write` saves
+the proposal. Without a seed the initiative gets the defaults. The gate denies anything those
+rules do not allow, so an empty history can mean more requests.
+
+Start new sessions with the new settings. For an initiative manager, `cos restart shop manager`
+restarts it. To go back, set the role, initiative or part to `"claude"` and restart it again.
+Nothing is converted. A conversation does not move between harnesses: the new session starts fresh
+and reads its records. Agents already running keep their current harness until they are reopened.
+
+**The gate is a guard, not a wall.** It checks each pi tool call against the policy and blocks
+calls the policy does not allow. It helps prevent mistakes and scope creep and leaves a record. It
+is not an OS sandbox: an agent allowed to run its project's tests can run code it wrote itself.
+
+When a call is blocked, the agent can ask for permission and carry on with other work. The request
+usually goes to its initiative manager, then the manager. A request only you may allow skips the
+initiative manager. If a reviewer is away or does not answer, the request moves up. When it reaches
+you, Attention shows a plain-language item with buttons; the exact call is in its details. Your
+panel click can allow that exact call once. The agent gets the answer as a message. You can also
+tell the manager what you want in your own words.
+
+**What stays on Claude Code:** the manager, Claude Code plugins and their skills, claude.ai
+connectors, the browser, and subagents. A pi agent can ask the manager for a connector, or its
+initiative can use a server offered by the vendor. For a task needing the browser, an initiative
+manager can open an agent with `open_agent` and `harness: "claude"`.
+
+A pi initiative manager's hub watches signals automatically. On Claude Code the hub watch is off
+unless you opt in with `COS_HUB_SIGNALS=1`; otherwise the classic watch stays in use.
+

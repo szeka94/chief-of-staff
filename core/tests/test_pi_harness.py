@@ -98,6 +98,46 @@ class Settings(test_cos.Base):
                 self.write(ini)
                 self.check(why)
 
+    def test_guide_warns_about_launchers_that_bypass_path(self):
+        guide = (ROOT / "docs" / "GUIDE.md").read_text(encoding="utf-8").split(
+            "## 16. Choosing Claude Code or pi", 1)[1]
+        settings = guide.split("```toml\n", 1)[1].split("```", 1)[0]
+        adapter = self.home / "adapter.ts"
+        adapter.touch()
+        self.manager.write_text(settings + f'adapter = "{adapter}"\n')
+        (self.bin / "pi").touch(mode=0o700)
+        claude = self.bin / "claude"
+        claude.write_text("#!/bin/sh\necho original-launcher-target\n")
+        claude.chmod(0o700)
+        (self.bin / "shop-launch").write_text(f'#!/bin/sh\nexec "{claude}" "$@"\n')
+        self.runtime.mkdir()
+        self.check()
+        ini = self.load()
+        argv = self.cos.argv(ini, ini.parts["worker"])
+        self.assertTrue(harness.wrapped(argv))
+        result = subprocess.run(argv, cwd=self.folder, capture_output=True, text=True, check=True, timeout=10,
+                                env={**os.environ, "PATH": str(self.bin) + os.pathsep + os.defpath,
+                                     "COS_HARNESS_PROBE": "1"})
+        self.assertEqual(result.stdout.strip(), "original-launcher-target")
+        prose = " ".join(guide.split())
+        self.assertRegex(prose, r"launcher[^.]*`claude`[^.]*`PATH`")
+        self.assertIn("absolute path", prose)
+
+    def test_initiative_template_pi_override_keeps_part_launcher(self):
+        template = (ROOT / "core" / "templates" / "initiative.toml").read_text(encoding="utf-8")
+        example = next(line for line in template.splitlines()
+                       if line.startswith("# ") and 'harness = "pi", model = ' in line)
+        override = example[2:]
+        if not override.startswith("manager ="):
+            override = 'manager = { launcher = "shop-launch --local", ' + override + ' }'
+        self.write(template.replace("{{folder_line}}", "").replace(example, override))
+        adapter = self.home / "adapter.ts"
+        adapter.touch()
+        self.manager.write_text(f'[pi]\nadapter = "{adapter}"\n')
+        (self.bin / "pi").touch(mode=0o700)
+        self.check()
+        self.assertEqual(self.load().parts["manager"].launcher, "shop-launch --local")
+
     def test_cos_check_binaries_and_user_skills_only_for_pi(self):
         self.manager.write_text(SETTINGS)
         self.write(self.base.replace("shop-launch --local", "claude"))

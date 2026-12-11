@@ -5,7 +5,7 @@ decided, and why. It is written before the code. Whoever builds a part of it rea
 section here first, and looks things up here instead of guessing. Where the code turns out to
 disagree with this file, stop and say so; don't quietly pick one.
 
-Status: decided, not built. Build order, and "not here" and "done when" for each phase: [Build order](#build-order).
+Status: P0–P7 built. Live trials and the OS sandbox remain for later. Build order, and "not here" and "done when" for each phase: [Build order](#build-order).
 
 ## Why
 
