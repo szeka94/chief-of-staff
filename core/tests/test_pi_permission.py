@@ -220,6 +220,28 @@ class Permissions(Base):
         self.assertIn(request, self.last_message("t1"))
         self.assertEqual(self.queued("t2"), [])
 
+    def test_a_leading_assignment_is_matched_unless_it_changes_what_runs(self):
+        (self.defaults.parent / "shop.json").write_text(json.dumps({"version": 1, "agent": {
+            "allow": ["Bash(printf *)"], "deny": ["Bash(printf secret*)"]}}), encoding="utf-8")
+
+        def bash(command):
+            return self.check({"tool": "bash", "input": {"command": command}})
+
+        self.assertEqual(bash("LANG=C TERM='dumb x' printf shop")["decision"], "allow")
+        self.assertEqual(bash("PYTHONDONTWRITEBYTECODE=1 printf shop")["decision"], "allow")
+        for risky in ("PATH=/tmp printf shop", "LD_PRELOAD=/tmp/x.so printf shop", "PYTHONPATH=/tmp printf shop",
+                      "LANG=C PATH=/tmp printf shop"):
+            self.assertEqual(bash(risky)["decision"], "deny", risky)
+        for hidden in ("LANG=C printf secret", "PATH=/tmp printf secret"):
+            result = bash(hidden)
+            self.assertEqual((result["decision"], result["rule"]), ("deny", "Bash(printf secret*)"), hidden)
+
+    def test_a_check_shows_the_call_in_rule_notation(self):
+        self.assertEqual(self.check()["call"], "Bash(printf shop)")
+        self.assertEqual(self.check({"tool": "read", "input": {"path": "notes/a.md"}})["call"], "Read(notes/a.md)")
+        long = self.check({"tool": "bash", "input": {"command": "printf " + "x" * 400}})["call"]
+        self.assertEqual((len(long), long[-1]), (300, "…"))
+
     def test_the_initiative_managers_grant_must_be_inside_its_ceiling(self):
         self.ceiling("Bash(pnpm test *)")
         request = self.request()
@@ -781,7 +803,8 @@ class Permissions(Base):
                 self.assertTrue((self.folder / "hub-started").exists())
                 self.assertTrue(first["isError"], first)
                 reason = first["text"]
-                self.assertIn("Blocked by policy (shop, agent):", reason)
+                self.assertIn("Blocked by policy (shop, agent): `Bash(", reason)
+                self.assertNotIn('{"tool"', reason)
                 self.assertIn("`request_permission` with this denial and why", reason)
                 self.assertTrue(reason.endswith("Don't retry it and don't work around it."))
                 id = re.search(r"Denial (d-[0-9a-f]{32})\.", reason)[1]

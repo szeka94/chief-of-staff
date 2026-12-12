@@ -16,7 +16,8 @@ export default function (pi: ExtensionAPI) {
         cwd: ctx.cwd, input: call, encoding: "utf8", timeout: 5000, killSignal: "SIGKILL",
       });
       if (!check.error && check.status === 0) {
-        const { decision, rule, reason, denial } = JSON.parse(check.stdout);
+        const { decision, rule, reason, denial, call: shown } = JSON.parse(check.stdout);
+        if (typeof shown === "string" && shown) blocked = `${head}: \`${shown}\`.`;
         if (typeof rule === "string" && typeof reason === "string") {
           if (decision === "allow" && denial === "") return;
           if (decision === "deny" && typeof denial === "string" && /^d-[0-9a-f]{32}$/.test(denial)) {

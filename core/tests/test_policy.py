@@ -339,7 +339,7 @@ class Policy(unittest.TestCase):
     def test_cli_check_grant_revoke_show_explain_and_expire(self):
         self.save(self.hub / "harness" / "t1.mcp.json", {"mcpServers": {"cos": {}}})
         result = json.loads(self.cli("check", "--json", call={"tool": "cos_list_agents", "input": {}}).stdout)
-        self.assertEqual(set(result), {"decision", "rule", "reason", "denial"})
+        self.assertEqual(set(result), {"decision", "rule", "reason", "denial", "call"})
         self.assertEqual(result["decision"], "allow")
         rule = ("shop", "--role", "agent", "--allow", "Bash(npm test *)")
         self.cli("grant", *rule, "--why", "run the checks")

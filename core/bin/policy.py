@@ -92,6 +92,7 @@ def main(argv=None) -> int:
                 session = hub.read_session(run, terminal)
                 result = policy.check(manager, name, role, call, cwd=cwd, user_home=user_home, servers=servers,
                                       agent=terminal, session=session, panel_token_path=attention.token_path())
+                result = {**result, "call": policy.shown(call, servers)}
                 if result["decision"] == "deny":
                     policy.record_denial(run, manager, name, role, call, result, cwd=cwd, user_home=user_home,
                                          servers=servers, agent=terminal, session=session)

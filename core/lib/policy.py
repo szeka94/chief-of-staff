@@ -41,6 +41,13 @@ PLAIN = "write it as plain commands"
 CONTROL = {"eval", "if", "then", "elif", "else", "fi", "case", "esac", "for", "while", "until",
            "do", "done", "function", "{", "}", "!"}
 SHELL_READS = {"cat", "head", "tail", "wc", "ls", "stat", "grep", "rg", "file"}
+# A leading VAR=value that changes which program runs or what it loads. A command led by one of
+# these never counts as covered by an allow rule written for the bare command.
+RISKY_ENV = re.compile(r"PATH|IFS|ENV|BASH_ENV|SHELLOPTS|BASHOPTS|PS4|PROMPT_COMMAND|HOME|TMPDIR|"
+                       r"LD_\w+|DYLD_\w+|PYTHONPATH|PYTHONHOME|PYTHONSTARTUP|PYTHONUSERBASE|PYTHONEXECUTABLE|"
+                       r"PYTHONINSPECT|PYTHONBREAKPOINT|PYTHONWARNINGS|NODE_\w*|NPM_CONFIG_\w+|PERL\w*|RUBY\w*|GIT_\w+|"
+                       r"GCONV_PATH|MALLOC_\w+|LOCPATH|NLSPATH|\w*_PATH")
+ASSIGNMENT = re.compile(r"""[ \t]*([A-Za-z_][A-Za-z0-9_]*)=(?:'[^']*'|"(?:[^"\\$`]|\\.)*"|[^\s'"`$\\;&|<>()]*)[ \t]+""")
 
 
 def _object(path: Path, missing):
@@ -414,6 +421,22 @@ def _path_match(path: Path, pattern: str, cwd: Path, user_home: Path) -> bool:
     return re.fullmatch(glob, str(path)) is not None
 
 
+def _bash_forms(command: str, kind: str) -> list:
+    """The forms of one shell command a Bash rule is compared with: as written, and without its
+    leading VAR=value assignments. A deny or ask rule sees the bare form always; an allow rule only
+    when no assignment is risky (it can change which program runs: PATH, LD_PRELOAD, PYTHONPATH…)."""
+    forms, rest, names = [command], command, []
+    while True:
+        m = ASSIGNMENT.match(rest)
+        if not m:
+            break
+        names.append(m.group(1))
+        rest = rest[m.end():]
+    if names and rest.strip() and (kind != "allow" or not any(RISKY_ENV.fullmatch(n) for n in names)):
+        forms.append(rest)
+    return forms
+
+
 def _matches(rule: str, tool: Tool, part: Part, cwd: Path, user_home: Path, kind: str, servers: tuple) -> bool:
     name, pattern = _rule(rule)
     if tool.server:
@@ -432,7 +455,7 @@ def _matches(rule: str, tool: Tool, part: Part, cwd: Path, user_home: Path, kind
     if pattern is None:
         return True
     if name == "Bash":
-        return attention.bash_matches(pattern, part.command)
+        return any(attention.bash_matches(pattern, command) for command in _bash_forms(part.command, kind))
     paths = part.paths[-1:] if kind == "allow" else part.paths
     return any(_path_match(path, pattern, cwd, user_home) for path in paths)
 
@@ -630,6 +653,24 @@ def describe_call(call: dict, servers: tuple) -> tuple:
             "Grep": ("search inside files", "This makes matching text available to the agent."),
             "Glob": ("find files", "This returns matching file names."),
             "LS": ("list a folder", "This returns the names of its contents.")}.get(tool.name, ("", ""))
+
+
+def shown(call: dict, servers: tuple, limit: int = 300) -> str:
+    """A call as a person reads it, in rule notation: Bash(npm test), Read(src/a.py), mcp__plane__list."""
+    try:
+        args = call["input"]
+        tool = translate(call["tool"], args, servers)
+        if tool.server:
+            text = tool.name
+        elif tool.name == "Bash":
+            text = f"Bash({' '.join(str(args.get('command', '')).split())})"
+        elif tool.name in READS + WRITES:
+            text = f"{tool.name}({args.get('path', args.get('file_path', ''))})"
+        else:
+            text = tool.name or str(call["tool"])
+    except (KeyError, TypeError, AttributeError):
+        text = str(call.get("tool", "?")) if isinstance(call, dict) else "?"
+    return text if len(text) <= limit else text[:limit - 1] + "…"
 
 
 def owner_only(result: dict) -> bool:
