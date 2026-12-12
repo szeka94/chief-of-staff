@@ -120,11 +120,13 @@ def pid_alive(pid: int) -> bool:
 class Agent:
     def __init__(self, id: str, role: str, initiative: str = "", space: str = "", tab: str = "",
                  status: str = "", hub: str = "", pid: int = 0, opened_by: str = "",
-                 space_id: str = "", tab_id: str = "") -> None:
+                 space_id: str = "", tab_id: str = "", app: str = "", cwd: str = "",
+                 session: str = "") -> None:
         self.id, self.role, self.initiative = id, role, initiative
         self.space, self.tab, self.status = space, tab, status
         self.hub, self.pid, self.opened_by = hub, pid, opened_by
         self.space_id, self.tab_id = space_id, tab_id      # names repeat across spaces; ids don't
+        self.app, self.cwd, self.session = app, cwd, session
 
     @property
     def listens(self) -> bool:
@@ -297,9 +299,12 @@ def discover(herdr, home: Path, git: Callable[[Path], GitInfo] = git_info) -> Di
                     pid = int(labels.get("cos.pid") or 0)
                 except ValueError:
                     pid = 0
+                live = snap.live[tid]
                 found.append(Agent(tid, role, "" if role == MANAGER else ini, sname, tname,
                                    term.get("status") or "", labels.get("cos.hub", ""), pid,
-                                   labels.get("cos.opened_by", ""), space.get("id") or "", tab.get("id") or ""))
+                                   labels.get("cos.opened_by", ""), space.get("id") or "", tab.get("id") or "",
+                                   app=live.get("agent") or "", cwd=live.get("cwd") or "",
+                                   session=labels.get("cos.session") or ""))
     return Directory(found)
 
 

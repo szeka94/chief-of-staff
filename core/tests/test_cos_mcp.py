@@ -412,7 +412,8 @@ class Agents(Base):
         with self.assertRaisesRegex(cos_mcp.Refused, "doesn't stop itself"):
             im.stop("shop", ["manager"])
         self.herdr.screens["t3"] = "the screen\n\n"
-        self.assertEqual(im.read_agent("t3"), "the screen")
+        self.assertEqual(im.read_agent("t3", mode="raw"), "the screen")
+        self.assertIn("cleaned screen; session record unavailable\n\nthe screen", im.read_agent("t3"))
 
     def test_open_an_agent_with_the_hub_and_close_it(self) -> None:
         manager = self.hub(self.home, "t1")
@@ -584,7 +585,7 @@ class RunSpaces(Base):
         theirs = self.run_space("conflict-pr-12", repo(self.root / "other-pr"))
         im = self.hub(self.shop, "t2")
         self.herdr.screens[mine] = "rebasing"
-        self.assertEqual(im.read_agent(mine), "rebasing")
+        self.assertEqual(im.read_agent(mine, mode="raw"), "rebasing")
         self.assertIn(f"{mine}  ticket agent of shop · conflict-pr-12 / web", im.list_agents())
         self.assertIn("sent to t2", self.shell(mine).send("shop", "Merged.", "fyi"))
         with self.assertRaisesRegex(cos_mcp.Refused, "outside shop"):
