@@ -155,14 +155,19 @@ class Policy(unittest.TestCase):
             self.assertEqual(self.check(call)["decision"], "deny")
             self.assertEqual(self.check(call)["rule"], rule)
 
-    def test_step_5_grants_then_allow_win_over_ask(self):
-        self.rules(allow=["Bash(npm *)"], ask=["Bash(npm test *)", "Bash(npm run *)"])
-        self.grant("Bash(npm test *)", until=LATER.isoformat())
-        self.assertEqual(self.check(bash("npm test"))["rule"], "Bash(npm test *)")
-        self.assertEqual(self.check(bash("npm run lint"))["rule"], "Bash(npm *)")
-        self.assertEqual(self.check(bash("npm test"), now=LATER)["rule"], "Bash(npm *)")
+    def test_step_5_ask_precedes_ordinary_grants_and_allows(self):
+        self.rules(allow=["Bash(npm *)"], ask=["Bash(npm test *)"])
+        self.save(self.policies / "defaults.json", {"version": 1, "agent": {"ask": ["Bash(npm run lint)"]}})
+        self.grant("Bash(npm *)", until=LATER.isoformat())
+        for command, rule in (("npm test", "Bash(npm test *)"), ("npm run lint", "Bash(npm run lint)"),
+                              ("npm run build && npm test", "Bash(npm test *)")):
+            with self.subTest(command=command):
+                result = self.check(bash(command))
+                self.assertEqual((result["decision"], result["rule"], result["reason"]),
+                                 ("deny", rule, policy.ASK_OWNER))
+        self.assertEqual(self.check(bash("npm run build"))["decision"], "allow")
 
-    def test_step_6_ask_names_the_owner_each_time(self):
+    def test_ask_names_the_owner_each_time(self):
         self.rules(ask=["Bash(npm test *)"])
         result = self.check(bash("npm test"))
         self.assertEqual((result["decision"], result["reason"]), ("deny", "needs the owner each time"))
@@ -200,7 +205,7 @@ class Policy(unittest.TestCase):
         self.assertEqual(self.check(call, servers=servers)["decision"], "deny")
 
     def test_every_part_must_be_allowed(self):
-        self.rules(allow=["Bash(npm test *)", "Bash(git status *)"], ask=["Bash(npm test *)"])
+        self.rules(allow=["Bash(npm test *)", "Bash(git status *)"])
         self.assertEqual(self.check(bash("git status && npm test | git status\nnpm test"))["decision"], "allow")
         self.assertEqual(self.check(bash("npm test && npm install"))["decision"], "deny")
         self.assertEqual(self.check(bash("npm test ; sudo echo hi"))["rule"], "never-list")

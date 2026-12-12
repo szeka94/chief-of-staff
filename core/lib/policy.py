@@ -553,13 +553,17 @@ def check(home: Path, name: str, role: str, call: dict, *, cwd: Path, user_home:
                 return _result("allow", rule, "one-call grant from the owner")
             return _result("deny", rule, reason)
     local, defaults = _local(home, name), _defaults(home)
-    # 3. A deny in either file wins over every ordinary grant or allow.
+    # 3. A deny in either file wins over ask, grants and allow.
     for rule in _rules(local, role, "deny") + _rules(defaults, role, "deny"):
         if any(_matches(rule, tool, part, cwd, user_home, "deny", servers) for part in parts):
             return _result("deny", rule, "denied by policy")
     # 4. A signed grant for a call not on the never-list still cannot override deny.
     if _use_owner_grant(*owner, local=local):
         return _result("allow", "owner", "one-call grant from the owner")
+    # 5. An ask on any part requires the owner's exact-call approval, even with a broad allow.
+    for rule in _rules(local, role, "ask") + _rules(defaults, role, "ask"):
+        if any(_matches(rule, tool, part, cwd, user_home, "ask", servers) for part in parts):
+            return _result("deny", rule, ASK_OWNER)
     active = [g for g in local.get("grants", []) if _for_session(g, role, agent, session, now)]
     grants = [g["rule"] for g in active if "call" not in g]
     allow = _rules(local, role, "allow")
@@ -572,7 +576,7 @@ def check(home: Path, name: str, role: str, call: dict, *, cwd: Path, user_home:
             local_servers = set(mcp_servers(cwd / ".mcp.json")) | set(mcp_servers(ini.folder / ".mcp.json"))
         if tool.server in local_servers:
             default = [*default, f"mcp__{tool.server}__*"]
-    # 5. Grants, then allow rules. Each part needs its own coverage.
+    # 6. Grants, then allow rules. Each part needs its own coverage.
     matched = []
     uncovered = []
     for part in parts:
@@ -589,10 +593,6 @@ def check(home: Path, name: str, role: str, call: dict, *, cwd: Path, user_home:
         rule = _use_once(home, name, role, agent, session, call_key(cwd, call), now)
         if rule:
             return _result("allow", rule, "one-call grant")
-    # 6. Ask applies only to the parts still uncovered.
-    for rule in _rules(local, role, "ask") + _rules(defaults, role, "ask"):
-        if any(_matches(rule, tool, part, cwd, user_home, "ask", servers) for part in uncovered):
-            return _result("deny", rule, ASK_OWNER)
     # 7. Fail closed.
     return _result("deny", "", "no rule allows this call")
 

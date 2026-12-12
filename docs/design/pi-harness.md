@@ -319,13 +319,11 @@ policies/
    owner for exactly this call (step 4), which overrides the never-list once. The never-list blocks
    everything except a verifiable owner click.
 3. `deny` rules.
-4. A one-use grant for exactly this call (see [The owner](#the-owner-in-plain-words)). **Inactive
-   until P6 defines the signed grant record:** until then, check returns deny for never-list calls
-   (no grant exists to read), and this step is a documented no-op.
-5. Grants that haven't expired, then `allow` rules: allowed. **This wins over `ask`:** if an allow
-   rule or an unexpired grant matches, the call runs without asking.
-6. `ask` rules: treated as denied, with the reason "needs the owner each time". Applies only to
-   calls no allow rule or grant covered.
+4. A signed one-use grant from the owner for exactly this call (see [The owner](#the-owner-in-plain-words)).
+5. `ask` rules: if any part matches, the call is denied with "needs the owner each time", even
+   when an `allow` rule or ordinary grant also matches.
+6. Grants that haven't expired, then `allow` rules: each part needs coverage. A reviewer's
+   exact-call grant can cover the call if it would otherwise be denied for lack of coverage.
 7. Anything else: **denied.**
 
 A compound shell command is split, and every part must be allowed. A command that can't be split
