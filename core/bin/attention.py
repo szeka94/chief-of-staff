@@ -57,6 +57,7 @@ import attention  # noqa: E402
 import dispatch  # noqa: E402
 import instance  # noqa: E402
 import paths
+import place
 from herdr import HerdrError, clean_env  # noqa: E402
 
 CODE = paths.ROOT
@@ -68,35 +69,16 @@ def herdr_home() -> Path:
     return attention.herdr_home()
 
 
-def install_mod(target: Optional[Path] = None) -> str:
-    """Link mods/attention to this home's core/herdr/attention: never over a folder, or a link to
-    anything but an attention mod (another clone's is repointed). Then reload it, always: Herdr
-    reads a mod again only when its own folder entry changes, so `touch -h` the link."""
-    target = target or herdr_home() / "mods" / "attention"
-    if not target.parent.parent.is_dir():
-        return f"no Herdr home at {target.parent.parent}: nothing to do"
-    if target.is_symlink():
-        current = os.readlink(target)
-        if Path(current) == MOD:
-            os.utime(target, follow_symlinks=False)
-            attention.make_token(attention.token_path(target.parent.parent))
-            return f"{target} -> {MOD} already; reloaded"
-        if not current.rstrip("/").endswith("core/herdr/attention"):
-            raise SystemExit(f"attention: {target} links to {current}, not an attention mod; left it alone")
-        target.unlink()
-    elif target.exists():
-        raise SystemExit(f"attention: {target} is a folder of its own; left it alone")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.symlink_to(MOD)
-    os.utime(target, follow_symlinks=False)
-    attention.make_token(attention.token_path(target.parent.parent))
-    return f"linked {target} -> {MOD}; reloaded"
+def install_mod(target: Path | None = None, *, home: Path | None = None) -> str:
+    """Wire and reload the Attention panel in this home's Herdr window."""
+    home = (home or instance.default_home(called=__file__)).absolute()
+    return attention.install_mod(home, target or place.current(home).herdr_home / "mods" / "attention")
 
 
 def check_mod(home: Path, herdr: Optional[Path] = None) -> Tuple[List[str], bool]:
     """What `install-mod --check` says, and whether all is well: where the mod links, whether that is
     this home (and a manager's), whether its version is this CLI's, and what the panel last reported."""
-    link = attention.mod_link(home, herdr)
+    link = attention.mod_link(home.absolute(), herdr or place.current(home).herdr_home)
     if not link["installed"]:
         return [f"link:     {link['link']} isn't there: run install-mod here"], False
     good = True
@@ -105,7 +87,7 @@ def check_mod(home: Path, herdr: Optional[Path] = None) -> Tuple[List[str], bool
         lines.append("home:     that folder doesn't exist: Herdr runs the panel from memory until it fails; "
                      "run install-mod in the manager's home")
         good = False
-    elif not link["ours"]:
+    elif not link["link_ours"]:
         lines.append(f"home:     another checkout, not this home ({home}): run install-mod in the manager's home")
         good = False
     else:
@@ -115,6 +97,9 @@ def check_mod(home: Path, herdr: Optional[Path] = None) -> Tuple[List[str], bool
         except ValueError as exc:
             lines.append(f"home:     this home, but {exc}")
             good = False
+    if link["pointer_problem"]:
+        lines.append(f"pointer:  {link['pointer_problem']}: run install-mod in the manager's home")
+        good = False
     if link["exists"]:
         mod = attention.mod_protocol(Path(link["target"])) or 1
         agree = mod == attention.PROTOCOL
@@ -408,7 +393,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                 lines, good = check_mod(home)
                 print("\n".join(lines))
                 return 0 if good else 1
-            print(install_mod())
+            print(install_mod(home=home))
             return 0
         if args.command == "version":
             out = {"protocol": attention.PROTOCOL, "home": str(home), "code": str(CODE)}

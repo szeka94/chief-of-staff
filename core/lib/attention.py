@@ -95,6 +95,8 @@ def queue_dir(home: Optional[Path] = None) -> Path:
 PROTOCOL = 5
 HEALTH = ".health.json"                  # in the queue: what the panel last saw (written by the mod)
 MOD_PROTOCOL = re.compile(r"^const PROTOCOL = (\d+);", re.M)
+MOD_FOLDER = Path("core/herdr/attention")
+MOD_POINTER = "cos-home"
 
 
 def check_home(home: Path) -> None:
@@ -139,19 +141,57 @@ def mod_protocol(folder: Path) -> Optional[int]:
     return int(m.group(1)) if m else None
 
 
-def mod_link(home: Path, herdr: Optional[Path] = None) -> dict:
-    """Where Herdr's attention mod comes from: {link, installed, target, exists, ours}. `ours` is
-    true when it is `home`'s own core/herdr/attention."""
-    link = (herdr or herdr_home()) / "mods" / "attention"
-    out = {"link": str(link), "installed": link.is_symlink() or link.exists(), "target": "",
-           "exists": False, "ours": False}
-    if not out["installed"]:
-        return out
-    out["target"] = os.path.normpath(os.path.join(link.parent, os.readlink(link))) if link.is_symlink() else str(link)
-    out["exists"] = link.is_dir()
-    mine = home / "core" / "herdr" / "attention"
-    out["ours"] = out["exists"] and link.resolve() == mine.resolve()
-    return out
+def _mod_pointer_problem(path: Path, home: Path) -> str:
+    try:
+        value = path.read_text(encoding="utf-8").removesuffix("\n")
+    except FileNotFoundError:
+        return ""  # the panel reads the link instead
+    except (OSError, ValueError) as exc:
+        return f"{path} can't be read: {exc}"
+    if not value.startswith("/") or "\n" in value or "\0" in value:
+        return f"{path} must name one absolute home path"
+    return "" if Path(value) == home else f"{path} points to {value}, not this home ({home})"
+
+
+def mod_link(home: Path, herdr: Path) -> dict:
+    """Inspect the one-hop mod link and optional home pointer without following core links."""
+    link = herdr / "mods" / "attention"
+    target = Path(os.path.normpath(link.parent / link.readlink())) if link.is_symlink() else link
+    exists = link.is_dir()
+    link_ours = exists and target == home / MOD_FOLDER
+    problem = _mod_pointer_problem(herdr / MOD_POINTER, home)
+    return {"link": str(link), "installed": link.is_symlink() or link.exists(), "target": str(target),
+            "exists": exists, "ours": link_ours and not problem, "link_ours": link_ours, "pointer_problem": problem}
+
+
+def _write_mod_pointer(path: Path, home: Path) -> None:
+    if not re.fullmatch(r"/[^\r\n\0]*", str(home)):
+        raise ValueError("the Attention mod's home must be one absolute path")
+    with tempfile.TemporaryDirectory(dir=path.parent) as folder:
+        tmp = Path(folder) / path.name
+        tmp.write_text(f"{home}\n", encoding="utf-8")
+        tmp.replace(path)
+
+
+def install_mod(home: Path, target: Path) -> str:
+    """Write the panel's home and link its mod without replacing unrelated entries."""
+    herdr = target.parent.parent
+    mod = home / MOD_FOLDER
+    if not herdr.is_dir():
+        return f"no Herdr home at {herdr}: nothing to do"
+    current = target.readlink() if target.is_symlink() else None
+    if current is not None and not current.as_posix().endswith(str(MOD_FOLDER)):
+        raise SystemExit(f"attention: {target} links to {current}, not an attention mod; left it alone")
+    if current is None and target.exists():
+        raise SystemExit(f"attention: {target} is a folder of its own; left it alone")
+    _write_mod_pointer(herdr / MOD_POINTER, home)
+    if current != mod:
+        target.unlink(missing_ok=True)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.symlink_to(mod)
+    os.utime(target, follow_symlinks=False)  # reload after the pointer is ready
+    make_token(token_path(herdr))
+    return f"{target} -> {mod} already; reloaded" if current == mod else f"linked {target} -> {mod}; reloaded"
 
 
 def now_iso(now: Optional[datetime.datetime] = None) -> str:

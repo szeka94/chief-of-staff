@@ -36,9 +36,8 @@
 // While Discuss is open the agent may raise the item again with the same key: the queue is watched,
 // and the item shown is read again, keeping what was picked and typed.
 //
-// The mod draws only: every read and write is core/bin/attention.py, found from where this mod's
-// folder links to (bin/manager links ~/.config/herdr-app/mods/attention to the home's
-// core/herdr/attention). If the queue can't be read it says "unknown", never "all clear".
+// The mod uses the CLI in the home named by Herdr's cos-home file, or by the mod link if there
+// is no pointer. If the queue can't be read it says "unknown", never "all clear".
 //
 // Failures are loud. Herdr runs this file from memory, so after a pull or a moved link without a
 // reload it can be another release than the CLI: PROTOCOL below is checked against the CLI's
@@ -132,6 +131,23 @@ function store(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* fine: not remembered */ }
 }
 
+async function panelHome() {
+  const pointer = await readTextFile(`${appHome()}/cos-home`);
+  if (pointer !== null) {
+    const home = pointer.replace(/\r?\n$/, "");
+    if (!home.startsWith("/") || /[\r\n\0]/.test(home)) throw new Error("cos-home must name one absolute home path");
+    return home;
+  }
+  const mods = `${appHome()}/mods`;
+  const r = await exec("readlink", [`${mods}/${NAME}`]);
+  const dir = r.stdout.replace(/\n$/, "").replace(/\/+$/, "");
+  const target = dir.startsWith("/") ? dir : `${mods}/${dir}`;
+  if (r.code !== 0 || !target.endsWith("/core/herdr/attention")) {
+    throw new Error("this mod isn't linked from a chief-of-staff home (run core/bin/attention.py install-mod there)");
+  }
+  return target.slice(0, -"/core/herdr/attention".length) || "/";
+}
+
 export default class Attention extends View {
   init(_props, cx) {
     const p = props() || {};
@@ -159,19 +175,13 @@ export default class Attention extends View {
     this.fresh = Date.now() - (Number(p.opened) || 0) < FRESH_MS;     // just opened, not restarted
     this.reset();
     let found;
-    // Every CLI call waits for this: the CLI is found (or why not) only after a readlink, and a pane
-    // opened from the section asks for its item at once.
+    // Every CLI call waits for the home lookup: a pane opened from the section asks for its item at once.
     this.ready = new Promise((resolve) => { found = resolve; });
     if (checking()) { found(); return; }
     this.mine = null;           // the pane: {space, tab, pane} it is, learnt while it is drawn (render)
     cx.spawn(async (cx) => {
       try {
-        const r = await exec("readlink", ["-f", `${appHome()}/mods/${NAME}`]);
-        const dir = r.stdout.trim();
-        if (!/\/core\/herdr\/attention$/.test(dir)) {
-          throw new Error("this mod isn't linked from a chief-of-staff home (run core/bin/attention.py install-mod there)");
-        }
-        this.home = dir.replace(/\/core\/herdr\/attention$/, "");
+        this.home = await panelHome();
         this.cli = `${this.home}/core/bin/attention.py`;
       } catch (e) {
         this.unknown = String(e?.message ?? e);

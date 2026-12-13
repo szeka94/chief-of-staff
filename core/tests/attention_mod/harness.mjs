@@ -2,6 +2,7 @@
 // buttons, and prints what happened as JSON (test_attention_mod.py asserts on it).
 //
 //   node harness.mjs <scenario>
+//   node harness.mjs home <temp Herdr home>
 //
 // The point is Herdr's two contexts (gpui-kit.d.ts, Context and AsyncContext): the cx a click
 // handler gets is good only until the handler returns, then every use throws a stale-context
@@ -174,6 +175,7 @@ const SCENARIOS = {
   },
   async close(v) { await press(v, "attention-close"); },
   async refresh(v) { await press(v, "attention-refresh"); },
+  async home() {},  // only the initial lookup and list
 };
 
 const name = process.argv[2];
@@ -181,7 +183,8 @@ if (!SCENARIOS[name]) {
   console.error(`scenarios: ${Object.keys(SCENARIOS).join(", ")}`);
   process.exit(2);
 }
-const view = await start(name === "refresh" ? { part: "sidebar" } : {});
+if (name === "home") world.fixture = process.argv[3];
+const view = await start(["refresh", "home"].includes(name) ? { part: "sidebar" } : {});
 const setup = world.calls.length;
 await SCENARIOS[name](view);
 console.log(JSON.stringify({
@@ -193,4 +196,5 @@ console.log(JSON.stringify({
   selected: view.selected,
   discussing: view.discussing,
   errors,
+  ...(name === "home" ? { commands: world.commands, unknown: view.unknown } : {}),
 }));
