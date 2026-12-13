@@ -9,7 +9,6 @@ import re
 import sys
 import tempfile
 import uuid
-from collections import deque
 from pathlib import Path
 
 CORE = Path(__file__).resolve().parents[3]
@@ -18,50 +17,12 @@ sys.path.insert(0, str(CORE / "lib"))
 import harness  # noqa: E402
 import instance  # noqa: E402
 import place
+from launch_args import WARN, arguments
 
-CHANNELS = "--dangerously-load-development-channels"
-VALUES = {"--settings", "--agent", "--add-dir", "--resume", "--session-id",
-          "--append-system-prompt", "--model", "--permission-mode"}
-LISTS = {"--mcp-config", "--tools", "--allowedTools", "--disallowedTools", CHANNELS}
-FLAGS = {"--continue", "-p", "--print", "--chrome", "--fork-session"}
-OPTIONAL = {"--teleport", "--from-pr"}
-WARN = {"--chrome", CHANNELS, "--teleport", "--from-pr", "--fork-session"}
 IMPORT = re.compile(r"`+[^`]*`+|(?<![\w@])@([^\s`<>()]+)")
 COMPACT_IM = ('The context was just compacted: load the initiative-manager skill and follow its '
               '"Starting" part.')
 COMPACT_AGENT = 'The context was just compacted: read your brief and records, then carry on where you left off.'
-
-
-def arguments(argv):
-    """(option, its values), keeping prompts and refusing unrecognised switches."""
-    rest = deque(argv)
-    while rest:
-        arg = rest.popleft()
-        if arg == "--":
-            yield "", [arg, *rest]
-            return
-        if not arg.startswith("-"):
-            yield "", [arg]
-            continue
-        flag, eq, inline = arg.partition("=")
-        if flag in VALUES:
-            if not eq and (not rest or rest[0].startswith("--")):
-                raise ValueError(f"{flag} needs a value")
-            yield flag, [inline if eq else rest.popleft()]
-        elif flag in LISTS or flag in OPTIONAL:
-            values = [inline] if eq else []
-            # The attached form takes one value, so cos can append a task after it.
-            while not eq and rest and not rest[0].startswith("-"):
-                values.append(rest.popleft())
-                if flag in OPTIONAL:
-                    break
-            if flag == "--mcp-config" and not values:
-                raise ValueError(f"{flag} needs a value")
-            yield flag, values
-        elif flag in FLAGS and not eq:
-            yield flag, []
-        else:
-            raise ValueError(f"unknown argument {arg!r}; remove it from the launcher or choose Claude Code")
 
 
 def absolute(text: str, folder: Path, home: Path) -> Path:

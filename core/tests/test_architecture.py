@@ -24,6 +24,10 @@ PACKAGE_LAYERS: dict[str, dict[str, str]] = {
         "manifest": "store",
         "seed": "store",
         "preflight": "logic",
+        "mcp_client": "logic",
+        "play": "logic",
+        "standin": "service",
+        "standin_io": "service",
         "cli": "service",
     },
     "hubtools": {

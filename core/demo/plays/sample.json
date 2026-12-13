@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "role": "im.shop",
+  "bridge": "claude",
+  "rules": [
+    {"id": "boot", "when": {"input": "first"}, "do": [{"say": "Ready for shop."}]},
+    {"id": "on-ping", "when": {"input": "push", "kind": "fyi", "text": "^Ping"}, "do": [{"call": {"name": "status", "arguments": {}}}, {"expect": {"contains": "shop", "is_error": false}}]}
+  ]
+}
