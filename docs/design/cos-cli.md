@@ -3,6 +3,12 @@
 A design record: what `cos` and its hub do, and why. The guide (sections 13 and 14) says how to
 use them.
 
+## Status
+
+The initiative CLI and hub commands are built. Herdr has been used to check that a detached
+restart can outlive its calling tab. Running the demo's worker open-and-close beat in a live
+window still waits for the owner on a display.
+
 ## Why
 
 Without it, every initiative starts differently: `shop --local --gui --no-apps`, `claude-shop`,

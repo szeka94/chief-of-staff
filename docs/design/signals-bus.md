@@ -3,9 +3,10 @@
 ## Status
 
 Design for the Signals bus track (`B1`–`B9`, `I1`, `I2`, `TB`) of the Vision build. Read beside
-`docs/design/vision.md`; where the two disagree, `vision.md` wins. Nothing in this file is built
-yet. Names in examples are made up: the owner is Ann; her initiatives are `shop`, `blog` and
-`acme`.
+`docs/design/vision.md`; where the two disagree, `vision.md` wins. The classic watch is built;
+B1–B9, I1, I2 and TB are not built in this checkout. Enabling the bus and its service on a real
+home waits for the owner after the bus is built. Names in examples are made up: the owner is Ann;
+her initiatives are `shop`, `blog` and `acme`.
 
 ## Why
 

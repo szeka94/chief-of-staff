@@ -1,6 +1,7 @@
 # chief-of-staff: how the manager works, and how to extend it
 
-This is the long explanation. The README has the short one and the setup steps.
+This is the long explanation. The README has the short one and the setup steps. To try the
+system on a made-up portfolio with scripted agents, run `./bin/demo` (see [docs/DEMO.md](DEMO.md)).
 
 > Sections marked *(coming in step N)* describe parts that are not built yet.
 

@@ -5,7 +5,11 @@ decided, and why. It is written before the code. Whoever builds a part of it rea
 section here first, and looks things up here instead of guessing. Where the code turns out to
 disagree with this file, stop and say so; don't quietly pick one.
 
-Status: P0–P7 built. Live trials and the OS sandbox remain for later. Build order, and "not here" and "done when" for each phase: [Build order](#build-order).
+## Status
+
+P0–P7 built. The demo exercises pi permission review with scripted stand-ins. Trials with a live
+pi worker and initiative manager wait for the owner; the OS sandbox is not built. See
+[Build order](#build-order) for what each phase leaves alone and how it is checked.
 
 ## Why
 

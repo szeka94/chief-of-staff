@@ -6,8 +6,11 @@ instead of guessing. Where this file disagrees with `docs/design/vision.md`, `vi
 
 ## Status
 
-Designed; D1–D5 and TB, TH, TS, TP not yet built. Headless tour runs and stand-in window tests run
-unattended in the build box; opening a real Herdr window waits for the owner on a display.
+D1–D4 built (the demo home, scripted stand-in, headless tour and demo window). The D5 guide
+covers the beats in this checkout (`010`–`050`, `990`); D5 is waiting on TP and a way to ship the
+news note without notifying unchanged homes. TB, TH, TS and TP are not built in this checkout.
+The headless tour and stand-in window tests run unattended in the build box. Opening a real
+Herdr window (`./bin/demo`, `./bin/demo tour --auto`) waits for the owner on a display.
 
 ## Why
 

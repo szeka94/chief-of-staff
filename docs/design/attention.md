@@ -3,6 +3,12 @@
 A design record: what Attention is, the item format, and the decisions behind it. The guide
 (section 15) says how to use it.
 
+## Status
+
+The Attention panel and raise, answer, relay and Discuss flows are built. Discuss was tried in
+Herdr with throwaway shells; running the demo's Attention beat in a live window still waits
+for the owner on a display.
+
 ## Why
 
 Agents need the owner for a handful of things: review a design, allow a merge, look at an error a
