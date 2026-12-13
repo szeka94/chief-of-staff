@@ -21,7 +21,8 @@ def write_json(path: Path, data: Mapping[str, object]) -> None:
         temporary.replace(path)
 
 
-def _read(path: Path) -> dict[str, object]:
+def read_record(path: Path) -> dict[str, object]:
+    """Read a local JSON object without following a symlink at the record."""
     if not stat.S_ISREG(path.lstat().st_mode):
         raise ValueError(f"{path}: expected a regular file")
     data: object = json.loads(path.read_text(encoding="utf-8"))
@@ -33,7 +34,7 @@ def _read(path: Path) -> dict[str, object]:
 def read_marker(demo_dir: Path) -> Marker | None:
     """Read a local marker, returning None only when it is absent."""
     try:
-        return parse_marker(_read(demo_dir / ".cos-demo"))
+        return parse_marker(read_record(demo_dir / ".cos-demo"))
     except FileNotFoundError:
         return None
 
@@ -54,7 +55,7 @@ def _entry(item: object) -> OutsideEntry:
 
 def load_manifest(demo_dir: Path) -> Manifest:
     """Read a journal only when it belongs to this demo folder."""
-    data = _read(demo_dir / "manifest.json")
+    data = read_record(demo_dir / "manifest.json")
     marker = parse_marker(data)
     outside = data.get("outside")
     if marker.directory != demo_dir or not isinstance(outside, list):
@@ -112,3 +113,18 @@ def remove_outside(manifest: Manifest, allowed: Mapping[str, Path]) -> list[Path
         else:
             path.unlink()
     return owned
+
+
+def forget_absent(demo_dir: Path, kind: str, target: Path) -> None:
+    """Release a journal slot after its path has gone, so it can be reserved again."""
+    if target.exists() or target.is_symlink():
+        raise ValueError(f"outside path still exists: {target}")
+    manifest = load_manifest(demo_dir)
+    entries = tuple(entry for entry in manifest.outside if (entry.kind, entry.path) != (kind, target))
+    if entries != manifest.outside:
+        write_json(demo_dir / "manifest.json", Manifest(manifest.marker, entries).data())
+
+
+def verify_outside(manifest: Manifest, allowed: Mapping[str, Path]) -> set[Path]:
+    """Return existing, verified outside paths without removing any."""
+    return {entry.path for entry in manifest.outside if _verify(entry, allowed)}

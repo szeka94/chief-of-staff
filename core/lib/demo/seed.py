@@ -8,6 +8,7 @@ import subprocess
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from shutil import rmtree
 
 
 @dataclass(frozen=True)
@@ -52,6 +53,14 @@ def _link_home(home: Path, root: Path) -> None:
 
 def materialize(paths: SeedPaths, key: str) -> None:
     """Copy the seed, expand its path tokens and wire the homes to ROOT."""
+    _materialize_homes(paths, key)
+    (paths.demo_dir / "os-home").mkdir(mode=0o700)
+    launchers = paths.demo_dir / "bin"
+    launchers.mkdir()
+    (launchers / "claude").symlink_to(paths.root / "core/demo/bin/claude")
+
+
+def _materialize_homes(paths: SeedPaths, key: str) -> None:
     _copy(paths.root / "core" / "demo" / "seed", paths.demo_dir, _tokens(paths, key))
     home = paths.demo_dir / "home"
     _link_home(home, paths.root)
@@ -62,10 +71,6 @@ def materialize(paths: SeedPaths, key: str) -> None:
         agents = initiative / ".claude" / "agents"
         agents.mkdir()
         (agents / "initiative-manager.md").symlink_to("../../mission.md")
-    (paths.demo_dir / "os-home").mkdir(mode=0o700)
-    launchers = paths.demo_dir / "bin"
-    launchers.mkdir()
-    (launchers / "claude").symlink_to(paths.root / "core/demo/bin/claude")
 
 
 def init_shop(paths: SeedPaths, env: Mapping[str, str]) -> None:
@@ -76,3 +81,16 @@ def init_shop(paths: SeedPaths, env: Mapping[str, str]) -> None:
     clean["GIT_CONFIG_GLOBAL"] = str(paths.demo_dir / "os-home" / ".gitconfig")
     for args in (["init", "--quiet", "--template="], ["config", "--local", "user.email", "ann@example.invalid"]):
         subprocess.run(["git", *args], cwd=shop, env=clean, check=True, capture_output=True, text=True)
+
+
+def reset_state(paths: SeedPaths, key: str, env: Mapping[str, str]) -> None:
+    """Restore the seed, retaining the envelope's window, links to launchers and ownership."""
+    directory = paths.demo_dir
+    for name in ("home", "work", "feed", "cues", "log", "sessions", "tour.json"):
+        target = directory / name
+        if not target.is_symlink() and target.is_dir():
+            rmtree(target)
+        else:
+            target.unlink(missing_ok=True)
+    _materialize_homes(paths, key)
+    init_shop(paths, env)

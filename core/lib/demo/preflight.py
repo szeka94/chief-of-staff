@@ -12,7 +12,7 @@ from typing import cast
 
 import place
 
-from .manifest import read_marker
+from .manifest import read_marker, read_record
 from .model import MachineContext, Marker, derive_key
 
 _PREFIXES = ("HC_", "HERDR_", "CLAUDE", "TMUX", "SSH_")
@@ -159,7 +159,12 @@ def _demo_place(marker: Marker, ctx: MachineContext, *, owned: bool) -> place.Pl
     session = f"cos-{marker.key}"
     if owned and (actual.key, actual.hc_session, actual.herdr_home) != (marker.key, session, herdr):
         raise ValueError("manager settings do not name the demo place")
-    hub = actual.hub_dir.parent.resolve() / f"cos-hub-{marker.key}"
+    base = (
+        actual.hub_dir.parent
+        if env.get("XDG_RUNTIME_DIR") or env.get("XDG_STATE_HOME")
+        else (directory / "os-home/.local/state")
+    )
+    hub = base.resolve() / f"cos-hub-{marker.key}"
     return place.Place(home, marker.key, session, herdr, hub, f"@{marker.key}")
 
 
@@ -177,7 +182,7 @@ def check_target(demo_dir: Path, ctx: MachineContext, *, must_exist: bool = Fals
     _disjoint(selected.herdr_home.resolve(), live | herdr)
     if selected.herdr_home.is_symlink():
         raise ValueError("demo Herdr home must not follow a link")
-    primary_hub = selected.hub_dir.with_name("cos-hub").resolve()
+    primary_hub = place.load(ctx.root, env=_clean(ctx), user_home=ctx.user_home).hub_dir.with_name("cos-hub").resolve()
     if value := ctx.env.get("COS_HUB_DIR"):
         live.add(_absolute(value, ctx))
     _disjoint(demo_dir, {primary_hub})
@@ -199,3 +204,31 @@ def install_path_guard(guard_dir: Path, *, skip: Sequence[str] = ()) -> str:
 def guard_leaks(guard_dir: Path) -> list[str]:
     """List the executables reached through the guard instead of the driver."""
     return sorted(path.stem for path in guard_dir.glob("*.called"))
+
+
+def check_stop_allowed(resolved: ResolvedDemo) -> bool:
+    """Prove the session before stopping; a missing lease authorizes no Herdr calls."""
+    marker, selected = resolved.marker, resolved.place
+    if not resolved.owned or (selected.key, selected.hc_session, selected.herdr_home) != (
+        marker.key,
+        f"cos-{marker.key}",
+        marker.directory / ".herdr",
+    ):
+        raise ValueError("refusing to stop a non-demo session")
+    try:
+        lease = read_record(marker.directory / "window.json")
+    except FileNotFoundError:
+        return False
+    if type(lease.get("version")) is not int or lease != window_lease(resolved):
+        raise ValueError("window lease does not name the demo place")
+    return True
+
+
+def window_lease(resolved: ResolvedDemo) -> dict[str, object]:
+    """Return the versioned local lease for this demo window and session."""
+    return {
+        "version": 1,
+        "key": resolved.marker.key,
+        "hc_session": resolved.place.hc_session,
+        "herdr_home": str(resolved.place.herdr_home),
+    }

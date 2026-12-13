@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Manager (demo)
+Comment=Open the scripted chief-of-staff demo in its own Herdr window
+Exec={{root}}/bin/demo up --dir {{demo}}
+Icon=herdr-app
+Terminal=false
+Categories=Office;

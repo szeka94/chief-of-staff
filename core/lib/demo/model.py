@@ -276,6 +276,7 @@ class Beat:
 
 _CUE_FIELDS = {
     "agent_cue": {"agent", "name"},
+    "advance_clock": {"seconds"},
     "owner_answer": {"title_contains", "choice"},
 }
 _CHECK_FIELDS = {
@@ -290,6 +291,9 @@ _CHECK_FIELDS = {
 
 
 def _beat_field(key: str, value: object) -> None:
+    if key == "seconds":
+        seconds(value)
+        return
     if key == "names" and isinstance(value, list):
         for item in value:
             string(item)

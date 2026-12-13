@@ -31,6 +31,9 @@ PACKAGE_LAYERS: dict[str, dict[str, str]] = {
         "tour": "service",
         "standin": "service",
         "standin_io": "service",
+        "window": "service",
+        "window_proc": "service",
+        "window_tour": "service",
         "cli": "service",
     },
     "hubtools": {

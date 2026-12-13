@@ -22,7 +22,7 @@ from .beats import CheckContext, load_beats, verify_after
 from .herdr_mem import MemoryHerdr, StepClock
 from .manifest import write_json
 from .mcp_client import ToolReply
-from .model import Beat, CueFile, MachineContext, Manifest, TerminalPlace, name_token, object_data, string
+from .model import Beat, CueFile, MachineContext, Manifest, TerminalPlace, name_token, object_data, seconds, string
 from .play import PlayRunner, write_cue
 from .preflight import ResolvedDemo, check_target, guard_leaks, install_path_guard
 from .seed import SeedPaths, init_shop, materialize
@@ -286,6 +286,8 @@ class _Tour:
         for cue in beat.cue:
             if cue["op"] == "owner_answer":
                 self._answer(string(cue["title_contains"]), string(cue["choice"]))
+            elif cue["op"] == "advance_clock":
+                self.clock.advance(seconds(cue["seconds"]))
             else:
                 self.sequence += 1
                 name, role = name_token(cue["name"]), name_token(cue["agent"])
