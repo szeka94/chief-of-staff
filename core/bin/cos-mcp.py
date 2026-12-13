@@ -52,6 +52,7 @@ import hub  # noqa: E402
 import initiative as ini_lib  # noqa: E402
 import instance  # noqa: E402
 import paths
+import place
 import policy  # noqa: E402
 import watch  # noqa: E402
 from herdr import Herdr, HerdrError  # noqa: E402
@@ -91,13 +92,15 @@ class Hub:
                  spool: Optional["hub.Spool"] = None, now: Callable[[], float] = time.time) -> None:
         self.inst = instance.load(home)
         self.manager_home = home if self.inst.kind == "manager" else self.inst.parent
-        self.herdr = herdr if herdr is not None else Herdr()
+        self.place = place.current(self.manager_home)
+        self.herdr = herdr if herdr is not None else Herdr(self.place)
+        me = self.place.terminal(me, os.environ)
         self.notify = notify or (lambda content, meta: None)
         self.sleep, self.clock, self.poll, self.now = sleep, clock, poll, now
         self.me, self.channel, self.opened_by = me, channel, opened_by
         self.initiative = initiative  # an agent's, given at its start (an Attention assistant's)
         self.role = role
-        self.spool = spool or hub.Spool(hub.default_spool())
+        self.spool = spool or hub.Spool(hub.default_spool(self.place))
         self.claude_session = os.environ.get("CLAUDE_CODE_SESSION_ID")
         self.bridge_session = self.claude_session is None and os.environ.get("COS_HARNESS") == "pi"
         self.review_tool_enabled = self.bridge_session
@@ -813,7 +816,7 @@ class Hub:
                 rid, behavior = v["request_id"], v["behavior"]
                 good = (rid in self.prompts and behavior in ("allow", "deny") and isinstance(v.get("mac"), str)
                         and hmac.compare_digest(v["mac"], attention.verdict_mac(
-                            attention.read_token(), self.pid, rid, behavior)))
+                            attention.read_token(self.place.herdr_home / attention.TOKEN), self.pid, rid, behavior)))
             except (OSError, ValueError, KeyError, TypeError):
                 good = False
             claimed.unlink()
@@ -957,7 +960,8 @@ class Hub:
             raise Refused(f"{initiative} has a tab {tab!r} running already (list_agents); pick another name")
         part = ini_lib.Part(tab)
         part.launcher = " ".join([ini.launcher] + [shlex.quote(a) for a in
-                                                   hub.claude_args(self.manager_home, opened_by=self.me)])
+                                                   hub.claude_args(
+                                                       self.manager_home, opened_by=self.me, at=self.place)])
         part.task, part.tab = task, tab
         part.folder = Path(os.path.expanduser(folder)).resolve() if folder else ini.folder
         part.env = dict(ini.env)
@@ -1033,7 +1037,7 @@ class Hub:
             argv = cos_cli.Cos(self.manager_home, herdr=self.herdr).part_argv(ini, part) + ["--resume", session]
             argv = harness_lib.wrap(argv, choice, ini.name)
         self.herdr.do("tab.close", {"id": a.tab_id, "confirmed": True})
-        spec = dict(argv=argv, folder=str(folder), focus=False)
+        spec = {"argv": self.place.argv(argv, self.manager_home), "folder": str(folder), "focus": False}
         after = self.herdr.snapshot()
         still_here = any(s.get("id") == a.space_id for s in after.spaces)
         old_spaces = {s.get("id") for s in after.spaces}
@@ -1387,7 +1391,7 @@ def main(argv=None) -> int:
         return 1
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))     # Claude Code ending us: unregister first
     registered = False
-    if me and h.herdr.available():
+    if h.me and h.herdr.available():
         try:
             h.register()
             registered = True

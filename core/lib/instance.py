@@ -52,11 +52,16 @@ import datetime
 import hashlib
 import os
 import re
+import typing
+from importlib import import_module
 from pathlib import Path
 from typing import Dict, List, Optional
 
 import paths
 from flat_toml import loads
+
+if typing.TYPE_CHECKING:
+    import place
 
 KINDS = ("manager", "initiative")
 ENTRY_KINDS = {"outbox": ("report", "escalation", "decision"), "inbox": ("task", "ticket")}
@@ -199,14 +204,23 @@ def write_entry(folder: Path, kind: str, initiative: str, title: str, body: str,
     return path
 
 
-def hub_dir() -> Path:
-    """The hub's queue and ledger (core/lib/hub.py), per user. Not in $TMPDIR: macOS deletes files
-    there after three days, and a hub that loses its ledger sends old mailbox entries again."""
+def hub_dir(at: place.Place | None = None) -> Path:
+    """The place's spool, or the one exported to this helper by its caller."""
+    if at is not None:
+        return at.hub_dir
+    if os.environ.get("COS_HUB_DIR"):
+        return import_module("place").ambient_hub()
     run = os.environ.get("XDG_RUNTIME_DIR")
     if run:
         return Path(run) / "cos-hub"
     state = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
     return Path(state) / "cos-hub"
+
+
+def place_for(home: Path) -> place.Place:
+    """An initiative manager uses its portfolio manager's machine resources."""
+    inst = load(home)
+    return import_module("place").current(inst.parent if inst.kind == "initiative" and inst.parent else home)
 
 
 def ledger_name(key: str) -> str:

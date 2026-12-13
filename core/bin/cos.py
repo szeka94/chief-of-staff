@@ -35,6 +35,8 @@ import signal
 import subprocess
 import sys
 import time
+from functools import cached_property
+from importlib import import_module
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -46,7 +48,9 @@ import hub  # noqa: E402
 import initiative as ini_lib  # noqa: E402
 import instance  # noqa: E402
 import paths
+import place
 import watch  # noqa: E402
+from checks import _discovery
 from herdr import Herdr, HerdrError, Snapshot, clean_env, pass_channels_warning  # noqa: E402
 from initiative import Initiative, Part  # noqa: E402
 
@@ -76,13 +80,23 @@ class Cos:
     def __init__(self, home: Path, herdr=None, out=None, child_out=None, sleep=time.sleep,
                  clock=time.monotonic, poll: float = 1.0, me: str = "", spawn=None,
                  proc: Path = Path("/proc")) -> None:
-        self.home, self.herdr = home, herdr if herdr is not None else Herdr()
+        self.home, self._herdr = home, herdr
         self.me = me                         # the Herdr terminal cos runs in, if any (HC_TERMINAL_ID)
         self.spawn = spawn or detach         # starts the restart that outlives this session
         self.proc = proc                     # where the session lookup reads processes (Linux)
         self.out = out or sys.stdout
         self.child_out = child_out           # where commands print (None: this terminal)
         self.sleep, self.clock, self.poll = sleep, clock, poll
+
+    @cached_property
+    def place(self) -> place.Place:
+        """The machine resources for this portfolio."""
+        return place.current(self.home)
+
+    @cached_property
+    def herdr(self) -> Herdr:
+        """The Herdr client for this place, or the supplied stand-in."""
+        return self._herdr if self._herdr is not None else Herdr(self.place)
 
     def say(self, text: str = "") -> None:
         print(text, file=self.out, flush=True)
@@ -97,7 +111,8 @@ class Cos:
 
     def up(self, part: Part) -> bool:
         try:
-            return subprocess.run(part.up, shell=True, cwd=str(part.folder), env=clean_env(part.env),
+            return subprocess.run(["/bin/sh", "-c", part.up], cwd=str(part.folder),
+                                  env=clean_env(part.env, at=self.place), check=False,
                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                   stderr=subprocess.DEVNULL, timeout=UP_TIMEOUT).returncode == 0
         except (OSError, subprocess.TimeoutExpired):
@@ -134,7 +149,7 @@ class Cos:
         away = attention.parked(self.herdr, snap, ini.space, part.tab)
         if away is None:
             return True
-        if busy and away["status"] == "working" and away["terminal"] != self.me:
+        if busy and away["status"] == "working" and away["terminal"] != self.place.terminal(self.me, os.environ):
             self.say(f"{label}: its agent is working {below(away)}; left it ({busy})")
             return False
         try:
@@ -262,7 +277,8 @@ class Cos:
     def start_command(self, name: str, part: Part) -> bool:
         self.say(f"{name} {part.name}: starting: {part.run}")
         try:
-            rc = subprocess.run(part.run, shell=True, cwd=str(part.folder), env=clean_env(part.env),
+            rc = subprocess.run(["/bin/sh", "-c", part.run], cwd=str(part.folder),
+                                env=clean_env(part.env, at=self.place), check=False,
                                 stdin=subprocess.DEVNULL, stdout=self.child_out,
                                 stderr=self.child_out).returncode
         except OSError as exc:
@@ -300,17 +316,18 @@ class Cos:
                 cmd.append("--mcp-config=" + json.dumps({"mcpServers": servers}, separators=(",", ":")))
             if part.name == ini_lib.MANAGER:
                 cmd += home_args(cmd, ini.notes)
-                cmd += hub.claude_args(ini.notes)  # it talks to the manager through the hub
+                cmd += hub.claude_args(ini.notes, at=self.place)  # it talks to the manager through the hub
         return (["env"] + env + cmd) if env else cmd
 
     def start_tab(self, ini: Initiative, part: Part, snap: Snapshot, argv: Optional[List[str]] = None,
                   task: Optional[str] = None) -> bool:
-        label = f"{ini.name} {part.name}"
-        old = snap.tab(ini.space, part.tab)
+        label, old = f"{ini.name} {part.name}", snap.tab(ini.space, part.tab)
         if old is not None:                       # its program ended: the tab is ours, by name
             self.herdr.do("tab.close", {"id": old["id"], "confirmed": True})
             snap = self.herdr.snapshot()          # its space is gone too if that was its last tab
-        spec = {"name": part.tab, "folder": str(part.folder), "argv": argv or self.argv(ini, part), "focus": False}
+        home = ini.notes if part.name == ini_lib.MANAGER else self.home
+        spec = {"name": part.tab, "folder": str(part.folder), "focus": False}
+        spec["argv"] = self.place.argv(argv or self.argv(ini, part), home)
         pi = harness.wrapped(spec["argv"])
         task = part.first_message() if task is None else task
         if task:
@@ -436,15 +453,15 @@ class Cos:
             self.say(f"{label}: not running in the {ini.space} space's {part.tab} tab. In a terminal, "
                      "exit it and run `manager --resume <its session id>` there")
             return 1
-        if term and term == self.me and not when_idle:
+        if term and term == self.place.terminal(self.me, os.environ) and not when_idle:
             session = session or os.environ.get("CLAUDE_CODE_SESSION_ID", "")
             if not session:
                 self.say(f"{label}: no session id (CLAUDE_CODE_SESSION_ID) to resume; nothing done")
                 return 1
-            cmd = [sys.executable, str(CODE / "core" / "bin" / "cos.py"), "restart"]
-            cmd += [name, *words] if name else ["--manager"]
-            log = instance.hub_dir() / "restart" / f"{name or ini_lib.MANAGER}.log"
-            self.spawn(cmd + ["--session", session, "--when-idle"], clean_env({"MANAGER_HOME": str(self.home)}), log)
+            log = instance.hub_dir(self.place) / "restart" / f"{name or ini_lib.MANAGER}.log"
+            self.spawn([sys.executable, str(CODE / "core/bin/cos.py"), "restart",
+                        *([name, *words] if name else ["--manager"]), "--session", session, "--when-idle"],
+                       clean_env({"MANAGER_HOME": str(self.home)}, at=self.place), log)
             if part.resume:
                 self.say(f"{label}: restarting once this turn has ended, on this conversation ({session}). "
                          f"End your turn now: in a few seconds the tab opens again, with a message saying "
@@ -458,7 +475,7 @@ class Cos:
         if term and not session:
             session = self.herdr.labeled().get(term, {}).get("cos.session", "")
         if term and not session:              # its hub started before it registered one
-            session, why = session_from_proc(term, self.proc)
+            session, why = place.session_from_proc(term, self.proc, home, self.place)
             if not session:
                 self.say(f"{label}: its hub registered no session id (it started before cos restart "
                          f"existed), and {why}, so cos can't resume it. From inside it, `cos restart` "
@@ -474,11 +491,11 @@ class Cos:
             return 1
         snap = self.herdr.snapshot()
         tab = snap.tab(ini.space, part.tab)
-        place = 1 if part.name == ini_lib.MANAGER else 0      # where it comes back: the manager's first
+        position = 1 if part.name == ini_lib.MANAGER else 0      # where it comes back: the manager's first
         if tab is not None:
-            if not place:
+            if not position:
                 ids = [t.get("id") for t in (snap.space(ini.space) or {}).get("tabs", [])]
-                place = ids.index(tab["id"]) + 1
+                position = ids.index(tab["id"]) + 1
             self.herdr.do("tab.close", {"id": tab["id"], "confirmed": True})
             self.say(f"{label}: closed tab {part.tab}")
         self.end_old_watch(home, label)
@@ -494,14 +511,14 @@ class Cos:
             resumed = RESUMED if (home / ".claude" / "settings.json").is_file() else RESUMED_PLAIN
             ok, why = self.start_claude(ini, part, argv + [f"--resume={session}"], resumed)
             if ok:
-                self.keep_place(ini, part, label, place)
+                self.keep_place(ini, part, label, position)
                 return 0
             self.say(f"{label}: it didn't come back on its conversation ({why}); starting it afresh, "
                      f"NOT on {session}, with its first message. If its launcher refuses --resume, "
                      f"set resume = false on parts.{part.name} in initiative.toml")
         ok, why = self.start_claude(ini, part, argv)
         if ok:
-            self.keep_place(ini, part, label, place)
+            self.keep_place(ini, part, label, position)
             if session:
                 self.say(f"{label}: came back fresh, not resumed: its old conversation is {session}")
             return 0
@@ -572,7 +589,7 @@ class Cos:
             ini.space, ini.folder = hub.MANAGER_SPACE, self.home
             part = Part(ini_lib.MANAGER)
             part.tab, part.folder, part.task = hub.MANAGER_TAB, self.home, MANAGER_TASK
-            return ini, part, ["claude"] + hub.claude_args(self.home), self.home
+            return ini, part, ["claude", *hub.claude_args(self.home, at=self.place)], self.home
         ini = self.load(name)
         if ini is None:
             return None
@@ -677,7 +694,8 @@ class Cos:
                 return False
             self.say(f"{label}: stopping: {part.stop}")
             try:
-                rc = subprocess.run(part.stop, shell=True, cwd=str(part.folder), env=clean_env(part.env),
+                rc = subprocess.run(["/bin/sh", "-c", part.stop], cwd=str(part.folder),
+                                    env=clean_env(part.env, at=self.place), check=False,
                                     stdin=subprocess.DEVNULL, stdout=self.child_out,
                                     stderr=self.child_out).returncode
             except OSError as exc:
@@ -716,11 +734,13 @@ class Cos:
             inst = instance.load(self.home)
             defaults = [harness.resolve(inst, None, role, light=light) for role, light in
                         ((hub.INITIATIVE_MANAGER, False), (hub.AGENT, False), (hub.AGENT, True))]
-            if not names:
-                for choice in defaults:
-                    harness.check(choice, Path.home(), clean_env())
+            for choice in defaults if not names else ():
+                harness.check(choice, Path.home(), clean_env())
         except (OSError, ValueError) as exc:
             self.say(f"cos: {self.home / 'manager.toml'}: {exc}")
+            return 1
+        if problems := _discovery.problems(self.home, CODE / "core" / "lib" / "checks", import_module):
+            self.say("\n".join(f"cos: {problem}" for problem in problems))
             return 1
         if not names:
             self.say(f"cos: no initiative has an initiative.toml yet (in {self.home}/initiatives)")
@@ -831,33 +851,6 @@ def fill(path: Path, values: dict) -> str:
     """The template with the values it knows filled; the other {{…}} are left for the manager."""
     text = path.read_text(encoding="utf-8")
     return re.sub(r"\{\{([^}]*)\}\}", lambda m: values.get(m.group(1), m.group(0)), text)
-
-
-def session_from_proc(terminal: str, proc: Path) -> Tuple[str, str]:
-    """(the session id, "") of the Claude Code session in `terminal`, read from its hub's process,
-    or ("", why not). A hub that started before it labelled its terminal with `cos.session` still
-    has the id: Claude Code gives its MCP servers CLAUDE_CODE_SESSION_ID, and Herdr gives every
-    process in the terminal HC_TERMINAL_ID. Linux only (/proc)."""
-    if not proc.is_dir():
-        return "", f"this system has no {proc} to find it in"
-    found = set()
-    for pid in proc.iterdir():
-        if not pid.name.isdigit():
-            continue
-        try:
-            if b"cos-mcp.py" not in (pid / "cmdline").read_bytes():
-                continue
-            env = dict(item.split(b"=", 1) for item in (pid / "environ").read_bytes().split(b"\0")
-                       if b"=" in item)
-        except OSError:                       # gone, or not ours to read
-            continue
-        if env.get(b"HC_TERMINAL_ID", b"").decode() == terminal and env.get(b"CLAUDE_CODE_SESSION_ID"):
-            found.add(env[b"CLAUDE_CODE_SESSION_ID"].decode())
-    if len(found) == 1:
-        return found.pop(), ""
-    if found:
-        return "", f"its terminal's cos-mcp processes name {len(found)} sessions ({', '.join(sorted(found))})"
-    return "", f"no cos-mcp process of terminal {terminal} has a CLAUDE_CODE_SESSION_ID"
 
 
 def detach(cmd: List[str], env: dict, log: Path) -> None:

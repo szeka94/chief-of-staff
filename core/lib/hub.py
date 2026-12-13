@@ -63,6 +63,7 @@ import re
 import subprocess
 import sys
 import time
+import typing
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -72,6 +73,9 @@ sys.path.insert(0, str(CODE / "core" / "lib"))
 import initiative as ini_lib  # noqa: E402
 import instance  # noqa: E402
 from herdr import HerdrError, pass_channels_warning  # noqa: E402
+
+if typing.TYPE_CHECKING:
+    from place import Place
 
 SERVER = "cos"
 CHANNELS = f"--dangerously-load-development-channels=server:{SERVER}"
@@ -91,7 +95,9 @@ LABELS = ("cos", "cos.role", "cos.initiative", "cos.hub", "cos.pid", "cos.opened
 NO_REPLY = ("hub", "", "owner")
 
 
-def claude_args(home: Path, opened_by: Optional[str] = None, initiative: str = "") -> List[str]:
+def claude_args(
+    home: Path, opened_by: str | None = None, initiative: str = "", *, at: Place | None = None,
+) -> list[str]:
     """What a session needs to have the hub: its tools, and a channel the hub pushes messages into.
     `opened_by` (an id, or "" when unknown) makes it an agent opened through the hub; `initiative`
     names its initiative when its place won't (an Attention assistant sits in the owner's tab)."""
@@ -99,7 +105,10 @@ def claude_args(home: Path, opened_by: Optional[str] = None, initiative: str = "
     if opened_by is not None:
         args += ["--agent"] + (["--opened-by", opened_by] if opened_by else []) + \
             (["--initiative", initiative] if initiative else [])
-    config = {"mcpServers": {SERVER: {"command": "python3", "args": args}}}
+    config: dict[str, dict[str, dict[str, object]]] = {"mcpServers": {SERVER: {"command": "python3", "args": args}}}
+    exported = (at or instance.place_for(home)).env().get("COS_HUB_DIR")
+    if exported:
+        config["mcpServers"][SERVER]["env"] = {"COS_HUB_DIR": exported}
     return ["--mcp-config=" + json.dumps(config, separators=(",", ":"), ensure_ascii=False), CHANNELS]
 
 
@@ -337,8 +346,9 @@ def read_session(root: Path, terminal: str) -> str:
 
 # --- the spool ------------------------------------------------------------------------------------
 
-def default_spool() -> Path:
-    return instance.hub_dir()
+def default_spool(at: Place | None = None) -> Path:
+    """The runtime folder for this hub or the one exported to this process."""
+    return instance.hub_dir(at)
 
 
 class Spool:

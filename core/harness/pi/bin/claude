@@ -17,6 +17,7 @@ sys.path.insert(0, str(CORE / "lib"))
 
 import harness  # noqa: E402
 import instance  # noqa: E402
+import place
 
 CHANNELS = "--dangerously-load-development-channels"
 VALUES = {"--settings", "--agent", "--add-dir", "--resume", "--session-id",
@@ -129,6 +130,15 @@ def instructions(path: Path, home: Path, seen: set) -> str:
     return "".join(out)
 
 
+def _export_settings(env: dict[str, str], exported: dict[str, str]) -> None:
+    if "COS_HUB_DIR" in env:
+        exported.pop("COS_HUB_DIR", None)
+    if place.keyed_env(env):
+        for key in ("HC_SESSION", "HERDR_APP_HOME", "MANAGER_HOME"):
+            exported.pop(key, None)
+    env.update(exported)
+
+
 def translate(argv, env: dict, folder: Path, home: Path, run: Path, terminal: str, log: dict) -> list:
     options = json_object(env.get("COS_HARNESS_OPTIONS", "{}"), "wrapper options")
     if env.get("COS_HARNESS") != "pi" or not options.get("model"):
@@ -180,7 +190,7 @@ def translate(argv, env: dict, folder: Path, home: Path, run: Path, terminal: st
                 print(f"cos-harness: pi dropped {flag}", file=sys.stderr)
 
     role = env["COS_ROLE"]
-    env.update(exported)
+    _export_settings(env, exported)
     env["COS_COMPACT_MESSAGE"] = COMPACT_IM if role == "initiative-manager" else COMPACT_AGENT
     if role == "initiative-manager":
         env["COS_HUB_SIGNALS"] = "1"
@@ -214,9 +224,9 @@ def main() -> int:
     if not re.fullmatch(r"[A-Za-z0-9_-]+", terminal):
         print("cos-harness: pi needs a Herdr terminal id (HC_TERMINAL_ID)", file=sys.stderr)
         return 2
-    run = instance.hub_dir() / "harness"
     log = {"received": argv, "ran": [], "dropped": []}
     try:
+        run = instance.hub_dir() / "harness"
         run.mkdir(parents=True, exist_ok=True)
         try:
             log["ran"] = translate(argv, env, Path.cwd(), Path.home(), run, terminal, log)

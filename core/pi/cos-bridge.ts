@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const CHANNEL = "notifications/claude/channel";
@@ -51,11 +51,12 @@ export default function (pi: ExtensionAPI) {
   pi.on("session_start", async (_event, ctx) => {
     stopListening?.();
     stopListening = undefined;
-    const { XDG_RUNTIME_DIR, XDG_STATE_HOME, HC_TERMINAL_ID } = process.env;
+    const { COS_HUB_DIR, XDG_RUNTIME_DIR, XDG_STATE_HOME, HC_TERMINAL_ID } = process.env;
     if (HC_TERMINAL_ID && /^[A-Za-z0-9_-]+$/.test(HC_TERMINAL_ID)) {
       // Same location as instance.hub_dir().
-      const root = join(XDG_RUNTIME_DIR || XDG_STATE_HOME || join(homedir(), ".local", "state"), "cos-hub");
       try {
+        if (COS_HUB_DIR && !isAbsolute(COS_HUB_DIR)) throw new Error("COS_HUB_DIR must be an absolute path");
+        const root = COS_HUB_DIR || join(XDG_RUNTIME_DIR || XDG_STATE_HOME || join(homedir(), ".local", "state"), "cos-hub");
         saveSession(root, HC_TERMINAL_ID, ctx.sessionManager.getSessionId());
       } catch (error) {
         console.error(`cos-bridge: writing the session id: ${error}`);

@@ -19,16 +19,24 @@ import shutil
 import subprocess
 from typing import Dict, List, Optional
 
+from place import Place, keyed_env
+
 _DROP = re.compile(r"^(CLAUDE.*|HERDR_.*|HC_TERMINAL.*|HC_SCOPE.*|HC_RUNTIME.*|TMUX|TMUX_PANE|SSH_.*)$")
 
 
-def clean_env(extra: Optional[Dict[str, str]] = None) -> Dict[str, str]:
-    """This environment without session markers (HERDR_APP_HOME stays), ~/.local/bin on PATH."""
+def clean_env(extra: dict[str, str] | None = None, *, at: Place | None = None) -> dict[str, str]:
+    """Remove session markers and set the target place when it differs from the ambient one."""
     env = {k: v for k, v in os.environ.items() if k == "HERDR_APP_HOME" or not _DROP.match(k)}
     local = os.path.expanduser("~/.local/bin")
     if local not in env.get("PATH", "").split(os.pathsep):
         env["PATH"] = local + os.pathsep + env.get("PATH", "")
     env.update(extra or {})
+    if at is not None:
+        if not at.primary or keyed_env(env):
+            env = {k: v for k, v in env.items() if not k.startswith(("HC_", "HERDR_")) and k != "COS_HUB_DIR"}
+        env.update(at.env())
+        if not at.primary:
+            env["MANAGER_HOME"] = str(at.home)
     return env
 
 
@@ -82,12 +90,17 @@ class Snapshot:
 class Herdr:
     """The real thing. Tests pass a stand-in with the same methods."""
 
+    def __init__(self, at: Place | None = None) -> None:
+        self.place = at
+
     def available(self) -> bool:
         return bool(shutil.which("herdr-app") and shutil.which("hc"))
 
     def _call(self, *args: str) -> dict:
         try:
-            proc = subprocess.run(list(args), capture_output=True, text=True, timeout=30, env=clean_env())
+            proc = subprocess.run(
+                list(args), capture_output=True, text=True, timeout=30, env=clean_env(at=self.place), check=False,
+            )
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise HerdrError(f"{' '.join(args[:3])}: {exc}") from None
         try:

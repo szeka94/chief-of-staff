@@ -16,7 +16,7 @@ AREAS = ("lib", "bin", "sources", "demo")
 LAYERS = ("model", "store", "logic", "service")
 # Map each library package to its module layers, including its __init__ if present.
 # Keys inside a package are paths relative to it, without the .py suffix.
-PACKAGE_LAYERS: dict[str, dict[str, str]] = {}
+PACKAGE_LAYERS: dict[str, dict[str, str]] = {"checks": {"_discovery": "service", "machine": "logic"}}
 _FROZEN_CYCLE = frozenset({"core.lib.attention", "core.lib.policy"})
 # Freeze individual loaders, not permission for the whole module to load code.
 # Attention starts the other bin script as a subprocess; that is not an import.
