@@ -1,0 +1,5 @@
+[instance]
+kind = "initiative"
+initiative = "blog"
+parent = "__DEMO_HOME__"
+repo = "__DEMO_DIR__/work/blog"

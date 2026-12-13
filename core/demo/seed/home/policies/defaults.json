@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "initiative-manager": {"allow": ["Read(./**)"], "ask": [], "deny": []},
+  "agent": {"allow": ["Read(./**)"], "ask": [], "deny": []}
+}

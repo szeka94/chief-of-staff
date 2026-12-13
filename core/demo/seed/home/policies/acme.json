@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "initiative-manager": {"allow": [], "ask": [], "deny": []},
+  "agent": {"allow": [], "ask": [], "deny": []},
+  "im_may_grant": [],
+  "grants": []
+}

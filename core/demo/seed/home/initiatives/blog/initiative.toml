@@ -1,0 +1,7 @@
+folder = "__DEMO_DIR__/work/blog"
+
+[parts]
+notes = "cat README.md"
+
+[profiles]
+default = ["notes"]

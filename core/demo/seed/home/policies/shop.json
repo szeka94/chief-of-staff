@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "initiative-manager": {"allow": ["Read(./**)"], "ask": [], "deny": []},
+  "agent": {"allow": ["Read(./**)"], "ask": ["Bash(gh pr merge *)"], "deny": []},
+  "im_may_grant": ["Bash(printf shop)"],
+  "grants": []
+}

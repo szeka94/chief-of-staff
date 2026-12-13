@@ -18,6 +18,14 @@ LAYERS = ("model", "store", "logic", "service")
 # Keys inside a package are paths relative to it, without the .py suffix.
 PACKAGE_LAYERS: dict[str, dict[str, str]] = {
     "checks": {"_discovery": "service", "machine": "logic"},
+    "demo": {
+        "__init__": "model",
+        "model": "model",
+        "manifest": "store",
+        "seed": "store",
+        "preflight": "logic",
+        "cli": "service",
+    },
     "hubtools": {
         "__init__": "service",
         "server": "service",

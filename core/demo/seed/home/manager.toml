@@ -1,0 +1,34 @@
+[instance]
+kind = "manager"
+initiative = ""
+parent = ""
+repo = ""
+initiative_silent_after = 12
+
+[machine]
+key = "__DEMO_KEY__"
+herdr_home = "__DEMO_DIR__/.herdr"
+
+[harness]
+initiative_manager = "claude"
+agent = "claude"
+
+[pi]
+model_initiative_manager = ""
+model_agent = ""
+model_light = ""
+adapter = ""
+user_skills = false
+escalate_after = 1
+
+[attention]
+dispatcher = "passthrough"
+relay = ["Bash(gh pr merge *)"]
+
+[secrets]
+provider = "none"
+host = ""
+project_dir = ""
+env = ""
+access = "owner-session"
+login = ""
