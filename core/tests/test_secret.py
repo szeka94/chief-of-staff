@@ -54,7 +54,8 @@ class SecretTest(unittest.TestCase):
         self.home, self.fake, self.project = base / "repo", base / "fake", base / "project"
         for d in (self.home, self.fake / "bin", self.project):
             d.mkdir(parents=True)
-        for rel in ("core/bin/secret.py", "core/lib/secret.py", "core/lib/flat_toml.py", "core/lib/watch.py"):
+        for rel in ("core/bin/secret.py", "core/lib/secret.py", "core/lib/flat_toml.py", "core/lib/watch.py",
+                    "core/lib/instance.py", "core/lib/paths.py"):
             (self.home / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / rel, self.home / rel)
         tool = self.fake / "bin" / "infisical"

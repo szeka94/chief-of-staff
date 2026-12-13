@@ -21,15 +21,16 @@ from __future__ import annotations
 
 import argparse
 import copy
-import os
 import sys
 from pathlib import Path
 
-HOME = Path(os.environ.get("MANAGER_HOME") or Path(os.path.abspath(__file__)).parents[2])
-sys.path.insert(0, str(HOME / "core" / "lib"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 import instance  # noqa: E402
+import paths
 from watch import Watch, load_sources, render  # noqa: E402
+
+HOME = paths.home(called=__file__)
 
 
 def main() -> int:
@@ -41,8 +42,8 @@ def main() -> int:
     mode.add_argument("--list", action="store_true")
     args = ap.parse_args()
 
-    folders = (HOME / "core" / "sources", HOME / "sources")
-    sources = load_sources(*folders)
+    folders = (paths.ROOT / "core" / "sources", HOME / "sources")
+    sources = load_sources(*folders, home=None if HOME == paths.ROOT else HOME)
     state = HOME / ".signals"
     scope = instance.load(HOME).scope
 

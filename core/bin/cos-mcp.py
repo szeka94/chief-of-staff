@@ -40,8 +40,7 @@ import uuid
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
-CODE = Path(os.path.abspath(__file__)).resolve().parents[2]
-sys.path.insert(0, str(CODE / "core" / "lib"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 import importlib.util  # noqa: E402
 
@@ -52,10 +51,13 @@ import harness as harness_lib  # noqa: E402
 import hub  # noqa: E402
 import initiative as ini_lib  # noqa: E402
 import instance  # noqa: E402
+import paths
 import policy  # noqa: E402
 import watch  # noqa: E402
 from herdr import Herdr, HerdrError  # noqa: E402
 from hub import AGENT, INITIATIVE_MANAGER, MANAGER, Agent, Directory  # noqa: E402
+
+CODE = paths.ROOT
 
 _spec = importlib.util.spec_from_file_location("cos", CODE / "core" / "bin" / "cos.py")
 cos_cli = importlib.util.module_from_spec(_spec)
@@ -1282,7 +1284,9 @@ class Server:
             self.channel("\n".join(lines), {"sender": "signals", "kind": "signals"})
 
         try:
-            sources = watch.load_sources(home / "core" / "sources", home / "sources", home=home, log=log)
+            # Homes without core sources still run only their local sources.
+            defaults = (CODE / "core" / "sources",) if (home / "core" / "sources").is_dir() else ()
+            sources = watch.load_sources(*defaults, home / "sources", home=home, log=log)
             watch.Watch(sources, home / ".signals", clock=self.hub.now, log=log,
                         scope=self.hub.inst.scope).wait(push, stop=stop, delivery=self.signal_delivery)
         except Exception as exc:  # a failed push leaves the batch pending; the hub still serves
@@ -1337,7 +1341,7 @@ def cli(argv: List[str]) -> int:
     r.add_argument("--turns", type=int, default=agent_read.READ_TURNS)
     args = ap.parse_args(argv)
     try:
-        h = Hub(instance.default_home(), me=os.environ.get("HC_TERMINAL_ID", ""))
+        h = Hub(paths.home(called=__file__), me=os.environ.get("HC_TERMINAL_ID", ""))
         if args.command == "agents":
             print(h.list_agents())
         elif args.command == "read":
@@ -1375,7 +1379,7 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     me = os.environ.get("HC_TERMINAL_ID", "")
     try:
-        h = Hub.session(Path(os.path.expanduser(args.home)).resolve(), args.agent, me=me,
+        h = Hub.session(paths.home(explicit=Path(args.home).expanduser()).resolve(), args.agent, me=me,
                         channel=args.channel, opened_by=args.opened_by,
                         initiative=args.initiative if args.agent else "")
     except (OSError, ValueError) as exc:

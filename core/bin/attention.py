@@ -51,13 +51,15 @@ import sys
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-CODE = Path(os.path.abspath(__file__)).resolve().parents[2]
-sys.path.insert(0, str(CODE / "core" / "lib"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 import attention  # noqa: E402
 import dispatch  # noqa: E402
 import instance  # noqa: E402
+import paths
 from herdr import HerdrError, clean_env  # noqa: E402
+
+CODE = paths.ROOT
 
 MOD = CODE / "core" / "herdr" / "attention"
 
@@ -386,7 +388,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p = sub.add_parser("install-layout")
     p.add_argument("--switch", action="store_true", help="switch to it afterwards")
     args = ap.parse_args(argv)
-    home = instance.default_home()
+    home = instance.default_home(called=__file__)
     if args.command == "resume" and instance.load(home).kind == "initiative":
         home = instance.load(home).parent             # an initiative manager's: the list is its manager's
     queue = Path(os.path.expanduser(args.queue)).resolve() if args.queue else attention.queue_dir(home)

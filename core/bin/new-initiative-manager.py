@@ -51,13 +51,15 @@ import subprocess
 import sys
 from pathlib import Path
 
-HOME = Path(os.environ.get("MANAGER_HOME") or Path(__file__).resolve().parents[2]).resolve()
-sys.path.insert(0, str(HOME / "core" / "lib"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 import flat_toml  # noqa: E402
 import hub  # noqa: E402
 import instance  # noqa: E402
+import paths
 import toml_lite  # noqa: E402
+
+HOME = paths.home(called=__file__).resolve()
 
 AGENT = "initiative-manager"
 SKILLS = ("initiative-manager", "signals", "records", "open-agent", "command-for-owner", "ask-owner",

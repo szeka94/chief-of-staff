@@ -38,18 +38,20 @@ import time
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-CODE = Path(os.path.abspath(__file__)).resolve().parents[2]      # this checkout: libs, templates
-HOME = Path(os.environ.get("MANAGER_HOME") or CODE)              # the manager's home: initiatives/
-sys.path.insert(0, str(CODE / "core" / "lib"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 import attention  # noqa: E402
 import harness  # noqa: E402
 import hub  # noqa: E402
 import initiative as ini_lib  # noqa: E402
 import instance  # noqa: E402
+import paths
 import watch  # noqa: E402
 from herdr import Herdr, HerdrError, Snapshot, clean_env, pass_channels_warning  # noqa: E402
 from initiative import Initiative, Part  # noqa: E402
+
+CODE = paths.ROOT
+HOME: Path | None = None
 
 UP_TIMEOUT = 10          # seconds an `up` check may take
 TAB_TIMEOUT = 15         # seconds a new tab's program has to show up live
@@ -907,7 +909,8 @@ def main(argv=None) -> int:
     p = sub.add_parser("check", help="validate initiative.toml (every initiative's when no name)")
     p.add_argument("initiative", nargs="?")
     args = ap.parse_args(argv)
-    cos = Cos(manager_home(HOME), me=os.environ.get("HC_TERMINAL_ID", ""))
+    home = paths.home(explicit=HOME, called=__file__)
+    cos = Cos(manager_home(home), me=os.environ.get("HC_TERMINAL_ID", ""))
     if args.cmd == "run":
         return cos.run(args.initiative, args.words, light=args.light)
     if args.cmd == "stop":

@@ -32,7 +32,10 @@ import subprocess
 from pathlib import Path
 from typing import List, Optional
 
+import instance
 from flat_toml import dumps, loads
+
+default_home = instance.default_home
 
 FIELDS = ("id", "question", "why", "recommended", "record_to", "done_when", "origin",
           "created", "snoozed_until", "snoozes", "surfaced")
@@ -43,10 +46,6 @@ DROP_AFTER = 3            # snoozes before the reminder asks whether to drop it
 CHECK_TIMEOUT = 30        # seconds a done_when check may take
 _ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
-
-
-def default_home() -> Path:
-    return Path(os.environ.get("MANAGER_HOME") or Path(os.path.abspath(__file__)).parents[2])
 
 
 def today() -> str:

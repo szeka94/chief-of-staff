@@ -55,6 +55,7 @@ import re
 from pathlib import Path
 from typing import Dict, List, Optional
 
+import paths
 from flat_toml import loads
 
 KINDS = ("manager", "initiative")
@@ -69,8 +70,9 @@ SETTLE = 5               # seconds a new mailbox file is left alone, in case it 
 STALE = 7 * 86400        # on a mailbox's first read, entries older than this count as already read
 
 
-def default_home() -> Path:
-    return Path(os.environ.get("MANAGER_HOME") or Path(os.path.abspath(__file__)).parents[2])
+def default_home(called: str | Path | None = None) -> Path:
+    """Return the default home, preserving an entry script's call path when given."""
+    return paths.home(called=called)
 
 
 def _path(value: str) -> Optional[Path]:

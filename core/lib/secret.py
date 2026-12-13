@@ -49,8 +49,11 @@ import time
 from pathlib import Path
 from typing import List, Optional, Tuple
 
+import instance
 from flat_toml import loads
 from watch import IMPORTANT, Signal, drop
+
+default_home = instance.default_home
 
 PROVIDERS = ("infisical", "1password", "doppler", "bitwarden", "none")
 LOGIN = {"infisical": "infisical login", "1password": "op signin", "doppler": "doppler login",
@@ -71,10 +74,6 @@ class NotConfigured(SecretError):
 
 class NoSession(SecretError):
     """The provider has no login session; the manager has been told."""
-
-
-def default_home() -> Path:
-    return Path(os.environ.get("MANAGER_HOME") or Path(os.path.abspath(__file__)).parents[2])
 
 
 def config(home: Optional[Path] = None) -> dict:

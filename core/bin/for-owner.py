@@ -50,10 +50,9 @@ if __name__ == "__main__" and split_home(sys.argv)[1][1:] in (["--help"], ["-h"]
     print(__doc__.strip())  # never the owner's command; and before anything loads from a home
     sys.exit(0)
 
-HOME = Path(split_home(sys.argv)[0] or os.environ.get("MANAGER_HOME")
-            or Path(os.path.abspath(__file__)).parents[2])
-sys.path.insert(0, str(HOME / "core" / "lib"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
+import paths
 from watch import IMPORTANT, Signal, drop  # noqa: E402
 
 TAIL_LINES = 20
@@ -200,12 +199,12 @@ def now() -> str:
 
 
 def main(argv: List[str]) -> int:
-    argv = split_home(argv)[1]
+    explicit, argv = split_home(argv)
     if len(argv) != 2 or not argv[1].strip():
         print("usage: for-owner.py [--home <dir>] '<command>'", file=sys.stderr)
         return 2
     command = argv[1]
-    state = HOME / ".signals"
+    state = paths.home(explicit=explicit, called=__file__) / ".signals"
     name = f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}.txt"
     record = state / "for-owner" / name
     started, t0 = now(), time.time()

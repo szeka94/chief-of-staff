@@ -154,7 +154,8 @@ class AskCliTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.home = Path(self.tmp.name)
         for rel in ("core/bin/ask.py", "core/bin/secret.py", "core/lib/asks.py", "core/lib/flat_toml.py",
-                    "core/lib/secret.py", "core/lib/watch.py", "core/asks/secrets-manager.toml"):
+                    "core/lib/secret.py", "core/lib/watch.py", "core/asks/secrets-manager.toml",
+                    "core/lib/instance.py", "core/lib/paths.py"):
             (self.home / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / rel, self.home / rel)
 
