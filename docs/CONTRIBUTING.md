@@ -27,6 +27,18 @@ that has one is someone's installed manager). How the system works: [GUIDE.md](G
   Claude sessions. It costs a few dollars and takes minutes: run it only when asked.
 - `DEBUG=1 ./bin/manager` rehearses the setup in a throwaway sandbox outside your HOME.
 
+## The quality bar
+
+With Ruff and mypy (`<2`, for Python 3.9) on `PATH`, run from the clone:
+
+```sh
+python3 tools/quality/check.py --base <commit>
+```
+
+Use the commit your change started from. New files must pass the full lint and format checks;
+new library files also pass strict typing. Old files may not get worse, and added lines must be
+clean. The check includes untracked files and needs no network.
+
 ## Trying a Herdr mod live
 
 The Attention panel (`core/herdr/attention/`) runs in the owner's Herdr window, from memory, with
