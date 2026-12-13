@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "id": "020-message",
+  "phase": "D3",
+  "title": "Send a message",
+  "cue": [
+    {
+      "op": "agent_cue",
+      "agent": "manager",
+      "name": "ping-shop"
+    }
+  ],
+  "after": [
+    {
+      "check": "push",
+      "agent": "im.shop",
+      "kind": "fyi",
+      "contains": "Checkout note"
+    }
+  ],
+  "see": "Shop’s initiative manager gets the checkout note as soon as the manager sends it."
+}

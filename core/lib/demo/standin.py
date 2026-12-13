@@ -40,6 +40,7 @@ class LaunchPlan:
     resume: bool
     channels: bool
     print_only: bool
+    opened_by: str = ""
 
 
 @dataclass(frozen=True)
@@ -252,6 +253,7 @@ def parse_launch(
         opts.resume,
         opts.channels,
         opts.print_only,
+        string(flags.opened_by),
     )
 
 
@@ -355,8 +357,8 @@ def _drive(plan: LaunchPlan, play: PlayRunner, deps: StandinEnv) -> None:
         deps.sleep(0.05)
 
 
-def run_session(plan: LaunchPlan, streams: tuple[LineReader, LineWriter], deps: StandinEnv) -> int:
-    """Play against injected line streams, from a real hub or an in-memory one."""
+def attach_session(plan: LaunchPlan, streams: tuple[LineReader, LineWriter], deps: StandinEnv) -> PlayRunner:
+    """Initialize the terminal and wire, returning a play for the caller to step."""
     cursor = load_or_create_cursor(plan.demo_dir, plan.session, plan.spec, resume=plan.resume)
     log = scoped_path(plan.demo_dir, Path("log") / f"{plan.spec.role}.jsonl")
     log.parent.mkdir(parents=True, exist_ok=True)
@@ -376,6 +378,12 @@ def run_session(plan: LaunchPlan, streams: tuple[LineReader, LineWriter], deps: 
         PlayDeps(plan.demo_dir, screen, deps.sleep, deps.runner, lambda call: _gate(plan, call, deps.clock)),
     )
     play.status("idle")
+    return play
+
+
+def run_session(plan: LaunchPlan, streams: tuple[LineReader, LineWriter], deps: StandinEnv) -> int:
+    """Play against injected line streams, from a real hub or an in-memory one."""
+    play = attach_session(plan, streams, deps)
     _drive(plan, play, deps)
     play.status("done")
     return 0

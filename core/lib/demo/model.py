@@ -260,3 +260,72 @@ def parse_cue(raw: dict[str, object]) -> CueFile:
         name_token(raw.get("beat")),
         seconds(raw.get("created")),
     )
+
+
+@dataclass(frozen=True)
+class Beat:
+    """A tour step: inputs, observations and what a person sees."""
+
+    id: str
+    phase: str
+    title: str
+    cue: tuple[dict[str, object], ...]
+    after: tuple[dict[str, object], ...]
+    see: str
+
+
+_CUE_FIELDS = {
+    "agent_cue": {"agent", "name"},
+    "owner_answer": {"title_contains", "choice"},
+}
+_CHECK_FIELDS = {
+    "result": {"agent", "tool", "contains", "is_error"},
+    "push": {"agent", "kind", "contains"},
+    "gate": {"agent", "decision"},
+    "tabs": {"space", "names"},
+    "attention_item": {"state", "contains"},
+    "unchanged_home": set(),
+    "guard_clean": set(),
+}
+
+
+def _beat_field(key: str, value: object) -> None:
+    if key == "names" and isinstance(value, list):
+        for item in value:
+            string(item)
+    elif (key == "is_error" and isinstance(value, bool)) or (key not in {"names", "is_error"} and string(value)):
+        return
+    else:
+        raise ValueError(f"invalid beat field: {key}")
+
+
+def _beat_steps(raw: object, tag: str, schemas: dict[str, set[str]]) -> tuple[dict[str, object], ...]:
+    if not isinstance(raw, list):
+        raise TypeError(f"beat needs a {tag} list")
+    result = []
+    for item in raw:
+        row = object_data(item)
+        fields = schemas.get(string(row.get(tag)))
+        if fields is None or row.keys() != {tag, *fields}:
+            raise ValueError(f"invalid beat {tag}: {row}")
+        for key in fields:
+            _beat_field(key, row[key])
+        if row.get(tag) == "attention_item" and row["state"] not in ("open", "answered"):
+            raise ValueError("attention_item state must be open or answered")
+        result.append(row)
+    return tuple(result)
+
+
+def parse_beat(raw: dict[str, object], stem: str) -> Beat:
+    """Validate a beat's identity, register names and required arguments."""
+    if type(raw.get("version")) is not int or raw["version"] != VERSION:
+        raise ValueError("invalid beat version")
+    identity = name_token(raw.get("id"))
+    if identity != stem or not re.fullmatch(r"[0-9]{3}-[a-z0-9]+(?:-[a-z0-9]+)*", identity):
+        raise ValueError(f"invalid beat id for {stem}: {identity}")
+    cue = _beat_steps(raw.get("cue"), "op", _CUE_FIELDS)
+    after = _beat_steps(raw.get("after"), "check", _CHECK_FIELDS)
+    title, see = string(raw.get("title")), string(raw.get("see"))
+    if not after or not title.strip() or not see.strip():
+        raise ValueError("a beat needs after checks, a title and what to see")
+    return Beat(identity, name_token(raw.get("phase")), title, cue, after, see)

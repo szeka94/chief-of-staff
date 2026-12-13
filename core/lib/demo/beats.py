@@ -1,0 +1,89 @@
+"""Read beat files and verify their observations against one run."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from .model import Beat, name_token, object_data, parse_beat, string
+
+
+@dataclass(frozen=True)
+class CheckContext:
+    """Observation folder and live queries shared by beat drivers."""
+
+    log_dir: Path
+    tabs: Callable[[str], list[str]]
+    attention_items: Callable[[str], list[dict[str, object]]]
+    unchanged_home: Callable[[], bool]
+    guard_leaks: Callable[[], list[str]]
+
+
+def load_beats(beats_dir: Path) -> list[Beat]:
+    """Load one validated beat per file, in file-name order."""
+    beats = [_load_beat(path) for path in sorted(beats_dir.glob("*.json"))]
+    if not beats:
+        raise ValueError(f"no beat files in {beats_dir}")
+    return beats
+
+
+def _load_beat(path: Path) -> Beat:
+    try:
+        return parse_beat(object_data(json.loads(path.read_text(encoding="utf-8"))), path.stem)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"beat {path.name}: {exc}") from exc
+
+
+def _observations(ctx: CheckContext, role: object) -> list[dict[str, object]]:
+    path = ctx.log_dir / f"{name_token(role)}.jsonl"
+    if not path.is_file():
+        return []
+    return [object_data(json.loads(line)) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def _matches(kind: str, check: dict[str, object], row: dict[str, object]) -> bool:
+    if row.get("type") != kind:
+        return False
+    if kind == "gate":
+        return row.get("decision") == check["decision"]
+    text = string(check["contains"])
+    if kind == "result":
+        return (
+            row.get("tool") == check["tool"] and row.get("is_error") is check["is_error"] and text in str(row["text"])
+        )
+    params = object_data(row.get("params", {}))
+    meta = object_data(params.get("meta", {}))
+    return meta.get("kind") == check["kind"] and text in str(params.get("content", ""))
+
+
+def _satisfied(check: dict[str, object], ctx: CheckContext) -> bool:
+    kind = string(check["check"])
+    if kind == "tabs":
+        return ctx.tabs(string(check["space"])) == check["names"]
+    if kind == "attention_item":
+        return any(
+            string(check["contains"]) in string(item["title"]) for item in ctx.attention_items(string(check["state"]))
+        )
+    if kind == "unchanged_home":
+        return ctx.unchanged_home()
+    if kind == "guard_clean":
+        return not ctx.guard_leaks()
+    return any(_matches(kind, check, row) for row in _observations(ctx, check["agent"]))
+
+
+def verify_after(beat: Beat, ctx: CheckContext) -> list[str]:
+    """Report every unmet after check, rather than stopping at the first."""
+    return [
+        f"unmet check: {json.dumps(check, ensure_ascii=False)}" for check in beat.after if not _satisfied(check, ctx)
+    ]
+
+
+def render_beats_table(beats: Sequence[Beat]) -> str:
+    """Render the guide's beat table from the same data the drivers use."""
+    rows = ["| Beat | What you see |", "|---|---|"]
+    for beat in beats:
+        title, see = (" ".join(text.split()).replace("|", r"\|") for text in (beat.title, beat.see))
+        rows.append(f"| `{beat.id}` · {title} | {see} |")
+    return "\n".join(rows) + "\n"

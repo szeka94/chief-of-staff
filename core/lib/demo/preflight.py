@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import stat
+from collections.abc import Sequence
 from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
+from shlex import quote
 from typing import cast
 
 import place
@@ -17,6 +19,7 @@ _PREFIXES = ("HC_", "HERDR_", "CLAUDE", "TMUX", "SSH_")
 _STRIP = {"MANAGER_HOME", "COS_HUB_DIR"}
 _TEMP = Path("/") / "tmp"
 _MOD = Path("core/herdr/attention")
+_GUARDED = ("hc", "herdr-app", "claude", "pi")
 
 
 @dataclass(frozen=True)
@@ -180,3 +183,19 @@ def check_target(demo_dir: Path, ctx: MachineContext, *, must_exist: bool = Fals
     _disjoint(demo_dir, {primary_hub})
     _disjoint(selected.hub_dir, live | herdr | {primary_hub, selected.herdr_home, selected.home})
     return ResolvedDemo(marker, selected, found is not None)
+
+
+def install_path_guard(guard_dir: Path, *, skip: Sequence[str] = ()) -> str:
+    """Make accidental executable launches leave a marker and fail closed."""
+    guard_dir.mkdir(mode=0o700)
+    for name in _GUARDED:
+        if name not in skip:
+            path = guard_dir / name
+            path.write_text(f"#!/bin/sh\n: > {quote(str(guard_dir / (name + '.called')))}\nexit 97\n", encoding="utf-8")
+            path.chmod(0o700)
+    return str(guard_dir)
+
+
+def guard_leaks(guard_dir: Path) -> list[str]:
+    """List the executables reached through the guard instead of the driver."""
+    return sorted(path.stem for path in guard_dir.glob("*.called"))

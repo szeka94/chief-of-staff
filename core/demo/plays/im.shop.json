@@ -1,0 +1,111 @@
+{
+  "version": 1,
+  "role": "im.shop",
+  "bridge": "claude",
+  "rules": [
+    {
+      "id": "boot",
+      "when": {
+        "input": "first"
+      },
+      "do": [
+        {
+          "say": "Ready for shop."
+        }
+      ]
+    },
+    {
+      "id": "message",
+      "when": {
+        "input": "push",
+        "kind": "fyi",
+        "text": "^Checkout note"
+      },
+      "do": [
+        {
+          "say": "Checkout note received."
+        }
+      ]
+    },
+    {
+      "id": "relay",
+      "when": {
+        "input": "push",
+        "kind": "answer",
+        "text": "(?s)^.*Shop banner.*Choice: (?P<choice>Keep|Revise)\\b.*Raised by: (?P<raiser>t[0-9]+)"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "send",
+            "arguments": {
+              "to": {
+                "$ref": "raiser"
+              },
+              "kind": "answer",
+              "body": {
+                "$ref": "choice"
+              }
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "sent to",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "review",
+      "when": {
+        "input": "push",
+        "kind": "permission",
+        "text": "^(?P<request>r-[0-9a-f]+):"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "decide_permission",
+            "arguments": {
+              "request": {
+                "$ref": "request"
+              },
+              "verdict": "deny",
+              "scope": "once",
+              "note": "Use the written shop note instead."
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "No: Use the written shop note instead.",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "read-status",
+      "when": {
+        "input": "cue",
+        "name": "read-status"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "status",
+            "arguments": {}
+          }
+        },
+        {
+          "expect": {
+            "contains": "shop",
+            "is_error": false
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "role": "agent.shop.review",
+  "bridge": "claude",
+  "rules": [
+    {
+      "id": "boot",
+      "when": {
+        "input": "first"
+      },
+      "do": [
+        {
+          "say": "Reviewing the shop banner."
+        }
+      ]
+    },
+    {
+      "id": "raise-banner",
+      "when": {
+        "input": "cue",
+        "name": "raise-banner"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "raise",
+            "arguments": {
+              "key": "shop-banner",
+              "title": "Shop banner",
+              "kind": "question",
+              "about": "The shop banner is ready.",
+              "decide": "Keep the banner or revise it?",
+              "options": [
+                "Keep",
+                "Revise"
+              ]
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "Attention list",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "answer",
+      "when": {
+        "input": "push",
+        "kind": "answer",
+        "text": "^Keep$"
+      },
+      "do": [
+        {
+          "say": "The banner stays."
+        }
+      ]
+    }
+  ]
+}

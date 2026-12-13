@@ -13,6 +13,7 @@ from .manifest import load_manifest, record_made, remove_outside, reserve_outsid
 from .model import MachineContext, Manifest
 from .preflight import ResolvedDemo, check_target, resolve_dir, scrubbed_env
 from .seed import SeedPaths, init_shop, materialize
+from .tour import run_headless
 
 
 @dataclass(frozen=True)
@@ -28,7 +29,8 @@ def build_parser() -> argparse.ArgumentParser:
     """Accept the destination on either side of the subcommand."""
     parser = argparse.ArgumentParser(prog="demo", description=__doc__)
     parser.add_argument("--dir", help="demo folder (outside the user home)")
-    commands = parser.add_subparsers(dest="command", required=True)
+    parser.add_argument("--headless", action="store_true", help="play the tour without Herdr")
+    commands = parser.add_subparsers(dest="command")
     for command, help_text in (
         ("init", "build the demo home"),
         ("status", "show the demo place"),
@@ -82,9 +84,14 @@ def _remove(resolved: ResolvedDemo) -> None:
 
 def run_cli(argv: Sequence[str], deps: CliDeps) -> int:
     """Check and run the requested operation, reporting refusals on stderr."""
-    args = build_parser().parse_args(argv)
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.headless == bool(args.command):
+        parser.error("choose --headless or one demo subcommand")
     try:
         directory = resolve_dir(args.dir, deps.ctx)
+        if args.headless:
+            return 0 if run_headless(directory, deps.ctx, deps.out).ok else 1
         resolved = check_target(directory, deps.ctx, must_exist=args.command == "status")
         if args.command == "init":
             _init(resolved, deps)

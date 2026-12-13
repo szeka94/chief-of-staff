@@ -63,6 +63,9 @@ def materialize(paths: SeedPaths, key: str) -> None:
         agents.mkdir()
         (agents / "initiative-manager.md").symlink_to("../../mission.md")
     (paths.demo_dir / "os-home").mkdir(mode=0o700)
+    launchers = paths.demo_dir / "bin"
+    launchers.mkdir()
+    (launchers / "claude").symlink_to(paths.root / "core/demo/bin/claude")
 
 
 def init_shop(paths: SeedPaths, env: Mapping[str, str]) -> None:

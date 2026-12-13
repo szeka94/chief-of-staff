@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "id": "030-raise-answer-relay",
+  "phase": "D3",
+  "title": "Raise, answer and relay",
+  "cue": [
+    {
+      "op": "agent_cue",
+      "agent": "manager",
+      "name": "open-review"
+    },
+    {
+      "op": "agent_cue",
+      "agent": "agent.shop.review",
+      "name": "raise-banner"
+    },
+    {
+      "op": "owner_answer",
+      "title_contains": "Shop banner",
+      "choice": "Keep"
+    }
+  ],
+  "after": [
+    {
+      "check": "result",
+      "agent": "agent.shop.review",
+      "tool": "raise",
+      "contains": "Attention list",
+      "is_error": false
+    },
+    {
+      "check": "attention_item",
+      "state": "answered",
+      "contains": "Shop banner"
+    },
+    {
+      "check": "push",
+      "agent": "im.shop",
+      "kind": "answer",
+      "contains": "Shop banner"
+    },
+    {
+      "check": "push",
+      "agent": "im.shop",
+      "kind": "answer",
+      "contains": "Choice: Keep"
+    },
+    {
+      "check": "push",
+      "agent": "agent.shop.review",
+      "kind": "answer",
+      "contains": "Keep"
+    }
+  ],
+  "see": "Ann chooses Keep in Attention, and the initiative manager relays the answer to the worker."
+}

@@ -1,0 +1,145 @@
+{
+  "version": 1,
+  "role": "manager",
+  "bridge": "claude",
+  "rules": [
+    {
+      "id": "boot",
+      "when": {
+        "input": "first"
+      },
+      "do": [
+        {
+          "say": "Ready for Ann."
+        }
+      ]
+    },
+    {
+      "id": "status",
+      "when": {
+        "input": "cue",
+        "name": "status"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "status",
+            "arguments": {}
+          }
+        },
+        {
+          "expect": {
+            "contains": "shop  1/2 running",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "ping-shop",
+      "when": {
+        "input": "cue",
+        "name": "ping-shop"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "send",
+            "arguments": {
+              "to": "shop",
+              "kind": "fyi",
+              "body": "Checkout note: the shop page is ready."
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "sent to",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "open-review",
+      "when": {
+        "input": "cue",
+        "name": "open-review"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "open_agent",
+            "arguments": {
+              "initiative": "shop",
+              "tab": "review",
+              "task": "Review the shop banner."
+            },
+            "capture": {
+              "worker": "its id: (t[0-9]+)"
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "running (tab review)",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "close-review",
+      "when": {
+        "input": "cue",
+        "name": "close-review"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "close_agent",
+            "arguments": {
+              "id": {
+                "$ref": "worker"
+              }
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "closed",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "open-gate",
+      "when": {
+        "input": "cue",
+        "name": "open-gate"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "open_agent",
+            "arguments": {
+              "initiative": "shop",
+              "tab": "gate",
+              "task": "Check permission for the shop note."
+            },
+            "capture": {
+              "worker": "its id: (t[0-9]+)"
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "running (tab gate)",
+            "is_error": false
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -200,6 +200,10 @@ class PlayRunner:
             }
             handlers[step](object_data(data))
 
+    def _bind_match(self, when: dict[str, str], event: Mapping[str, object]) -> None:
+        if "text" in when and (match := re.search(when["text"], string(event.get("text", "")))):
+            self.cursor.vars.update({key: value for key, value in match.groupdict().items() if value is not None})
+
     def _step(self, event: Mapping[str, object]) -> bool:
         rules = [rule for rule in self.spec.rules if _match(rule.when, event)]
         if not rules:
@@ -207,6 +211,7 @@ class PlayRunner:
         self.status("working")
         try:
             for rule in rules:
+                self._bind_match(rule.when, event)
                 for step, value in rule.steps:
                     self._execute(step, value)
         except (ValueError, TypeError, OSError, EOFError) as exc:

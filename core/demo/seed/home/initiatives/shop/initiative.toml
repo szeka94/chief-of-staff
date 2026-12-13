@@ -1,7 +1,13 @@
 folder = "__DEMO_DIR__/work/shop"
+launcher = "claude"
+
+[env]
+COS_DEMO_DIR = "__DEMO_DIR__"
+PATH = "__DEMO_DIR__/bin:/usr/local/bin:/usr/bin:/bin"
 
 [parts]
 notes = "cat README.md"
+manager = { task = "Load the initiative-manager skill and follow its Starting part." }
 
 [profiles]
-default = ["notes"]
+default = ["manager"]

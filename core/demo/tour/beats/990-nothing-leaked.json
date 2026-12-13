@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "id": "990-nothing-leaked",
+  "phase": "D3",
+  "title": "Nothing leaked",
+  "cue": [],
+  "after": [
+    {
+      "check": "unchanged_home"
+    },
+    {
+      "check": "guard_clean"
+    }
+  ],
+  "see": "The second home, its Herdr state and its hub are untouched; no real agent or Herdr executable was called."
+}

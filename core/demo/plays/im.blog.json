@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "role": "im.blog",
+  "bridge": "claude",
+  "rules": [
+    {
+      "id": "boot",
+      "when": {
+        "input": "first"
+      },
+      "do": [
+        {
+          "say": "Ready for blog."
+        }
+      ]
+    }
+  ]
+}

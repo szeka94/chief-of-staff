@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 import paths
+import toml_lite
 from demo.model import derive_key
 from demo.seed import SeedPaths, init_shop, materialize
 from flat_toml import loads
@@ -41,7 +42,9 @@ class SeedTests(unittest.TestCase):
         ini = home / "initiatives" / name
         self.assertTrue((ini / "charter.md").is_file())
         self.assertTrue((ini / "state.md").is_file())
-        self.assertEqual(loads((ini / "initiative.toml").read_text())["folder"], str(home.parent / "work" / name))
+        self.assertEqual(
+            toml_lite.loads((ini / "initiative.toml").read_text())["folder"], str(home.parent / "work" / name)
+        )
         self.assertEqual(json.loads((home / "policies" / f"{name}.json").read_text())["version"], 1)
         if name == "acme":
             self.assertFalse((ini / "manager.toml").exists())

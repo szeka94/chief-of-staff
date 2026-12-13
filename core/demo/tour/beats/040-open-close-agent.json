@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "id": "040-open-close-agent",
+  "phase": "D3",
+  "title": "Open and close a worker",
+  "cue": [
+    {
+      "op": "agent_cue",
+      "agent": "manager",
+      "name": "close-review"
+    },
+    {
+      "op": "agent_cue",
+      "agent": "manager",
+      "name": "open-review"
+    },
+    {
+      "op": "agent_cue",
+      "agent": "manager",
+      "name": "close-review"
+    }
+  ],
+  "after": [
+    {
+      "check": "result",
+      "agent": "manager",
+      "tool": "open_agent",
+      "contains": "running (tab review)",
+      "is_error": false
+    },
+    {
+      "check": "result",
+      "agent": "manager",
+      "tool": "close_agent",
+      "contains": "shop / review",
+      "is_error": false
+    },
+    {
+      "check": "tabs",
+      "space": "shop",
+      "names": [
+        "manager"
+      ]
+    }
+  ],
+  "see": "The manager opens a review tab and closes it without closing the initiative manager."
+}
