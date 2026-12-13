@@ -1,0 +1,120 @@
+"""Operate initiatives through cos."""
+
+from __future__ import annotations
+
+import io
+import tempfile
+from typing import Callable, List, Optional
+
+import initiative as ini_lib
+from hub import MANAGER
+
+from .base import S, WORDS, HubBase, Refused, _schema, _specs, cos_cli
+from .catalog import ToolSpec
+
+
+class Initiatives(HubBase):
+    """Keep initiative commands within the caller’s scope."""
+
+    def mine(self, initiative: str) -> str:
+        if self.inst.kind == "initiative" and initiative != self.inst.initiative:
+            raise Refused(f"an initiative manager acts on its own initiative only ({self.inst.initiative})")
+        if not ini_lib.NAME.fullmatch(initiative or ""):
+            raise Refused(f"{initiative!r} is not an initiative name")
+        return initiative
+
+    def cos(self, run: Callable[["cos_cli.Cos"], int]) -> str:
+        out = io.StringIO()
+        with tempfile.TemporaryFile("w+") as child:      # what the stack CLIs print; never our stdout
+            c = cos_cli.Cos(self.manager_home, herdr=self.herdr, out=out, child_out=child,
+                            sleep=self.sleep, clock=self.clock, poll=self.poll, me=self.me,
+                            spawn=self.spawn)
+            rc = run(c)
+            text = out.getvalue().rstrip()
+            if rc != 0:
+                child.seek(0)
+                tail = child.read().strip().splitlines()[-20:]
+                if tail:
+                    text += "\n\nits commands printed (last lines):\n" + "\n".join(tail)
+                raise Refused(text or f"exit {rc}")
+        return text or "done"
+
+    def status(self, initiative: str = "") -> str:
+        if self.inst.kind == "initiative":
+            initiative = initiative or self.inst.initiative
+        name = self.mine(initiative) if initiative else None
+        return self.cos(lambda c: c.status(name))
+
+    def start(self, initiative: str, words: Optional[List[str]] = None) -> str:
+        name = self.mine(initiative)
+        return self.cos(lambda c: c.run(name, list(words or [])))
+
+    def stop(self, initiative: str, words: Optional[List[str]] = None, force: bool = False) -> str:
+        name = self.mine(initiative)
+        if self.inst.kind == "initiative" and ini_lib.MANAGER in self.load(name).words(list(words or [])):
+            raise Refused("an initiative manager doesn't stop itself: ask the manager (send)")
+        return self.cos(lambda c: c.stop(name, list(words or []), force))
+
+    def restart_text(self) -> str:
+        text = ("Close a tab and open it again on the same conversation (cos restart), so the session "
+                "comes back with the hub's new tools and the skills as they are now, and its context: "
+                "when a news note says a change needs a restart. ")
+        if self.role == MANAGER:
+            return text + ("With an initiative: its initiative manager (not while it is working, unless "
+                           "force; ask it to restart itself instead when it can choose the moment). "
+                           "Without: yourself, and only after the owner said yes (your tab closes for a "
+                           "few seconds): journal first, call it last in your turn, then end the turn; "
+                           "it happens once the turn has ended.")
+        return text + ("Yourself, at a quiet moment only: no worker waiting on you, nothing mid-flight. "
+                       "Journal first, call it last in your turn, then end the turn: it happens once the "
+                       "turn has ended, and you come back with a message saying so.")
+
+    def restart(self, initiative: str = "", force: bool = False) -> str:
+        if self.inst.kind == "initiative":
+            name: Optional[str] = self.mine(initiative or self.inst.initiative)
+        else:
+            name = self.mine(initiative) if initiative else None
+        return self.cos(lambda c: c.restart(name, [], force=force))
+
+    def check(self, initiative: str = "") -> str:
+        if self.inst.kind == "initiative":
+            initiative = initiative or self.inst.initiative
+        name = self.mine(initiative) if initiative else None
+        return self.cos(lambda c: c.check(name))
+
+    def new_initiative(self, name: str, folder: str = "") -> str:
+        if not ini_lib.NAME.fullmatch(name or ""):
+            raise Refused(f"{name!r}: use letters, digits, - and _")
+        return self.cos(lambda c: c.new(name, folder or None))
+
+
+def specs(session: Initiatives) -> dict[str, ToolSpec]:
+    """Describe the initiative tools available to this session."""
+    manager = session.role == MANAGER
+    mine = "" if manager else f" (yours: {session.inst.initiative})"
+    restart_who = ("an initiative's name: restart its initiative manager; none: restart yourself"
+                   if manager else "yours, or none: restart yourself")
+    out = []
+    if session.manages:
+        out += [
+            ("status", "What runs: every initiative, one line each, or one initiative part by part" + mine + ".",
+                _schema({"initiative": S}, []), session.status),
+            ("start", "Start an initiative's parts (cos run): only what isn't running, each part's needs first"
+                + mine + ".", _schema({"initiative": S, "words": WORDS}, ["initiative"]), session.start),
+            ("stop", "Stop an initiative's parts (cos stop), last first; a working agent only with force"
+                + mine + ".", _schema({"initiative": S, "words": WORDS, "force": {"type": "boolean", "default": False}},
+                                      ["initiative"]), session.stop),
+            ("restart", session.restart_text(),
+                _schema({"initiative": {**S, "description": restart_who},
+                         "force": {"type": "boolean", "default": False}}, []), session.restart),
+            ("check", "Validate initiative.toml after you edit it (cos check)" + mine + ".",
+                _schema({"initiative": S}, []), session.check),
+        ]
+    if manager:
+        out += [
+            ("new_initiative", "Scaffold initiatives/<name>/ (charter, state, initiative.toml) "
+                "and open its space (cos new).",
+                _schema({"name": S, "folder": {**S, "description": "its own folder, if it has one"}},
+                        ["name"]), session.new_initiative),
+        ]
+    return _specs(out)

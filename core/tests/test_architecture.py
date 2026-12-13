@@ -16,12 +16,23 @@ AREAS = ("lib", "bin", "sources", "demo")
 LAYERS = ("model", "store", "logic", "service")
 # Map each library package to its module layers, including its __init__ if present.
 # Keys inside a package are paths relative to it, without the .py suffix.
-PACKAGE_LAYERS: dict[str, dict[str, str]] = {"checks": {"_discovery": "service", "machine": "logic"}}
+PACKAGE_LAYERS: dict[str, dict[str, str]] = {
+    "checks": {"_discovery": "service", "machine": "logic"},
+    "hubtools": {
+        "__init__": "service",
+        "server": "service",
+        "shell": "service",
+    },
+}
+# Discovered tool modules are logic unless they are explicitly part of the service.
+_PACKAGE_DEFAULT_LAYERS = {"hubtools": "logic"}
 _FROZEN_CYCLE = frozenset({"core.lib.attention", "core.lib.policy"})
 # Freeze individual loaders, not permission for the whole module to load code.
+# The hub and Attention reuse the existing cos command module.
 # Attention starts the other bin script as a subprocess; that is not an import.
 _FILE_LOADERS = {
     ("core.lib.attention", "run_light", "COS"): "core.bin.cos",
+    ("core.lib.hubtools.base", "load_cos_cli", "path"): None,
     ("core.lib.watch", "load_sources", "path"): None,
     ("core.lib.dispatch", "load_file", "path"): None,
 }
@@ -215,10 +226,11 @@ def _declared_layers(core: Path) -> tuple[dict[str, int], list[str]]:
         declared = PACKAGE_LAYERS.get(name, {})
         for path in sorted(folder.rglob("*.py")):
             key = path.relative_to(folder).with_suffix("").as_posix()
-            if declared.get(key) not in LAYERS:
+            layer = declared.get(key, _PACKAGE_DEFAULT_LAYERS.get(name))
+            if layer is None or layer not in LAYERS:
                 bad.append(f"core/lib/{name}/{key}.py has no layer in PACKAGE_LAYERS")
             else:
-                levels[_module(path.relative_to(core))] = LAYERS.index(declared[key])
+                levels[_module(path.relative_to(core))] = LAYERS.index(layer)
     return levels, bad
 
 
