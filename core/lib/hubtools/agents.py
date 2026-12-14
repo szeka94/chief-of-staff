@@ -43,11 +43,11 @@ class Agents(HubBase):
         if extra := specialist_fields.keys() - {"specialist", "job"}:
             raise TypeError(f"unexpected open_agent argument: {min(extra)!r}")
         if specialist_fields:
-            if folder or harness is not None or resume is not None:
-                raise Refused("a specialist job does not take folder, harness or resume")
+            if folder or harness is not None:
+                raise Refused("a specialist job does not take folder or harness")
             request = specialist_launch.Request(
                 initiative, tab or "", specialist_fields.get("specialist") or "", specialist_fields.get("job") or "",
-                task,
+                task, resume,
             )
             return specialist_launch.open_job(
                 cast("specialist_launch.Session", self), request, user_home=paths.user_home(os.environ), env=os.environ,
@@ -315,13 +315,17 @@ class Agents(HubBase):
             tab = snap.tab_by_id(a.tab_id)
             if tab is None or not any(t.get("terminal") == id for t in tab.get("terminals", [])):
                 raise Refused(f"{id}'s tab is gone already")
+            if a.role == hub.SPECIALIST:
+                return specialist_launch.close_job(
+                    cast("specialist_launch.Session", self), id, self._closing_record(a, snap, tab, force=force),
+                    user_home=paths.user_home(os.environ),
+                )
             record = self._closing_record(a, snap, tab, force=force) if agent_record.valid_session(a.session) else None
             self.herdr.do("tab.close", {"id": tab["id"], "confirmed": True})
         except HerdrError as exc:
             raise Refused(f"Herdr: {exc}") from None
         text = f"closed {id} ({a.space} / {a.tab})"
-        if a.session:
-            text += f"\nsession id: {a.session}"
+        text += f"\nsession id: {a.session}" if a.session else ""
         if record is not None:
             try:
                 agent_record.save(self._record_home(), record)
@@ -387,4 +391,8 @@ def specs(session: Agents) -> dict[str, ToolSpec]:
     tools = _specs(out)
     if "open_agent" in tools and specialist_launch.enabled(session.manager_home):
         tools["open_agent"] = specialist_launch.schema(tools["open_agent"])
+        tools["close_agent"]["description"] += (
+            " For an on-demand specialist, files the transcript and launch manifest and returns the job id. "
+            "Resume it with open_agent, giving specialist and resume (the job id)."
+        )
     return tools

@@ -15,7 +15,7 @@
  },
  {
   "name": "open_agent",
-  "description": "Open an agent in a new tab of an initiative's space, through the initiative's launcher. Give exactly one of task (a first message, usually: Read <brief path> and follow it.) and resume (a closed worker's session id, on the same harness and in its recorded folder). An agent with the hub can message you and its initiative manager. For an on-demand specialist, give specialist (class) and job (YYYY-MM-DD-<slug>); omit resume, folder and harness. Task defaults to reading the job brief. Omit tab to use the job name. Only the manager can omit initiative, for an owner job.",
+  "description": "Open an agent in a new tab of an initiative's space, through the initiative's launcher. Give exactly one of task (a first message, usually: Read <brief path> and follow it.) and resume (a closed worker's session id, on the same harness and in its recorded folder). An agent with the hub can message you and its initiative manager. For an on-demand specialist, give specialist (class) and job (YYYY-MM-DD-<slug>), or specialist and resume (the closed job id). Omit folder and harness. Task defaults to reading the job brief; omit it on resume. Omit tab to use the job name or the old tab on resume. Only the manager can omit initiative, for an owner job.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -32,7 +32,7 @@
     },
     "resume": {
      "type": "string",
-     "description": "session id returned by close_agent (omit task and folder)"
+     "description": "closed worker session id or specialist job id"
     },
     "folder": {
      "type": "string",
@@ -54,6 +54,27 @@
     }
    },
    "required": [],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "close_agent",
+  "description": "Close an agent's tab when its work has landed; a working agent only with force. Not the managers; parts of initiative.toml stop with stop. A run alone in its own space takes the space with it. For a known session id, the agent must be alone in its tab and idle unless forced; returns the session id and saves it for open_agent with resume. For an on-demand specialist, files the transcript and launch manifest and returns the job id. Resume it with open_agent, giving specialist and resume (the job id).",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "id": {
+     "type": "string",
+     "description": "the agent's id, from list_agents (e.g. t1x2)"
+    },
+    "force": {
+     "type": "boolean",
+     "default": false
+    }
+   },
+   "required": [
+    "id"
+   ],
    "additionalProperties": false
   }
  }

@@ -10,8 +10,9 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from importlib import import_module
 from pathlib import Path
-from typing import Protocol, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
+from agent_record import AgentRecord
 from place import Place
 from skillstore import assembly
 from skillstore.launch import launch_args
@@ -20,44 +21,11 @@ from specialists import class_policy, interface, job, manifest, registry, store
 from .catalog import ToolSpec
 from .specialist_role import ROLE, Identity
 
-
-# The launch speaks to the existing tab launcher through these narrow interfaces.
-class _Room(Protocol):
-    name: str
-    space: str
-    launcher: str
-    folder: Path
-    parts: Mapping[str, _Part]
-    problems: list[str]
-    env: dict[str, str]
-    mcp: Mapping[str, object]
-
-
-class _Part(Protocol):
-    tab: str
-    folder: Path
-    task: str
-
-
-class _Snapshot(Protocol):
-    def space(self, name: str) -> dict[str, object] | None: ...
-    def tab(self, space: str, tab: str) -> dict[str, object] | None: ...
-    def is_live(self, tab: dict[str, object] | None) -> bool: ...
-    def live_terminals(self, tab: dict[str, object] | None) -> list[dict[str, object]]: ...
-
-
-class _Herdr(Protocol):
-    def snapshot(self) -> _Snapshot: ...
-    def labels_of(self, address: str) -> dict[str, str]: ...
-
-
-class _Spool(Protocol):
-    root: Path
-
-
-class _Choice(Protocol):
-    @property
-    def name(self) -> str: ...
+if TYPE_CHECKING:
+    from harness import Choice
+    from herdr import Herdr, Snapshot
+    from hub import Spool
+    from initiative import Initiative, Part
 
 
 def _refused(text: str) -> Exception:
@@ -65,18 +33,23 @@ def _refused(text: str) -> Exception:
 
 
 class _StartTab(Protocol):
-    def start_tab(self, ini: _Room, part: _Part, snap: _Snapshot, argv: list[str]) -> bool: ...
+    def start_tab(
+        self, ini: Initiative, part: Part, snap: Snapshot, argv: list[str], *, task: str | None = None
+    ) -> bool: ...
 
 
 class Session(Protocol):
     """The hub session operations needed to open an instance."""
 
     manager_home: Path | None
-    spool: _Spool
-    herdr: _Herdr
+    spool: Spool
+    herdr: Herdr
     me: str
     role: str | None
     now: Callable[[], float]
+    clock: Callable[[], float]
+    sleep: Callable[[float], None]
+    poll: float
     place: Place
 
     @property
@@ -102,6 +75,7 @@ class Request:
     specialist: str
     job: str
     task: str | None = None
+    resume: str | None = None
 
 
 @dataclass(frozen=True)
@@ -119,10 +93,11 @@ class Context:
 @dataclass(frozen=True)
 class _Target:
     ref: store.HomeRef
-    room: _Room
+    room: Initiative
     cls: manifest.SpecialistClass
     job: job.Job
-    part: _Part
+    part: Part
+    resume: AgentRecord | None
 
 
 def enabled(home: Path | None) -> bool:
@@ -133,11 +108,14 @@ def enabled(home: Path | None) -> bool:
 def schema(tool: ToolSpec) -> ToolSpec:
     """Extend only the opted-in open_agent contract."""
     description = (
-        " For an on-demand specialist, give specialist (class) and job (YYYY-MM-DD-<slug>); "
-        "omit resume, folder and harness. Task defaults to reading the job brief. "
-        "Omit tab to use the job name. Only the manager can omit initiative, for an owner job."
+        " For an on-demand specialist, give specialist (class) and job (YYYY-MM-DD-<slug>), "
+        "or specialist and resume (the closed job id). Omit folder and harness. "
+        "Task defaults to reading the job brief; omit it on resume. "
+        "Omit tab to use the job name or the old tab on resume. "
+        "Only the manager can omit initiative, for an owner job."
     )
     spec = tool["inputSchema"]
+    properties = cast(dict[str, dict[str, object]], spec["properties"])
     return {
         **tool,
         "description": tool["description"] + description,
@@ -145,7 +123,8 @@ def schema(tool: ToolSpec) -> ToolSpec:
             **spec,
             "required": [],
             "properties": {
-                **cast(dict[str, object], spec["properties"]),
+                **properties,
+                "resume": {**properties["resume"], "description": "closed worker session id or specialist job id"},
                 "specialist": {"type": "string"},
                 "job": {"type": "string"},
             },
@@ -164,14 +143,14 @@ def _config(home: Path) -> dict[str, object]:
     return _table(import_module("flat_toml").loads(path.read_text(encoding="utf-8")), path.name)
 
 
-def _source(home: Path, ref: store.HomeRef) -> _Room:
+def _source(home: Path, ref: store.HomeRef) -> Initiative:
     legacy = import_module("initiative")
     if not ref.is_owner:
-        ini = cast(_Room, legacy.load(home, ref.initiative))
+        ini = cast("Initiative", legacy.load(home, ref.initiative))
         if ini.problems:
             raise ValueError("; ".join(ini.problems))
         return ini
-    ini = cast(_Room, legacy.Initiative("owner", home))
+    ini = cast("Initiative", legacy.Initiative("owner", home))
     ini.space = str(import_module("hub").MANAGER_SPACE)
     settings = _table(_config(home).get("specialists", {}), "manager.toml [specialists]")
     launcher = settings.get("launcher")
@@ -197,7 +176,7 @@ def _available(ctx: Context, ref: store.HomeRef, name: str) -> manifest.Speciali
     return cls
 
 
-def _definitions(ctx: Context, ref: store.HomeRef, ini: _Room) -> dict[str, object]:
+def _definitions(ctx: Context, ref: store.HomeRef, ini: Initiative) -> dict[str, object]:
     if ref.is_owner:
         return {key.removeprefix("mcp."): server for key, server in _config(ctx.home).items() if key.startswith("mcp.")}
     try:
@@ -235,8 +214,10 @@ def _permissions(rules: class_policy.Effective) -> dict[str, list[str]]:
     return {"allow": allowed, "ask": list(rules.ask), "deny": [*rules.deny, "mcp__claude_ai_*"]}
 
 
-def _part(req: Request, room: _Room, cls: manifest.SpecialistClass, prepared: job.Job) -> _Part:
-    tab = req.tab or req.job
+def _part(
+    req: Request, room: Initiative, cls: manifest.SpecialistClass, target_job: job.Job, *, old: AgentRecord | None
+) -> Part:
+    tab = req.tab or (old["tab"] if old else target_job.folder.name)
     legacy = import_module("initiative")
     if not legacy.NAME.fullmatch(tab) or tab == legacy.MANAGER:
         raise ValueError("specialist tab names use letters, digits, - and _, and cannot be manager")
@@ -244,24 +225,31 @@ def _part(req: Request, room: _Room, cls: manifest.SpecialistClass, prepared: jo
         raise ValueError(f"{tab!r} is a declared part of {room.name}")
     if not room.launcher:
         raise ValueError(f"{room.name}: set launcher in initiative.toml")
-    part = cast(_Part, legacy.Part(tab))
-    part.folder = room.folder / cls.folder if cls.folder else room.folder
+    part = cast("Part", legacy.Part(tab))
+    part.folder = (room.folder / cls.folder if cls.folder else room.folder).resolve()
+    if old and part.folder != Path(old["folder"]):
+        raise ValueError("the specialist working folder does not match the closed job")
     if not part.folder.is_dir():
         raise ValueError(f"{part.folder} is not a folder")
-    part.task = " ".join(req.task.split()) if req.task is not None else f"Read {prepared.brief} and follow it."
+    if old:
+        return part
+    part.task = " ".join(req.task.split()) if req.task is not None else f"Read {target_job.brief} and follow it."
     if not part.task:
         raise ValueError("task is empty: the specialist needs a first message")
     return part
 
 
-def _argv(ctx: Context, target: _Target, at: Place, env: Mapping[str, str]) -> tuple[list[str], str]:
+def _argv(ctx: Context, target: _Target, at: Place, env: Mapping[str, str]) -> tuple[list[str], str, job.Launch]:
     ref, room, cls, prepared = target.ref, target.room, target.cls, target.job
     harness = import_module("harness")
     inst = import_module("instance").load(ctx.home)
-    choice = cast(_Choice, harness.resolve(inst, room, ROLE, override=cls.harness or None, specialist_model=cls.model))
+    choice = cast("Choice", harness.resolve(inst, room, ROLE, override=cls.harness or None, specialist_model=cls.model))
+    command, launch_env = shlex.split(room.launcher), _launch_env(ctx, target, env)
+    _conversation_args(ctx, target, choice.name, command, env=launch_env)
     session = assembly.Session(ctx.home, ROLE, ref.initiative, cls.name, choice.name, user_home=ctx.user_home)
-    files = _files(ctx, target)
-    package = assembly.assemble(session, ctx.root, f"{ref.label}--{target.part.tab}", ctx.hub_dir, files=files)
+    package = assembly.assemble(
+        session, ctx.root, f"{ref.label}--{target.part.tab}", ctx.hub_dir, files=_files(ctx, target)
+    )
     identity = Identity(cls.name, ref.label, prepared.folder.name)
     flags = cast(
         list[str],
@@ -273,10 +261,10 @@ def _argv(ctx: Context, target: _Target, at: Place, env: Mapping[str, str]) -> t
             launch_env=identity.env(),
         ),
     )
-    command = [*shlex.split(room.launcher), *flags, *launch_args(package, choice.name)]
-    launch_env = _launch_env(ctx, target, env)
-    argv = ["env", *(f"{k}={v}" for k, v in launch_env.items()), *command]
-    return cast(list[str], harness.wrap(argv, choice, ref.label, exact_skills=True)), choice.name
+    argv = ["env", *(f"{k}={v}" for k, v in launch_env.items()), *command, *flags, *launch_args(package, choice.name)]
+    wrapped = cast(list[str], harness.wrap(argv, choice, ref.label, exact_skills=True))
+    manifest_text = (package.folder / "manifest.json").read_text(encoding="utf-8")
+    return wrapped, choice.name, job.Launch(target.part.tab, manifest_text)
 
 
 def _launch_env(ctx: Context, target: _Target, env: Mapping[str, str]) -> dict[str, str]:
@@ -292,11 +280,37 @@ def _launch_env(ctx: Context, target: _Target, env: Mapping[str, str]) -> dict[s
     return result
 
 
-def _place(session: Session, room: _Room, tab: str, ref: store.HomeRef) -> _Snapshot:
+def _conversation_args(ctx: Context, target: _Target, harness: str, argv: list[str], *, env: dict[str, str]) -> None:
+    old = target.resume
+    if old:
+        if {"claude": "claude-code", "pi": "pi"}[harness] != old["harness"]:
+            raise ValueError("the selected harness does not match the closed job")
+        conflicts = {"--", "--resume", "-r", "--continue", "-c", "--session-id", "--fork-session"}
+        if any(arg.partition("=")[0] in conflicts for arg in argv):
+            raise ValueError("remove conversation options from the specialist launcher before resuming")
+        source = job.conversation(target.job, old, ctx.user_home)
+        argv.extend(["--resume", str(source) if harness == "pi" else old["session"]])
+        if harness == "pi":
+            env["COS_SPECIALIST_SESSION_DIR"] = str(source.parent)
+    elif harness == "pi":
+        env["COS_SPECIALIST_SESSION_DIR"] = str(job.pi_sessions(target.job))
+
+
+def _place(session: Session, target: _Target) -> Snapshot:
+    room, tab, ref, old = target.room, target.part.tab, target.ref, target.resume
+    if old:
+        deadline = session.clock() + float(import_module("hubtools.base").cos_cli.TAB_TIMEOUT)
+        while session.herdr.snapshot().tab_by_id(old["tab_id"]) is not None:
+            if session.clock() >= deadline:
+                raise _refused("the old tab is still closing; try again once it is gone")
+            session.sleep(session.poll)
+        if session.herdr.labeled(f"cos.session={old['session']}"):
+            raise _refused("that job's conversation is already running (list_agents)")
     snap = session.herdr.snapshot()
     if ref.is_owner and snap.space(room.space) is None:
         raise _refused("the manager's space is not open")
-    if snap.is_live(snap.tab(room.space, tab)):
+    entry = snap.tab(room.space, tab)
+    if (old and entry is not None) or snap.is_live(entry):
         raise _refused(f"{room.name} has a tab {tab!r} running already (list_agents)")
     return snap
 
@@ -305,39 +319,79 @@ def open_job(session: Session, req: Request, *, user_home: Path, env: Mapping[st
     """Open the checked job in its home space; never use an ordinary worker launch."""
     if not session.manages or (not req.initiative and session.role != "manager"):
         raise _refused("only the manager opens an owner specialist")
-    if not req.specialist or not req.job:
-        raise _refused("give both specialist and job")
+    name = req.resume if req.resume is not None else req.job
+    if not req.specialist or not name:
+        raise _refused("give specialist and either job or resume")
+    if req.resume is not None and (req.job or req.task is not None):
+        raise _refused("omit job and task when resuming a specialist")
     ref = store.HomeRef(session.mine(req.initiative) if req.initiative else "")
     if ref.initiative == "owner":
         raise _refused("owner is reserved for owner specialist jobs; omit initiative")
-    at = datetime.fromtimestamp(session.now(), timezone.utc).isoformat(timespec="seconds")
     if session.manager_home is None:
         raise _refused("this session has no manager home for a specialist job")
     root = cast(Path, import_module("hubtools.base").CODE)
+    at = datetime.fromtimestamp(session.now(), timezone.utc).isoformat(timespec="seconds")
     ctx = Context(session.manager_home, session.spool.root, root, user_home, session.me, at)
     try:
         cls = _available(ctx, ref, req.specialist)
-        prepared = job.load(ctx.home, ref, cls, req.job)
-        if prepared.record.exists():
-            raise _refused("this job already has a launch record; choose a new job")
-        room = _source(ctx.home, ref)
-        part = _part(req, room, cls, prepared)
-        snap = _place(session, room, part.tab, ref)
-        target = _Target(ref, room, cls, prepared, part)
-        argv, harness_name = _argv(ctx, target, session.place, env)
-        store.memory_dir(ctx.home, ref, cls.name).mkdir(exist_ok=True)
-        out = session.cos(lambda c: 0 if c.start_tab(room, part, snap, argv) else 1)
-        address, session_id = _launched(session, target)
-        job.record_open(prepared, opened_by=ctx.opener, harness=harness_name, at=at, session=session_id)
+        target = _target(ctx, ref, req, cls)
+        out, address = _start(session, ctx, target, env)
     except (OSError, ValueError, TypeError, import_module("herdr").HerdrError) as exc:
         raise _refused(str(exc)) from None
     return out + (f"\nits id: {address}" if address else "")
 
 
-def _launched(session: Session, target: _Target) -> tuple[str, str]:
+def _target(ctx: Context, ref: store.HomeRef, req: Request, cls: manifest.SpecialistClass) -> _Target:
+    if req.resume is None:
+        prepared = job.load(ctx.home, ref, cls, req.job)
+        if prepared.record.exists():
+            raise _refused("this job already has a launch record; choose a new job or resume it")
+        old = None
+    else:
+        prepared = job.locate(ctx.home, ref, cls.name, req.resume)
+        old = job.closed(prepared)
+        if old["initiative"] != ref.initiative:
+            raise _refused("that job conversation belongs to a different home")
+    room = _source(ctx.home, ref)
+    return _Target(ref, room, cls, prepared, _part(req, room, cls, prepared, old=old), old)
+
+
+def _start(session: Session, ctx: Context, target: _Target, env: Mapping[str, str]) -> tuple[str, str]:
+    snap = _place(session, target)
+    argv, harness, launch = _argv(ctx, target, session.place, env)
+    room, part, prepared, old = target.room, target.part, target.job, target.resume
+    store.memory_dir(ctx.home, target.ref, target.cls.name).mkdir(exist_ok=True)
+    out = session.cos(lambda c: 0 if c.start_tab(room, part, snap, argv, task="" if old else None) else 1)
     after = session.herdr.snapshot()
-    live = after.live_terminals(after.tab(target.room.space, target.part.tab))
-    if not live:
-        return "", ""
-    address = str(live[0]["terminal"])
-    return address, str(session.herdr.labels_of(address).get("cos.session", ""))
+    tab = after.tab(room.space, part.tab)
+    live = after.live_terminals(tab)
+    address = str(live[0]["terminal"]) if live else ""
+    if old:
+        job.record_reopen(prepared, launch)
+        if tab and (space := after.space(room.space)):
+            index = min(old["position"], len(space["tabs"]))
+            if space["tabs"][index - 1]["id"] != tab["id"]:
+                session.herdr.do("tab.move", {"id": tab["id"], "index": index})
+        return f"{out}\nResumed job: {prepared.folder.name}", address
+    session_id = session.herdr.labels_of(address).get("cos.session", "") if address else ""
+    job.record_open(prepared, opened_by=ctx.opener, harness=harness, at=ctx.at, session=session_id, launch=launch)
+    return out, address
+
+
+def close_job(session: Session, address: str, live: AgentRecord, *, user_home: Path) -> str:
+    """Close the job bound to the terminal's specialist labels, not a worker record."""
+    labels = session.herdr.labels_of(address)
+    home, ref = session.manager_home, store.HomeRef(live["initiative"])
+    if home is None or labels.get("cos.home") != ref.label:
+        raise _refused("the specialist has no matching job home")
+    name, key = labels.get("cos.specialist", ""), labels.get("cos.job", "")
+    try:
+        prepared = job.locate(home, ref, name, key)
+        archive = store.job_transcripts(home, ref, name, key)
+        job.record_close(
+            prepared, live, archive, hub_dir=session.spool.root, user_home=user_home,
+            close_tab=lambda: session.herdr.do("tab.close", {"id": live["tab_id"], "confirmed": True}),
+        )
+    except (OSError, ValueError) as exc:
+        raise _refused(str(exc)) from None
+    return f"closed {address} ({live['space']} / {live['tab']})\njob id: {key}\nsession id: {live['session']}"

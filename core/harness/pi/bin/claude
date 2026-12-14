@@ -120,6 +120,17 @@ def _include_global_prompt(options: dict[str, object]) -> bool:
     return options.get("exact_skills") is not True or options.get("include_global_prompt") is True
 
 
+def _session_args(flag: str, value: str, role: str) -> list[str]:
+    if flag == "--resume" and role == "specialist":
+        return ["--session", value]
+    return ["--session-id", value]
+
+
+def _session_dir(env: dict[str, str], role: str) -> list[str]:
+    folder = env.get("COS_SPECIALIST_SESSION_DIR", "")
+    return ["--session-dir", folder] if role == "specialist" and folder else []
+
+
 def translate(argv, env: dict, folder: Path, home: Path, run: Path, terminal: str, log: dict) -> list:
     options = json_object(env.get("COS_HARNESS_OPTIONS", "{}"), "wrapper options")
     if env.get("COS_HARNESS") != "pi" or not options.get("model"):
@@ -156,7 +167,7 @@ def translate(argv, env: dict, folder: Path, home: Path, run: Path, terminal: st
         elif flag == "--agent":
             agent = value
         elif flag in ("--resume", "--session-id"):
-            session = ["--session-id", value]
+            session = _session_args(flag, value, env["COS_ROLE"])
         elif flag == "--continue":
             session = [flag]
         elif flag == "--append-system-prompt":
@@ -183,7 +194,7 @@ def translate(argv, env: dict, folder: Path, home: Path, run: Path, terminal: st
             servers["cos"].update(lifecycle="keep-alive", directTools=True)
         path = put(run / f"{terminal}.mcp.json", json.dumps({"mcpServers": servers}) + "\n")
         cmd += ["--mcp-config", str(path)]
-    cmd += _skill_args(dirs, folder, home, options)
+    cmd += _session_dir(env, role) + _skill_args(dirs, folder, home, options)
     agent = agent or settings_agent
     if agent:
         path = put(run / f"{terminal}.agent.md", agent_prompt(agent, settings, dirs, folder))

@@ -16,8 +16,9 @@ from test_cos_mcp import ROOT, Base, cos_mcp, hub
 GOLDEN = Path(__file__).with_name("golden")
 # Name each changed tool here, with the phase that changed it.
 CHANGED: list[str] = [
-    "status", "open_agent",  # H2, H3, S6 (specialist store), B7 (bus), H6 and H7 (status in both), H8 (in log)
-    "close_agent", "list_agents", "send", "raise",  # H3, H4, L2, H6 and H7 (send in both), H8 (send in log)
+    "status", "open_agent",  # H2, H3, S6 and S7 (specialists), B7 (bus), H6 and H7 (in both), H8 (in log)
+    "close_agent",  # H3, S7 (specialist store)
+    "list_agents", "send", "raise",  # H4, L2, H6 and H7 (send in both), H8 (send in log)
     "read_messages", "resolve",  # B7 (bus), H6 and H7 (read_messages in both), H8 (read_messages in log)
     "check",  # H8 (absent in log)
 ]
@@ -181,7 +182,8 @@ class Contract(Base):
         """Snapshot the changed tools in a home with a specialist store."""
         (self.home / "store" / "specialists").mkdir(parents=True)
         tools = self.catalog(self.hub(self.home, "t1"))
-        self.assert_golden("specialist-jobs.json", [tool for tool in tools if tool["name"] in {"status", "open_agent"}])
+        changed = {"status", "open_agent", "close_agent"}
+        self.assert_golden("specialist-jobs.json", [tool for tool in tools if tool["name"] in changed])
 
     def test_opted_in_bus(self) -> None:
         """Snapshot the bus-only catalog and instructions for eligible and ineligible sessions."""
