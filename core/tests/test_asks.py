@@ -57,6 +57,15 @@ host = "https://secrets.example.com"
         if tomllib:
             self.assertEqual(data, tomllib.loads(self.TEXT))
 
+    def test_reads_manager_mcp_servers(self) -> None:
+        text = '[mcp.notes-owner] # bound slot\ncommand = "notes"\nargs = ["list"]\n[mcp.other]\ncommand = "other"\n'
+        data = flat_toml.loads(text)
+        self.assertEqual(data, {"mcp.notes-owner": {"command": "notes", "args": ["list"]},
+                                "mcp.other": {"command": "other"}})
+        for invalid in (text + "[mcp.other]\n", text + "[mcp.other.env]\n", "[mcp]\n" + text):
+            with self.assertRaises(ValueError):
+                flat_toml.loads(invalid)
+
     def test_round_trip(self) -> None:
         data = {"a": 'quotes " and \\ and\nnewline and \x01 and é', "n": 0, "b": True, "l": ['a "b"', ""],
                 "s": {"k": "v", "m": 7}}

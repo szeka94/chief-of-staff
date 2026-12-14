@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
+
+from specialists import registry, store
 
 
 @dataclass(frozen=True)
@@ -24,6 +27,7 @@ class Overview:
     parts: tuple[PartStatus, ...]
     problems: tuple[str, ...]
     sessions: tuple[tuple[str, str], ...] = ()
+    specialists: tuple[str, ...] = ()
 
     @property
     def running(self) -> int:
@@ -38,6 +42,8 @@ class Overview:
             counts += f" ({unknown} unknown)"
         health = f"{len(self.problems)} problem(s) in initiative.toml" if self.problems else "ok"
         lines = [f"{self.name} · {counts} · {health}"]
+        if self.specialists:
+            lines.append(f"{self.name} · specialists: " + " · ".join(self.specialists))
         if detailed:
             lines.extend(f"  {part.name}: {part.state} ({part.kind}, {part.why})" for part in self.parts)
             lines.extend(f"  {tab}: session id: {session}" for tab, session in self.sessions)
@@ -52,9 +58,22 @@ def overview(
     states: Mapping[str, tuple[str, str]],
     *,
     sessions: Iterable[tuple[str, str]] = (),
+    specialists: Iterable[str] = (),
 ) -> Overview:
     """Combine declared names and kinds, config problems, observed states, and known sessions."""
     parts = tuple(
         PartStatus(part, kind, *states.get(part, ("unknown", "not checked"))) for part, kind in declared.items()
     )
-    return Overview(name, parts, tuple(problems), tuple(sessions))
+    return Overview(name, parts, tuple(problems), tuple(sessions), tuple(specialists))
+
+
+def specialist_status(home: Path, name: str, *, user_home: Path) -> tuple[str, ...]:
+    """Show the initiative's recorded interfaces without running any checks."""
+    ref = store.HomeRef.for_initiative(name)
+    folder = store.home_specialists_dir(home, ref)
+    result = []
+    for path in sorted(folder.glob("*/onboarding.json")):
+        cls = path.parent.name
+        available = registry.availability(home, ref, cls, user_home=user_home)
+        result.append(f"{cls} ok" if available.ok else f"{cls} unavailable ({available.reason})")
+    return tuple(result)

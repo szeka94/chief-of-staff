@@ -75,7 +75,7 @@ sys.path.insert(0, str(CODE / "core" / "lib"))
 
 import initiative as ini_lib  # noqa: E402
 import instance  # noqa: E402
-from herdr import HerdrError, pass_channels_warning  # noqa: E402
+from herdr import Herdr, HerdrError, pass_channels_warning  # noqa: E402
 
 if typing.TYPE_CHECKING:
     from place import Place
@@ -90,7 +90,8 @@ CLI = f"python3 {CODE / 'core' / 'bin' / 'cos-mcp.py'}"
 
 MANAGER, INITIATIVE_MANAGER, AGENT, TICKET_AGENT, OTHER = (
     "manager", "initiative-manager", "agent", "ticket-agent", "other")
-ROLE_NAMES = {MANAGER: "manager", INITIATIVE_MANAGER: "initiative manager", AGENT: "agent",
+SPECIALIST = "specialist"
+ROLE_NAMES = {SPECIALIST: "specialist", MANAGER: "manager", INITIATIVE_MANAGER: "initiative manager", AGENT: "agent",
               TICKET_AGENT: "ticket agent", OTHER: "agent outside the initiatives"}
 LABELS = ("cos", "cos.role", "cos.initiative", "cos.hub", "cos.pid", "cos.opened_by", "cos.session")
 # Senders that aren't agents, so nobody answers them with send: the hub itself, and the owner's
@@ -100,6 +101,7 @@ NO_REPLY = ("hub", "", "owner")
 
 def claude_args(
     home: Path, opened_by: str | None = None, initiative: str = "", *, at: Place | None = None,
+    launch_env: typing.Mapping[str, str] | None = None,
 ) -> list[str]:
     """What a session needs to have the hub: its tools, and a channel the hub pushes messages into.
     `opened_by` (an id, or "" when unknown) makes it an agent opened through the hub; `initiative`
@@ -110,8 +112,11 @@ def claude_args(
             (["--initiative", initiative] if initiative else [])
     config: dict[str, dict[str, dict[str, object]]] = {"mcpServers": {SERVER: {"command": "python3", "args": args}}}
     exported = (at or instance.place_for(home)).env().get("COS_HUB_DIR")
-    if exported:
-        config["mcpServers"][SERVER]["env"] = {"COS_HUB_DIR": exported}
+    env = {"COS_HUB_DIR": exported} if exported else {}
+    if launch_env is not None:
+        env.update(launch_env)
+    if env:
+        config["mcpServers"][SERVER]["env"] = env
     return ["--mcp-config=" + json.dumps(config, separators=(",", ":"), ensure_ascii=False), CHANNELS]
 
 
@@ -157,10 +162,13 @@ class Agent:
         return f"Agent({self.id}, {self.role}, {self.initiative or '-'})"
 
 
+ROLE_MESSAGE_RULES: dict[str, Callable[[Agent, Agent], str]] = {}
+
+
 def may_message(me: Agent, to: Agent) -> str:
     """Why `me` may not message `to`; "" when it may."""
-    if to.id == me.id:
-        return "that is you"
+    if to.id == me.id or me.role == SPECIALIST:
+        return _registered_message_rule(me, to)
     if me.role == MANAGER:
         return ""
     if me.role == INITIATIVE_MANAGER:
@@ -178,6 +186,13 @@ def may_message(me: Agent, to: Agent) -> str:
     if me.role == OTHER:
         return "an agent outside the initiatives messages the manager (and whoever opened it) only"
     return "an agent messages the manager, its initiative manager and whoever opened it only"
+
+
+def _registered_message_rule(me: Agent, to: Agent) -> str:
+    if to.id == me.id:
+        return "that is you"
+    rule = ROLE_MESSAGE_RULES.get(me.role)
+    return rule(me, to) if rule is not None else "this hub has no message rule for a specialist"
 
 
 class Directory:
@@ -307,6 +322,7 @@ def discover(herdr, home: Path, git: Callable[[Path], GitInfo] = git_info) -> Di
                     MANAGER if hname == MANAGER_SPACE and htab == MANAGER_TAB else
                     INITIATIVE_MANAGER if own and ini == own and htab == im_tab.get(ini) else
                     TICKET_AGENT if ini else OTHER)
+                ini = labels.get("cos.initiative", "") if role == SPECIALIST else ini
                 try:
                     pid = int(labels.get("cos.pid") or 0)
                 except ValueError:
@@ -327,8 +343,9 @@ def register(herdr, address: str, role: str, channel: bool, opened_by: str = "",
                           "cos.opened_by": opened_by, "cos.session": session})
 
 
-def unregister(herdr, address: str) -> None:
-    herdr.label(address, {k: "" for k in LABELS})
+def unregister(herdr: Herdr, address: str, *, extra_labels: tuple[str, ...] = ()) -> None:
+    """Clear the terminal registry labels, including any supplied launch identity."""
+    herdr.label(address, dict.fromkeys((*LABELS, *extra_labels), ""))
 
 
 def read_session(root: Path, terminal: str) -> str:
@@ -617,7 +634,6 @@ def main(argv: List[str]) -> int:
         print("\n".join(claude_args(Path(argv[1]).resolve())))
         return 0
     if len(argv) == 2 and argv[0] == "confirm":
-        from herdr import Herdr
         result = pass_channels_warning(Herdr(), argv[1], CONFIRM_WAIT, time.sleep, time.monotonic)
         if result == "trust":
             print(f"hub: {argv[1]} asks whether to trust its folder; that answer is the owner's", file=sys.stderr)

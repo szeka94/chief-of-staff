@@ -1,0 +1,60 @@
+[
+ {
+  "name": "status",
+  "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents. Includes recorded specialist interfaces.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "initiative": {
+     "type": "string"
+    }
+   },
+   "required": [],
+   "additionalProperties": false
+  }
+ },
+ {
+  "name": "open_agent",
+  "description": "Open an agent in a new tab of an initiative's space, through the initiative's launcher. Give exactly one of task (a first message, usually: Read <brief path> and follow it.) and resume (a closed worker's session id, on the same harness and in its recorded folder). An agent with the hub can message you and its initiative manager. For an on-demand specialist, give specialist (class) and job (YYYY-MM-DD-<slug>); omit resume, folder and harness. Task defaults to reading the job brief. Omit tab to use the job name. Only the manager can omit initiative, for an owner job.",
+  "inputSchema": {
+   "type": "object",
+   "properties": {
+    "initiative": {
+     "type": "string"
+    },
+    "tab": {
+     "type": "string",
+     "description": "the tab's name: the topic"
+    },
+    "task": {
+     "type": "string",
+     "description": "its first message, one line (omit on resume)"
+    },
+    "resume": {
+     "type": "string",
+     "description": "session id returned by close_agent (omit task and folder)"
+    },
+    "folder": {
+     "type": "string",
+     "description": "where it starts; default: the initiative's folder"
+    },
+    "harness": {
+     "type": "string",
+     "enum": [
+      "claude",
+      "pi"
+     ],
+     "description": "override the initiative's setting for this agent"
+    },
+    "specialist": {
+     "type": "string"
+    },
+    "job": {
+     "type": "string"
+    }
+   },
+   "required": [],
+   "additionalProperties": false
+  }
+ }
+]

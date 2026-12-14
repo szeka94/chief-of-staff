@@ -15,7 +15,10 @@ from test_cos_mcp import ROOT, Base, cos_mcp, hub
 
 GOLDEN = Path(__file__).with_name("golden")
 # Name each changed tool here, with the phase that changed it.
-CHANGED: list[str] = ["status", "open_agent", "close_agent", "list_agents", "send", "raise"]  # H2-H4, L2
+CHANGED: list[str] = [
+    "status", "open_agent",  # H2, H3, S6 (S6 only with a specialist store)
+    "close_agent", "list_agents", "send", "raise",  # H3, H4, L2
+]
 
 
 class Contract(Base):
@@ -171,3 +174,9 @@ class Contract(Base):
                 expected = [tool for tool in tools if tool["name"] not in CHANGED]
                 actual = [tool for tool in self.catalog(sessions[name]) if tool["name"] not in CHANGED]
                 self.assertEqual(self.snapshot_bytes(expected), self.snapshot_bytes(actual))
+
+    def test_opted_in_specialists(self) -> None:
+        """Snapshot the changed tools in a home with a specialist store."""
+        (self.home / "store" / "specialists").mkdir(parents=True)
+        tools = self.catalog(self.hub(self.home, "t1"))
+        self.assert_golden("specialist-jobs.json", [tool for tool in tools if tool["name"] in {"status", "open_agent"}])

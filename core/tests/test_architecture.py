@@ -71,6 +71,7 @@ PACKAGE_LAYERS: dict[str, dict[str, str]] = {
         "__init__": "model",
         "store": "store",
         "manifest": "store",
+        "job": "store",
         "interface": "logic",
         "mcp_access": "logic",
         "decision": "logic",

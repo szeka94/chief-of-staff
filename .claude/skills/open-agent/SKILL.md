@@ -35,6 +35,17 @@ opened with `harness: "claude"`. A bare launcher started by hand doesn't pick up
 No `initiative.toml` (`open_agent` refuses): open the agent by hand with the commands below, and
 propose making one.
 
+When the home's specialist store is in use, open packaged work with `open_agent` instead of the
+manual commands. Check `status` for the initiative's interfaces. Prepare `brief.md` and
+`inputs.toml` (`[inputs]`, using the class manifest) in its specialist's `jobs/YYYY-MM-DD-<slug>/`.
+Relative file and folder inputs start at the job folder. Give `specialist` (the class name),
+`job` (the folder name), and `initiative`. Only the manager may omit `initiative`, for a job
+under `owner/specialists/` in the manager's space. The job name is the default tab, and the
+brief is the default first message. Do not use `resume`, `folder` or `harness` for a job.
+Fix missing inputs yourself; if the interface or approval is missing, follow the refusal or
+ask the manager. Never work around it with a manual launch. pi gets the selected skills only;
+Claude Code adds them to its usual skills.
+
 Where the agent starts:
 - **an initiative with its own folder:** that folder. The brief is at `.manager/briefs/<topic>.md`.
 - **one without:** its notes folder, `<this repo>/initiatives/<i>/`. The brief is at

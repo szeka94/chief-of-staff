@@ -6,8 +6,9 @@ import json
 import re
 import shutil
 import sys
+from collections.abc import Mapping
 from pathlib import Path
-from typing import List, Mapping, NamedTuple
+from typing import NamedTuple, Protocol
 
 WRAPPER = str(Path(__file__).resolve().parents[1] / "bin" / "cos-harness.py")
 
@@ -38,12 +39,24 @@ def _text(value, where: str) -> str:
     return value.strip()
 
 
-def resolve(instance, initiative, part_or_role, *, override=None, light=False) -> Choice:
-    """The part, then the initiative, then the manager's setting for the role."""
-    part = None if isinstance(part_or_role, str) else part_or_role
-    role = ("initiative-manager" if part.name == "manager" else "agent") if part else part_or_role
-    slot = ("model_light" if light else
-            "model_initiative_manager" if role == "initiative-manager" else "model_agent")
+class _HarnessHome(Protocol):
+    home: Path
+    harness: object
+    pi: object
+
+
+class _Scope(Protocol):
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def harness(self) -> str | None: ...
+
+    @property
+    def model(self) -> str | None: ...
+
+
+def _harness_config(instance: _HarnessHome) -> dict[str, str]:
     config = instance.harness
     if not isinstance(config, dict):
         raise ValueError("manager.toml: put harness settings under [harness]")
@@ -54,7 +67,10 @@ def resolve(instance, initiative, part_or_role, *, override=None, light=False) -
         if key not in ("manager", "initiative_manager", "agent"):
             raise ValueError(f"manager.toml [harness]: unknown key {key!r}; use initiative_manager or agent")
         _name(value, f"manager.toml [harness] {key}")
+    return config
 
+
+def _pi_settings(instance: _HarnessHome) -> tuple[dict[str, str], str, bool]:
     settings = instance.pi
     if not isinstance(settings, dict):
         raise ValueError("manager.toml: put pi settings under [pi]")
@@ -66,7 +82,20 @@ def resolve(instance, initiative, part_or_role, *, override=None, light=False) -
     user_skills = settings.get("user_skills", True)
     if not isinstance(user_skills, bool):
         raise ValueError("manager.toml [pi] user_skills must be true or false")
+    return models, adapter, user_skills
 
+
+def resolve(
+    instance: _HarnessHome, initiative: _Scope | None, part_or_role: _Scope | str, *,
+    override: str | None = None, light: bool = False, specialist_model: str = "",
+) -> Choice:
+    """The part, then the initiative, then the manager's setting for the role."""
+    part = None if isinstance(part_or_role, str) else part_or_role
+    role = ("initiative-manager" if part.name == "manager" else "agent") if part else str(part_or_role)
+    slot = ("model_light" if light else
+            "model_initiative_manager" if role == "initiative-manager" else "model_agent")
+    config = _harness_config(instance)
+    models, adapter, user_skills = _pi_settings(instance)
     name = config.get("initiative_manager" if role == "initiative-manager" else "agent", "claude")
     model = models[slot]
     for scope, where in ((initiative, "initiative.toml"),
@@ -79,7 +108,9 @@ def resolve(instance, initiative, part_or_role, *, override=None, light=False) -
             model = _text(scope.model, f"{where} model") or model
     if override is not None:
         name = _name(override, "open_agent harness")
-    if role not in ("initiative-manager", "agent", "ticket-agent") or name == "claude":
+    if role == "specialist" and specialist_model:
+        model = specialist_model
+    if role not in ("initiative-manager", "agent", "ticket-agent", "specialist") or name == "claude":
         return Choice("claude", role)
     if not model:
         raise ValueError(f'{role} uses pi but has no model; set [pi] {slot} in manager.toml '
@@ -141,6 +172,8 @@ def wrap(
     Exact mode uses only skill roots passed with --add-dir. The owner's global
     prompt is also omitted in that mode unless explicitly requested.
     """
+    if choice.role == "specialist" and not exact_skills:
+        raise ValueError("a specialist needs its job launch; specialist resume is not available yet")
     if choice.name == "claude":
         return argv
     # Keep the part's environment outside the wrapper so a part's PATH is prepended, not replaced.
@@ -155,7 +188,7 @@ def wrap(
                                        "--initiative", initiative, "--", *argv[start:]]
 
 
-def _command_start(argv: List[str]) -> int:
+def _command_start(argv: list[str]) -> int:
     if not argv or argv[0] != "env":
         return 0
     index = 1
@@ -164,7 +197,7 @@ def _command_start(argv: List[str]) -> int:
     return index if index > 1 else 0
 
 
-def wrapped(argv: List[str]) -> bool:
+def wrapped(argv: list[str]) -> bool:
     """Whether cos is starting this argv through its pi wrapper."""
     start = _command_start(argv)
     return argv[start:start + 2] == [sys.executable, WRAPPER]

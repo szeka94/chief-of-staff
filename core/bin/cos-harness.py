@@ -12,7 +12,7 @@ from pathlib import Path
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--harness", choices=("pi",), required=True)
-    ap.add_argument("--role", choices=("initiative-manager", "agent", "ticket-agent"), required=True)
+    ap.add_argument("--role", choices=("initiative-manager", "agent", "ticket-agent", "specialist"), required=True)
     ap.add_argument("--initiative", required=True)
     ap.add_argument("command", nargs=argparse.REMAINDER)
     args = ap.parse_args(argv)

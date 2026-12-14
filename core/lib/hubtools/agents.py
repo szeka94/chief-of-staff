@@ -14,9 +14,11 @@ import harness as harness_lib
 import hub
 import initiative as ini_lib
 import instance
+import paths
 from herdr import HerdrError, Snapshot
 from hub import AGENT, INITIATIVE_MANAGER, MANAGER, Agent
 
+from . import specialist_launch
 from .base import ID, HubBase, Refused, S, _schema, _specs, cos_cli
 from .catalog import ToolSpec
 
@@ -34,12 +36,27 @@ class Agents(HubBase):
                           + "; ".join(ini.problems) + " (check)")
         return ini
 
-    def open_agent(self, initiative: str, tab: str, task: str | None = None, folder: str = "", *,
-                   harness: str | None = None, resume: str | None = None) -> str:
+    def open_agent(self, initiative: str = "", tab: str | None = None, task: str | None = None, folder: str = "", *,
+                   harness: str | None = None, resume: str | None = None,
+                   **specialist_fields: str | None) -> str:
         """Start an initiative worker with a brief or reopen its saved conversation."""
+        if extra := specialist_fields.keys() - {"specialist", "job"}:
+            raise TypeError(f"unexpected open_agent argument: {min(extra)!r}")
+        if specialist_fields:
+            if folder or harness is not None or resume is not None:
+                raise Refused("a specialist job does not take folder, harness or resume")
+            request = specialist_launch.Request(
+                initiative, tab or "", specialist_fields.get("specialist") or "", specialist_fields.get("job") or "",
+                task,
+            )
+            return specialist_launch.open_job(
+                cast("specialist_launch.Session", self), request, user_home=paths.user_home(os.environ), env=os.environ,
+            )
         if (task is None) == (resume is None):
             raise Refused("provide exactly one of task and resume")
         ini = self.load(self.mine(initiative))
+        if tab is None:
+            raise Refused("give a tab name")
         if not ini.launcher:
             raise Refused(f"{initiative}: initiative.toml has no launcher, and an agent never starts as a "
                           "bare claude by default: add `launcher` (plain \"claude\" is fine) (check)")
@@ -367,4 +384,7 @@ def specs(session: Agents) -> dict[str, ToolSpec]:
                 "its model, MCP servers or extensions. Policy rules alone do not need a restart." + mine,
                 _schema({"id": ID}, ["id"]), session.restart_agent),
         ]
-    return _specs(out)
+    tools = _specs(out)
+    if "open_agent" in tools and specialist_launch.enabled(session.manager_home):
+        tools["open_agent"] = specialist_launch.schema(tools["open_agent"])
+    return tools

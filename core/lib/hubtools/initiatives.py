@@ -3,18 +3,21 @@
 from __future__ import annotations
 
 import io
+import os
 import tempfile
 import typing
 from pathlib import Path
 from typing import Callable, List, Optional
 
 import initiative as ini_lib
+import paths
 from herdr import Herdr, HerdrError, Snapshot
 from hub import MANAGER, discover
-from overview import overview
+from overview import overview, specialist_status
 
 from .base import WORDS, HubBase, Refused, S, _schema, _specs, cos_cli
 from .catalog import ToolSpec
+from .specialist_launch import enabled
 
 
 class Initiatives(HubBase):
@@ -48,7 +51,8 @@ class Initiatives(HubBase):
         if self.inst.kind == "initiative":
             initiative = initiative or self.inst.initiative
         name = self.mine(initiative) if initiative else None
-        return self.cos(lambda c: _status(c, name))
+        user_home = paths.user_home(os.environ) if enabled(self.manager_home) else None
+        return self.cos(lambda c: _status(c, name, user_home=user_home))
 
     def start(self, initiative: str, words: Optional[List[str]] = None) -> str:
         name = self.mine(initiative)
@@ -118,7 +122,7 @@ def _known_sessions(herdr: Herdr, home: Path, name: str) -> list[tuple[str, str]
     return [(a.tab, a.session) for a in agents if a.initiative == name and a.session]
 
 
-def _status(c: _StatusReader, name: str | None) -> int:
+def _status(c: _StatusReader, name: str | None, *, user_home: Path | None) -> int:
     names = [name] if name else ini_lib.names(c.home)
     if not names:
         c.say(f"cos: no initiative has an initiative.toml yet (in {c.home}/initiatives)")
@@ -136,7 +140,9 @@ def _status(c: _StatusReader, name: str | None) -> int:
         states = {} if ini.problems else {p.name: c.state(ini, p, snap) for p in ini.parts.values()}
         declared = {p.name: p.kind for p in ini.parts.values()}
         sessions = _known_sessions(c.herdr, c.home, name) if name and not ini.problems else []
-        for line in overview(ini.name, declared, ini.problems, states, sessions=sessions).lines(detailed=bool(name)):
+        specialists = specialist_status(c.home, ini.name, user_home=user_home) if user_home is not None else ()
+        view = overview(ini.name, declared, ini.problems, states, sessions=sessions, specialists=specialists)
+        for line in view.lines(detailed=bool(name)):
             c.say(line)
     return 0
 
@@ -149,9 +155,10 @@ def specs(session: Initiatives) -> dict[str, ToolSpec]:
                    if manager else "yours, or none: restart yourself")
     out = []
     if session.manages:
+        specialists = " Includes recorded specialist interfaces." if enabled(session.manager_home) else ""
         out += [
             ("status", "Running parts and initiative.toml problems: one line per initiative, "
-                "or details for one initiative, including known session ids of live agents" + mine + ".",
+                "or details for one initiative, including known session ids of live agents" + mine + "." + specialists,
                 _schema({"initiative": S}, []), session.status),
             ("start", "Start an initiative's parts (cos run): only what isn't running, each part's needs first"
                 + mine + ".", _schema({"initiative": S, "words": WORDS}, ["initiative"]), session.start),

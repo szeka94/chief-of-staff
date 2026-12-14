@@ -22,9 +22,8 @@ import place
 from herdr import Herdr, HerdrError
 from hub import AGENT, INITIATIVE_MANAGER, MANAGER, Agent, Directory
 
-from . import catalog
+from . import catalog, specialist_role
 from .catalog import ToolSpec
-
 
 CODE = paths.ROOT
 COS_PATH = CODE / "core" / "bin" / "cos.py"
@@ -92,6 +91,8 @@ class HubBase:
         self.me, self.channel, self.opened_by = me, channel, opened_by
         self.initiative = initiative  # an agent's, given at its start (an Attention assistant's)
         self.role = role
+        self.specialist: specialist_role.Identity | None = None
+        hub.ROLE_MESSAGE_RULES.setdefault(hub.SPECIALIST, specialist_role.may_message)
         self.spool = spool or hub.Spool(hub.default_spool(self.place))
         self.claude_session = os.environ.get("CLAUDE_CODE_SESSION_ID")
         self.bridge_session = self.claude_session is None and os.environ.get("COS_HARNESS") == "pi"
@@ -119,6 +120,8 @@ class HubBase:
         """The hub of a session Claude Code started: its role from --home and --agent."""
         h = cls(home, **kw)
         h.role = AGENT if agent else (MANAGER if h.inst.kind == "manager" else INITIATIVE_MANAGER)
+        if agent and (identity := specialist_role.identity(os.environ, h.initiative)) is not None:
+            h.specialist, h.role = identity, hub.SPECIALIST
         return h
 
     def register(self) -> None:
@@ -128,6 +131,8 @@ class HubBase:
         hub.register(self.herdr, self.me, self.role, self.channel, self.opened_by,
                      self.inst.initiative if self.role == INITIATIVE_MANAGER else self.initiative,
                      session)
+        if self.specialist is not None:
+            self.herdr.label(self.me, self.specialist.labels())
         self.registered_session = session
 
     def refresh_session(self) -> None:
@@ -142,7 +147,8 @@ class HubBase:
     def unregister(self) -> None:
         with self.session_lock:
             self.registered_session = None
-            hub.unregister(self.herdr, self.me)
+            extra = specialist_role.LABELS if self.specialist is not None else ()
+            hub.unregister(self.herdr, self.me, extra_labels=extra)
 
     # --- who is asking ------------------------------------------------------------------------
 
