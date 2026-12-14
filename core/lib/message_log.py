@@ -1,4 +1,4 @@
-"""Mirror accepted hub messages into an opted-in manager home's bus log."""
+"""Build and record hub messages in an opted-in manager home's bus log."""
 
 from __future__ import annotations
 
@@ -122,7 +122,7 @@ def message_entry(
     cc: tuple[str, ...] = (),
 ) -> dict[str, object]:
     """Build a shared log record for a shadow or durable message."""
-    return {
+    row: dict[str, object] = {
         "type": "message",
         "id": f"msg-{uuid4().hex}",
         "from": sender,
@@ -132,8 +132,47 @@ def message_entry(
         "title": msg["title"],
         "body": msg["body"],
         "file": msg.get("file", ""),
-        "re": "",
+        "re": msg.get("re", ""),
     }
+    if "mailbox" in msg:
+        row["mailbox"] = msg["mailbox"]
+    return row
+
+
+def reply_line(msg: Mapping[str, object]) -> list[str]:
+    """Render the brief a report answers, if any."""
+    return ["", f"(in reply to: {msg['re']})"] if msg.get("re") else []
+
+
+def document_fields(home: Path, initiative: str, kind: str, *, file: str, re: str) -> dict[str, str]:
+    """Resolve a document and an optional report reference within the exchange's scope."""
+    if re and kind != "report":
+        raise ValueError("re is only for a report answering a brief")
+    root = home.resolve()
+    scoped = root / "initiatives" / initiative
+    briefs = (scoped / "briefs",) if initiative else ()
+    reports = (root / "reports", scoped / "reports") if initiative else (root / "reports",)
+    folders = briefs if kind == "task" else (*briefs, *reports)
+    return {
+        "file": _document(root, file, folders, "file") if file else "",
+        "re": _document(root, re, briefs, "re") if re else "",
+    }
+
+
+def _document(home: Path, value: str, folders: tuple[Path, ...], field: str) -> str:
+    path = home / value
+    error = f"{field} must name an existing file in the allowed briefs/ or reports/ folders"
+    if ".." in path.parts:
+        raise ValueError(error)
+    try:
+        resolved = path.resolve(strict=True)
+        if resolved.is_file() and any(
+            path.is_relative_to(folder) and resolved.is_relative_to(folder) for folder in folders
+        ):
+            return str(resolved)
+    except (OSError, RuntimeError, ValueError) as exc:
+        raise ValueError(error) from exc
+    raise ValueError(error)
 
 
 def _report(exc: Exception) -> None:

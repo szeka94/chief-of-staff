@@ -67,6 +67,12 @@ with the hub's `send` (kind `task` or `ticket`), which writes the file in its `i
 it (docs/GUIDE.md sections 12 and 14), not to an agent of your own. Never type into an initiative
 manager's tab yourself.
 
+If the hub's `send` offers `file`, use the brief from step 2 for that hand-off: `kind: "task"`,
+`file: "initiatives/<i>/briefs/<topic>.md"` (relative to the manager home), a short title and a
+one-line summary in `body`. Ask the recipient to report back with `kind: "report"`, its report
+in `file`, and the same brief path in `re`. `status` lists the task until that report is sent.
+The mailbox is still written; without `file` in the tool, send the task as before.
+
 Its space is named after the initiative. Look for it, then make a tab in it, or a new space:
 
 ```bash

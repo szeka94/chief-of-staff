@@ -16,7 +16,15 @@ from bus.listeners import im
 from herdr import Herdr, HerdrError, Snapshot
 from hub import MANAGER, discover
 from message_queue import MessageQueue
-from overview import BusCounts, initiative_waiting, message_count, overview, specialist_status, worker_messages
+from overview import (
+    BusCounts,
+    initiative_waiting,
+    message_count,
+    open_task_lines,
+    overview,
+    specialist_status,
+    worker_messages,
+)
 
 from .base import WORDS, HubBase, Refused, S, _schema, _specs, cos_cli
 from .bus_tools import bus_settings
@@ -64,7 +72,7 @@ class Initiatives(HubBase):
         def show(c: _StatusReader) -> int:
             result = _status(c, name, user_home=user_home, bus=bus, queue=queue)
             if queue is not None:
-                for line in worker_messages(queue, name):
+                for line in worker_messages(queue, name) + open_task_lines(queue, name):
                     c.say(line)
             return result
 
@@ -182,7 +190,10 @@ def specs(session: Initiatives) -> dict[str, ToolSpec]:
     if session.manages:
         specialists = " Includes recorded specialist interfaces." if enabled(session.manager_home) else ""
         bus = " Includes waiting work and open signal events." if bus_settings(session) is not None else ""
-        messages = " Includes waiting message counts, including quiet reports." if session.durable_messages else ""
+        messages = (
+            " Includes waiting message counts, including quiet reports, and lists open document tasks."
+            if session.durable_messages else ""
+        )
         out += [
             ("status", "Running parts and initiative.toml problems: one line per initiative, "
                 "or details for one initiative, including known session ids of live agents" + mine + "."

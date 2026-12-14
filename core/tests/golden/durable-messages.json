@@ -20,6 +20,14 @@
      "title": {
       "type": "string",
       "description": "one short line"
+     },
+     "file": {
+      "type": "string",
+      "description": "existing document in the initiative's briefs/ or reports/, or the manager's reports/; for a task use briefs/. Absolute or relative to the manager home. Summarize it in body; do not copy the document."
+     },
+     "re": {
+      "type": "string",
+      "description": "for a report, the initiative brief it answers (same path as the task's file)"
      }
     },
     "required": [
@@ -48,7 +56,7 @@
   },
   {
    "name": "status",
-   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents. Includes waiting message counts, including quiet reports.",
+   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents. Includes waiting message counts, including quiet reports, and lists open document tasks.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -82,6 +90,14 @@
      "title": {
       "type": "string",
       "description": "one short line"
+     },
+     "file": {
+      "type": "string",
+      "description": "existing document in the initiative's briefs/ or reports/, or the manager's reports/; for a task use briefs/. Absolute or relative to the manager home. Summarize it in body; do not copy the document."
+     },
+     "re": {
+      "type": "string",
+      "description": "for a report, the initiative brief it answers (same path as the task's file)"
      }
     },
     "required": [
@@ -110,7 +126,7 @@
   },
   {
    "name": "status",
-   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop). Includes waiting message counts, including quiet reports.",
+   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop). Includes waiting message counts, including quiet reports, and lists open document tasks.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -144,6 +160,14 @@
      "title": {
       "type": "string",
       "description": "one short line"
+     },
+     "file": {
+      "type": "string",
+      "description": "existing document in the initiative's briefs/ or reports/, or the manager's reports/; for a task use briefs/. Absolute or relative to the manager home. Summarize it in body; do not copy the document."
+     },
+     "re": {
+      "type": "string",
+      "description": "for a report, the initiative brief it answers (same path as the task's file)"
      }
     },
     "required": [

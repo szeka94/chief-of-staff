@@ -131,3 +131,13 @@ def worker_messages(queue: MessageQueue, initiative: str | None) -> list[str]:
     """Show waiting work addressed to recorded workers, even without a terminal."""
     counts = queue.recorded_waiting(initiative)
     return [f"worker {session} · {count} messages waiting" for session, count in counts.items()]
+
+
+def open_task_lines(queue: MessageQueue, initiative: str | None) -> list[str]:
+    """Show unresolved document tasks, including those addressed to workers."""
+    briefs = queue.home.resolve() / "initiatives" / (initiative or "") / "briefs"
+    return [
+        f"{row['to']} · open task: {row['title'] or row['body']} ({row['file']})"
+        for row in queue.open_tasks()
+        if initiative is None or Path(str(row["file"])).is_relative_to(briefs)
+    ]

@@ -10,7 +10,7 @@ import agent_record
 from bus import bookmarks, listeners
 from bus.connector import claim_lock, render_message
 from bus.log import Log
-from message_log import Identity, listener, message_entry, sender_fields
+from message_log import Identity, listener, message_entry, reply_line, sender_fields
 
 Record = dict[str, object]
 _ONE_DAY = 86400
@@ -116,13 +116,31 @@ def _display(row: Record, address: str) -> str:
     shown = {**row, "from": sender.get("id") if isinstance(sender, dict) else sender}
     if row["to"] != address and row["kind"] != "undelivered":
         shown.update(kind="fyi", body=f"Copy of what {shown['from']} sent the manager:\n\n{row['body']}")
-    return render_message(shown)
+    return "\n".join([render_message(shown), *reply_line(shown)])
 
 
 def _mark_file(spool: Transport, row: Mapping[str, object]) -> None:
-    file = row.get("file")
+    file = _mailbox_file(row)
     if isinstance(file, str) and file:
         spool.mark(f"delivered:{Path(file).resolve()}")
+
+
+def _mailbox_file(row: Mapping[str, object]) -> object:
+    return row.get("mailbox", row.get("file"))
+
+
+def open_tasks(rows: Iterable[Record], listener: str | None = None) -> list[Record]:
+    """Project tasks by primary recipient, closing them on a later report back to their sender."""
+    tasks: dict[tuple[object, object, object], Record] = {}
+    for row in rows:
+        if row["type"] != "message":
+            continue
+        origin, target = _sender_address(row["from"]), row["to"]
+        if row["kind"] == "task" and "mailbox" in row and row.get("file") and (listener is None or target == listener):
+            tasks[(origin, target, row["file"])] = row
+        elif row["kind"] == "report" and row.get("re"):
+            tasks.pop((target, origin, row["re"]), None)
+    return list(tasks.values())
 
 
 class MessageQueue:
@@ -140,7 +158,7 @@ class MessageQueue:
         """Register addresses before writing; ingest a hand-written mailbox file only once."""
         with claim_lock(self.folder):
             if mailbox and any(
-                prev["type"] == "message" and prev.get("file") == row["file"] for prev in self.log.read()
+                prev["type"] == "message" and _mailbox_file(prev) == _mailbox_file(row) for prev in self.log.read()
             ):
                 return
             self._append(row)
@@ -166,6 +184,10 @@ class MessageQueue:
     def unread(self, address: str) -> list[Record]:
         """Inspect unread messages without creating or moving a bookmark."""
         return _unread(self.log.read(), bookmarks.get(self.marks, address, self.log.tail_seq()), address)
+
+    def open_tasks(self, address: str | None = None) -> list[Record]:
+        """Read open tasks independently of delivery and bookmarks."""
+        return open_tasks(self.log.read(), address)
 
     def recorded_waiting(self, initiative: str | None) -> dict[str, int]:
         """Count unread messages by recorded worker session, optionally scoped to an initiative."""

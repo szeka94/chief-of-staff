@@ -12,7 +12,7 @@ import initiative as ini_lib
 import instance
 from bus import listeners
 from hub import AGENT, INITIATIVE_MANAGER, MANAGER, TICKET_AGENT, Agent, Directory
-from message_log import listener, message_entry, sender_fields
+from message_log import document_fields, listener, message_entry, reply_line, sender_fields
 from message_queue import MessageQueue, addresses
 
 from .base import HubBase, Refused, S, _schema, _specs
@@ -48,7 +48,9 @@ class Messages(BusTools, HubBase):
             raise Refused(f"{to} isn't running")
         return target, initiative
 
-    def send(self, to: str, body: str, kind: str = "", title: str = "") -> str:
+    def send(
+        self, to: str, body: str, kind: str = "", title: str = "", *, file: str = "", re: str = "",
+    ) -> str:
         """Deliver a message to a permitted recipient, filing it where the mailbox rules apply."""
         body, kind, to = body.strip(), " ".join(kind.split()).lower(), to.strip()
         if not body:
@@ -57,9 +59,29 @@ class Messages(BusTools, HubBase):
         me = self.whoami(d)
         target, initiative = self._recipient(d, me, to)
 
+        documents = self._documents(me, target, initiative, kind, file=file, re=re) if file or re else {}
+        if documents and kind == "task":
+            sender = Agent(me.id, me.role, me.initiative, session=self._session_id(d))
+            if listener(sender) is None:
+                raise Refused("a document task needs a sender with a stable session id")
         if self.dispatch.queue is not None:
-            return self._queue_send(d, me, target, address=(to, initiative), content=(body, kind, title))
+            return self._queue_send(d, me, target, address=(to, initiative), content=(body, kind, title),
+                                    documents=documents)
         return self._mailbox_send(d, me, target, address=(to, initiative), content=(body, kind, title))
+
+    def _documents(
+        self, me: Agent, target: Agent | None, initiative: str, kind: str, *, file: str, re: str,
+    ) -> dict[str, str]:
+        home = self.manager_home
+        if home is None or not self.durable_messages:
+            raise Refused('file and re need [hub] messages = "both"')
+        if target is not None and listener(target) is None:
+            raise Refused("a document message needs a recipient with a stable session id")
+        scope = initiative or (target.initiative if target else "") or me.initiative
+        try:
+            return document_fields(home, scope, kind, file=file, re=re)
+        except ValueError as exc:
+            raise Refused(str(exc)) from None
 
     def _mailbox_send(
         self, d: Directory, me: Agent, target: Agent | None, *,
@@ -103,7 +125,7 @@ class Messages(BusTools, HubBase):
 
     def _queue_send(
         self, d: Directory, me: Agent, target: Agent | None, *,
-        address: tuple[str, str], content: tuple[str, str, str],
+        address: tuple[str, str], content: tuple[str, str, str], documents: dict[str, str],
     ) -> str:
         queue = self.dispatch.queue
         if queue is None:
@@ -118,8 +140,10 @@ class Messages(BusTools, HubBase):
             return self._mailbox_send(d, me, target, address=address, content=content)
         box = _mailbox(me, recipient)
         filed = kind in instance.ENTRY_KINDS.get(box, ())
-        record = self.file(initiative or me.initiative, box, kind, title, body) if filed else ""
-        msg = {"kind": kind or "message", "title": " ".join(title.split()), "body": body, "file": record}
+        record = (
+            self.file(initiative or me.initiative, box, kind, title, _mailbox_body(body, documents)) if filed else ""
+        )
+        msg = _queue_content(content, documents, record)
         copy = (listeners.im(me.initiative),) if _copies_manager_message(me, recipient) else ()
         origin = sender_fields(me, me.id or me.role, self._session_id(d))
         queue.append(message_entry(origin, endpoint, msg, cc=copy), mailbox=bool(record))
@@ -256,6 +280,19 @@ class Messages(BusTools, HubBase):
         return "\n\n".join(messages + signals + mailbox) or "no messages"
 
 
+def _mailbox_body(body: str, documents: dict[str, str]) -> str:
+    file = ["", f"(record: {documents['file']})"] if documents.get("file") else []
+    return "\n".join([body, *file, *reply_line(documents)])
+
+
+def _queue_content(content: tuple[str, str, str], documents: dict[str, str], record: str) -> dict[str, str]:
+    body, kind, title = content
+    msg = {"kind": kind or "message", "title": " ".join(title.split()), "body": body, "file": record}
+    if documents:
+        msg.update(documents, mailbox=record)
+    return msg
+
+
 def _mailbox(sender: Agent, recipient: Agent) -> str:
     if sender.role == MANAGER and recipient.role == INITIATIVE_MANAGER:
         return "inbox"
@@ -308,9 +345,7 @@ def specs(session: Messages) -> dict[str, ToolSpec]:
             "into its terminal (after the owner's unfinished draft, never into a dialog), and wakes it, "
             + exception + "to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager."
             + record,
-            _schema({"to": S, "body": {**S, "description": "the message: what happened, the evidence, the ask"},
-                     "kind": {**S, "description": "one word: task, ticket, report, escalation, decision, question, …"},
-                     "title": {**S, "description": "one short line"}}, ["to", "body"]), session.send),
+            _send_schema(durable=durable), session.send),
         ("list_agents", ("The agents you may message, by initiative: id, role, tab, status, and whether a "
             "message is pushed (it has the hub) or typed, with session ids when known. Agents only: "
             "the shells and servers in a space are not listed."), _schema({}, []), session.list_agents),
@@ -318,6 +353,23 @@ def specs(session: Messages) -> dict[str, ToolSpec]:
     if read := _read_spec(session, durable=durable):
         out.append(read)
     return _specs(out)
+
+
+def _send_schema(*, durable: bool) -> dict[str, object]:
+    props = {
+        "to": S,
+        "body": {**S, "description": "the message: what happened, the evidence, the ask"},
+        "kind": {**S, "description": "one word: task, ticket, report, escalation, decision, question, …"},
+        "title": {**S, "description": "one short line"},
+    }
+    if durable:
+        props.update({
+            "file": {**S, "description": "existing document in the initiative's briefs/ or reports/, or the "
+                                         "manager's reports/; for a task use briefs/. Absolute or relative to the "
+                                         "manager home. Summarize it in body; do not copy the document."},
+            "re": {**S, "description": "for a report, the initiative brief it answers (same path as the task's file)"},
+        })
+    return _schema(props, ["to", "body"])
 
 
 def _read_spec(session: Messages, *, durable: bool) -> tuple[str, str, dict[str, object], Callable[..., str]] | None:
