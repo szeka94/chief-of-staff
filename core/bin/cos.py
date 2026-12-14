@@ -51,6 +51,7 @@ import paths
 import place
 import watch  # noqa: E402
 from checks import _discovery
+from commands import _discovery as command_discovery
 from herdr import Herdr, HerdrError, Snapshot, clean_env, pass_channels_warning  # noqa: E402
 from initiative import Initiative, Part  # noqa: E402
 
@@ -901,8 +902,15 @@ def main(argv=None) -> int:
     p.add_argument("--folder", help="the initiative's own folder (default: none, its notes folder)")
     p = sub.add_parser("check", help="validate initiative.toml (every initiative's when no name)")
     p.add_argument("initiative", nargs="?")
+    command_discovery.register(CODE / "core" / "lib" / "commands", import_module, sub.add_parser)
     args = ap.parse_args(argv)
-    home = paths.home(explicit=HOME, called=__file__)
+    home = paths.home(explicit=getattr(args, "home", None) or HOME, called=__file__)
+    if hasattr(args, "extra_command"):
+        return args.extra_command(args, CODE, home, sys.stdout, err=sys.stderr)
+    return _run_builtin(ap, args, home)
+
+
+def _run_builtin(ap: argparse.ArgumentParser, args: argparse.Namespace, home: Path) -> int:
     cos = Cos(manager_home(home), me=os.environ.get("HC_TERMINAL_ID", ""))
     if args.cmd == "run":
         return cos.run(args.initiative, args.words, light=args.light)

@@ -28,6 +28,7 @@ PACKAGE_LAYERS: dict[str, dict[str, str]] = {
         "waiting": "logic",
     },
     "checks": {"_discovery": "service", "machine": "logic"},
+    "commands": {"_discovery": "service"},
     "demo": {
         "__init__": "model",
         "model": "model",
@@ -51,13 +52,14 @@ PACKAGE_LAYERS: dict[str, dict[str, str]] = {
         "server": "service",
         "shell": "service",
     },
+    "release": {"__init__": "model", "version": "store"},
     "specialists": {
         "__init__": "model",
         "store": "store",
     },
 }
-# Discovered tool modules are logic unless they are explicitly part of the service.
-_PACKAGE_DEFAULT_LAYERS = {"hubtools": "logic"}
+# Discovered tool and command modules are logic unless declared otherwise.
+_PACKAGE_DEFAULT_LAYERS = {"hubtools": "logic", "commands": "logic"}
 _FROZEN_CYCLE = frozenset({"core.lib.attention", "core.lib.policy"})
 # Freeze individual loaders, not permission for the whole module to load code.
 # The hub and Attention reuse the existing cos command module.

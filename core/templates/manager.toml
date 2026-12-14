@@ -63,3 +63,9 @@ login = "{{login}}"
 # [machine]
 # key = "shop"         # 1 to 16 letters, digits or hyphens
 # herdr_home = ".herdr" # optional: relative to this home or absolute
+
+[updates]
+# Hold notices through this version, except security releases. "" holds nothing.
+hold = ""
+# "" uses the install URL, or the clone's upstream then origin.
+source = ""

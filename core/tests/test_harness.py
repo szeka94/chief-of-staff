@@ -102,3 +102,17 @@ class HarnessTest(test_cos.Base):
             self.assertRegex(path, pattern)
         for path in ("core/file", "policies-other/file", "store-other/file", "owner-other/file", ".signals-other/file"):
             self.assertNotRegex(path, pattern)
+
+    def test_versioned_home_keeps_cos_files_out_of_a_sandbox(self) -> None:
+        script = (ROOT / "bin" / "manager").read_text(encoding="utf-8")
+        assignment = script.split("\nFORK_LOCAL=", 1)[1].split("\n\n", 1)[0]
+        code = 'HOME_DIR="$1"; FORK_LOCAL=' + assignment + '\nprintf "%s\\n" "$FORK_LOCAL"'
+        with tempfile.TemporaryDirectory() as tmp:
+            cmd = ["bash", "-c", code, "fork-local", tmp]
+            before = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout.strip()
+            (Path(tmp) / ".cos").mkdir()
+            after = subprocess.run(cmd, capture_output=True, text=True, check=True).stdout.strip()
+        self.assertNotRegex(".cos/version.toml", before)
+        self.assertRegex(".cos/version.toml", after)
+        self.assertRegex("initiatives/shop/file", after)
+        self.assertNotRegex(".cos-other/file", after)
