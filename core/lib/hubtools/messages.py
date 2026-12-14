@@ -8,7 +8,7 @@ from typing import Dict, List
 import hub
 import initiative as ini_lib
 import instance
-from hub import INITIATIVE_MANAGER, MANAGER, Agent
+from hub import AGENT, INITIATIVE_MANAGER, MANAGER, TICKET_AGENT, Agent, Directory
 
 from .base import S, HubBase, Refused, _schema, _specs
 from .catalog import ToolSpec
@@ -20,12 +20,7 @@ FOUND_WAIT = 30  # seconds an initiative manager just started has to show up in 
 class Messages(HubBase):
     """Deliver and file messages between agents."""
 
-    def send(self, to: str, body: str, kind: str = "", title: str = "") -> str:
-        body, kind, to = body.strip(), " ".join(kind.split()).lower(), to.strip()
-        if not body:
-            raise Refused("body is empty")
-        d = self.directory()
-        me = self.whoami(d)
+    def _recipient(self, d: Directory, me: Agent, to: str) -> tuple[Agent | None, str]:
         names = set(hub.known(self.manager_home))
         if to == MANAGER:
             target, initiative = d.manager(), ""
@@ -42,6 +37,16 @@ class Messages(HubBase):
             raise Refused(f"{to}: {why}")
         if target is None and not (me.role == MANAGER or me.role == INITIATIVE_MANAGER and to == MANAGER):
             raise Refused(f"{to} isn't running")
+        return target, initiative
+
+    def send(self, to: str, body: str, kind: str = "", title: str = "") -> str:
+        """Deliver a message to a permitted recipient, filing it where the mailbox rules apply."""
+        body, kind, to = body.strip(), " ".join(kind.split()).lower(), to.strip()
+        if not body:
+            raise Refused("body is empty")
+        d = self.directory()
+        me = self.whoami(d)
+        target, initiative = self._recipient(d, me, to)
 
         # Between the manager and an initiative manager, a mailbox kind is filed too; any other kind
         # (a question, an fyi) is only delivered.
@@ -71,6 +76,24 @@ class Messages(HubBase):
                 return f"filed: {record}. {woke}"
             self.spool.put(target.id, hub.message(me, target.id, body, kind, title, record))
             return f"filed: {record}. {woke}\nThe message goes to it as {target.id} as well."
+        copy_note = ""
+        if target.role == MANAGER and me.role in (AGENT, TICKET_AGENT) and me.initiative:
+            copy_note = self._copy_to_initiative_manager(d, me, msg)
+        return self._deliver(d, target, msg) + copy_note
+
+    def _copy_to_initiative_manager(self, d: Directory, me: Agent, msg: dict[str, str]) -> str:
+        im = d.initiative_manager(me.initiative)
+        if im is None:
+            return f"\nNo copy: {me.initiative}'s initiative manager isn't running."
+        body = f"Copy of what {me.id} sent the manager:\n\n{msg['body']}"
+        self._deliver(d, im, hub.message(me, im.id, body, "fyi", msg["title"]))
+        msg["reply_hint"] = (
+            f"{me.initiative}'s initiative manager has a copy. Answer through it unless it is down."
+        )
+        return ""
+
+    def _deliver(self, d: Directory, target: Agent, msg: dict[str, str]) -> str:
+        record = msg["file"]
         path = self.spool.put(target.id, msg)
         where = f"{target.id} ({target.describe()}, {target.space} / {target.tab})"
         if target.listens and target.id != self.me:
@@ -150,6 +173,9 @@ def specs(session: Messages) -> dict[str, ToolSpec]:
                                   "your recommendation in the body): filed and pushed in now, waking it. "
                                   "Each needs a title. Any other kind (question, fyi, …) is only "
                                   "delivered."}.get(session.role or "", "")
+    if session.role in (AGENT, TICKET_AGENT):
+        record = (" You can message the manager directly. If you belong to an initiative, its manager gets "
+                  "an FYI copy when running. If it is down, the hub tells you that it skipped the copy.")
     out = [
         ("send", "Message another agent: the one way to reach one. It is pushed into its session, or typed "
             "into its terminal (after the owner's unfinished draft, never into a dialog), and wakes it, "

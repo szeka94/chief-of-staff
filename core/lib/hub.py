@@ -23,10 +23,10 @@ checkout the folder is. So a ticket run in its own space, on a worktree anywhere
 its initiative. The deepest folder wins when two initiatives' folders hold the same place.
 
 **Who may message whom** (may_message): the manager, anyone; an initiative manager, the manager
-and every agent of its initiative; an agent opened through the hub, its initiative manager and
-whoever opened it; a ticket agent, its initiative manager only; an agent outside every initiative,
-the manager. A message says how to answer only when its receiver may. `list_agents` shows exactly the
-agents one may message.
+and every agent of its initiative; an agent opened through the hub, the manager, its initiative
+manager and whoever opened it; a ticket agent, the manager and its initiative manager; an agent
+outside every initiative, the manager. A message says how to answer only when its receiver may.
+`list_agents` shows exactly the agents one may message.
 
 **Delivery.** Every message is a file in the spool (`$XDG_RUNTIME_DIR/cos-hub/mail/<id>/`), so it
 is never lost to a busy or blocked receiver:
@@ -168,13 +168,13 @@ def may_message(me: Agent, to: Agent) -> str:
         return ""
     if me.opened_by and to.id == me.opened_by:
         return ""
-    if me.role == OTHER and to.role == MANAGER:
-        return ""                               # no initiative, so no initiative manager to report to
+    if me.role in (OTHER, AGENT, TICKET_AGENT) and to.role == MANAGER:
+        return ""
     if me.role == TICKET_AGENT:
-        return "a ticket agent messages its initiative manager only"
+        return "a ticket agent messages the manager and its initiative manager only"
     if me.role == OTHER:
         return "an agent outside the initiatives messages the manager (and whoever opened it) only"
-    return "an agent messages its initiative manager and whoever opened it only"
+    return "an agent messages the manager, its initiative manager and whoever opened it only"
 
 
 class Directory:
@@ -451,7 +451,9 @@ def render(msg: dict, typed: bool, receiver_has_hub: bool, can_answer: bool = Tr
     lines = [("[cos hub] " if typed else "") + head, "", msg["body"]]
     if msg.get("file"):
         lines += ["", f"(record: {msg['file']})"]
-    if msg["from"] not in NO_REPLY and can_answer:
+    if msg.get("reply_hint"):
+        lines += ["", msg["reply_hint"]]
+    elif msg["from"] not in NO_REPLY and can_answer:
         how = f'send to "{msg["from"]}"'
         if not receiver_has_hub:
             how += f" (without the hub's tools: {CLI} send {msg['from']} \"<text>\")"
