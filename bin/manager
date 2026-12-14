@@ -28,7 +28,8 @@ while [ -L "$self" ]; do                      # follow a ~/.local/bin link back 
     link="$(readlink "$self")"
     case "$link" in /*) self="$link" ;; *) self="$(dirname "$self")/$link" ;; esac
 done
-HOME_DIR="$(cd "$(dirname "$self")/.." && pwd)"
+ROOT_DIR="$(cd "$(dirname "$self")/.." && pwd)"
+HOME_DIR="$ROOT_DIR"
 MARKER=".chief-of-staff-sandbox"              # in a sandbox's root, beside repo/
 
 # The fork's own files: never copied into a sandbox, so its setup starts from nothing.
@@ -127,6 +128,14 @@ if [ "${DEBUG:-}" = 1 ] || [ "${CHIEF_OF_STAFF_DEBUG:-}" = 1 ]; then
     fi
 fi
 
+# The install's shim sets MANAGER_HOME and runs us through its .cos/root link.
+# Keep the sandbox on its own checkout even when launched from a selected home.
+if [ "${CHIEF_OF_STAFF_DEBUG:-}" != 1 ] && [ -n "${MANAGER_HOME:-}" ]; then
+    ROOT_DIR="$(cd "$ROOT_DIR" && pwd -P)"
+    HOME_DIR="$(cd "$MANAGER_HOME" && pwd)"
+    export MANAGER_HOME="$HOME_DIR"
+fi
+
 # Put `manager` on PATH (a link in ~/.local/bin), so next time it's just `manager`. Every run
 # checks it, so a moved clone heals itself. Never in debug mode, and never over another `manager`.
 link_shortcut() {
@@ -153,9 +162,11 @@ link_shortcut() {
 
 # Put `cos` (start and stop initiatives: core/bin/cos.py) on PATH the same way: never in debug mode,
 # never over another `cos`; a dangling link to a moved clone's cos.py is repointed.
+# A package provides its own cos command.
 link_cos() {
-    local bin="$HOME/.local/bin" target="$HOME_DIR/core/bin/cos.py" current
+    local bin="$HOME/.local/bin" target="$ROOT_DIR/core/bin/cos.py" current
     [ "${CHIEF_OF_STAFF_DEBUG:-}" = 1 ] && return 0
+    [ -e "$ROOT_DIR/.git" ] || return 0
     [ -f "$target" ] || return 0
     current="$(readlink "$bin/cos" 2>/dev/null || true)"
     [ "$current" = "$target" ] && return 0
@@ -179,9 +190,9 @@ link_cos() {
 link_attention() {
     local mods="${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods"
     [ -d "$(dirname "$mods")" ] || return 0      # Herdr has never run here
-    python3 "$HOME_DIR/core/bin/attention.py" install-mod >/dev/null || return 0
+    python3 "$ROOT_DIR/core/bin/attention.py" install-mod >/dev/null || return 0
     [ -f "$(dirname "$mods")/layouts/attention.json" ] || return 0
-    python3 "$HOME_DIR/core/bin/attention.py" install-layout >/dev/null 2>&1 || return 0
+    python3 "$ROOT_DIR/core/bin/attention.py" install-layout >/dev/null 2>&1 || return 0
 }
 
 # --- the Herdr GUI -----------------------------------------------------------------------------
@@ -215,12 +226,13 @@ running_manager() {  # the address of a Claude Code terminal running in this rep
     clean_env hc ls --json 2>/dev/null | python3 -c '
 import json, os, sys
 home = os.path.realpath(sys.argv[1])
-# Do not search the fork root for harness dependencies.
-sys.path[:] = [os.path.join(home, "core", "lib")] + [p for p in sys.path if os.path.realpath(p) != home]
+# Do not search the home for harness dependencies.
+root = os.path.realpath(sys.argv[-1])
+sys.path[:] = [os.path.join(root, "core", "lib")] + [p for p in sys.path if os.path.realpath(p) != home]
 import harness
 for t in json.load(sys.stdin).get("terminals", []):
     if t.get("state") == "live" and t.get("agent") == harness.AGENT_NAMES["claude"] and os.path.realpath(t.get("cwd", "")) == home:
-        print(t["address"]); break' "$HOME_DIR"
+        print(t["address"]); break' "$HOME_DIR" "$ROOT_DIR"
 }
 
 gui() {
@@ -236,7 +248,7 @@ gui() {
     spec="$(python3 -c 'import json, sys; print(json.dumps({"name": "👑 manager", "folder": sys.argv[1], "tab": "manager", "argv": ["claude"] + sys.argv[2:], "task": "Load the session-start skill and follow it."}))' "$HOME_DIR" "${HUB[@]}")"
     addr="$(clean_env herdr-app do space.new "$spec" | python3 -c 'import json, sys; print(json.load(sys.stdin).get("terminal", ""))' 2>/dev/null)"
     # the hub's channel shows a warning at startup; one Enter passes it (its default goes on)
-    [ -n "$addr" ] && (clean_env python3 "$HOME_DIR/core/lib/hub.py" confirm "$addr" >/dev/null 2>&1 &)
+    [ -n "$addr" ] && (clean_env python3 "$ROOT_DIR/core/lib/hub.py" confirm "$addr" >/dev/null 2>&1 &)
     echo "manager: started in the Herdr window, in the 👑 manager space"
 }
 
@@ -261,7 +273,7 @@ fi
 # The hub (core/bin/cos-mcp.py): its tools, and the channel that wakes the manager when an
 # initiative manager sends it something (core/lib/hub.py says why each argument is written as it is).
 HUB=()
-while IFS= read -r arg; do HUB+=("$arg"); done < <(python3 "$HOME_DIR/core/lib/hub.py" args "$HOME_DIR")
+while IFS= read -r arg; do HUB+=("$arg"); done < <(python3 "$ROOT_DIR/core/lib/hub.py" args "$HOME_DIR")
 if [ $# -eq 0 ] && command -v herdr-app >/dev/null && command -v hc >/dev/null; then
     gui
     exit 0
