@@ -38,9 +38,20 @@ import os
 import re
 import sys
 import time
+from itertools import count
 from pathlib import Path
 from threading import Event
 from typing import Callable, Dict, List, Optional
+
+try:
+    from bus.event import event_id, next_unkeyed, seen_before, signal_metadata
+
+    _has_bus = True
+except ModuleNotFoundError as exc:
+    if exc.name != "bus":
+        raise
+    _has_bus = False
+    _fallback_serial = count(1)
 
 URGENT, IMPORTANT, INFO = "urgent", "important", "info"
 LEVEL_ORDER = (URGENT, IMPORTANT, INFO)
@@ -61,12 +72,14 @@ class Signal:
     tag     the initiative it belongs to (its folder name under initiatives/), or "" for global.
     level   urgent | important | info: how much it matters, and the default wait.
     within  seconds it may wait before it must wake the manager; overrides the level's default.
+    key     optional stable id within this source, for dedupe.
+    facts   optional small map of scalar fields.
     """
 
-    __slots__ = ("kind", "text", "action", "tag", "level", "within")
+    __slots__ = ("action", "facts", "key", "kind", "level", "tag", "text", "within")
 
     def __init__(self, kind: str, text: str, action: str = "", tag: str = "",
-                 level: str = IMPORTANT, within: Optional[float] = None) -> None:
+                 level: str = IMPORTANT, within: float | None = None, **metadata: object) -> None:
         if level not in DEFAULT_WAIT:
             raise ValueError(f"level must be one of {LEVEL_ORDER}, not {level!r}")
         if not re.fullmatch(r"[a-z][a-z0-9_]*", kind or ""):
@@ -75,6 +88,12 @@ class Signal:
             raise ValueError("within must be 0 or more seconds")
         self.kind, self.text, self.action, self.tag = kind, one_line(text), one_line(action), tag
         self.level, self.within = level, within
+        if _has_bus:
+            self.key, self.facts = signal_metadata(metadata)
+        elif metadata.keys() <= {"key", "facts"} and metadata.get("key") is None and not metadata.get("facts"):
+            self.key, self.facts = None, {}
+        else:
+            raise ValueError("signal key and facts require the bus package")
 
     @property
     def wait(self) -> float:
@@ -84,8 +103,12 @@ class Signal:
         return f"Signal({render(self.record(0, ''))!r})"
 
     def record(self, now: float, source: str) -> dict:
+        """Make a watch record, keeping metadata separate from the rendered line."""
+        ident = (f"{source}:{int(now * 1000)}-{next(_fallback_serial)}" if not _has_bus
+                 else event_id(source, self.key, now, next_unkeyed() if self.key is None else 0))
         return {"ts": now, "due": now + self.wait, "level": self.level, "kind": self.kind,
-                "text": self.text, "action": self.action, "tag": self.tag, "source": source}
+                "text": self.text, "action": self.action, "tag": self.tag, "source": source,
+                "id": ident, "facts": dict(self.facts)}
 
 
 class Source:
@@ -237,7 +260,7 @@ class Watch:
 
     def _poll(self, force: bool, catch_exit: bool) -> List[dict]:
         now = self.clock()
-        new: List[dict] = []
+        new: list[dict | None] = []
         for source in self.sources:
             entry = self.data["sources"].setdefault(source.name, {"memory": {}, "last_poll": 0,
                                                                   "failures": 0, "down": False})
@@ -272,11 +295,16 @@ class Watch:
                     self.log(f"[signals] {source.name}: dropped a [{signal.tag}] {signal.kind} line: "
                              f"this instance is scoped to {self.scope}")
                     continue
-                new.append(self._queue(signal.record(now, source.name)))
-        new += self._take_inbox(now)
-        return new
+                new.append(self._queue(signal.record(now, source.name), key=signal.key))
+        new.extend(self._take_inbox(now))
+        return list(filter(None, new))
 
-    def _queue(self, record: dict) -> dict:
+    def _queue(self, record: dict, *, key: str | None = None) -> dict | None:
+        if key is not None and _has_bus and seen_before(
+            self.data.setdefault("seen_ids", {}), record["source"], record["id"]
+        ):
+            self.log(f"[signals] {record['source']}: dropped duplicate id {record['id']!r}")
+            return None
         self.data["pending"].append(record)
         self._append_log(record)
         return record
@@ -295,7 +323,9 @@ class Watch:
                                 f"read {bad}; whoever dropped it may be waiting on you")
             else:
                 taken.append(path)
-            new.append(self._queue(signal.record(now, INBOX)))
+            record = self._queue(signal.record(now, INBOX), key=signal.key)
+            if record is not None:
+                new.append(record)
         if taken:
             self.save()  # queued before the files go: a crash here repeats a line, never loses one
             for path in taken:

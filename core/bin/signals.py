@@ -11,6 +11,7 @@
     signals.py --try <name>    poll one source once, print what it would send, save nothing. For
                                writing and testing a source.
     signals.py --list          the sources found, with their interval and health.
+    signals.py --tags          tag counts in the last 30 days, marking unknown initiatives.
 
 The repo is found from this file's place (or $MANAGER_HOME). State: <repo>/.signals/ (git-ignored).
 In an initiative manager's home (manager.toml [instance] kind = "initiative"), only lines for its
@@ -22,6 +23,8 @@ from __future__ import annotations
 import argparse
 import copy
 import sys
+import time
+from importlib import import_module
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
@@ -30,18 +33,50 @@ import instance  # noqa: E402
 import paths
 from watch import Watch, load_sources, render  # noqa: E402
 
+try:
+    from bus import tags
+except ModuleNotFoundError as exc:
+    if exc.name != "bus":
+        raise
+    tags = None
+
 HOME = paths.home(called=__file__)
 
 
 def main() -> int:
+    """Parse one watch command and run it."""
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     mode = ap.add_mutually_exclusive_group(required=True)
     mode.add_argument("--wait", action="store_true")
     mode.add_argument("--flush", action="store_true")
     mode.add_argument("--try", dest="try_name", metavar="NAME")
     mode.add_argument("--list", action="store_true")
+    mode.add_argument("--tags", action="store_true")
     args = ap.parse_args()
+    return _run_tags() if args.tags else _run_watch(args)
 
+
+def _run_tags() -> int:
+    if tags is None:
+        print("signals: --tags requires the bus package", file=sys.stderr)
+        return 2
+    hub = import_module("hub")
+    manager_home = instance.load(HOME).parent or HOME
+    for line in tags.report(HOME / ".signals" / "log.jsonl", set(hub.known(manager_home)), time.time()):
+        print(line)
+    return 0
+
+
+def _list_sources(watch: Watch) -> int:
+    for s in watch.sources:
+        e = watch.data["sources"].get(s.name, {})
+        health = "down" if e.get("down") else f"{e.get('failures', 0)} failure(s)" if e.get("failures") else "ok"
+        print(f"{s.name:24} every {int(s.every):>6} s · {health}")
+    print(f"pending: {len(watch.data['pending'])}")
+    return 0
+
+
+def _run_watch(args: argparse.Namespace) -> int:
     folders = (paths.ROOT / "core" / "sources", HOME / "sources")
     sources = load_sources(*folders, home=None if HOME == paths.ROOT else HOME)
     state = HOME / ".signals"
@@ -66,12 +101,7 @@ def main() -> int:
 
     if args.list:
         watch = Watch(sources, state, scope=scope)
-        for s in sources:
-            e = watch.data["sources"].get(s.name, {})
-            health = "down" if e.get("down") else f"{e.get('failures', 0)} failure(s)" if e.get("failures") else "ok"
-            print(f"{s.name:24} every {int(s.every):>6} s · {health}")
-        print(f"pending: {len(watch.data['pending'])}")
-        return 0
+        return _list_sources(watch)
 
     watch = Watch(sources, state, scope=scope)
     if args.flush:  # safe beside a running --wait: every state change is locked and reloaded

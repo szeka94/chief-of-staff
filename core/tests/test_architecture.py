@@ -17,6 +17,7 @@ LAYERS = ("model", "store", "logic", "service")
 # Map each library package to its module layers, including its __init__ if present.
 # Keys inside a package are paths relative to it, without the .py suffix.
 PACKAGE_LAYERS: dict[str, dict[str, str]] = {
+    "bus": {"__init__": "model", "event": "model", "levels": "model", "tags": "model"},
     "checks": {"_discovery": "service", "machine": "logic"},
     "demo": {
         "__init__": "model",
