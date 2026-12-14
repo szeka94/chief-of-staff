@@ -19,10 +19,15 @@ def _moved_home(link: Path, target: Path) -> bool:
     return old.is_absolute() and not link.exists() and old.parts[-3:] == target.parts[-3:]
 
 
+def home_pointer(home: Path, prefix: Prefix) -> File:
+    """Point package commands at the selected default home."""
+    return File("home pointer", prefix.config / "home", f"{home}\n")
+
+
 def machine_items(root: Path, home: Path, prefix: Prefix, python: Path) -> list[Item]:
     """Build the machine items, skipping Herdr if its home has not been created."""
     items: list[Item] = [
-        File("home pointer", prefix.config / "home", f"{home}\n"),
+        home_pointer(home, prefix),
         Link("PATH manager", prefix.bin / "manager", home / "bin/manager", _same_file, _moved_home),
     ]
     if prefix.herdr.is_dir():

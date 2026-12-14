@@ -86,6 +86,19 @@ links itself as `~/.local/bin/manager` (never over another command of that name)
 `claude /install`. Every later run starts the manager. Extra arguments go to `claude`
 (`manager -c` continues the last conversation).
 
+**A home apart from the framework.** Use `cos install --home <dir>` to set up a manager in a new
+or empty folder, without cloning the framework into it. The command copies the starting records,
+links `core/`, `docs/` and the core skills through `.cos/root`, writes `.cos/version.toml` and
+opens the same setup interview. It does not create a git repository. Use `--scaffold-only` to
+stop before the interview, then rerun without it when ready. Rerunning preserves owner files
+and skips the interview if `.claude/settings.json` is already present.
+
+Use `--default` to record that home for package commands run without a home. A clone never uses
+that pointer, and `--default` will not replace a pointer to another home. With `--prefix <dir>`
+the pointer goes under that folder instead of your user config. Without `--default` there are no
+machine writes by `cos install` itself. After the interview, run
+`./bin/manager` from the home, or open the launcher if you set one up.
+
 **Rehearsing the setup:** `DEBUG=1 ./bin/manager` builds a standalone sandbox in
 `$TMPDIR` or `/tmp` (`chief-of-staff-debug-<uid>/`) and runs the setup there. It sits outside your
 HOME on purpose: Claude Code also reads `CLAUDE.md` files from every folder above the working one,
@@ -162,8 +175,9 @@ client account, a marketing push) lives in its notes folder here, and its agents
 `.manager/briefs/<topic>.md` and writes its report to `.manager/reports/`, and the manager sees
 both in its own tree.
 
-**Everything is in git.** The manager commits the files it changed, by explicit path, after each
-journal entry. A restart or a compaction loses nothing.
+**The files stay in your home.** In a git home the manager commits the files it changed, by
+explicit path, after each journal entry. A split home need not be a git repository. A restart or
+a compaction loses nothing.
 
 **Questions kept for later: `asks/`.** An answer that can wait for the briefing but must not be
 forgotten (which secrets manager you use, a board the setup skipped) becomes an ask: the question,
