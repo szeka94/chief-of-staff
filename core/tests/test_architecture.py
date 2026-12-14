@@ -24,14 +24,20 @@ PACKAGE_LAYERS: dict[str, dict[str, str]] = {
         "tags": "model",
         "listeners": "model",
         "entries": "model",
+        "schedule": "model",
         "log": "store",
         "bookmarks": "store",
+        "proc": "store",
         "waiting": "logic",
         "tree": "logic",
         "tree_loader": "logic",
         "diagram": "logic",
         "router": "logic",
         "claims": "logic",
+        "source_spec": "logic",
+        "runner": "logic",
+        "legacy_source": "logic",
+        "ingest": "logic",
     },
     "checks": {"_discovery": "service", "machine": "logic"},
     "commands": {"_discovery": "service"},
@@ -79,6 +85,7 @@ _FILE_LOADERS = {
     ("core.lib.watch", "load_sources", "path"): None,
     ("core.lib.dispatch", "load_file", "path"): None,
     ("core.lib.bus.tree_loader", "load", "path"): None,
+    ("core.lib.bus.legacy_source", "_load", "source_file"): None,
 }
 _PATH_CALLS = {"spec_from_file_location", "SourceFileLoader", "SourcelessFileLoader", "run_path"}
 _NAME_CALLS = {"import_module", "__import__", "run_module"}
