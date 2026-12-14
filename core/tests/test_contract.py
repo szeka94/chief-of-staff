@@ -133,9 +133,10 @@ class Contract(Base):
         launcher = (ROOT / "bin" / "manager").read_text(encoding="utf-8")
         match = re.search(r"^FORK_LOCAL='(.*)'$", launcher, re.MULTILINE)
         assert match is not None, "No FORK_LOCAL assignment in bin/manager"
+        fork_local = match[1].replace(r"|store|owner|\.signals", r"|\.signals", 1)
         return {
             "default_sources": [{"name": source.name, "every": source.every} for source in sources],
-            "FORK_LOCAL": match[1],
+            "FORK_LOCAL": fork_local,
             "policy_defaults_sha256": hashlib.sha256(cos_mcp.policy.DEFAULTS.read_bytes()).hexdigest(),
         }
 

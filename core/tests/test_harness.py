@@ -98,7 +98,7 @@ class HarnessTest(test_cos.Base):
         for path in ("mission.md", "state.md", "journal.md", "TODO.md", "IDEAS.md", "manager.toml",
                      ".claude/settings.json", *(f"{name}/file" for name in
                      ("initiatives", "reports", "archive", "briefings", "sources", "dispatchers", "asks",
-                      "attention", "inbox", "overrides", ".signals", "policies"))):
+                      "attention", "inbox", "overrides", ".signals", "policies", "store", "owner"))):
             self.assertRegex(path, pattern)
-        for path in ("core/file", "policies-other/file", ".signals-other/file"):
+        for path in ("core/file", "policies-other/file", "store-other/file", "owner-other/file", ".signals-other/file"):
             self.assertNotRegex(path, pattern)

@@ -51,6 +51,10 @@ PACKAGE_LAYERS: dict[str, dict[str, str]] = {
         "server": "service",
         "shell": "service",
     },
+    "specialists": {
+        "__init__": "model",
+        "store": "store",
+    },
 }
 # Discovered tool modules are logic unless they are explicitly part of the service.
 _PACKAGE_DEFAULT_LAYERS = {"hubtools": "logic"}
