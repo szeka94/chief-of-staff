@@ -63,6 +63,8 @@ PACKAGE_LAYERS: dict[str, dict[str, str]] = {
         "__init__": "model",
         "store": "store",
         "manifest": "store",
+        "interface": "logic",
+        "registry": "service",
     },
 }
 # Discovered tool and command modules are logic unless declared otherwise.
