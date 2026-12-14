@@ -16,9 +16,9 @@ from test_cos_mcp import ROOT, Base, cos_mcp, hub
 GOLDEN = Path(__file__).with_name("golden")
 # Name each changed tool here, with the phase that changed it.
 CHANGED: list[str] = [
-    "status", "open_agent",  # H2, H3, S6 (S6 only with a specialist store)
-    "close_agent", "list_agents", "send", "raise",  # H3, H4, L2
-    "read_messages", "resolve",  # B7 (also status; only with the bus engine)
+    "status", "open_agent",  # H2, H3, S6 (specialist store), B7 (bus), H6 (status in both)
+    "close_agent", "list_agents", "send", "raise",  # H3, H4, L2, H6 (send in both)
+    "read_messages", "resolve",  # B7 (bus), H6 (read_messages in both)
 ]
 
 

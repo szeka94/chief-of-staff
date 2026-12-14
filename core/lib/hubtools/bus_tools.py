@@ -13,7 +13,7 @@ from pathlib import Path
 from threading import Event
 from typing import Protocol, cast
 
-from bus import claims, waiting
+from bus import bookmarks, claims, waiting
 from bus.connector import Connector, ConnectorHooks, claim_lock, drain_attention, render_message
 from bus.levels import BusSettings
 from bus.listeners import MANAGER, OWNER, SessionIdentity, session_listener
@@ -47,6 +47,9 @@ class _Session(Protocol):
     poll: float
     now: Callable[[], float]
     notify: Callable[[str, dict[str, str]], None]
+
+    @property
+    def durable_messages(self) -> bool: ...
 
     @property
     def inst(self) -> _Instance: ...
@@ -234,10 +237,13 @@ class BusTools:
         folder = _bus_dir(self)
         log = Log(folder / "log", self.now)
         with claim_lock(folder):
-            queue = waiting.take(log, folder / "bookmarks", listener, now=self.now(), settings=bus_settings(self))
+            marks = folder / "bookmarks"
+            settings = bus_settings(self)
+            take = _take_signals if self.durable_messages else waiting.take
+            queue = take(log, marks, listener, now=self.now(), settings=settings)
             records = log.read()
         return [
-            *(render_message(row) for row in queue.messages),
+            *(render_message(row) for row in queue.messages if not self.durable_messages),
             *(waiting.render_signal(row, queue.events.get(str(row["event_id"]))) for row in queue.signals),
             *_open_signals(records, listener, queue),
         ]
@@ -248,7 +254,8 @@ class BusTools:
         if settings is None or listener is None or not self.channel:
             return
         hooks = ConnectorHooks(self.notify, partial(_raise_bus_attention, self), self.pid, self.me, "channel")
-        connector = Connector(_bus_dir(self), listener, clock=self.now, settings=settings, hooks=hooks)
+        connector_type = _SignalsConnector if self.durable_messages else Connector
+        connector = connector_type(_bus_dir(self), listener, clock=self.now, settings=settings, hooks=hooks)
         try:
             while not stop.is_set():
                 try:
@@ -259,6 +266,23 @@ class BusTools:
                     break
         finally:
             connector.close()
+
+
+class _SignalsConnector(Connector):
+    def _push_messages(self, _view: waiting.Waiting, _hooks: ConnectorHooks) -> None:
+        return  # The spool is the sole delivery path for durable messages.
+
+    def _push_signals(self, view: waiting.Waiting, hooks: ConnectorHooks) -> None:
+        if not view.pushable_messages:
+            super()._push_signals(view, hooks)
+
+
+def _take_signals(log: Log, marks: Path, listener: str, *, now: float, settings: BusSettings | None) -> waiting.Waiting:
+    bookmarks.ensure(marks, listener, log.tail_seq())
+    with bookmarks.lock(marks, listener):
+        view = waiting.waiting(log, marks, listener, now=now, settings=settings)
+        bookmarks.advance(marks, listener, "signals", seq=view.signals_seq, clear_held=True)
+        return view
 
 
 def specs(session: _Resolver) -> dict[str, ToolSpec]:

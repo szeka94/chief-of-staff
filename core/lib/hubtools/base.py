@@ -174,6 +174,11 @@ class HubBase:
                      os.getpid(), self.opened_by or (found.opened_by if found else ""))
 
     @property
+    def durable_messages(self) -> bool:
+        """Whether this install hands off messages from the durable queue."""
+        return self.dispatch.queue is not None
+
+    @property
     def manages(self) -> bool:
         return self.role in (MANAGER, INITIATIVE_MANAGER)
 

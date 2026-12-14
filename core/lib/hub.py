@@ -64,11 +64,13 @@ import subprocess
 import sys
 import time
 import typing
+from functools import partial
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from action_grants import hook_settings
-from message_log import ShadowLog
+from message_log import ShadowLog, listener
+from message_queue import MessageQueue, addresses
 
 CODE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(CODE / "core" / "lib"))
@@ -377,10 +379,11 @@ class Spool:
     def __init__(self, root: Path) -> None:
         self.root = root
 
-    def put(self, to: str, msg: dict) -> Path:
+    def put(self, to: str, msg: dict, *, name: str = "") -> Path:
+        """Publish a message, optionally under its deterministic handoff name."""
         box = self.root / "mail" / to
         box.mkdir(parents=True, exist_ok=True)
-        name = f"{time.time_ns()}-{os.getpid()}.json"
+        name = name or f"{time.time_ns()}-{os.getpid()}.json"
         tmp = box / f".tmp-{name}"
         tmp.write_text(json.dumps(msg, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, box / name)
@@ -490,6 +493,7 @@ class Dispatcher:
         self.herdr, self.home, self.spool, self.me = herdr, home, spool, me
         self.push, self.now = push, now
         self.shadow = ShadowLog(home, now)
+        self.queue = MessageQueue(home, now) if instance.message_mode(home) == "both" else None
         self.before_typed_review: Optional[Callable[[], bool]] = None
         spool.baseline(home)
 
@@ -497,12 +501,17 @@ class Dispatcher:
         """One pass: new mailbox entries, this session's channel, everything typed. Returns how many
         messages it delivered."""
         self.mailbox()
+        directory = discover(self.herdr, self.home) if self.queue is not None else None
+        if self.queue is not None and directory is not None:
+            live = addresses(directory.agents.values())
+            self.queue.expire(live)
+            self.queue.handoff(live, self.spool)
         done = 0
         waiting = self.spool.waiting(self.now())
         if self.push and self.me in waiting:
             done += self.push_mine(waiting.pop(self.me))
         if waiting:
-            done += self.type_out(waiting, discover(self.herdr, self.home))
+            done += self.type_out(waiting, directory or discover(self.herdr, self.home))
         return done
 
     def can_answer(self, receiver: str, msg: dict, directory: Optional[Directory]) -> bool:
@@ -513,6 +522,7 @@ class Dispatcher:
         return to is None or sender is None or not may_message(to, sender)
 
     def push_mine(self, files: List[Path]) -> int:
+        push = typing.cast("Callable[[str, dict[str, str]], None]", self.push)
         try:
             directory: Optional[Directory] = discover(self.herdr, self.home)
         except (HerdrError, OSError):
@@ -526,11 +536,16 @@ class Dispatcher:
             meta = {"sender": msg["from"], "kind": msg["kind"]}
             if msg.get("file"):
                 meta["file"] = msg["file"]
-            self.push(render(msg, typed=False, receiver_has_hub=True,
-                             can_answer=self.can_answer(self.me, msg, directory)), meta)
-            self.delivered(msg)
+            if self.queue is not None and "queue_id" in msg:
+                meta["message_id"] = msg["queue_id"]
+            content = render(msg, typed=False, receiver_has_hub=True,
+                             can_answer=self.can_answer(self.me, msg, directory))
+            sent = self._transmit(msg, directory, claimed, partial(push, content, meta))
+            if sent is None:
+                self.spool.release(claimed)
+                break
             claimed.unlink()
-            n += 1
+            n += sent
         return n
 
     def type_out(self, waiting: Dict[str, List[Path]], directory: Directory) -> int:
@@ -545,6 +560,9 @@ class Dispatcher:
                     continue
                 msg = json.loads(claimed.read_text(encoding="utf-8"))
                 if agent is None:
+                    if self.queue is not None and "queue_listener" in msg:
+                        claimed.unlink()
+                        continue
                     self.bounce(msg, "its agent has ended", recipient=directory.get(msg["from"]))
                     claimed.unlink()
                     continue
@@ -554,15 +572,32 @@ class Dispatcher:
                     self.spool.release(claimed)
                     break
                 try:
-                    self.herdr.send(to, render(msg, typed=True, receiver_has_hub=bool(agent.hub),
-                                               can_answer=self.can_answer(to, msg, directory)))
+                    content = render(msg, typed=True, receiver_has_hub=bool(agent.hub),
+                                     can_answer=self.can_answer(to, msg, directory))
+                    sent = self._transmit(msg, directory, claimed, partial(self.herdr.send, to, content))
                 except HerdrError:              # blocked on a dialog, or busy with the owner's draft
                     self.spool.release(claimed, retry_at=self.now() + RETRY)
                     break                       # keep the order: the rest waits behind it
-                self.delivered(msg)
+                if sent is None:
+                    self.spool.release(claimed)
+                    break
                 claimed.unlink()
-                n += 1
+                n += sent
         return n
+
+    def _transmit(self, msg: dict, directory: Directory | None, claimed: Path, send: Callable[[], None]) -> bool | None:
+        if self.queue is not None and "queue_listener" in msg:
+            if directory is None:
+                return None
+            try:
+                return self.queue.transmit(msg, listener(directory.get(msg["to"])), self.spool, send)
+            except Exception as exc:
+                if not isinstance(exc, HerdrError):
+                    self.spool.release(claimed)
+                raise
+        send()
+        self.delivered(msg)
+        return True
 
     def delivered(self, msg: dict) -> None:
         """A mailbox entry is in its receiver's session: its signal source passes it over."""
@@ -598,7 +633,7 @@ class Dispatcher:
         directory = discover(self.herdr, self.home)
         n = 0
         for path in fresh:
-            if not self.spool.mark(str(path)):
+            if self.queue is None and not self.spool.mark(str(path)):
                 continue
             box, initiative = path.parent.name, path.parent.parent.name
             try:
@@ -608,6 +643,10 @@ class Dispatcher:
             sender, receiver = ((directory.manager(), directory.initiative_manager(initiative))
                                 if box == "inbox" else
                                 (directory.initiative_manager(initiative), directory.manager()))
+            if self.queue is not None:
+                self.queue.ingest_file(path, meta, sender)
+                self.spool.mark(str(path))
+                continue
             if receiver is None or meta["kind"] in instance.QUEUED.get(box, ()):
                 self.shadow.mailbox(path, meta, sender, receiver)
                 continue                        # quiet or down: the receiver's watch or mailbox brings it in

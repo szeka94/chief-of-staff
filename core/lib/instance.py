@@ -149,6 +149,23 @@ def load(home: Optional[Path] = None) -> Instance:
     return loaded
 
 
+def message_mode(home: Path) -> str:
+    """Read the portfolio manager's message setting; only both enables the queue."""
+    path = home / "manager.toml"
+    raw = loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    section = raw.get("hub", {})
+    mode = _message_setting(section, path)
+    if mode not in ("mailbox", "both", "log") or not isinstance(mode, str):
+        raise ValueError(f'{path}: [hub] messages must be "mailbox", "both", or "log"')
+    return mode
+
+
+def _message_setting(section: object, path: Path) -> object:
+    if isinstance(section, dict):
+        return section.get("messages", "mailbox")
+    raise ValueError(f"{path}: [hub] must be a section")
+
+
 def initiative_managers(home: Path) -> Dict[str, Path]:
     """The manager's initiatives that have an initiative manager: name → its folder. A folder whose
     manager.toml can't be read raises (fail loudly), as does one scoped to another initiative."""

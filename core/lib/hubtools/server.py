@@ -39,7 +39,9 @@ class Server:
         self.hub, self.out = hub, out or sys.stdout
         self.write_lock = threading.Lock()
         self.ready = threading.Event()       # the session has started: what waits for it may go in
+        self.messages_ready = threading.Event()
         self.bridge_channel = hub.channel and hub.bridge_session
+        self.wait_for_ready = self.bridge_channel or hub.durable_messages
         self.review_tool_changes = hub.manages and not hub.bridge_session
         self.review_tool_announced = False
         hub.dispatch.before_typed_review = self.announce_review_tool
@@ -164,7 +166,7 @@ class Server:
                 self.hub.refresh_session()
             except HerdrError as exc:
                 print(f"cos-mcp: labelling its session: {exc}", file=sys.stderr)
-            if self.bridge_channel and not self.ready.is_set():
+            if self.wait_for_ready and not self.ready.is_set():
                 continue  # Leave messages in the spool until the bridge is listening.
             if self.ready.is_set():
                 try:
@@ -179,7 +181,7 @@ class Server:
                 print(f"cos-mcp: moving permission requests up: {exc}", file=sys.stderr)
             try:
                 with self.hub.lock:
-                    self.hub.dispatch.run_once()
+                    self._dispatch_messages()
             except Exception as exc:  # one bad message must not end the delivery
                 print(f"cos-mcp: delivering: {exc}", file=sys.stderr)
             if self.hub.channel:
@@ -188,6 +190,11 @@ class Server:
                         self.hub.relay_pass()
                 except Exception as exc:  # never stops the delivery
                     print(f"cos-mcp: permission prompts: {exc}", file=sys.stderr)
+
+    def _dispatch_messages(self) -> None:
+        self.hub.dispatch.run_once()
+        if self.hub.durable_messages and not self.hub.messages_waiting_to_push():
+            self.messages_ready.set()
 
     def watch_signals(self, stop: threading.Event) -> None:
         home = self.hub.inst.home
@@ -209,7 +216,13 @@ class Server:
 
     def _start_signal_worker(self, stop: threading.Event) -> threading.Thread:
         target = self.hub.start_bus_connector if self.bus_signals else self.watch_signals
-        worker = threading.Thread(target=target, args=(stop,), daemon=True)
+        def after_messages() -> None:
+            while self.hub.durable_messages and not self.messages_ready.is_set():
+                if stop.wait(POLL):
+                    return
+            target(stop)
+
+        worker = threading.Thread(target=after_messages, daemon=True)
         worker.start()
         return worker
 

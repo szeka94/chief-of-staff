@@ -82,3 +82,8 @@ engine = "watch"
 # pass_info = 0  # 0 means pass at day_ends in the owner's time zone
 # day_ends = "18:00"
 # long_absence = 14400
+
+[hub]
+# "mailbox" keeps today's delivery. "both" also queues messages while a session is down.
+# "log" is reserved for mailbox retirement; mailbox files are still written in this release.
+messages = "mailbox"

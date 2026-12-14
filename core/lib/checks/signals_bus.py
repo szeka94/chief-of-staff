@@ -1,4 +1,4 @@
-"""Check the bus settings, tree and program declarations without polling."""
+"""Check shared bus settings, the tree and program declarations without polling."""
 
 from __future__ import annotations
 
@@ -63,6 +63,7 @@ def check(home: Path) -> list[str]:
         inst = instance.load(home)
         if inst.kind == "initiative":
             home = cast(Path, inst.parent)
+        instance.message_mode(home)
         scopes = {path.parent.parent for path in home.glob("initiatives/*/sources/*.toml")}
         if (home / "signals" / "tree.py").exists():
             initiatives = cast(dict[str, Path], instance.initiative_managers(home))

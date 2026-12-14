@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Dict, List
 
+import agent_record
 import hub
 import initiative as ini_lib
 import instance
+from bus import listeners
 from hub import AGENT, INITIATIVE_MANAGER, MANAGER, TICKET_AGENT, Agent, Directory
+from message_log import listener, message_entry, sender_fields
+from message_queue import MessageQueue, addresses
 
-from .base import S, HubBase, Refused, _schema, _specs
+from .base import HubBase, Refused, S, _schema, _specs
 from .bus_tools import BusTools, bus_listener
 from .catalog import ToolSpec
-
 
 FOUND_WAIT = 30  # seconds an initiative manager just started has to show up in Herdr
 
@@ -29,6 +33,8 @@ class Messages(BusTools, HubBase):
             target, initiative = d.initiative_manager(to), to
         else:
             target = d.get(to)
+            if self.dispatch.queue is not None:
+                target = target or _worker_recipient(self.manager_home, d, to)
             if target is None:
                 raise Refused(f"no live agent {to!r} (list_agents shows whom you may message)")
             initiative = target.initiative if target.role == INITIATIVE_MANAGER else ""
@@ -36,7 +42,9 @@ class Messages(BusTools, HubBase):
         why = hub.may_message(me, target or Agent(to, MANAGER if to == MANAGER else INITIATIVE_MANAGER, initiative))
         if why:
             raise Refused(f"{to}: {why}")
-        if target is None and not (me.role == MANAGER or me.role == INITIATIVE_MANAGER and to == MANAGER):
+        if self.dispatch.queue is None and target is None and not (
+            me.role == MANAGER or (me.role == INITIATIVE_MANAGER and to == MANAGER)
+        ):
             raise Refused(f"{to} isn't running")
         return target, initiative
 
@@ -49,6 +57,16 @@ class Messages(BusTools, HubBase):
         me = self.whoami(d)
         target, initiative = self._recipient(d, me, to)
 
+        if self.dispatch.queue is not None:
+            return self._queue_send(d, me, target, address=(to, initiative), content=(body, kind, title))
+        return self._mailbox_send(d, me, target, address=(to, initiative), content=(body, kind, title))
+
+    def _mailbox_send(
+        self, d: Directory, me: Agent, target: Agent | None, *,
+        address: tuple[str, str], content: tuple[str, str, str],
+    ) -> str:
+        to, initiative = address
+        body, kind, title = content
         # Between the manager and an initiative manager, a mailbox kind is filed too; any other kind
         # (a question, an fyi) is only delivered.
         box = ("inbox" if me.role == MANAGER and initiative else
@@ -83,13 +101,73 @@ class Messages(BusTools, HubBase):
             copy_note = self._copy_to_initiative_manager(d, me, msg)
         return self._deliver(d, target, msg) + copy_note
 
+    def _queue_send(
+        self, d: Directory, me: Agent, target: Agent | None, *,
+        address: tuple[str, str], content: tuple[str, str, str],
+    ) -> str:
+        queue = self.dispatch.queue
+        if queue is None:
+            raise Refused("durable messages are not enabled")
+        to, initiative = address
+        body, kind, title = content
+        recipient = target or Agent(to, INITIATIVE_MANAGER if initiative else MANAGER, initiative)
+        endpoint = listener(recipient)
+        if endpoint is None:
+            if kind == "report":
+                raise Refused("a quiet report needs a recipient with a stable session id")
+            return self._mailbox_send(d, me, target, address=address, content=content)
+        box = _mailbox(me, recipient)
+        filed = kind in instance.ENTRY_KINDS.get(box, ())
+        record = self.file(initiative or me.initiative, box, kind, title, body) if filed else ""
+        msg = {"kind": kind or "message", "title": " ".join(title.split()), "body": body, "file": record}
+        copy = (listeners.im(me.initiative),) if _copies_manager_message(me, recipient) else ()
+        origin = sender_fields(me, me.id or me.role, self._session_id(d))
+        queue.append(message_entry(origin, endpoint, msg, cc=copy), mailbox=bool(record))
+        if record:
+            self.spool.mark(record)
+        result = f"queued for {to}" + (f". Filed: {record}" if record else "")
+        if kind == "report":
+            return result + ". A report stays quiet; read_messages shows it."
+        if target is None and box == "inbox" and filed:
+            return result + f". {self.wake(initiative)}"
+        try:
+            self._stage(queue, d, (endpoint, *copy))
+        except OSError:
+            return result + ". The runtime spool will retry delivery."
+        return result
+
+    def _stage(self, queue: MessageQueue, directory: Directory, endpoints: tuple[str, ...]) -> None:
+        live = addresses(directory.agents.values())
+        selected = {live[address] for address in endpoints if address in live}
+        if selected:
+            queue.handoff(live, self.spool, only=endpoints)
+            waiting = self.spool.waiting(self.now())
+            self.dispatch.type_out({to: files for to, files in waiting.items() if to in selected}, directory)
+
+    def _session_id(self, directory: Directory | None = None) -> str:
+        found = directory.get(self.me) if directory else None
+        return self.claude_session or self.registered_session or (found.session if found else "")
+
+    def message_listener(self) -> str | None:
+        """Identify this session without inspecting Herdr when listing its tools."""
+        if self.dispatch.queue is None or self.role is None:
+            return None
+        initiative = self.inst.initiative if self.role == INITIATIVE_MANAGER else self.initiative
+        return listener(Agent(self.me, self.role, initiative, session=self._session_id()))
+
+    def messages_waiting_to_push(self) -> bool:
+        """Check whether the session still owes startup delivery before starting signals."""
+        queue, address = self.dispatch.queue, self.message_listener()
+        return queue is not None and address is not None and any(
+            row["kind"] != "report" for row in queue.unread(address)
+        )
+
     def _shadow_send(
         self, d: Directory, me: Agent, target: Agent | None, *, initiative: str, msg: dict[str, str],
     ) -> None:
         recipient = target or Agent(msg["to"], INITIATIVE_MANAGER if initiative else MANAGER, initiative)
         copy = d.initiative_manager(me.initiative) if _copies_manager_message(me, recipient) else None
-        found = d.get(me.id)
-        session = self.claude_session or self.registered_session or (found.session if found else "")
+        session = self._session_id(d)
         self.dispatch.shadow.append(me, recipient, msg, copy=copy, session=session)
 
     def _copy_to_initiative_manager(self, d: Directory, me: Agent, msg: dict[str, str]) -> str:
@@ -128,7 +206,8 @@ class Messages(BusTools, HubBase):
             path = instance.write_entry(homes[initiative] / box, kind, initiative, title, body)
         except ValueError as exc:
             raise Refused(str(exc)) from None
-        self.spool.mark(str(path))      # delivered by send, not again by the mailbox pass
+        if not self.durable_messages:
+            self.spool.mark(str(path))  # delivered by send, not again by the mailbox pass
         return str(path)
 
     def wake(self, initiative: str) -> str:
@@ -165,12 +244,37 @@ class Messages(BusTools, HubBase):
         return [folder / "outbox" for folder in instance.initiative_managers(self.manager_home).values()]
 
     def read_messages(self, limit: int = 5) -> str:
-        boxes = self.boxes() if self.manages or bus_listener(self) is None else []
+        """Take waiting work and still show the newest mailbox entries."""
+        queue = self.dispatch.queue
+        address = self.message_listener()
+        boxes = self.boxes() if self.manages or (queue is None and bus_listener(self) is None) else []
         files = sorted((p for box in boxes if box.is_dir() for p in box.iterdir()
                         if p.suffix == ".md" and not p.name.startswith(".")), key=lambda p: p.name, reverse=True)
         mailbox = [f"## {p}\n{p.read_text(encoding='utf-8').strip()}" for p in files[:limit]]
-        queue = self.bus_read_messages()
-        return "\n\n".join(queue + mailbox) or "no messages"
+        messages = queue.take(address, self.spool) if queue is not None and address is not None else []
+        signals = self.bus_read_messages()
+        return "\n\n".join(messages + signals + mailbox) or "no messages"
+
+
+def _mailbox(sender: Agent, recipient: Agent) -> str:
+    if sender.role == MANAGER and recipient.role == INITIATIVE_MANAGER:
+        return "inbox"
+    if sender.role == INITIATIVE_MANAGER and recipient.role == MANAGER:
+        return "outbox"
+    return ""
+
+
+def _worker_recipient(home: Path | None, directory: Directory, session: str) -> Agent | None:
+    live = next((a for a in directory.agents.values() if a.session and a.session == session), None)
+    if live is not None:
+        return live
+    if home is None or not agent_record.valid_session(session):
+        return None
+    try:
+        closed = agent_record.load(home, session)
+    except ValueError:
+        return None
+    return Agent(session, closed["role"], closed["initiative"], opened_by=closed["opened_by"], session=session)
 
 
 def _copies_manager_message(sender: Agent, recipient: Agent) -> bool:
@@ -192,11 +296,17 @@ def specs(session: Messages) -> dict[str, ToolSpec]:
     if session.role in (AGENT, TICKET_AGENT):
         record = (" You can message the manager directly. If you belong to an initiative, its manager gets "
                   "an FYI copy when running. If it is down, the hub tells you that it skipped the copy.")
+    durable = session.durable_messages
+    exception = "except a report to the manager (below). "
+    if durable:
+        exception = "except a report, which stays quiet. "
+        record = (" In this home, messages to a known offline recipient wait for its session. Use a worker's "
+                  "session id if it is down. Mailbox kinds are still filed; task and ticket can start an "
+                  "initiative manager. A worker's initiative manager gets its own FYI copy.")
     out = [
         ("send", "Message another agent: the one way to reach one. It is pushed into its session, or typed "
             "into its terminal (after the owner's unfinished draft, never into a dialog), and wakes it, "
-            "except a report to the manager (below). "
-            "to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager."
+            + exception + "to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager."
             + record,
             _schema({"to": S, "body": {**S, "description": "the message: what happened, the evidence, the ask"},
                      "kind": {**S, "description": "one word: task, ticket, report, escalation, decision, question, …"},
@@ -205,15 +315,25 @@ def specs(session: Messages) -> dict[str, ToolSpec]:
             "message is pushed (it has the hub) or typed, with session ids when known. Agents only: "
             "the shells and servers in a space are not listed."), _schema({}, []), session.list_agents),
     ]
-    listener = bus_listener(session)
-    if session.manages or listener is not None:
-        mailbox = "The newest mailbox entries sent to you, whole, newest first (the record of what send delivered)."
-        description = mailbox
-        props = {"limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 5}} if session.manages else {}
-        if listener is not None:
-            description = ("Take unread bus messages and signals, including quiet reports and briefing signals. "
-                           "Also show your open events without resolving them.")
-            if session.manages:
-                description += " Also show the newest mailbox entries (limit applies to those alone)."
-        out.append(("read_messages", description, _schema(props, []), session.read_messages))
+    if read := _read_spec(session, durable=durable):
+        out.append(read)
     return _specs(out)
+
+
+def _read_spec(session: Messages, *, durable: bool) -> tuple[str, str, dict[str, object], Callable[..., str]] | None:
+    bus = bus_listener(session) is not None
+    if not (session.manages or bus or durable):
+        return None
+    mailbox = "The newest mailbox entries sent to you, whole, newest first (the record of what send delivered)."
+    description = mailbox
+    props = {"limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 5}} if session.manages else {}
+    if durable:
+        description = "Take messages after your bookmark, including quiet reports."
+        if bus:
+            description += " Also take waiting signals and show open events without resolving them."
+    elif bus:
+        description = ("Take unread bus messages and signals, including quiet reports and briefing signals. "
+                       "Also show your open events without resolving them.")
+    if (bus or durable) and session.manages:
+        description += " Also show the newest mailbox entries (limit applies to those alone)."
+    return "read_messages", description, _schema(props, []), session.read_messages

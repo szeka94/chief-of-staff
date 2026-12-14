@@ -10,6 +10,7 @@ from bus import claims, waiting
 from bus.levels import BusSettings
 from bus.listeners import im
 from bus.log import Log
+from message_queue import MessageQueue
 from specialists import registry, store
 
 
@@ -42,6 +43,7 @@ class Overview:
     sessions: tuple[tuple[str, str], ...] = ()
     specialists: tuple[str, ...] = ()
     bus: BusCounts | None = None
+    messages: int | None = None
 
     @property
     def running(self) -> int:
@@ -51,6 +53,10 @@ class Overview:
     def with_bus(self, counts: BusCounts) -> Overview:
         """Include the bus counts in this initiative snapshot."""
         return replace(self, bus=counts)
+
+    def with_messages(self, count: int) -> Overview:
+        """Include the unread message count separately from any signals."""
+        return replace(self, messages=count)
 
     def lines(self, *, detailed: bool) -> list[str]:
         """Show a summary, with individual part states and problems when requested."""
@@ -64,6 +70,8 @@ class Overview:
             bus = self.bus
             events = "event" if bus.opened == 1 else "events"
             lines[0] += f" · {bus.waiting} waiting ({bus.urgent} urgent) · {bus.opened} open {events}"
+        if self.messages is not None:
+            lines[0] += f" · {self.messages} messages waiting"
         if self.specialists:
             lines.append(f"{self.name} · specialists: " + " · ".join(self.specialists))
         if detailed:
@@ -101,11 +109,25 @@ def specialist_status(home: Path, name: str, *, user_home: Path) -> tuple[str, .
     return tuple(result)
 
 
-def initiative_waiting(home: Path, initiative: str, *, now: float, settings: BusSettings) -> BusCounts:
+def initiative_waiting(
+    home: Path, initiative: str, *, now: float, settings: BusSettings, include_messages: bool = True,
+) -> BusCounts:
     """Read unread queue counts and open claims without advancing the initiative's cursors."""
     folder = home / ".signals" / "bus"
     log = Log(folder / "log", lambda: now)
     listener = im(initiative)
     queue = waiting.waiting(log, folder / "bookmarks", listener, now=now, settings=settings)
     opened = sum(claim.owner == listener for claim in claims.state(log.read()).values())
-    return BusCounts(len(queue.messages) + len(queue.signals), queue.urgent, opened)
+    messages = len(queue.messages) if include_messages else 0
+    return BusCounts(messages + len(queue.signals), queue.urgent, opened)
+
+
+def message_count(queue: MessageQueue, listener: str) -> int:
+    """Count unread messages for a listener, including reports but not dead letters."""
+    return len(queue.unread(listener))
+
+
+def worker_messages(queue: MessageQueue, initiative: str | None) -> list[str]:
+    """Show waiting work addressed to recorded workers, even without a terminal."""
+    counts = queue.recorded_waiting(initiative)
+    return [f"worker {session} · {count} messages waiting" for session, count in counts.items()]

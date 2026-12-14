@@ -1,0 +1,167 @@
+{
+ "manager": [
+  {
+   "name": "send",
+   "description": "Message another agent: the one way to reach one. It is pushed into its session, or typed into its terminal (after the owner's unfinished draft, never into a dialog), and wakes it, except a report, which stays quiet. to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager. In this home, messages to a known offline recipient wait for its session. Use a worker's session id if it is down. Mailbox kinds are still filed; task and ticket can start an initiative manager. A worker's initiative manager gets its own FYI copy.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "to": {
+      "type": "string"
+     },
+     "body": {
+      "type": "string",
+      "description": "the message: what happened, the evidence, the ask"
+     },
+     "kind": {
+      "type": "string",
+      "description": "one word: task, ticket, report, escalation, decision, question, …"
+     },
+     "title": {
+      "type": "string",
+      "description": "one short line"
+     }
+    },
+    "required": [
+     "to",
+     "body"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "read_messages",
+   "description": "Take messages after your bookmark, including quiet reports. Also show the newest mailbox entries (limit applies to those alone).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 50,
+      "default": 5
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "status",
+   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents. Includes waiting message counts, including quiet reports.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "initiative": {
+      "type": "string"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   }
+  }
+ ],
+ "initiative_manager": [
+  {
+   "name": "send",
+   "description": "Message another agent: the one way to reach one. It is pushed into its session, or typed into its terminal (after the owner's unfinished draft, never into a dialog), and wakes it, except a report, which stays quiet. to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager. In this home, messages to a known offline recipient wait for its session. Use a worker's session id if it is down. Mailbox kinds are still filed; task and ticket can start an initiative manager. A worker's initiative manager gets its own FYI copy.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "to": {
+      "type": "string"
+     },
+     "body": {
+      "type": "string",
+      "description": "the message: what happened, the evidence, the ask"
+     },
+     "kind": {
+      "type": "string",
+      "description": "one word: task, ticket, report, escalation, decision, question, …"
+     },
+     "title": {
+      "type": "string",
+      "description": "one short line"
+     }
+    },
+    "required": [
+     "to",
+     "body"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "read_messages",
+   "description": "Take messages after your bookmark, including quiet reports. Also show the newest mailbox entries (limit applies to those alone).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 50,
+      "default": 5
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "status",
+   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop). Includes waiting message counts, including quiet reports.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "initiative": {
+      "type": "string"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   }
+  }
+ ],
+ "worker": [
+  {
+   "name": "send",
+   "description": "Message another agent: the one way to reach one. It is pushed into its session, or typed into its terminal (after the owner's unfinished draft, never into a dialog), and wakes it, except a report, which stays quiet. to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager. In this home, messages to a known offline recipient wait for its session. Use a worker's session id if it is down. Mailbox kinds are still filed; task and ticket can start an initiative manager. A worker's initiative manager gets its own FYI copy.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "to": {
+      "type": "string"
+     },
+     "body": {
+      "type": "string",
+      "description": "the message: what happened, the evidence, the ask"
+     },
+     "kind": {
+      "type": "string",
+      "description": "one word: task, ticket, report, escalation, decision, question, …"
+     },
+     "title": {
+      "type": "string",
+      "description": "one short line"
+     }
+    },
+    "required": [
+     "to",
+     "body"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "read_messages",
+   "description": "Take messages after your bookmark, including quiet reports.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   }
+  }
+ ]
+}

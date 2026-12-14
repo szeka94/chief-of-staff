@@ -14,14 +14,17 @@ from bus import listeners
 from bus.log import Log
 
 
-class _Identity(Protocol):
+class Identity(Protocol):
+    """The stable addressing fields of a hub agent."""
+
     id: str
     role: str
     initiative: str
     session: str
 
 
-def _listener(agent: _Identity | None) -> str | None:
+def listener(agent: Identity | None) -> str | None:
+    """Resolve a stable address without substituting a terminal for a session."""
     if agent is None:
         return None
     if agent.role == "manager":
@@ -31,7 +34,8 @@ def _listener(agent: _Identity | None) -> str | None:
     return listeners.agent(agent.session) if listeners.is_valid(f"agent.{agent.session}") else None
 
 
-def _sender(agent: _Identity | None, address: str, session: str) -> dict[str, str]:
+def sender_fields(agent: Identity | None, address: str, session: str) -> dict[str, str]:
+    """Keep the sender's durable identity and its address at send time."""
     if agent is None:
         return {"id": address, "role": "hub", "initiative": "", "session": ""}
     return {
@@ -67,21 +71,21 @@ class ShadowLog:
 
     def append(
         self,
-        sender: _Identity | None,
-        receiver: _Identity | None,
+        sender: Identity | None,
+        receiver: Identity | None,
         msg: Mapping[str, str],
         *,
-        copy: _Identity | None = None,
+        copy: Identity | None = None,
         session: str = "",
     ) -> None:
         """Record a send or bounce; a worker without a session has no listener yet."""
         with self._writing() as log:
             if log is not None:
-                cc = _listener(copy)
-                _append(log, _sender(sender, msg["from"], session), _listener(receiver), msg, cc=cc)
+                cc = listener(copy)
+                _append(log, sender_fields(sender, msg["from"], session), listener(receiver), msg, cc=cc)
 
     def mailbox(
-        self, path: Path, meta: Mapping[str, str], sender: _Identity | None, receiver: _Identity | None
+        self, path: Path, meta: Mapping[str, str], sender: Identity | None, receiver: Identity | None
     ) -> None:
         """Record a hand-written entry that stays quiet or has no live receiver."""
         with self._writing() as log:
@@ -90,11 +94,11 @@ class ShadowLog:
             inbox = path.parent.name == "inbox"
             initiative = path.parent.parent.name
             address = "manager" if inbox else "initiative-manager"
-            origin = _sender(sender, address, "")
+            origin = sender_fields(sender, address, "")
             if sender is None:
                 origin.update(role=address, initiative="" if inbox else initiative)
             to = (
-                _listener(receiver)
+                listener(receiver)
                 if receiver is not None
                 else listeners.im(initiative)
                 if inbox
@@ -107,20 +111,29 @@ class ShadowLog:
 def _append(
     log: Log, sender: Mapping[str, str], to: str | None, msg: Mapping[str, str], *, cc: str | None = None
 ) -> None:
-    log.append(
-        {
-            "type": "message",
-            "id": f"msg-{uuid4().hex}",
-            "from": sender,
-            "to": to,
-            "cc": [cc] if cc else [],
-            "kind": msg["kind"],
-            "title": msg["title"],
-            "body": msg["body"],
-            "file": msg.get("file", ""),
-            "re": "",
-        }
-    )
+    log.append(message_entry(sender, to, msg, cc=(cc,) if cc else ()))
+
+
+def message_entry(
+    sender: Mapping[str, str],
+    to: str | None,
+    msg: Mapping[str, str],
+    *,
+    cc: tuple[str, ...] = (),
+) -> dict[str, object]:
+    """Build a shared log record for a shadow or durable message."""
+    return {
+        "type": "message",
+        "id": f"msg-{uuid4().hex}",
+        "from": sender,
+        "to": to,
+        "cc": list(cc),
+        "kind": msg["kind"],
+        "title": msg["title"],
+        "body": msg["body"],
+        "file": msg.get("file", ""),
+        "re": "",
+    }
 
 
 def _report(exc: Exception) -> None:
