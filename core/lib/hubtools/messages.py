@@ -106,6 +106,7 @@ class Messages(HubBase):
         return f"{initiative}'s initiative manager wasn't running: started it.\n{out}"
 
     def list_agents(self) -> str:
+        """List reachable agents and their known conversation ids."""
         d = self.directory()
         me = self.whoami(d)
         agents = d.visible_to(me)
@@ -120,7 +121,8 @@ class Messages(HubBase):
             lines.append(key)
             for a in sorted(groups[key], key=lambda a: (a.role != INITIATIVE_MANAGER, a.tab)):
                 how = "pushed" if a.listens else "typed (has the hub's tools)" if a.hub else "typed"
-                lines.append(f"  {a.id}  {a.describe()} · {a.space} / {a.tab} · {a.status or '?'} · {how}")
+                session = f" · session id: {a.session}" if a.session else ""
+                lines.append(f"  {a.id}  {a.describe()} · {a.space} / {a.tab} · {a.status or '?'} · {how}{session}")
         return "\n".join(lines)
 
     def boxes(self) -> List[Path]:
@@ -157,9 +159,9 @@ def specs(session: Messages) -> dict[str, ToolSpec]:
             _schema({"to": S, "body": {**S, "description": "the message: what happened, the evidence, the ask"},
                      "kind": {**S, "description": "one word: task, ticket, report, escalation, decision, question, …"},
                      "title": {**S, "description": "one short line"}}, ["to", "body"]), session.send),
-        ("list_agents", "The agents you may message, by initiative: id, role, tab, status, and whether a "
-            "message is pushed (it has the hub) or typed. Agents only: the shells and servers in a space are "
-            "not listed.", _schema({}, []), session.list_agents),
+        ("list_agents", ("The agents you may message, by initiative: id, role, tab, status, and whether a "
+            "message is pushed (it has the hub) or typed, with session ids when known. Agents only: "
+            "the shells and servers in a space are not listed."), _schema({}, []), session.list_agents),
     ]
     if session.manages:
         out += [

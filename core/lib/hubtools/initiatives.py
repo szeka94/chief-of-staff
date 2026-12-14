@@ -10,10 +10,10 @@ from typing import Callable, List, Optional
 
 import initiative as ini_lib
 from herdr import Herdr, HerdrError, Snapshot
-from hub import MANAGER
+from hub import MANAGER, discover
 from overview import overview
 
-from .base import S, WORDS, HubBase, Refused, _schema, _specs, cos_cli
+from .base import WORDS, HubBase, Refused, S, _schema, _specs, cos_cli
 from .catalog import ToolSpec
 
 
@@ -108,6 +108,16 @@ class _StatusReader(typing.Protocol):
         ...
 
 
+def _known_sessions(herdr: Herdr, home: Path, name: str) -> list[tuple[str, str]]:
+    try:
+        if not herdr.available():
+            return []
+        agents = discover(herdr, home).agents.values()
+    except HerdrError:
+        return []
+    return [(a.tab, a.session) for a in agents if a.initiative == name and a.session]
+
+
 def _status(c: _StatusReader, name: str | None) -> int:
     names = [name] if name else ini_lib.names(c.home)
     if not names:
@@ -125,7 +135,8 @@ def _status(c: _StatusReader, name: str | None) -> int:
         # As with CLI status, do not run up checks from a broken configuration.
         states = {} if ini.problems else {p.name: c.state(ini, p, snap) for p in ini.parts.values()}
         declared = {p.name: p.kind for p in ini.parts.values()}
-        for line in overview(ini.name, declared, ini.problems, states).lines(detailed=name is not None):
+        sessions = _known_sessions(c.herdr, c.home, name) if name and not ini.problems else []
+        for line in overview(ini.name, declared, ini.problems, states, sessions=sessions).lines(detailed=bool(name)):
             c.say(line)
     return 0
 
@@ -140,7 +151,7 @@ def specs(session: Initiatives) -> dict[str, ToolSpec]:
     if session.manages:
         out += [
             ("status", "Running parts and initiative.toml problems: one line per initiative, "
-                "or details for one initiative" + mine + ".",
+                "or details for one initiative, including known session ids of live agents" + mine + ".",
                 _schema({"initiative": S}, []), session.status),
             ("start", "Start an initiative's parts (cos run): only what isn't running, each part's needs first"
                 + mine + ".", _schema({"initiative": S, "words": WORDS}, ["initiative"]), session.start),

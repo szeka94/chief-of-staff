@@ -23,6 +23,7 @@ class Overview:
     name: str
     parts: tuple[PartStatus, ...]
     problems: tuple[str, ...]
+    sessions: tuple[tuple[str, str], ...] = ()
 
     @property
     def running(self) -> int:
@@ -39,6 +40,7 @@ class Overview:
         lines = [f"{self.name} · {counts} · {health}"]
         if detailed:
             lines.extend(f"  {part.name}: {part.state} ({part.kind}, {part.why})" for part in self.parts)
+            lines.extend(f"  {tab}: session id: {session}" for tab, session in self.sessions)
             lines.extend(f"  - {problem}" for problem in self.problems)
         return lines
 
@@ -48,9 +50,11 @@ def overview(
     declared: Mapping[str, str],
     problems: Iterable[str],
     states: Mapping[str, tuple[str, str]],
+    *,
+    sessions: Iterable[tuple[str, str]] = (),
 ) -> Overview:
-    """Combine declared names and kinds, config problems, and observed states."""
+    """Combine declared names and kinds, config problems, observed states, and known sessions."""
     parts = tuple(
         PartStatus(part, kind, *states.get(part, ("unknown", "not checked"))) for part, kind in declared.items()
     )
-    return Overview(name, parts, tuple(problems))
+    return Overview(name, parts, tuple(problems), tuple(sessions))
