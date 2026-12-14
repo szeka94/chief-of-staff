@@ -100,6 +100,26 @@ def _export_settings(env: dict[str, str], exported: dict[str, str]) -> None:
     env.update(exported)
 
 
+def _skill_args(dirs: list[Path], folder: Path, home: Path, options: dict[str, object]) -> list[str]:
+    roots = list(dirs)
+    args = []
+    if options.get("exact_skills") is True:
+        args.append("--no-skills")
+    else:
+        roots.append(folder)
+        if options.get("user_skills", True):
+            roots.append(home)
+    for root in dict.fromkeys(roots):
+        skills = root / ".claude" / "skills"
+        if skills.is_dir():
+            args += ["--skill", str(skills)]
+    return args
+
+
+def _include_global_prompt(options: dict[str, object]) -> bool:
+    return options.get("exact_skills") is not True or options.get("include_global_prompt") is True
+
+
 def translate(argv, env: dict, folder: Path, home: Path, run: Path, terminal: str, log: dict) -> list:
     options = json_object(env.get("COS_HARNESS_OPTIONS", "{}"), "wrapper options")
     if env.get("COS_HARNESS") != "pi" or not options.get("model"):
@@ -109,7 +129,7 @@ def translate(argv, env: dict, folder: Path, home: Path, run: Path, terminal: st
     agent = settings_agent = ""
     session = []
     exported = {}
-    for flag, values in arguments(argv):
+    for flag, values in arguments(argv, pi=True):
         value = values[0] if values else ""
         if flag == "--mcp-config":
             has_mcp = True
@@ -163,16 +183,13 @@ def translate(argv, env: dict, folder: Path, home: Path, run: Path, terminal: st
             servers["cos"].update(lifecycle="keep-alive", directTools=True)
         path = put(run / f"{terminal}.mcp.json", json.dumps({"mcpServers": servers}) + "\n")
         cmd += ["--mcp-config", str(path)]
-    for root in dict.fromkeys([*dirs, folder, *([home] if options.get("user_skills", True) else [])]):
-        skills = root / ".claude" / "skills"
-        if skills.is_dir():
-            cmd += ["--skill", str(skills)]
+    cmd += _skill_args(dirs, folder, home, options)
     agent = agent or settings_agent
     if agent:
         path = put(run / f"{terminal}.agent.md", agent_prompt(agent, settings, dirs, folder))
         cmd += ["--append-system-prompt", str(path)]
     global_prompt = home / ".claude" / "CLAUDE.md"
-    if global_prompt.is_file():
+    if _include_global_prompt(options) and global_prompt.is_file():
         path = put(run / f"{terminal}.global.md", instructions(global_prompt, home, set()))
         cmd += ["--append-system-prompt", str(path)]
     return cmd + (session or ["--session-id", str(uuid.uuid4())]) + prompts + tail

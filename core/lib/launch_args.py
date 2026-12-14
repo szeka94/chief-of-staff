@@ -34,7 +34,7 @@ def _many(flag: str, attached: str, inline: str, rest: deque[str]) -> list[str]:
     return values
 
 
-def arguments(argv: Sequence[str]) -> Iterator[tuple[str, list[str]]]:
+def arguments(argv: Sequence[str], *, pi: bool = False) -> Iterator[tuple[str, list[str]]]:
     """Yield (option, its values), keeping prompts and refusing unrecognised switches."""
     rest = deque(argv)
     while rest:
@@ -46,13 +46,13 @@ def arguments(argv: Sequence[str]) -> Iterator[tuple[str, list[str]]]:
             yield "", [arg]
             continue
         flag, eq, inline = arg.partition("=")
-        if flag in VALUES:
+        if flag in VALUES or (pi and flag == "--setting-sources"):
             if not eq and (not rest or rest[0].startswith("--")):
                 raise ValueError(f"{flag} needs a value")
             yield flag, [inline if eq else rest.popleft()]
         elif flag in LISTS or flag in OPTIONAL:
             yield flag, _many(flag, eq, inline, rest)
-        elif flag in FLAGS and not eq:
+        elif not eq and (flag in FLAGS or (pi and flag == "--strict-mcp-config")):
             yield flag, []
         else:
             raise ValueError(f"unknown argument {arg!r}; remove it from the launcher or choose Claude Code")

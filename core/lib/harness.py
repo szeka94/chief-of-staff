@@ -133,14 +133,24 @@ def check(choice: Choice, home: Path, env: Mapping[str, str]) -> None:
             raise ValueError("fix frontmatter in your skills or set [pi] user_skills = false: " + "; ".join(problems))
 
 
-def wrap(argv: List[str], choice: Choice, initiative: str) -> List[str]:
-    """For pi, run the same launcher with the stand-in first on the tab's PATH."""
+def wrap(
+    argv: list[str], choice: Choice, initiative: str, *, exact_skills: bool = False, include_global_prompt: bool = False
+) -> list[str]:
+    """For pi, run the same launcher with the stand-in first on the tab's PATH.
+
+    Exact mode uses only skill roots passed with --add-dir. The owner's global
+    prompt is also omitted in that mode unless explicitly requested.
+    """
     if choice.name == "claude":
         return argv
     # Keep the part's environment outside the wrapper so a part's PATH is prepended, not replaced.
     start = _command_start(argv)
-    options = json.dumps({"model": choice.model, "adapter": choice.adapter, "user_skills": choice.user_skills})
-    return (argv[:start] or ["env"]) + ["COS_HARNESS_OPTIONS=" + options, sys.executable, WRAPPER,
+    options = {"model": choice.model, "adapter": choice.adapter, "user_skills": choice.user_skills}
+    if exact_skills:
+        options["exact_skills"] = True
+        if include_global_prompt:
+            options["include_global_prompt"] = True
+    return (argv[:start] or ["env"]) + ["COS_HARNESS_OPTIONS=" + json.dumps(options), sys.executable, WRAPPER,
                                        "--harness", choice.name, "--role", choice.role,
                                        "--initiative", initiative, "--", *argv[start:]]
 
