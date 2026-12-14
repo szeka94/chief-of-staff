@@ -61,7 +61,8 @@ class DemoSmokeTests(unittest.TestCase):
             self.assertIn("The cos hub", observations[0]["instructions"])
             result = next(row for row in observations if row.get("tool") == "status")
             self.assertFalse(result["is_error"], result)
-            self.assertIn("shop  space shop", result["text"])
+            self.assertIn("shop · 1/2 running · ok", result["text"])
+            self.assertIn("  manager: running (agent, tab manager", result["text"])
             observed = json.loads(state.read_text())
             first = observed["registrations"][0]
             self.assertEqual(first["cos.role"], "initiative-manager")

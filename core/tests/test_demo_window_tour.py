@@ -50,11 +50,18 @@ class TourTests(Setup, unittest.TestCase):
                 "type": "result",
                 "tool": "status",
                 "is_error": False,
-                "text": "acme  0/1 running\nblog  1/2 running\nshop  1/2 running",
+                "text": "acme · 0/1 running · ok\nblog · 1/2 running · ok\nshop · 1/2 running · ok",
             }
             out.write(json.dumps(row) + "\n")
         elif name == "read-status":
-            row = {"type": "result", "tool": "status", "is_error": False, "text": "shop  space shop"}
+            row = {
+                "type": "result",
+                "tool": "status",
+                "is_error": False,
+                "text": "shop · 1/2 running · ok\n"
+                "  notes: stopped (command, no tab notes)\n"
+                "  manager: running (agent, tab manager, idle)",
+            }
             out.write(json.dumps(row) + "\n")
         elif name == "ping-shop":
             push = {"type": "push", "params": {"meta": {"kind": "fyi"}, "content": "Checkout note"}}

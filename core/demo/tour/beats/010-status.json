@@ -20,28 +20,28 @@
       "check": "result",
       "agent": "manager",
       "tool": "status",
-      "contains": "acme  0/1 running",
+      "contains": "acme · 0/1 running · ok",
       "is_error": false
     },
     {
       "check": "result",
       "agent": "manager",
       "tool": "status",
-      "contains": "blog  1/2 running",
+      "contains": "blog · 1/2 running · ok",
       "is_error": false
     },
     {
       "check": "result",
       "agent": "manager",
       "tool": "status",
-      "contains": "shop  1/2 running",
+      "contains": "shop · 1/2 running · ok",
       "is_error": false
     },
     {
       "check": "result",
       "agent": "im.shop",
       "tool": "status",
-      "contains": "shop  space shop",
+      "contains": "shop · 1/2 running · ok\n  notes: stopped (command, no tab notes)\n  manager: running (agent, tab manager",
       "is_error": false
     }
   ],

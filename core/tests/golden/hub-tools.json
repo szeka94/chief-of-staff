@@ -224,7 +224,7 @@
   },
   {
    "name": "status",
-   "description": "What runs: every initiative, one line each, or one initiative part by part.",
+   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -663,7 +663,7 @@
   },
   {
    "name": "status",
-   "description": "What runs: every initiative, one line each, or one initiative part by part.",
+   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -1102,7 +1102,7 @@
   },
   {
    "name": "status",
-   "description": "What runs: every initiative, one line each, or one initiative part by part (yours: shop).",
+   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative (yours: shop).",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -2171,7 +2171,7 @@
   },
   {
    "name": "status",
-   "description": "What runs: every initiative, one line each, or one initiative part by part (yours: shop).",
+   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative (yours: shop).",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -2675,7 +2675,7 @@
   },
   {
    "name": "status",
-   "description": "What runs: every initiative, one line each, or one initiative part by part (yours: shop).",
+   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative (yours: shop).",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -3111,7 +3111,7 @@
   },
   {
    "name": "status",
-   "description": "What runs: every initiative, one line each, or one initiative part by part (yours: shop).",
+   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative (yours: shop).",
    "inputSchema": {
     "type": "object",
     "properties": {

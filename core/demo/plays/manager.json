@@ -29,7 +29,7 @@
         },
         {
           "expect": {
-            "contains": "shop  1/2 running",
+            "contains": "shop · 1/2 running · ok",
             "is_error": false
           }
         }

@@ -4,10 +4,14 @@ from __future__ import annotations
 
 import io
 import tempfile
+import typing
+from pathlib import Path
 from typing import Callable, List, Optional
 
 import initiative as ini_lib
+from herdr import Herdr, HerdrError, Snapshot
 from hub import MANAGER
+from overview import overview
 
 from .base import S, WORDS, HubBase, Refused, _schema, _specs, cos_cli
 from .catalog import ToolSpec
@@ -40,10 +44,11 @@ class Initiatives(HubBase):
         return text or "done"
 
     def status(self, initiative: str = "") -> str:
+        """Report running parts and initiative.toml problems within the caller's scope."""
         if self.inst.kind == "initiative":
             initiative = initiative or self.inst.initiative
         name = self.mine(initiative) if initiative else None
-        return self.cos(lambda c: c.status(name))
+        return self.cos(lambda c: _status(c, name))
 
     def start(self, initiative: str, words: Optional[List[str]] = None) -> str:
         name = self.mine(initiative)
@@ -88,6 +93,43 @@ class Initiatives(HubBase):
         return self.cos(lambda c: c.new(name, folder or None))
 
 
+class _StatusReader(typing.Protocol):
+    """The part of the lazily loaded Cos instance needed to read status."""
+
+    home: Path
+    herdr: Herdr
+
+    def say(self, text: str) -> None:
+        """Write a line to the command's captured output."""
+        ...
+
+    def state(self, ini: ini_lib.Initiative, part: ini_lib.Part, snap: Snapshot | None) -> tuple[str, str]:
+        """Read a part's state and the reason for it."""
+        ...
+
+
+def _status(c: _StatusReader, name: str | None) -> int:
+    names = [name] if name else ini_lib.names(c.home)
+    if not names:
+        c.say(f"cos: no initiative has an initiative.toml yet (in {c.home}/initiatives)")
+        return 0
+    initiatives = [ini_lib.load(c.home, n) for n in names]
+    snap = None
+    if any(not ini.problems and any(p.in_tab for p in ini.parts.values()) for ini in initiatives):
+        try:
+            if c.herdr.available():
+                snap = c.herdr.snapshot()
+        except HerdrError as exc:
+            c.say(f"cos: Herdr: {exc}")
+    for ini in initiatives:
+        # As with CLI status, do not run up checks from a broken configuration.
+        states = {} if ini.problems else {p.name: c.state(ini, p, snap) for p in ini.parts.values()}
+        declared = {p.name: p.kind for p in ini.parts.values()}
+        for line in overview(ini.name, declared, ini.problems, states).lines(detailed=name is not None):
+            c.say(line)
+    return 0
+
+
 def specs(session: Initiatives) -> dict[str, ToolSpec]:
     """Describe the initiative tools available to this session."""
     manager = session.role == MANAGER
@@ -97,7 +139,8 @@ def specs(session: Initiatives) -> dict[str, ToolSpec]:
     out = []
     if session.manages:
         out += [
-            ("status", "What runs: every initiative, one line each, or one initiative part by part" + mine + ".",
+            ("status", "Running parts and initiative.toml problems: one line per initiative, "
+                "or details for one initiative" + mine + ".",
                 _schema({"initiative": S}, []), session.status),
             ("start", "Start an initiative's parts (cos run): only what isn't running, each part's needs first"
                 + mine + ".", _schema({"initiative": S, "words": WORDS}, ["initiative"]), session.start),

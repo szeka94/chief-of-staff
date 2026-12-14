@@ -1,0 +1,56 @@
+"""An initiative's declared parts, observed status, and configuration problems."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class PartStatus:
+    """One declared part and what is known about its state."""
+
+    name: str
+    kind: str
+    state: str
+    why: str
+
+
+@dataclass(frozen=True)
+class Overview:
+    """A snapshot of an initiative that needs no further probes to display."""
+
+    name: str
+    parts: tuple[PartStatus, ...]
+    problems: tuple[str, ...]
+
+    @property
+    def running(self) -> int:
+        """Count the declared parts known to be running."""
+        return sum(part.state == "running" for part in self.parts)
+
+    def lines(self, *, detailed: bool) -> list[str]:
+        """Show a summary, with individual part states and problems when requested."""
+        unknown = sum(part.state == "unknown" for part in self.parts)
+        counts = f"{self.running}/{len(self.parts)} running"
+        if unknown:
+            counts += f" ({unknown} unknown)"
+        health = f"{len(self.problems)} problem(s) in initiative.toml" if self.problems else "ok"
+        lines = [f"{self.name} · {counts} · {health}"]
+        if detailed:
+            lines.extend(f"  {part.name}: {part.state} ({part.kind}, {part.why})" for part in self.parts)
+            lines.extend(f"  - {problem}" for problem in self.problems)
+        return lines
+
+
+def overview(
+    name: str,
+    declared: Mapping[str, str],
+    problems: Iterable[str],
+    states: Mapping[str, tuple[str, str]],
+) -> Overview:
+    """Combine declared names and kinds, config problems, and observed states."""
+    parts = tuple(
+        PartStatus(part, kind, *states.get(part, ("unknown", "not checked"))) for part, kind in declared.items()
+    )
+    return Overview(name, parts, tuple(problems))

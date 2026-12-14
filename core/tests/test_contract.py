@@ -15,7 +15,7 @@ from test_cos_mcp import ROOT, Base, cos_mcp, hub
 
 GOLDEN = Path(__file__).with_name("golden")
 # Name each changed tool here, with the phase that changed it.
-CHANGED: list[str] = []
+CHANGED: list[str] = ["status"]  # H2
 
 
 class Contract(Base):
