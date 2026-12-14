@@ -5,6 +5,7 @@ from __future__ import annotations
 import stat
 from collections.abc import Sequence
 from dataclasses import dataclass
+from hashlib import sha256
 from importlib import import_module
 from pathlib import Path
 from shlex import quote
@@ -232,3 +233,18 @@ def window_lease(resolved: ResolvedDemo) -> dict[str, object]:
         "hc_session": resolved.place.hc_session,
         "herdr_home": str(resolved.place.herdr_home),
     }
+
+
+def fingerprint_tree(folder: Path) -> dict[str, str]:
+    """Fingerprint file contents, modes, identities and links without following links."""
+    found = {}
+    for path in (folder, *sorted(folder.rglob("*"))):
+        info = path.lstat()
+        if path.is_symlink():
+            content = str(path.readlink())
+        elif path.is_file():
+            content = sha256(path.read_bytes()).hexdigest()
+        else:
+            content = ""
+        found[str(path.relative_to(folder))] = f"{info.st_mode}:{info.st_ino}:{info.st_mtime_ns}:{content}"
+    return found

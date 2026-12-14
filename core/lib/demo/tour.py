@@ -2,31 +2,32 @@
 
 from __future__ import annotations
 
-import json
-from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from functools import partial
-from hashlib import sha256
 from importlib import import_module
 from io import StringIO
 from os import utime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import IO, Any, Protocol, cast
+from zoneinfo import ZoneInfo
 
+from bus.connector import Connector
+from bus.service import Service, ServiceEnv
 from place import Place
 
 from .beats import CheckContext, load_beats, verify_after
 from .herdr_mem import MemoryHerdr, StepClock
 from .manifest import write_json
 from .mcp_client import ToolReply
-from .model import Beat, CueFile, MachineContext, Manifest, TerminalPlace, name_token, object_data, seconds, string
-from .play import PlayRunner, write_cue
-from .preflight import ResolvedDemo, check_target, guard_leaks, install_path_guard
+from .model import Beat, CueFile, MachineContext, Manifest, TerminalPlace, name_token, seconds, string
+from .play import FeedCue, PlayRunner, write_cue
+from .preflight import ResolvedDemo, check_target, fingerprint_tree, guard_leaks, install_path_guard
 from .seed import SeedPaths, init_shop, materialize
 from .standin import LaunchPlan, StandinEnv, attach_session, parse_launch, prepare_bridge
+from .standin_io import Frames, Requests, Screen, make_connector, run_bus
 
 __all__ = ["TourReport", "fingerprint_tree", "guard_leaks", "install_path_guard", "run_headless"]
 
@@ -55,21 +56,15 @@ class _Server(Protocol):
     hub: _Hub
     handle: Callable[[dict[str, object]], dict[str, object] | None]
     write: Callable[[dict[str, object]], None]
+    channel: Callable[[str, dict[str, str]], None]
 
 
-def fingerprint_tree(folder: Path) -> dict[str, str]:
-    """Fingerprint file contents, modes, identities and links without following links."""
-    found = {}
-    for path in (folder, *sorted(folder.rglob("*"))):
-        info = path.lstat()
-        if path.is_symlink():
-            content = str(path.readlink())
-        elif path.is_file():
-            content = sha256(path.read_bytes()).hexdigest()
-        else:
-            content = ""
-        found[str(path.relative_to(folder))] = f"{info.st_mode}:{info.st_ino}:{info.st_mtime_ns}:{content}"
-    return found
+def make_service(root: Path, home: Path, clock: StepClock, env: Mapping[str, str]) -> Service | None:
+    """Use the real runner only when the demo home switched on the bus."""
+    inst = import_module("instance").load(home)
+    if inst.signals is None or inst.signals.engine != "bus":
+        return None
+    return Service(ServiceEnv(home, root, clock.now, clock.advance, ZoneInfo("UTC"), env))
 
 
 def _stamp_delivery(
@@ -94,49 +89,11 @@ def _run_cos(hub: _Hub, root: Path, run: Callable[[Any], int]) -> str:
     return text or "done"
 
 
-class _Frames:
-    def __init__(self) -> None:
-        self.lines: deque[str] = deque()
-
-    def write(self, text: str) -> int:
-        self.lines.append(text)
-        return len(text)
-
-    def flush(self) -> None:
-        pass
-
-    def readline(self) -> str:
-        return self.lines.popleft() if self.lines else ""
-
-
-class _Requests:
-    def __init__(self, server: _Server) -> None:
-        self.server = server
-
-    def write(self, text: str) -> int:
-        reply = self.server.handle(object_data(json.loads(text)))
-        if reply is not None:
-            self.server.write(reply)
-        return len(text)
-
-    def flush(self) -> None:
-        pass
-
-
-class _Screen(StringIO):
-    def __init__(self, window: MemoryHerdr, address: str) -> None:
-        super().__init__()
-        self.window, self.address = window, address
-
-    def write(self, text: str) -> int:
-        self.window.write(self.address, text)
-        return len(text)
-
-
 @dataclass(frozen=True)
 class _Session:
     server: _Server
     play: PlayRunner
+    connector: Connector | None
 
     def step(self) -> int:
         h = self.server.hub
@@ -146,7 +103,8 @@ class _Session:
         messages = cast(int, h.dispatch.run_once())
         if h.channel:
             h.relay_pass()
-        return pending + messages + self.play.step_pushes() + self.play.step_cues()
+        pushed = self.connector.pass_once() if self.connector is not None else 0
+        return pending + messages + pushed + self.play.step_pushes() + self.play.step_cues()
 
 
 class _Tour:
@@ -154,6 +112,7 @@ class _Tour:
         self.directory = selected.home.parent
         self.place, self.root, self.env = selected, root, env
         self.clock, self.poll = StepClock(), StepClock()
+        self.bus = make_service(root, selected.home, self.clock, env)
         self.spool = import_module("hub").Spool(selected.hub_dir)
         self.spool.put = partial(_stamp_delivery, self.spool.put, self.clock)
         self.window = MemoryHerdr(self.open, self.close)
@@ -198,18 +157,20 @@ class _Tour:
             place_info=terminal,
         )
         prepare_bridge(plan)
-        frames = _Frames()
-        server = import_module("hubtools.server").Server(self._hub(plan), out=frames)
-        deps = StandinEnv(
-            self.clock.now, self.clock.advance, _Screen(self.window, terminal.terminal), _refuse_command, lambda: None
-        )
-        play = attach_session(replace(plan, channels=False), (frames, _Requests(server)), deps)
-        self.sessions[terminal.terminal] = _Session(server, play)
+        frames = Frames()
+        server = cast(_Server, import_module("hubtools.server").Server(self._hub(plan), out=frames))
+        screen = Screen(partial(self.window.write, terminal.terminal))
+        deps = StandinEnv(self.clock.now, self.clock.advance, screen, self.run, lambda: None)
+        play = attach_session(replace(plan, channels=False), (frames, Requests(server)), deps)
+        connector = make_connector(server.hub, server.channel)
+        self.sessions[terminal.terminal] = _Session(server, play, connector)
         play.step_first(plan.first)
 
     def close(self, address: str) -> None:
         """End the play and unregister before the terminal disappears."""
         if session := self.sessions.pop(address, None):
+            if session.connector is not None:
+                session.connector.close()
             session.play.status("done")
             session.server.hub.unregister()
 
@@ -229,6 +190,7 @@ class _Tour:
         for name in import_module("initiative").names(self.place.home):
             self._start_initiative(manager, name)
         self.settle()
+        self._tick()
 
     def _start_initiative(self, manager: _Hub, name: str) -> None:
         ini = manager.load(name)
@@ -258,7 +220,8 @@ class _Tour:
         where = self.window.snapshot().space(space) or {}
         return [string(tab["name"]) for tab in where.get("tabs", [])]
 
-    def _answer(self, title: str, choice: str) -> None:
+    def _answer(self, cue: dict[str, object]) -> None:
+        title = string(cue["title_contains"])
         attention = import_module("attention")
         matches = [item for item in self.items("open") if title in string(item["title"])]
         if len(matches) != 1:
@@ -271,7 +234,7 @@ class _Tour:
             self.place.home,
             self.queue,
             string(matches[0]["id"]),
-            {"choice": choice},
+            {key: cue[key] for key in ("choice", "note") if key in cue},
             drop=False,
             via="panel",
             herdr=self.window,
@@ -285,9 +248,19 @@ class _Tour:
         """Deliver each beat input and settle before the next input."""
         for cue in beat.cue:
             if cue["op"] == "owner_answer":
-                self._answer(string(cue["title_contains"]), string(cue["choice"]))
+                self._answer(cue)
             elif cue["op"] == "advance_clock":
                 self.clock.advance(seconds(cue["seconds"]))
+                self._tick()
+            elif cue["op"] in {"release_feed", "set_json"}:
+                FeedCue(self.directory).apply(cue)
+                self._tick()
+            elif cue["op"] == "bus_cmd":
+                reply = run_bus(self.bus, [string(arg) for arg in cast(list[object], cue["args"])], self.directory)
+                if reply.is_error:
+                    raise ValueError(reply.text)
+            elif cue["op"] == "cos_cmd":
+                self._initiative_cue(cast(list[str], cue["args"]))
             else:
                 self.sequence += 1
                 name, role = name_token(cue["name"]), name_token(cue["agent"])
@@ -296,9 +269,31 @@ class _Tour:
                 write_cue(self.directory, CueFile(f"{self.sequence:04d}-{name}", role, name, beat.id, self.clock.now()))
             self.settle()
 
+    def _tick(self) -> None:
+        if self.bus is not None:
+            for session in self.sessions.values():
+                if session.connector is not None:
+                    session.connector.heartbeat()
+            self.bus.tick()
+        self.settle()
 
-def _refuse_command(argv: list[str], _directory: Path) -> ToolReply:
-    raise ValueError(f"this tour does not run subprocess commands from plays: {argv[0]}")
+    def run(self, argv: list[str], directory: Path) -> ToolReply:
+        """Run a permitted play inspection inside this demo only."""
+        if argv[0] != "cos-bus" or directory != self.directory:
+            raise ValueError("this tour only runs bus inspections from plays")
+        return run_bus(self.bus, argv[1:], directory)
+
+    def _initiative_cue(self, args: list[str]) -> None:
+        if args == ["run", "shop"]:
+            self._start_initiative(next(iter(self.sessions.values())).server.hub, "shop")
+        elif args == ["stop", "shop"]:
+            space = self.window.snapshot().space("shop") or {}
+            tab = next((tab for tab in space.get("tabs", []) if tab["name"] == "manager"), None)
+            if tab is None:
+                raise ValueError("shop's initiative manager is not open")
+            self.window.do("tab.close", {"id": tab["id"], "confirmed": True})
+        else:
+            raise ValueError("initiative command not allowed in this tour")
 
 
 @dataclass(frozen=True)

@@ -140,6 +140,252 @@
           }
         }
       ]
+    },
+    {
+      "id": "bus-pass-owner",
+      "when": {
+        "input": "push",
+        "kind": "signals",
+        "text": "\\[orders:decision · owner\\]"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "resolve",
+            "arguments": {
+              "event": "orders:decision",
+              "outcome": "passed",
+              "note": "Ann chooses the display tray."
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "raised Attention item",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "bus-timed",
+      "when": {
+        "input": "push",
+        "kind": "signals",
+        "text": "\\[orders:timed · owner\\]"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "resolve",
+            "arguments": {
+              "event": "orders:timed",
+              "outcome": "handled",
+              "note": "The manager checked the checkout note."
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "resolved orders:timed as handled",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "bus-down-owner",
+      "when": {
+        "input": "push",
+        "kind": "signals",
+        "text": "\\[orders:offline · owner\\]"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "resolve",
+            "arguments": {
+              "event": "orders:offline",
+              "outcome": "handled",
+              "note": "The manager checked the oven order."
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "resolved orders:offline as handled",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "bus-unsure-root",
+      "when": {
+        "input": "push",
+        "kind": "signals",
+        "text": "\\[feed_events:root · owner · unsure\\]"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "resolve",
+            "arguments": {
+              "event": "feed_events:root",
+              "outcome": "handled",
+              "note": "I checked the tray count; it needs a rule."
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "resolved feed_events:root as handled",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "bus-root-rule",
+      "when": {
+        "input": "push",
+        "kind": "signals",
+        "text": "\\[feed_events:replayed · owner\\]"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "resolve",
+            "arguments": {
+              "event": "feed_events:replayed",
+              "outcome": "handled",
+              "note": "The new rule found the tray count."
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "resolved feed_events:replayed as handled",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "bus-branch-request",
+      "when": {
+        "input": "push",
+        "kind": "fyi",
+        "text": "A rule for unfamiliar shop stock mail"
+      },
+      "do": [
+        {
+          "say": "I will keep uncertain shop mail with shop until we know more."
+        }
+      ]
+    },
+    {
+      "id": "bus-tree-replay",
+      "when": {
+        "input": "cue",
+        "name": "bus-tree-replay"
+      },
+      "do": [
+        {
+          "write": {
+            "path": "home/signals/candidate.py",
+            "text": "\"\"\"The manager adds a rule for tray counts with no initiative.\"\"\"\n\nfrom __future__ import annotations\n\nfrom pathlib import Path\nfrom runpy import run_path\n\nfrom bus.tree import Route, Rule\n\nROOT = Rule(\n    \"tray_count\",\n    lambda rule: rule.kind == \"tray_count\",\n    Route((\"manager\",)),\n    run_path(str(Path(__file__).with_name(\"tree_base.py\")))[\"ROOT\"],\n)\n"
+          }
+        },
+        {
+          "run": {
+            "argv": [
+              "cos-bus",
+              "replay",
+              "--tree",
+              "home/signals/candidate.py"
+            ]
+          }
+        },
+        {
+          "expect": {
+            "contains": "feed_events:root",
+            "is_error": false
+          }
+        },
+        {
+          "write": {
+            "path": "home/signals/tree.py",
+            "text": "\"\"\"The manager adds a rule for tray counts with no initiative.\"\"\"\n\nfrom __future__ import annotations\n\nfrom pathlib import Path\nfrom runpy import run_path\n\nfrom bus.tree import Route, Rule\n\nROOT = Rule(\n    \"tray_count\",\n    lambda rule: rule.kind == \"tray_count\",\n    Route((\"manager\",)),\n    run_path(str(Path(__file__).with_name(\"tree_base.py\")))[\"ROOT\"],\n)\n"
+          }
+        },
+        {
+          "write": {
+            "path": "home/signals/fixtures/ann.json",
+            "text": "[\n  {\n    \"name\": \"tray count\",\n    \"event\": {\n      \"source\": \"feed_events\",\n      \"key\": \"root\",\n      \"kind\": \"tray_count\",\n      \"text\": \"A tray count without a branch\",\n      \"level\": \"important\",\n      \"facts\": {}\n    },\n    \"expect_leaf\": \"route\",\n    \"expect_to\": [\n      \"manager\"\n    ],\n    \"expect_path\": \"tray_count\"\n  }\n]\n"
+          }
+        },
+        {
+          "run": {
+            "argv": [
+              "cos-bus",
+              "fixtures"
+            ]
+          }
+        },
+        {
+          "expect": {
+            "contains": "tray count (tray_count): ok",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "bus-digest",
+      "when": {
+        "input": "cue",
+        "name": "bus-digest"
+      },
+      "do": [
+        {
+          "run": {
+            "argv": [
+              "cos-bus",
+              "digest"
+            ]
+          }
+        },
+        {
+          "expect": {
+            "contains": "Drops: 1",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "bus-dedupe",
+      "when": {
+        "input": "cue",
+        "name": "bus-dedupe"
+      },
+      "do": [
+        {
+          "run": {
+            "argv": [
+              "cos-bus",
+              "digest"
+            ]
+          }
+        },
+        {
+          "expect": {
+            "contains": "Duplicates: 1",
+            "is_error": false
+          }
+        }
+      ]
     }
   ]
 }

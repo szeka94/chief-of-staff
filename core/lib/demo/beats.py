@@ -7,7 +7,10 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from bus.log import Log
+
 from .model import Beat, name_token, object_data, parse_beat, string
+from .play import scoped_path
 
 
 @dataclass(frozen=True)
@@ -50,9 +53,11 @@ def _matches(kind: str, check: dict[str, object], row: dict[str, object]) -> boo
         return row.get("decision") == check["decision"]
     text = string(check["contains"])
     if kind == "result":
-        return (
-            row.get("tool") == check["tool"] and row.get("is_error") is check["is_error"] and text in str(row["text"])
-        )
+        output = str(row.get("text", ""))
+        if check["tool"] == "status" and text not in output:
+            # An idle bus adds counters to the summary, not to the D3 part list.
+            output = output.replace(" · 0 waiting (0 urgent) · 0 open events\n", "\n")
+        return row.get("tool") == check["tool"] and row.get("is_error") is check["is_error"] and text in output
     params = object_data(row.get("params", {}))
     meta = object_data(params.get("meta", {}))
     return meta.get("kind") == check["kind"] and text in str(params.get("content", ""))
@@ -70,7 +75,17 @@ def _satisfied(check: dict[str, object], ctx: CheckContext) -> bool:
         return ctx.unchanged_home()
     if kind == "guard_clean":
         return not ctx.guard_leaks()
-    return any(_matches(kind, check, row) for row in _observations(ctx, check["agent"]))
+    if kind == "log_entry":
+        directory = ctx.log_dir.parent
+        log = Log(scoped_path(directory, Path("home/.signals/bus/log")), lambda: 0)
+        matches = [
+            row
+            for row in log.read()
+            if row["type"] == check["entry_type"] and string(check["contains"]) in json.dumps(row, sort_keys=True)
+        ]
+    else:
+        matches = [row for row in _observations(ctx, check["agent"]) if _matches(kind, check, row)]
+    return len(matches) == check["count"] if "count" in check else bool(matches)
 
 
 def verify_after(beat: Beat, ctx: CheckContext) -> list[str]:

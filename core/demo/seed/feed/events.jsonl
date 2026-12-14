@@ -1,0 +1,13 @@
+{"source": "orders", "key": "checkout", "kind": "order", "text": "Checkout order arrived", "level": "important", "facts": {"initiative": "shop"}}
+{"source": "orders", "key": "checkout", "kind": "order", "text": "Checkout order arrived", "level": "important", "facts": {"initiative": "shop"}}
+{"source": "orders", "key": "checked", "kind": "order", "text": "Check the oven order", "level": "important", "facts": {"initiative": "shop"}}
+{"source": "orders", "key": "review", "kind": "order", "text": "Check the banner order", "level": "important", "facts": {"initiative": "shop"}}
+{"source": "orders", "key": "decision", "kind": "order", "text": "Choose the display tray", "level": "important", "facts": {"initiative": "shop"}, "action": "Use the blue tray?"}
+{"source": "orders", "key": "timed", "kind": "order", "text": "A checkout note waited", "level": "important", "facts": {"initiative": "shop"}}
+{"source": "orders", "key": "offline", "kind": "order", "text": "Urgent oven order", "level": "urgent", "facts": {"initiative": "shop"}}
+{"source": "inbox_mail", "key": "branch", "kind": "shop_mail", "text": "An unfamiliar stock message", "level": "important", "facts": {"initiative": "shop", "topic": "unknown"}}
+{"source": "feed_events", "key": "root", "kind": "tray_count", "text": "A tray count without a branch", "level": "important", "facts": {}}
+{"source": "feed_events", "key": "replayed", "kind": "tray_count", "text": "Another tray count", "level": "important", "facts": {}}
+{"source": "inbox_mail", "key": "filed", "kind": "statement", "text": "Monthly statement already filed", "level": "important", "facts": {"initiative": "shop", "statement": "stmt-2030-03"}}
+{"source": "inbox_mail", "key": "urgent-filed", "kind": "statement", "text": "Urgent statement already filed", "level": "urgent", "facts": {"initiative": "shop", "statement": "stmt-2030-03"}}
+{"source": "feed_events", "key": "stock", "kind": "stock_notice", "text": "Stock notice for both initiatives", "level": "important", "facts": {"initiative": "shop"}}

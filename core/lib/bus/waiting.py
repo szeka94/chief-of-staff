@@ -72,6 +72,18 @@ def _unread(entries: Sequence[_Record], mark: Bookmark, listener: str) -> tuple[
     return signals, messages
 
 
+def _still_owed(signals: list[_Record], entries: Sequence[_Record], listener: str) -> list[_Record]:
+    # A pass or completion retires an unread owner delivery, but not anyone's FYI copy.
+    retired: dict[object, int] = {}
+    for entry in entries:
+        if entry["type"] == "resolve" and entry.get("by") == listener and entry.get("outcome") != "delegated":
+            retired[entry["event_id"]] = _seq(entry)
+    return [
+        row for row in signals
+        if row["role"] != "owner" or _seq(row) > retired.get(row["event_id"], 0)
+    ]
+
+
 def _event_index(entries: Sequence[_Record], ids: set[str]) -> dict[str, _Record]:
     return {str(entry["id"]): entry for entry in entries if entry["type"] == "event" and str(entry["id"]) in ids}
 
@@ -94,6 +106,7 @@ def _view(log: Log, mark: Bookmark, listener: str, *, now: float, settings: BusS
     start = min(mark.signals, mark.messages)
     entries = log.read(start, include_seqs=frozenset(mark.held_signals + mark.held_messages))
     signals, messages = _unread(entries, mark, listener)
+    signals = _still_owed(signals, entries, listener)
     signals.sort(key=_signal_order)
     push_signals = [entry for entry in signals if entry.get("role") != "briefing"]
     due = any(_time(entry, "due") <= now for entry in push_signals)

@@ -106,6 +106,299 @@
           }
         }
       ]
+    },
+    {
+      "id": "bus-checkout",
+      "when": {
+        "input": "push",
+        "kind": "signals",
+        "text": "\\[orders:checkout · owner\\]"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "resolve",
+            "arguments": {
+              "event": "orders:checkout",
+              "outcome": "handled",
+              "note": "Checkout received."
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "resolved orders:checkout as handled",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "bus-checked",
+      "when": {
+        "input": "push",
+        "kind": "signals",
+        "text": "\\[orders:checked · owner\\]"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "resolve",
+            "arguments": {
+              "event": "orders:checked",
+              "outcome": "handled",
+              "note": "Oven order checked."
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "resolved orders:checked as handled",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "bus-delegated",
+      "when": {
+        "input": "push",
+        "kind": "signals",
+        "text": "\\[orders:review · owner\\]"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "resolve",
+            "arguments": {
+              "event": "orders:review",
+              "outcome": "delegated",
+              "note": "Review checks the banner."
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "you remain owner",
+            "is_error": false
+          }
+        },
+        {
+          "call": {
+            "name": "open_agent",
+            "arguments": {
+              "tab": "review",
+              "task": "Check the banner order.",
+              "initiative": "shop"
+            },
+            "capture": {
+              "bus-worker": "its id: (\\S+)"
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "running (tab review)",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "bus-worker-answer",
+      "when": {
+        "input": "push",
+        "kind": "fyi",
+        "text": "(?m)^Copy of what [^\\n]+ sent the manager:\\n\\nBanner order checked\\."
+      },
+      "do": [
+        {
+          "call": {
+            "name": "resolve",
+            "arguments": {
+              "event": "orders:review",
+              "outcome": "handled",
+              "note": "Review confirmed the banner."
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "resolved orders:review as handled",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "bus-pass-manager",
+      "when": {
+        "input": "push",
+        "kind": "signals",
+        "text": "\\[orders:decision · owner\\]"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "resolve",
+            "arguments": {
+              "event": "orders:decision",
+              "outcome": "passed",
+              "note": "Shop needs a display decision."
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "passed orders:decision to manager",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "bus-ann-answer",
+      "when": {
+        "input": "push",
+        "kind": "answer",
+        "text": "(?s)Choose the display tray.*Note: Use the blue tray."
+      },
+      "do": [
+        {
+          "say": "Ann chose the blue tray."
+        }
+      ]
+    },
+    {
+      "id": "bus-timed-ignore",
+      "when": {
+        "input": "push",
+        "kind": "signals",
+        "text": "\\[orders:timed · owner\\]"
+      },
+      "do": [
+        {
+          "ignore": true
+        }
+      ]
+    },
+    {
+      "id": "bus-branch-unsure",
+      "when": {
+        "input": "push",
+        "kind": "signals",
+        "text": "\\[inbox_mail:branch · owner · unsure\\]"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "send",
+            "arguments": {
+              "to": "manager",
+              "kind": "fyi",
+              "body": "A rule for unfamiliar shop stock mail, please."
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "sent to",
+            "is_error": false
+          }
+        },
+        {
+          "call": {
+            "name": "resolve",
+            "arguments": {
+              "event": "inbox_mail:branch",
+              "outcome": "handled",
+              "note": "Shop checked the unfamiliar mail."
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "resolved inbox_mail:branch as handled",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "bus-urgent-statement",
+      "when": {
+        "input": "push",
+        "kind": "signals",
+        "text": "\\[inbox_mail:urgent-filed · owner\\]"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "resolve",
+            "arguments": {
+              "event": "inbox_mail:urgent-filed",
+              "outcome": "handled",
+              "note": "Shop checked the urgent statement."
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "resolved inbox_mail:urgent-filed as handled",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "bus-stock-owned",
+      "when": {
+        "input": "cue",
+        "name": "bus-stock-owned"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "resolve",
+            "arguments": {
+              "event": "feed_events:stock",
+              "outcome": "handled",
+              "note": "Shop checked the stock notice."
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "resolved feed_events:stock as handled",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "bus-close-worker",
+      "when": {
+        "input": "cue",
+        "name": "bus-close-worker"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "close_agent",
+            "arguments": {
+              "id": {
+                "$ref": "bus-worker"
+              }
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "closed",
+            "is_error": false
+          }
+        }
+      ]
     }
   ]
 }

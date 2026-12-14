@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "id": "160-bus-auto-pass",
+  "phase": "TB",
+  "title": "Pass on time or when an urgent owner is down",
+  "cue": [
+    {
+      "op": "release_feed",
+      "count": 1
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 1
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 2
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 5
+    },
+    {
+      "op": "cos_cmd",
+      "args": [
+        "stop",
+        "shop"
+      ]
+    },
+    {
+      "op": "release_feed",
+      "count": 1
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 2
+    },
+    {
+      "op": "cos_cmd",
+      "args": [
+        "run",
+        "shop"
+      ]
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 1
+    }
+  ],
+  "after": [
+    {
+      "check": "push",
+      "agent": "manager",
+      "kind": "signals",
+      "contains": "auto-pass: wait expired"
+    },
+    {
+      "check": "push",
+      "agent": "manager",
+      "kind": "signals",
+      "contains": "auto-pass: owner is down"
+    },
+    {
+      "check": "push",
+      "agent": "im.shop",
+      "kind": "signals",
+      "contains": "orders:offline · owner",
+      "count": 0
+    },
+    {
+      "check": "result",
+      "agent": "manager",
+      "tool": "resolve",
+      "contains": "resolved orders:offline as handled",
+      "is_error": false
+    }
+  ],
+  "see": "The unanswered note moves to the manager after its wait. With shop down, the urgent order passes immediately and does not reappear when shop returns."
+}

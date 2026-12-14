@@ -64,6 +64,7 @@ def _materialize_homes(paths: SeedPaths, key: str) -> None:
     _copy(paths.root / "core" / "demo" / "seed", paths.demo_dir, _tokens(paths, key))
     home = paths.demo_dir / "home"
     _link_home(home, paths.root)
+    _seed_bus(paths.root, home)
     (home / ".claude" / "agents").symlink_to(paths.root / ".claude" / "agents", target_is_directory=True)
     for config in sorted((home / "initiatives").glob("*/manager.toml")):
         initiative = config.parent
@@ -71,6 +72,25 @@ def _materialize_homes(paths: SeedPaths, key: str) -> None:
         agents = initiative / ".claude" / "agents"
         agents.mkdir()
         (agents / "initiative-manager.md").symlink_to("../../mission.md")
+
+
+def _seed_bus(root: Path, home: Path) -> None:
+    approvals = root / "core/demo/bus-approvals.json"
+    if not approvals.is_file():
+        return
+    folder = home / ".signals/bus"
+    folder.mkdir(parents=True)
+    (folder / "approved.json").write_bytes(approvals.read_bytes())
+    # Empty local overrides keep the demo on its scripted sources, not the bundled watchers.
+    bundled = {program.name for program in (root / "core/sources").glob("*.py")}
+    manager_only = {program.name for program in (root / "core/bus-sources").glob("*.py")}
+    for target in [home, *(config.parent for config in (home / "initiatives").glob("*/manager.toml"))]:
+        sources = target / "sources"
+        sources.mkdir(exist_ok=True)
+        for name in bundled | (manager_only if target == home else set()):
+            path = sources / name
+            if not path.exists():
+                path.touch(exist_ok=False)
 
 
 def init_shop(paths: SeedPaths, env: Mapping[str, str]) -> None:

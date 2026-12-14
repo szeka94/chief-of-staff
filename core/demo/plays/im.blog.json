@@ -13,6 +13,44 @@
           "say": "Ready for blog."
         }
       ]
+    },
+    {
+      "id": "bus-stock-fyi",
+      "when": {
+        "input": "push",
+        "kind": "signals",
+        "text": "\\[feed_events:stock · fyi\\]"
+      },
+      "do": [
+        {
+          "say": "For blog to know. Shop owns this."
+        }
+      ]
+    },
+    {
+      "id": "bus-check-fyi",
+      "when": {
+        "input": "cue",
+        "name": "bus-check-fyi"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "resolve",
+            "arguments": {
+              "event": "feed_events:stock",
+              "outcome": "handled",
+              "note": "Blog only got a copy."
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "does not own feed_events:stock",
+            "is_error": true
+          }
+        }
+      ]
     }
   ]
 }

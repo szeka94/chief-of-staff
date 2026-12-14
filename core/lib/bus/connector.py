@@ -105,13 +105,16 @@ class Connector:
             view = waiting.waiting(self.log, self.marks_dir, self.listener, now=self.clock(), settings=self.settings)
             self._push_messages(view, hooks)
             self._push_signals(view, hooks)
-        count = len(view.pushable_messages) + len(view.pushable_signals)
+        count = sum(isinstance(row.get("from"), str) for row in view.pushable_messages) + len(view.pushable_signals)
         if self.listener == MANAGER:
             count += drain_attention(self.log, self.marks_dir, hooks.raise_attention)
         return count
 
     def _push_messages(self, view: waiting.Waiting, hooks: ConnectorHooks) -> None:
-        for entry in view.pushable_messages:
+        # Structured hub messages are already delivered by the mailbox or durable spool.
+        # Only the original bus wire (a string sender) is owed by this connector.
+        messages = [entry for entry in view.pushable_messages if isinstance(entry.get("from"), str)]
+        for entry in messages:
             hooks.push(
                 render_message(entry),
                 {

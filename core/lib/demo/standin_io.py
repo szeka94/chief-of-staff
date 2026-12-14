@@ -5,19 +5,30 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from argparse import Namespace
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from functools import partial
+from io import StringIO
 from pathlib import Path
 from queue import Empty, Queue
 from select import select
 from threading import Thread
-from typing import IO
+from typing import IO, Protocol, cast
+
+from bus.connector import Connector, ConnectorHooks
+from bus.service import Service, run_cli
+from hubtools.bus_tools import _raise_bus_attention, _Session, bus_listener, bus_settings
 
 from .mcp_client import ToolReply
 from .model import TerminalPlace, object_data, string
 from .play import scoped_path
 from .standin import StandinEnv, parse_launch, prepare_bridge, run_session, window_env
+
+_REPLAY_ARG_COUNT = 3
 
 
 @dataclass(frozen=True)
@@ -148,6 +159,9 @@ def launch_process(argv: Sequence[str], env: Mapping[str, str], root: Path, term
             return None if reader.closed else typed.poll()
 
         def run(args: list[str], directory: Path) -> ToolReply:
+            if args[0] == "cos-bus":
+                args = [args[0], *bus_args(args[1:], directory, terminal.clock)]
+                return _run_play_command(args, directory, root, {**clean, "TZ": "UTC"})
             return _run_play_command(args, directory, root, clean)
 
         deps = StandinEnv(terminal.clock, terminal.sleep, terminal.stdout, run, next_line, reader.poll)
@@ -161,3 +175,97 @@ def launch_process(argv: Sequence[str], env: Mapping[str, str], root: Path, term
                 child.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 child.kill()
+
+
+class FrameServer(Protocol):
+    """The server operations needed by the request stream."""
+
+    handle: Callable[[dict[str, object]], dict[str, object] | None]
+    write: Callable[[dict[str, object]], None]
+
+
+class Frames:
+    """A synchronous queue of server frames."""
+
+    def __init__(self) -> None:
+        self.lines: deque[str] = deque()
+
+    def write(self, text: str) -> int:
+        """Write one complete frame."""
+        self.lines.append(text)
+        return len(text)
+
+    def flush(self) -> None:
+        """Frames are already visible to their reader."""
+
+    def readline(self) -> str:
+        """Take one frame or report that the queue is empty."""
+        return self.lines.popleft() if self.lines else ""
+
+
+class Requests:
+    """Route each request through the server and publish its reply."""
+
+    def __init__(self, server: FrameServer) -> None:
+        self.server = server
+
+    def write(self, text: str) -> int:
+        """Write one complete frame."""
+        reply = self.server.handle(object_data(json.loads(text)))
+        if reply is not None:
+            self.server.write(reply)
+        return len(text)
+
+    def flush(self) -> None:
+        """Frames are already visible to their reader."""
+
+
+class Screen(StringIO):
+    """A text stream that publishes stand-in output to its memory terminal."""
+
+    def __init__(self, send: Callable[[str], None]) -> None:
+        super().__init__()
+        self.send = send
+
+    def write(self, text: str) -> int:
+        """Display the output without buffering it in the stream."""
+        self.send(text)
+        return len(text)
+
+
+def make_connector(hub: object, push: Callable[[str, dict[str, str]], None]) -> Connector | None:
+    """Build the same listener and Attention hooks as the process-backed hub uses."""
+    session = cast(_Session, hub)
+    settings, listener = bus_settings(session), bus_listener(session)
+    home = session.manager_home
+    if settings is None or listener is None or not session.channel or home is None:
+        return None
+    hooks = ConnectorHooks(push, partial(_raise_bus_attention, session), session.pid, session.me, "channel")
+    return Connector(home / ".signals/bus", listener, clock=session.now, settings=settings, hooks=hooks)
+
+
+def bus_args(argv: list[str], directory: Path, clock: Callable[[], float]) -> list[str]:
+    """Scope tour inspections to this home and use the current UTC day for the digest."""
+    if argv in (["fixtures"], ["tree"]):
+        return argv
+    if argv == ["digest"]:
+        return [*argv, "--date", datetime.fromtimestamp(clock(), timezone.utc).date().isoformat()]
+    if argv[:2] == ["replay", "--tree"] and len(argv) == _REPLAY_ARG_COUNT:
+        return [*argv[:2], str(scoped_path(directory, Path(argv[2])))]
+    raise ValueError("bus command not allowed in this tour")
+
+
+def run_bus(service: Service | None, argv: list[str], directory: Path) -> ToolReply:
+    """Inspect the stepped service using the same command handler as the window."""
+    if service is None:
+        raise ValueError("the demo signals bus is not enabled")
+    command, *options = bus_args(argv, directory, service.ctx.clock)
+    args = Namespace(command=command, mermaid=False, days=None, tree=None, date=None)
+    if command == "replay":
+        args.tree = Path(options[1])
+    if command == "digest":
+        args.date = options[1]
+    output = StringIO()
+    with redirect_stdout(output), redirect_stderr(output):
+        status = run_cli(args, service.ctx)
+    return ToolReply(output.getvalue(), is_error=bool(status))

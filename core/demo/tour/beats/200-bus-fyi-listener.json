@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "id": "200-bus-fyi-listener",
+  "phase": "TB",
+  "title": "Copy a listener without giving it work",
+  "cue": [
+    {
+      "op": "release_feed",
+      "count": 1
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 1
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 3
+    },
+    {
+      "op": "agent_cue",
+      "agent": "im.blog",
+      "name": "bus-check-fyi"
+    },
+    {
+      "op": "agent_cue",
+      "agent": "im.shop",
+      "name": "bus-stock-owned"
+    }
+  ],
+  "after": [
+    {
+      "check": "push",
+      "agent": "im.blog",
+      "kind": "signals",
+      "contains": "feed_events:stock · fyi"
+    },
+    {
+      "check": "result",
+      "agent": "im.blog",
+      "tool": "resolve",
+      "contains": "does not own feed_events:stock",
+      "is_error": true
+    },
+    {
+      "check": "result",
+      "agent": "im.shop",
+      "tool": "resolve",
+      "contains": "resolved feed_events:stock as handled",
+      "is_error": false
+    }
+  ],
+  "see": "Blog receives the stock notice as FYI and cannot resolve it. Shop is the owner."
+}

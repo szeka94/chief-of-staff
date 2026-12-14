@@ -175,14 +175,11 @@ class TourTests(Setup, unittest.TestCase):
             path.parent.mkdir(parents=True)
         write_json(state, {"last_run": 300, "next_run": 400, "enabled": True})
         write_json(request, {"when": 200.5, "reviewer_since": ""})
-        self.fake.tab(self.fake.spaces[0], "bus")
-        bus_id = self.fake.spaces[0]["tabs"][-1]["id"]
+        bus_id = next(tab["id"] for tab in self.fake.spaces[0]["tabs"] if tab["name"] == "bus")
         root = self.base / "code"
         script = root / "core/bin/cos-bus.py"
         script.parent.mkdir(parents=True)
         script.touch()  # the runner records argv, it never executes this path
-        with (home / "manager.toml").open("a") as out:
-            out.write('\n[signals]\nengine = "bus"\n')
         window.deps = replace(self.deps, ctx=replace(self.ctx, root=root))
         _advance(window, 60)
         self.assertEqual(read_record(state), {"last_run": 240, "next_run": 340, "enabled": True})

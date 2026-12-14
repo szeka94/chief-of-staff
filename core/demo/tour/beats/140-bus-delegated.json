@@ -1,0 +1,54 @@
+{
+  "version": 1,
+  "id": "140-bus-delegated",
+  "phase": "TB",
+  "title": "Delegate without giving up ownership",
+  "cue": [
+    {
+      "op": "release_feed",
+      "count": 1
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 1
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 3
+    },
+    {
+      "op": "agent_cue",
+      "agent": "agent.shop.review",
+      "name": "bus-report"
+    },
+    {
+      "op": "agent_cue",
+      "agent": "im.shop",
+      "name": "bus-close-worker"
+    }
+  ],
+  "after": [
+    {
+      "check": "result",
+      "agent": "im.shop",
+      "tool": "resolve",
+      "contains": "marked orders:review as delegated (you remain owner)",
+      "is_error": false
+    },
+    {
+      "check": "push",
+      "agent": "im.shop",
+      "kind": "fyi",
+      "contains": "Banner order checked.",
+      "count": 1
+    },
+    {
+      "check": "result",
+      "agent": "im.shop",
+      "tool": "resolve",
+      "contains": "resolved orders:review as handled",
+      "is_error": false
+    }
+  ],
+  "see": "A worker checks the banner and reports back. Shop keeps the claim and resolves it on receipt."
+}

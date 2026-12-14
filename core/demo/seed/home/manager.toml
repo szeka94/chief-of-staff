@@ -32,3 +32,12 @@ project_dir = ""
 env = ""
 access = "owner-session"
 login = ""
+
+[signals]
+engine = "bus"
+wait_urgent = 0
+wait_important = 2
+wait_info = 4
+pass_urgent = 3
+pass_important = 6
+pass_info = 9

@@ -9,11 +9,14 @@ from importlib import import_module
 from pathlib import Path
 from typing import NoReturn, cast
 
+from bus import bookmarks
+
 from .beats import CheckContext, load_beats, verify_after
 from .manifest import read_record, write_json
 from .model import Beat, CueFile, name_token, object_data, seconds, string
-from .play import scoped_path, write_cue
+from .play import FeedCue, scoped_path, write_cue
 from .preflight import ResolvedDemo
+from .standin_io import bus_args
 from .window import active_window, close_tab, manager_space, open_bus, tabs, wait_for_bus
 from .window_proc import Window, WindowDeps
 
@@ -37,7 +40,8 @@ def _matches(window: Window, title: str, state: str) -> list[dict[str, object]]:
 def _answer(window: Window, cue: dict[str, object], *, auto: bool) -> None:
     title, choice = string(cue["title_contains"]), string(cue["choice"])
     if not auto:
-        window.deps.out.write(f"In the demo's Attention panel, choose {choice} for {title}.\n")
+        action = f"choose {choice}" if choice else f"write {string(cue['note'])!r} as the answer"
+        window.deps.out.write(f"In the demo's Attention panel, {action} for {title}.\n")
         window.deps.out.flush()
         window.wait(lambda: bool(_matches(window, title, "answered")), "the demo item was not answered", timeout=120)
         return
@@ -57,7 +61,7 @@ def _answer(window: Window, cue: dict[str, object], *, auto: bool) -> None:
         "answer",
         string(matches[0]["id"]),
         "--data",
-        json.dumps({"choice": choice}),
+        json.dumps({key: cue[key] for key in ("choice", "note") if key in cue}),
         "--panel-token",
         token,
     )
@@ -128,8 +132,36 @@ def _step(window: Window, beat: Beat, cue: dict[str, object], *, auto: bool) -> 
         _agent_cue(window, beat, cue)
     elif operation == "owner_answer":
         _answer(window, cue, auto=auto)
-    else:  # advance_clock is the only remaining operation in the D4 beat schema.
+    elif operation == "advance_clock":
         _advance(window, seconds(cue["seconds"]))
+    elif operation in {"release_feed", "set_json"}:
+        FeedCue(window.directory).apply(cue)
+    elif operation == "bus_cmd":
+        args = bus_args(cast(list[str], cue["args"]), window.directory, window.deps.clock)
+        window.deps.out.write(window.script("cos-bus.py", "--home", str(window.resolved.place.home), *args))
+    else:
+        _initiative_cue(window, cast(list[str], cue["args"]))
+
+
+def _initiative_cue(window: Window, args: list[str]) -> None:
+    home = window.resolved.place.home
+    if args == ["run", "shop"]:
+        window.deps.out.write(window.script("cos.py", "--home", str(home), *args))
+        return
+    if args != ["stop", "shop"]:
+        raise ValueError("initiative command not allowed in this tour")
+    space = next((row for row in window.spaces() if row["name"] == "shop"), {})
+    tab = next((row for row in tabs(space) if row["name"] == "manager"), None)
+    if tab is None:
+        raise ValueError("shop's initiative manager is not open")
+    close_tab(window, tab)
+    folder = scoped_path(window.directory, home / ".signals/bus/listeners")
+    alive = import_module("hub").pid_alive
+    window.wait(
+        lambda: "im.shop" not in bookmarks.live_listeners(folder, window.deps.clock(), alive),
+        "shop's listener is still up",
+        timeout=CUE_WAIT,
+    )
 
 
 def _tabs(window: Window, name: str) -> list[str]:

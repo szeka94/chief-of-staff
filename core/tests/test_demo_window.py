@@ -289,14 +289,12 @@ class WindowTests(Setup, unittest.TestCase):
         window = active_window(self.resolved(), self.deps)
         with self.assertRaisesRegex(ValueError, "without an id"):
             close_tab(window, {"id": ""})
-        config = self.directory / "home/manager.toml"
-        with config.open("a") as stream:
-            stream.write('\n[signals]\nengine = "bus"\n')
         root = self.base / "code-without-bus"
         (root / "core/bin").mkdir(parents=True)
         window.deps = replace(window.deps, ctx=replace(window.deps.ctx, root=root))
         with self.assertRaisesRegex(ValueError, "signals bus is not available"):
-            open_bus(window, self.fake.spaces[0])
+            space = self.fake.spaces[0]
+            open_bus(window, {**space, "tabs": [tab for tab in space["tabs"] if tab["name"] != "bus"]})
 
     def test_reopen_and_remove_with_window_still_up(self):
         self.assertEqual(self.cli("up"), 0, self.err.getvalue())

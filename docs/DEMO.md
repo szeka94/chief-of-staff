@@ -38,6 +38,18 @@ Other subcommands: `init`, `status`, `up`, `down`, `cue <beat|next>`, and `reset
 | `030-raise-answer-relay` · Raise, answer and relay | Ann chooses Keep in Attention, and the initiative manager relays the answer to the worker. |
 | `040-open-close-agent` · Open and close a worker | The manager opens a review tab and closes it without closing the initiative manager. |
 | `050-pi-permission` · Review a pi permission request | The pi worker asks for permission, and shop’s scripted reviewer sends back a decision. |
+| `110-bus-route-push` · Route an order to shop | The order source feeds the tree. Shop’s bookmarked queue pushes the order after its delivery wait. |
+| `120-bus-dedupe` · See a keyed repeat collapse | The source sends the same key again. No second event or push appears. |
+| `130-bus-handled` · Handle an owned order | Shop marks the oven order handled. It no longer owes a response. |
+| `140-bus-delegated` · Delegate without giving up ownership | A worker checks the banner and reports back. Shop keeps the claim and resolves it on receipt. |
+| `150-bus-passed-attention-answer` · Pass twice and ask Ann | Both pass notes follow the order into Attention. Ann answers and shop receives her decision to use the blue tray. |
+| `160-bus-auto-pass` · Pass on time or when an urgent owner is down | The unanswered note moves to the manager after its wait. With shop down, the urgent order passes immediately and does not reappear when shop returns. |
+| `170-bus-unsure-branch` · Send uncertain mail to its branch owner | The local decision table is not confident enough. Shop gets the mail and asks the manager for a rule. |
+| `180-bus-unsure-root-replay` · Test and replay a new rule | The manager receives an unclassified tray count, replays a new rule, checks the fixtures and classifies the next count. |
+| `190-bus-lookup-drop-urgent` · Look up a statement without dropping its urgent twin | The books confirm both statements are filed. Only the ordinary notice drops and counts in the digest. The urgent one reaches shop. |
+| `200-bus-fyi-listener` · Copy a listener without giving it work | Blog receives the stock notice as FYI and cannot resolve it. Shop is the owner. |
+| `210-bus-missed-schedule` · Wake after missed reviews | After two weeks away, the once schedule runs once and the skip schedule waits for its next slot. |
+| `220-bus-source-health` · Report a source down and back up | Three failed polls mark the shop source down. Its next successful poll reports recovery. |
 | `990-nothing-leaked` · Nothing leaked | The second home, its Herdr state and its hub are untouched; no real agent or Herdr executable was called. |
 
 The isolation checks in `990-nothing-leaked` run only in the headless tour.

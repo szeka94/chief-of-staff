@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "id": "190-bus-lookup-drop-urgent",
+  "phase": "TB",
+  "title": "Look up a statement without dropping its urgent twin",
+  "cue": [
+    {
+      "op": "release_feed",
+      "keys": ["filed", "urgent-filed"]
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 2
+    },
+    {
+      "op": "agent_cue",
+      "agent": "manager",
+      "name": "bus-digest"
+    }
+  ],
+  "after": [
+    {
+      "check": "log_entry",
+      "entry_type": "drop",
+      "contains": "\"event_id\": \"inbox_mail:filed\"",
+      "count": 1
+    },
+    {
+      "check": "log_entry",
+      "entry_type": "drop",
+      "contains": "\"event_id\": \"inbox_mail:urgent-filed\"",
+      "count": 0
+    },
+    {
+      "check": "log_entry",
+      "entry_type": "event",
+      "contains": "\"drop_refused\": true",
+      "count": 1
+    },
+    {
+      "check": "push",
+      "agent": "im.shop",
+      "kind": "signals",
+      "contains": "URGENT [inbox_mail:urgent-filed"
+    },
+    {
+      "check": "result",
+      "agent": "manager",
+      "tool": "cos-bus digest",
+      "contains": "Drops: 1",
+      "is_error": false
+    }
+  ],
+  "see": "The books confirm both statements are filed. Only the ordinary notice drops and counts in the digest. The urgent one reaches shop."
+}

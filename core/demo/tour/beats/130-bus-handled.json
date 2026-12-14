@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "id": "130-bus-handled",
+  "phase": "TB",
+  "title": "Handle an owned order",
+  "cue": [
+    {
+      "op": "release_feed",
+      "count": 1
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 1
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 3
+    }
+  ],
+  "after": [
+    {
+      "check": "result",
+      "agent": "im.shop",
+      "tool": "resolve",
+      "contains": "resolved orders:checked as handled",
+      "is_error": false
+    }
+  ],
+  "see": "Shop marks the oven order handled. It no longer owes a response."
+}

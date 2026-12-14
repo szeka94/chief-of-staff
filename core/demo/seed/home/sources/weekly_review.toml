@@ -1,0 +1,3 @@
+schedule = "weekly mon 09:00"
+on_missed = "once"
+access = "read"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 from importlib import import_module
 from pathlib import Path
@@ -238,7 +239,20 @@ def down(resolved: ResolvedDemo, deps: WindowDeps) -> int:
 def wait_for_bus(window: Window) -> None:
     """Wait until the foreground bus no longer owns its service lock."""
     lock = window.resolved.place.home / ".signals/bus/service.lock"
-    window.wait(lambda: not lock.exists(), "demo bus did not release its service lock")
+    window.wait(lambda: _bus_unlocked(lock), "demo bus did not release its service lock")
+
+
+def _bus_unlocked(path: Path) -> bool:
+    if path.resolve() != path:
+        raise ValueError("demo service lock must not follow a link")
+    try:
+        with path.open("rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    except FileNotFoundError:
+        return True
+    return True
 
 
 def _quiet(window: Window) -> bool:

@@ -8,8 +8,9 @@ from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import cast
 
-from .manifest import write_json
+from .manifest import read_record, write_json
 from .mcp_client import McpClient, ToolReply
 from .model import (
     VERSION,
@@ -168,6 +169,9 @@ class PlayRunner:
         if argv[0] not in _COMMANDS:
             raise ValueError(f"command not allowed in a play: {argv[0]}")
         self.last = self.deps.runner(argv, self.deps.demo_dir)
+        tool = " ".join(argv[:2])
+        self.client.observe("result", tool=tool, is_error=self.last.is_error, text=self.last.text)
+        self.deps.screen(self.last.text + "\n")
         self._capture(data.get("capture", {}))
 
     def _expect(self, data: dict[str, object]) -> None:
@@ -277,3 +281,43 @@ class PlayRunner:
         if matched:
             _save(self.deps.demo_dir, self.cursor)
         return matched
+
+
+@dataclass(frozen=True)
+class FeedCue:
+    """A beat input applied to the demo's feed directory."""
+
+    directory: Path
+
+    def _file(self, path: Path) -> Path:
+        resolved = scoped_path(self.directory, path)
+        if not resolved.is_relative_to(self.directory / "feed"):
+            raise ValueError("demo feed input must stay in feed/")
+        return resolved
+
+    def apply(self, cue: dict[str, object]) -> None:
+        """Release the next records or change a local input table."""
+        if cue["op"] == "set_json":
+            write_json(self._file(Path(string(cue["path"]))), object_data(cue["data"]))
+            return
+        path = self._file(Path("feed/cursor.json"))
+        released = read_record(path)
+        indices = set(cast(list[int], released["released"]))
+        lines = self._file(Path("feed/events.jsonl")).read_text(encoding="utf-8").splitlines()
+        indices.update(_selection(cue, lines, indices))
+        write_json(path, {"released": sorted(indices)})
+
+
+def _selection(cue: dict[str, object], lines: list[str], released: set[int]) -> list[int]:
+    remaining = [index for index in range(len(lines)) if index not in released]
+    if "count" in cue:
+        count = cast(int, cue["count"])
+        if len(remaining) < count:
+            raise ValueError("not enough unreleased demo feed records")
+        return remaining[:count]
+    keys = {name_token(key) for key in cast(list[str], cue["keys"])}
+    matching = {index: object_data(json.loads(lines[index])).get("key") for index in remaining}
+    chosen = [index for index, key in matching.items() if isinstance(key, str) and key in keys]
+    if {matching[index] for index in chosen} != keys:
+        raise ValueError("unknown or already released demo feed key")
+    return chosen

@@ -57,6 +57,31 @@
           "say": "The banner stays."
         }
       ]
+    },
+    {
+      "id": "bus-report",
+      "when": {
+        "input": "cue",
+        "name": "bus-report"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "send",
+            "arguments": {
+              "to": "manager",
+              "kind": "fyi",
+              "body": "Banner order checked."
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "sent to",
+            "is_error": false
+          }
+        }
+      ]
     }
   ]
 }

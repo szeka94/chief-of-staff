@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "id": "170-bus-unsure-branch",
+  "phase": "TB",
+  "title": "Send uncertain mail to its branch owner",
+  "cue": [
+    {
+      "op": "release_feed",
+      "count": 1
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 1
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 3
+    }
+  ],
+  "after": [
+    {
+      "check": "push",
+      "agent": "im.shop",
+      "kind": "signals",
+      "contains": "inbox_mail:branch · owner · unsure"
+    },
+    {
+      "check": "push",
+      "agent": "manager",
+      "kind": "fyi",
+      "contains": "A rule for unfamiliar shop stock mail"
+    }
+  ],
+  "see": "The local decision table is not confident enough. Shop gets the mail and asks the manager for a rule."
+}
