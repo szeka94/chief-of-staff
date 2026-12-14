@@ -59,11 +59,12 @@ class Messages(HubBase):
             raise Refused(f"{to} isn't running: only a {kinds} is filed for it"
                           + (" (and starts it)" if box == "inbox" else ""))
         record = self.file(initiative if box == "inbox" else me.initiative, box, kind, title, body) if filed else ""
+        msg = hub.message(me, target.id if target else to, body, kind, title, record)
+        self._shadow_send(d, me, target, initiative=initiative, msg=msg)
         if filed and kind in instance.QUEUED.get(box, ()):
             return (f"queued: {record}. A report is low priority: it doesn't wake the manager; its signal "
                     "watch brings it in with its next wake or briefing. Something that can't wait is an "
                     "escalation (or a decision for the owner).")
-        msg = hub.message(me, target.id if target else to, body, kind, title, record)
 
         if target is None:
             if me.role == INITIATIVE_MANAGER:
@@ -77,9 +78,18 @@ class Messages(HubBase):
             self.spool.put(target.id, hub.message(me, target.id, body, kind, title, record))
             return f"filed: {record}. {woke}\nThe message goes to it as {target.id} as well."
         copy_note = ""
-        if target.role == MANAGER and me.role in (AGENT, TICKET_AGENT) and me.initiative:
+        if _copies_manager_message(me, target):
             copy_note = self._copy_to_initiative_manager(d, me, msg)
         return self._deliver(d, target, msg) + copy_note
+
+    def _shadow_send(
+        self, d: Directory, me: Agent, target: Agent | None, *, initiative: str, msg: dict[str, str],
+    ) -> None:
+        recipient = target or Agent(msg["to"], INITIATIVE_MANAGER if initiative else MANAGER, initiative)
+        copy = d.initiative_manager(me.initiative) if _copies_manager_message(me, recipient) else None
+        found = d.get(me.id)
+        session = self.claude_session or self.registered_session or (found.session if found else "")
+        self.dispatch.shadow.append(me, recipient, msg, copy=copy, session=session)
 
     def _copy_to_initiative_manager(self, d: Directory, me: Agent, msg: dict[str, str]) -> str:
         im = d.initiative_manager(me.initiative)
@@ -159,6 +169,10 @@ class Messages(HubBase):
         if not files[:limit]:
             return "no messages"
         return "\n\n".join(f"## {p}\n{p.read_text(encoding='utf-8').strip()}" for p in files[:limit])
+
+
+def _copies_manager_message(sender: Agent, recipient: Agent) -> bool:
+    return recipient.role == MANAGER and sender.role in (AGENT, TICKET_AGENT) and bool(sender.initiative)
 
 
 def specs(session: Messages) -> dict[str, ToolSpec]:

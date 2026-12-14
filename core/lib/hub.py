@@ -67,6 +67,8 @@ import typing
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
+from message_log import ShadowLog
+
 CODE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(CODE / "core" / "lib"))
 
@@ -469,6 +471,7 @@ class Dispatcher:
                  now: Callable[[], float] = time.time) -> None:
         self.herdr, self.home, self.spool, self.me = herdr, home, spool, me
         self.push, self.now = push, now
+        self.shadow = ShadowLog(home, now)
         self.before_typed_review: Optional[Callable[[], bool]] = None
         spool.baseline(home)
 
@@ -524,7 +527,7 @@ class Dispatcher:
                     continue
                 msg = json.loads(claimed.read_text(encoding="utf-8"))
                 if agent is None:
-                    self.bounce(msg, "its agent has ended")
+                    self.bounce(msg, "its agent has ended", recipient=directory.get(msg["from"]))
                     claimed.unlink()
                     continue
                 if (msg.get("permission_review") and agent.hub == "tools" and pid_alive(agent.pid) and
@@ -548,14 +551,24 @@ class Dispatcher:
         if msg.get("file"):
             self.spool.mark(f"delivered:{Path(msg['file']).resolve()}")
 
-    def bounce(self, msg: dict, why: str) -> None:
+    def bounce(self, msg: dict[str, str], why: str, *, recipient: Agent | None = None) -> None:
+        """Queue and shadow-log the non-recursive notice of failed delivery."""
         if msg["from"] in NO_REPLY or msg["kind"] == "undelivered":
             return
         title = msg.get("title") or (msg["body"].splitlines()[0][:60] if msg["body"] else "")
-        self.spool.put(msg["from"], {
-            "from": "hub", "from_desc": "the cos hub", "to": msg["from"], "kind": "undelivered",
-            "title": f"to {msg['to']}: {title}", "body": f"Not delivered: {why}. It said:\n\n{msg['body']}",
-            "file": msg.get("file", ""), "sent": datetime.datetime.now().isoformat(timespec="seconds")})
+        sent = datetime.datetime.now(datetime.timezone.utc).astimezone().replace(tzinfo=None)
+        notice = {
+            "from": "hub",
+            "from_desc": "the cos hub",
+            "to": msg["from"],
+            "kind": "undelivered",
+            "title": f"to {msg['to']}: {title}",
+            "body": f"Not delivered: {why}. It said:\n\n{msg['body']}",
+            "file": msg.get("file", ""),
+            "sent": sent.isoformat(timespec="seconds"),
+        }
+        self.spool.put(msg["from"], notice)
+        self.shadow.append(None, recipient, notice)
 
     def mailbox(self) -> int:
         """Queue the mailbox entries not written through the hub (by hand, or by a session without it)."""
@@ -577,15 +590,16 @@ class Dispatcher:
             sender, receiver = ((directory.manager(), directory.initiative_manager(initiative))
                                 if box == "inbox" else
                                 (directory.initiative_manager(initiative), directory.manager()))
-            if meta["kind"] in instance.QUEUED.get(box, ()):
-                continue                        # low priority: the receiver's signal watch brings it in
-            if receiver is None:
-                continue                        # not running: it reads its mailbox when it starts
+            if receiver is None or meta["kind"] in instance.QUEUED.get(box, ()):
+                self.shadow.mailbox(path, meta, sender, receiver)
+                continue                        # quiet or down: the receiver's watch or mailbox brings it in
             if sender is None:
                 sender = Agent("", MANAGER if box == "inbox" else INITIATIVE_MANAGER,
                                "" if box == "inbox" else initiative)
             body = path.read_text(encoding="utf-8").split("---", 2)[-1].strip()
-            self.spool.put(receiver.id, message(sender, receiver.id, body, meta["kind"], meta["title"], str(path)))
+            msg = message(sender, receiver.id, body, meta["kind"], meta["title"], str(path))
+            self.spool.put(receiver.id, msg)
+            self.shadow.append(sender, receiver, msg)
             n += 1
         return n
 
