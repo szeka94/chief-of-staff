@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence, Set
+from collections.abc import Callable, Iterator, Sequence, Set
 from dataclasses import dataclass
 
 MANAGER = "manager"
@@ -83,8 +83,19 @@ def branch_owner(path: Sequence[str], known: Set[str]) -> tuple[str, ...]:
     return (name, MANAGER) if name in known and is_valid(name) else (MANAGER,)
 
 
-def _session_name(ident: SessionIdentity) -> str | None:
-    if not ident.own_home or ident.opened_by or ident.job:
+def specialist_problems(
+    names: Sequence[str], branch: str, check: Callable[[str, str], str | None] | None
+) -> Iterator[str]:
+    """Check each specialist address through the install's branch validator."""
+    for name in names:
+        if name.startswith("specialist."):
+            problem = check(name, branch) if check is not None else f"{name!r} has no standing registry validation"
+            if problem is not None:
+                yield problem
+
+
+def _session_name(ident: SessionIdentity, *, standing: bool) -> str | None:
+    if not ident.own_home or ident.opened_by or (ident.job and not standing):
         return None
     if ident.role == "specialist" or (ident.role == "agent" and ident.specialist_name):
         return specialist(ident.initiative, ident.specialist_name)
@@ -96,9 +107,11 @@ def _session_name(ident: SessionIdentity) -> str | None:
 
 
 def session_listener(ident: SessionIdentity, known: Set[str] | None = None) -> str | None:
-    """Find the session's bus listener, never subscribing ad hoc workers or jobs."""
+    """Map a session's address, allowing standing jobs only in a supplied listener set."""
+    if known is not None and ident.role == "agent":
+        return None
     try:
-        name = _session_name(ident)
+        name = _session_name(ident, standing=known is not None and ident.role == "specialist")
     except ValueError:
         return None
     return name if known is None or name in known else None

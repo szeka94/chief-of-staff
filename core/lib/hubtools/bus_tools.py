@@ -13,11 +13,13 @@ from pathlib import Path
 from threading import Event
 from typing import Protocol, cast
 
+import paths
 from bus import bookmarks, claims, waiting
 from bus.connector import Connector, ConnectorHooks, claim_lock, drain_attention, render_message
 from bus.levels import BusSettings
 from bus.listeners import MANAGER, OWNER, SessionIdentity, session_listener
 from bus.log import Log
+from specialists import registry
 
 from .catalog import ToolSpec
 from .specialist_role import Identity
@@ -99,7 +101,10 @@ def listener_of(session: _Session) -> str | None:
             job=identity.job if identity else "",
             opened_by=session.opened_by,
             own_home=same_home and (identity is not None or session.role == own_role),
-        )
+        ),
+        known=set(registry.listeners(session.manager_home, user_home=paths.machine()[1]))
+        if identity is not None and session.manager_home is not None and same_home and not session.opened_by
+        else None,
     )
 
 

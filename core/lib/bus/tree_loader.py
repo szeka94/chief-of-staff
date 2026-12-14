@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Set
+from collections.abc import Callable, Mapping, Set
 from math import isfinite
 from pathlib import Path
 from re import fullmatch
@@ -10,6 +10,7 @@ from runpy import run_path
 from types import TracebackType
 
 from bus.levels import LEVELS
+from bus.listeners import specialist_problems
 from bus.tree import Drop, Keep, Leaf, Lookup, Model, Node, Pick, Raise, Route, Rule, Unsure, walk
 
 DEFAULT_ROOT = Route(("manager",))
@@ -88,12 +89,22 @@ def _valid_wait(value: object) -> bool:
     return isinstance(value, float) and isfinite(value) and value >= 0
 
 
-def _route_problems(route: Route, known: Set[str] | None) -> list[str]:
-    problems = []
+def _recipient_problems(
+    route: Route, known: Set[str] | None, branch: str, specialist_check: Callable[[str, str], str | None] | None
+) -> list[str]:
     if not _names(route.owner_chain) or not route.owner_chain or not _names(route.fyi):
-        problems.append("Route needs a nonempty owner chain and valid listener names")
-    elif known is not None:
-        problems.extend(f"unknown listener {name!r}" for name in (*route.owner_chain, *route.fyi) if name not in known)
+        return ["Route needs a nonempty owner chain and valid listener names"]
+    names = (*route.owner_chain, *route.fyi)
+    problems = [] if specialist_check is None else list(specialist_problems(names, branch, specialist_check))
+    if known is not None:
+        problems.extend(f"unknown listener {name!r}" for name in names if name not in known)
+    return problems
+
+
+def _route_problems(
+    route: Route, known: Set[str] | None, branch: str, specialist_check: Callable[[str, str], str | None] | None
+) -> list[str]:
+    problems = _recipient_problems(route, known, branch, specialist_check)
     if route.level is not None and route.level not in LEVELS:
         problems.append(f"invalid Route level {route.level!r}")
     if route.within is not None and not _valid_wait(route.within):
@@ -103,9 +114,11 @@ def _route_problems(route: Route, known: Set[str] | None) -> list[str]:
     return problems
 
 
-def _leaf_problems(leaf: object, known: Set[str] | None) -> list[str]:
+def _leaf_problems(
+    leaf: object, known: Set[str] | None, branch: str, specialist_check: Callable[[str, str], str | None] | None
+) -> list[str]:
     if isinstance(leaf, Route):
-        return _route_problems(leaf, known)
+        return _route_problems(leaf, known, branch, specialist_check)
     if isinstance(leaf, Raise) and leaf.kind not in _RAISE_KINDS:
         return [f"invalid Raise.kind {leaf.kind!r}"]
     if isinstance(leaf, Drop) and not isinstance(leaf.reason, str):
@@ -115,8 +128,13 @@ def _leaf_problems(leaf: object, known: Set[str] | None) -> list[str]:
     return []
 
 
-def check(root: object, *, known_listeners: Set[str] | None = None) -> list[str]:
-    """Check structure and, if supplied, names in the install's listener set."""
+def check(
+    root: object,
+    *,
+    known_listeners: Set[str] | None = None,
+    specialist_check: Callable[[str, str], str | None] | None = None,
+) -> list[str]:
+    """Check structure and, when supplied, the install's listeners and specialist branches."""
     if not isinstance(root, (Rule, Pick, Lookup, Model, Route, Keep, Raise, Drop)):
         return ["ROOT must be a node or a leaf"]
     problems: list[str] = []
@@ -128,7 +146,8 @@ def check(root: object, *, known_listeners: Set[str] | None = None) -> list[str]
                 if invalid:  # Broken edges cannot be walked safely.
                     return [*problems, *(f"{where}: {problem}" for problem in invalid)]
             else:
-                problems.extend(f"{where}: {problem}" for problem in _leaf_problems(item, known_listeners))
+                invalid = _leaf_problems(item, known_listeners, path[0] if path else "", specialist_check)
+                problems.extend(f"{where}: {problem}" for problem in invalid)
     except ValueError as exc:
         problems.append(str(exc))
     return problems

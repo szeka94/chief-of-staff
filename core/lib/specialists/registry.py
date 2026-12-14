@@ -366,6 +366,7 @@ def approved_instances(home: Path, ref: HomeRef | None = None) -> tuple[tuple[Ho
     refs = (ref,) if ref is not None else (HomeRef.owner(), *store.initiative_refs(home))
     return tuple((target, name) for target in refs for name in _approved_names(home, target))
 
+
 def health_enabled(home: Path) -> bool:
     """Register the bundled source only when its selected scope has an approved record."""
     try:
@@ -394,6 +395,15 @@ def validate_listener(home: Path, listener: str, branch: str, *, user_home: Path
     """Return a problem unless the address names an available standing specialist in this branch."""
     if not branch or not listener.startswith(f"specialist.{branch}."):
         return f"{listener!r} is only allowed inside its own initiative's branch"
-    if listener not in listeners(home, user_home=user_home):
-        return f"{listener!r} is not an available standing specialist"
-    return None
+    name = listener.removeprefix(f"specialist.{branch}.")
+    try:
+        ref = HomeRef.for_initiative(branch)
+        if (
+            (home / "initiatives" / branch / "initiative.toml").is_file()
+            and standing_class(home, name) is not None
+            and availability(home, ref, name, user_home=user_home).ok
+        ):
+            return None
+    except (OSError, ValueError):
+        pass
+    return f"{listener!r} is not an available standing specialist"

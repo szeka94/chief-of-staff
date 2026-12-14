@@ -24,6 +24,7 @@ from hubtools import bus_tools
 from hubtools.base import Refused
 from hubtools.specialist_role import Identity
 from test_cos_mcp import Base, cos_mcp
+from test_specialists_standing import NAME, STEM, configure
 
 
 class BusToolsTests(Base):
@@ -72,17 +73,41 @@ class BusToolsTests(Base):
             other_home = self.hub(self.shop, "t2")
         self.assertIsNone(bus_tools.listener_of(other_home))
         self.assertNotIn("resolve", self.tool_names(other_home))
-        specialist = self.hub(self.home, "t3", agent=True)
-        specialist.role, specialist.initiative = "specialist", "shop"
-        specialist.specialist = Identity("orders", "shop", "job")
+        with patch.dict(os.environ, Identity(NAME, "shop", STEM).env()):
+            specialist = cos_mcp.Hub.session(
+                self.home, True, herdr=self.herdr, spool=self.spool, me="t3", initiative="shop", channel=True,
+                now=self.manager.now,
+            )
         self.assertIsNone(bus_tools.listener_of(specialist))
-        specialist.specialist = Identity("orders", "shop", "")
-        self.assertEqual(bus_tools.listener_of(specialist), "specialist.shop.orders")
+        configure(self.home)
+        self.assertEqual(bus_tools.listener_of(specialist), "specialist.shop.card")
         self.assertIn("resolve", self.tool_names(specialist))
         file = self.shop / "outbox" / "report.md"
         file.parent.mkdir()
         file.write_text("Shop report", encoding="utf-8")
         self.assertEqual(specialist.call("read_messages", {}), "no messages")
+        with patch.object(specialist, "opened_by", "t2"):
+            self.assertNotIn("resolve", self.tool_names(specialist))
+        with patch.object(specialist, "session_home", str(self.shop)):
+            self.assertNotIn("resolve", self.tool_names(specialist))
+
+        tree = self.home / "signals" / "tree.py"
+        tree.parent.mkdir()
+        tree.write_text(
+            'from bus.tree import Pick, Route\n'
+            'ROOT = Pick("initiative", lambda _: "shop", {"shop": Route(("specialist.shop.card", "manager"))})\n',
+            encoding="utf-8",
+        )
+        event = self.bus.emit(service.EmitRequest("card", "Review the card", key="one", level="urgent"))
+        assert event is not None
+        stop = Event()
+        with patch.object(stop, "wait", return_value=True), patch.object(specialist, "notify") as notify:
+            specialist.start_bus_connector(stop)
+        notify.assert_called_once()
+        self.assertEqual(notify.call_args.args[1]["owned_ids"], event.id)
+        self.assertEqual(
+            specialist.resolve(event.id, "handled", "reviewed"), f"resolved {event.id} as handled: reviewed"
+        )
 
     def test_read_messages_consumes_bus_queue_but_leaves_mailbox_and_claim(self) -> None:
         ident = self.emit()

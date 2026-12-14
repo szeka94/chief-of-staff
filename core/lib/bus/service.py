@@ -12,6 +12,7 @@ from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import timedelta
+from functools import partial
 from importlib import import_module
 from itertools import chain
 from math import isfinite
@@ -44,6 +45,7 @@ from bus.levels import IMPORTANT, URGENT, BusSettings
 from bus.listeners import MANAGER, OWNER, branch_owner, im
 from bus.log import Log
 from bus.runner import RawPollEvent, Runner, RunnerConfig
+from specialists import registry
 
 _POLL_SECONDS = 1.0
 _SOURCE_STEM = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]*")
@@ -207,7 +209,10 @@ def _decision(
 class _Pipeline:
     def __init__(self, service: Service, homes: Mapping[str, Path], settings: BusSettings) -> None:
         self.ctx, self.log, self.folder = service.ctx, service.log, service.folder
-        self.settings, self.known = settings, {MANAGER, *(im(scope) for scope in homes if scope)}
+        user_home = paths.user_home(self.ctx.env)
+        standing = registry.listeners(self.ctx.home, user_home=user_home)
+        self.specialist_check = partial(registry.validate_listener, self.ctx.home, user_home=user_home)
+        self.settings, self.known = settings, {MANAGER, *(im(scope) for scope in homes if scope), *standing}
         self.root, self.problem = tree_loader.load(self.ctx.home / "signals" / "tree.py")
         self.lookups = service.lookups()
         tail = self.log.tail_seq()
@@ -229,7 +234,9 @@ class _Pipeline:
             decision.cost_ms,
         )
         entry = make_event(event, trace)
-        deliveries = router.route(event, decision, self.known, settings=self.settings)
+        deliveries = router.route(
+            event, decision, self.known, settings=self.settings, specialist_check=self.specialist_check
+        )
         self.log.append(entry)
         for delivery in deliveries:
             self.log.append(delivery)
@@ -500,6 +507,13 @@ def _history(service: Service, days: int | None) -> Iterator[dict[str, object]]:
             yield row
 
 
+def _tree_diagram(root: tree.Tree, ctx: ServiceEnv, *, mermaid: bool) -> str:
+    validate = partial(registry.validate_listener, ctx.home, user_home=paths.user_home(ctx.env))
+    for problem in tree_loader.check(root, specialist_check=validate):
+        sys.stderr.write(f"cos-bus: {problem}\n")
+    return diagram.mermaid(root) if mermaid else diagram.outline(root)
+
+
 def _tool(args: Namespace, service: Service, settings: BusSettings) -> int:
     ctx = service.ctx
     if args.command == "digest":
@@ -519,7 +533,7 @@ def _tool(args: Namespace, service: Service, settings: BusSettings) -> int:
         if problem:
             sys.stderr.write(f"cos-bus: {problem}; using the manager route\n")
         if args.command == "tree":
-            text = diagram.mermaid(root) if args.mermaid else diagram.outline(root)
+            text = _tree_diagram(root, ctx, mermaid=args.mermaid)
         else:
             candidate = _load_tree(args.tree) if args.tree else root
             diff = replay.replay(_history(service, args.days), root, candidate, lookups=service.lookups().ask)
