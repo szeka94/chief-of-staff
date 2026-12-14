@@ -14,8 +14,9 @@ after a pull this source runs in every home without a restart, and tells each on
   still in the folder, so it never outgrows it. File-name order, so notes arrive as they shipped.
 - **The baseline.** On the first poll, a note dated on or before the day the home was made is
   counted as had and not sent: a fresh install starts with the skills those notes describe. That
-  day is when the home's `mission.md` was first committed (today when it isn't yet). A home made
-  earlier that pulls several releases at once gets every note it hasn't had, one line each.
+  day is when the home's `mission.md` was first committed, or the stamp's install day for a
+  non-git home (today if neither applies). A home made earlier that pulls several releases at
+  once gets every note it hasn't had, one line each.
 - **Fail loudly.** A broken note raises: it shipped with core, so it is fixed, not skipped.
 
 The format of a note: core/news/README.md.
@@ -30,6 +31,7 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 import instance
+from release.version import read_stamp
 from watch import INFO, Signal, Source
 
 FOR = {"manager": ("manager", "both"), "initiative": ("initiative-manager", "both")}
@@ -70,14 +72,25 @@ def read_note(path: Path) -> Dict[str, str]:
     return meta
 
 
-def made_on(home: Path) -> str:
-    """The day the home was made: when its mission.md was first committed; today when it isn't."""
+def _git(home: Path, *args: str) -> subprocess.CompletedProcess[str] | None:
     try:
-        out = subprocess.run(["git", "-C", str(home), "log", "--diff-filter=A", "--date=short",
-                              "--format=%ad", "--", "mission.md"],
-                             capture_output=True, text=True, timeout=15).stdout.split()
+        return subprocess.run(
+            ["git", "-C", str(home), *args], capture_output=True, text=True, timeout=15, check=False,
+        )
     except (OSError, subprocess.TimeoutExpired):
-        out = []
+        return None
+
+
+def made_on(home: Path) -> str:
+    """Use the first mission commit, or the install stamp for a non-git home."""
+    log = _git(home, "log", "--diff-filter=A", "--date=short", "--format=%ad", "--", "mission.md")
+    out = log.stdout.split() if log is not None else []
+    if not out and (log is None or log.returncode) and (home / ".cos").is_dir():
+        repo = _git(home, "rev-parse", "--git-dir")
+        if repo is None or repo.returncode:
+            stamp = read_stamp(home)
+            if stamp is not None:
+                return stamp.installed
     return out[-1] if out else datetime.date.today().isoformat()
 
 

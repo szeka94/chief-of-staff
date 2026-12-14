@@ -58,7 +58,7 @@ PACKAGE_LAYERS: dict[str, dict[str, str]] = {
         "server": "service",
         "shell": "service",
     },
-    "release": {"__init__": "model", "version": "store"},
+    "release": {"__init__": "model", "version": "store", "notes": "store", "migrations": "logic"},
     "specialists": {
         "__init__": "model",
         "store": "store",
