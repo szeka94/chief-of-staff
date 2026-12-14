@@ -102,14 +102,19 @@ class Server:
                 "kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. "
                 "list_agents shows whom you may message, by id; send is the one way to reach them: never "
                 "type into another agent's terminal yourself.")
+        log_only = self.hub.dispatch.message_mode == "log"
+        if log_only:
+            text += (" This home uses the message log, not inbox or outbox files. Use send with file to point "
+                     "at a brief or report, and re on a report to answer its brief. Reports stay quiet: use "
+                     "read_messages to take them. To validate initiative.toml, use cos check from the shell.")
         if bus_settings(self.hub) is not None:
-            return text + bus_instructions(self.hub)
-        if self.hub.role == MANAGER:
+            return text + bus_instructions(self.hub, mailbox=not log_only)
+        if not log_only and self.hub.role == MANAGER:
             text += (" A message with a record file from an initiative manager is that initiative_report "
                      "(the signal skips what was delivered here). Initiative managers' reports are never "
                      "pushed here: they come as initiative_report lines with your signal watch's next wake "
                      "or briefing.")
-        elif self.hub.role == INITIATIVE_MANAGER:
+        elif not log_only and self.hub.role == INITIATIVE_MANAGER:
             text += (" A message with a record file from the manager is that initiative_inbox entry (the "
                      "signal skips what was delivered here).")
         if self.hub_signals:

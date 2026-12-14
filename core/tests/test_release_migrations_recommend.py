@@ -40,7 +40,8 @@ class MigrationRecommendationsTests(unittest.TestCase):
                     )
                 )
         self.assertEqual(
-            [ask["id"] for ask in expected], ["space-by", "approval-relay", "attention", "hub-signals", "loop-watch"]
+            [ask["id"] for ask in expected],
+            ["space-by", "approval-relay", "attention", "hub-signals", "loop-watch", "mailbox-retirement"],
         )
         self.assertEqual(actual, expected)
 

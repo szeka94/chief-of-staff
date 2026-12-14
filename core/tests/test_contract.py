@@ -16,9 +16,10 @@ from test_cos_mcp import ROOT, Base, cos_mcp, hub
 GOLDEN = Path(__file__).with_name("golden")
 # Name each changed tool here, with the phase that changed it.
 CHANGED: list[str] = [
-    "status", "open_agent",  # H2, H3, S6 (specialist store), B7 (bus), H6 and H7 (status in both)
-    "close_agent", "list_agents", "send", "raise",  # H3, H4, L2, H6 and H7 (send in both)
-    "read_messages", "resolve",  # B7 (bus), H6 and H7 (read_messages in both)
+    "status", "open_agent",  # H2, H3, S6 (specialist store), B7 (bus), H6 and H7 (status in both), H8 (in log)
+    "close_agent", "list_agents", "send", "raise",  # H3, H4, L2, H6 and H7 (send in both), H8 (send in log)
+    "read_messages", "resolve",  # B7 (bus), H6 and H7 (read_messages in both), H8 (read_messages in log)
+    "check",  # H8 (absent in log)
 ]
 
 
@@ -200,3 +201,23 @@ class Contract(Base):
                 "tools": [tool for tool in catalog if tool["name"] in {"read_messages", "resolve", "status"}],
             }
         self.assert_golden("signals-bus.json", shape)
+
+    def test_opted_in_log(self) -> None:
+        """Snapshot the opted-in tool and instructions changes without altering the default."""
+        (self.home / "manager.toml").write_text('[hub]\nmessages = "log"\n', encoding="utf-8")
+        sessions = {
+            "manager": self.hub(self.home, "t1"),
+            "initiative_manager": self.hub(self.shop, "t2"),
+            "worker": self.hub(self.shop, "t3", agent=True, opened_by="t2"),
+        }
+        shape = {}
+        for name, session in sessions.items():
+            catalog = self.catalog(session)
+            order = [tool["name"] for tool in catalog]
+            self.assertNotIn("check", order)
+            shape[name] = {
+                "instructions": cos_mcp.Server(session, out=io.StringIO()).instructions(),
+                "order": order,
+                "tools": [tool for tool in catalog if tool["name"] in {"send", "read_messages", "status"}],
+            }
+        self.assert_golden("mailbox-retirement.json", shape)

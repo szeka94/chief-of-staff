@@ -207,9 +207,10 @@ def specs(session: Initiatives) -> dict[str, ToolSpec]:
             ("restart", session.restart_text(),
                 _schema({"initiative": {**S, "description": restart_who},
                          "force": {"type": "boolean", "default": False}}, []), session.restart),
-            ("check", "Validate initiative.toml after you edit it (cos check)" + mine + ".",
-                _schema({"initiative": S}, []), session.check),
         ]
+        if session.dispatch.message_mode != "log":
+            out.append(("check", "Validate initiative.toml after you edit it (cos check)" + mine + ".",
+                        _schema({"initiative": S}, []), session.check))
     if manager:
         out += [
             ("new_initiative", "Scaffold initiatives/<name>/ (charter, state, initiative.toml) "

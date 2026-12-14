@@ -69,8 +69,9 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from action_grants import hook_settings
+from message_import import configure_messages, legacy_envelope
 from message_log import ShadowLog, listener
-from message_queue import MessageQueue, addresses
+from message_queue import addresses
 
 CODE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(CODE / "core" / "lib"))
@@ -493,9 +494,9 @@ class Dispatcher:
         self.herdr, self.home, self.spool, self.me = herdr, home, spool, me
         self.push, self.now = push, now
         self.shadow = ShadowLog(home, now)
-        self.queue = MessageQueue(home, now) if instance.message_mode(home) == "both" else None
+        self.message_mode = instance.message_mode(home)
+        self.queue = configure_messages(home, spool, now, mode=self.message_mode)
         self.before_typed_review: Optional[Callable[[], bool]] = None
-        spool.baseline(home)
 
     def run_once(self) -> int:
         """One pass: new mailbox entries, this session's channel, everything typed. Returns how many
@@ -529,10 +530,10 @@ class Dispatcher:
             directory = None
         n = 0
         for path in files:
-            claimed = self.spool.claim(path)
-            if claimed is None:
+            pending = self._claim_message(path)
+            if pending is None:
                 continue
-            msg = json.loads(claimed.read_text(encoding="utf-8"))
+            claimed, msg = pending
             meta = {"sender": msg["from"], "kind": msg["kind"]}
             if msg.get("file"):
                 meta["file"] = msg["file"]
@@ -548,6 +549,16 @@ class Dispatcher:
             n += sent
         return n
 
+    def _claim_message(self, path: Path) -> tuple[Path, dict[str, str]] | None:
+        claimed = self.spool.claim(path)
+        if claimed is None:
+            return None
+        msg = json.loads(claimed.read_text(encoding="utf-8"))
+        if self.message_mode == "log" and legacy_envelope(self.home, msg):
+            claimed.unlink()
+            return None
+        return claimed, msg
+
     def type_out(self, waiting: Dict[str, List[Path]], directory: Directory) -> int:
         n = 0
         for to, files in waiting.items():
@@ -555,10 +566,10 @@ class Dispatcher:
             if agent is not None and agent.listens and to != self.me:
                 continue                        # its own hub pushes these
             for path in files:
-                claimed = self.spool.claim(path)
-                if claimed is None:
+                pending = self._claim_message(path)
+                if pending is None:
                     continue
-                msg = json.loads(claimed.read_text(encoding="utf-8"))
+                claimed, msg = pending
                 if agent is None:
                     if self.queue is not None and "queue_listener" in msg:
                         claimed.unlink()
@@ -625,6 +636,8 @@ class Dispatcher:
 
     def mailbox(self) -> int:
         """Queue the mailbox entries not written through the hub (by hand, or by a session without it)."""
+        if self.message_mode == "log":
+            return 0
         self.spool.baseline(self.home)          # a lost ledger is a first sight again, not a replay
         fresh = [p for p in mailbox_entries(self.home)
                  if self.now() - p.stat().st_mtime >= instance.SETTLE and not self.seen(p)]

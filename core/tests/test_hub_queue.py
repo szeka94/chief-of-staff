@@ -223,10 +223,9 @@ class QueueHub(Base):
             path.write_text(actual, encoding="utf-8")
         self.assertEqual(path.read_text(encoding="utf-8"), actual)
 
-    def test_explicit_mailbox_and_reserved_log_keep_classic_delivery(self):
-        for mode in ("mailbox", "log"):
-            self.config.write_text(f'[hub]\nmessages = "{mode}"\n', encoding="utf-8")
-            manager = self.hub(self.home, "t1")
-            self.assertIsNone(manager.dispatch.queue)
-            with self.assertRaisesRegex(cos_mcp.Refused, "isn't running"):
-                manager.send("blog", "Wait")
+    def test_explicit_mailbox_keeps_classic_delivery(self):
+        self.config.write_text('[hub]\nmessages = "mailbox"\n', encoding="utf-8")
+        manager = self.hub(self.home, "t1")
+        self.assertIsNone(manager.dispatch.queue)
+        with self.assertRaisesRegex(cos_mcp.Refused, "isn't running"):
+            manager.send("blog", "Wait")

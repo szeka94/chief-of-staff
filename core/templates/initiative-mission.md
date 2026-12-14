@@ -49,10 +49,10 @@ the board, the repo, the logs and the clock fresh before you state a fact; an un
 
 ## Reporting up
 You reach the manager, and your initiative's agents, only with the hub's `send` tool (the `cos` MCP
-server; `list_agents` gives their ids). To the manager it files a `report` (low priority, queued),
-`escalation` or `decision` (these wake it) in your `outbox/`; never type into a pane or message otherwise.
-Its tasks reach you as a `<channel source="cos">` message and stay in your `inbox/`; your agents'
-messages arrive the same way. **{{owner}} talks to you directly**, in your
+server; `list_agents` gives their ids). Send a `report` (quiet), `escalation` or `decision`
+(these wake it). In mailbox and both modes these are filed in `outbox/`. Never type into a pane.
+Tasks reach you through the hub. In log mode, use `read_messages` instead of `inbox/`.
+**{{owner}} talks to you directly**, in your
 tab, about anything in {{initiative}}: answer there, in plain words, outcomes first. You never brief
 {{owner}} on the portfolio (the manager holds the one briefing); another initiative: the manager.
 

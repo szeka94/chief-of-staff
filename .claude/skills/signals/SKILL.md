@@ -70,6 +70,9 @@ owner's command this way (`owner_command`), and `core/bin/secret.py` a missing l
 
 ## At a briefing
 
+In log mode, call `read_messages` at the briefing to take waiting messages, including quiet
+reports. Follow the report pointers and journal the work that matters.
+
 Before briefing, flush what's waiting so it's in the picture:
 
 ```bash

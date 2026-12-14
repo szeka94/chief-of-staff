@@ -43,6 +43,12 @@ Sent by the watch itself: a file in `.signals/inbox/` wasn't a signal; it was ke
   (newest file): handle that as an `owner_command`. Delete the `.bad` file once dealt with.
 - **Reaches {{owner}}:** only if they were waiting on it.
 
+## Initiative messages in log mode
+With `[hub] messages = "log"` in the portfolio manager's `manager.toml`, there are no new
+`initiative_inbox` or `initiative_report` lines. Take waiting work and quiet reports with
+`read_messages`. Follow the brief or report path in the message. Journal what you did and
+use `send` to reply. A `decision` from an initiative manager still goes to Attention.
+
 ## initiative_report (important: escalation, decision · info: report)
 The manager's side of initiative managers. Sent by `core/sources/initiative_reports.py` (a core
 default) for each new entry in the `outbox/` of an initiative that has an initiative manager
@@ -64,7 +70,8 @@ wake or briefing (alone, a report waits 8 hours).
 
 ## initiative_silent (important) · initiative_back (info)
 The manager's side. Sent by `core/sources/initiative_watchdog.py` (a core default) when an
-initiative manager has written nothing (outbox, journal) for `[instance] initiative_silent_after`
+initiative manager has written nothing (outbox and journal, or outgoing log messages, reports and
+journal in log mode) for `[instance] initiative_silent_after`
 seconds and its session isn't working (idle, waiting on a person, or gone), and again when it
 writes once more.
 - **Do:** read its screen (`hc read <address>`): a permission prompt or a question is {{owner}}'s

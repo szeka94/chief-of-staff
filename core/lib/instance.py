@@ -150,7 +150,7 @@ def load(home: Optional[Path] = None) -> Instance:
 
 
 def message_mode(home: Path) -> str:
-    """Read the portfolio manager's message setting; only both enables the queue."""
+    """Read the portfolio manager's message setting; mailbox is the default."""
     path = home / "manager.toml"
     raw = loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     section = raw.get("hub", {})

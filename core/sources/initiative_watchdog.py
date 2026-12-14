@@ -43,31 +43,49 @@ from typing import Dict, List, Optional
 
 import harness
 import instance
+from hubtools.message_activity import latest_writes, report_times
 from watch import IMPORTANT, INFO, Signal, Source
 
 HC_TIMEOUT = 10
 ENTRY = re.compile(r"(?m)^\s*(?:[-*]\s*)?\d{1,2}:\d{2}\s")   # a journal line: `HH:MM [tag] …`
 
 
-def written(folder: Path) -> float:
-    """When it last wrote: the newest outbox entry or its journal.md (0 if never)."""
-    box = folder / "outbox"
-    if not box.is_dir():
-        raise FileNotFoundError(f"{box} does not exist")
-    times = [p.stat().st_mtime for p in box.iterdir() if p.is_file() and not p.name.startswith(".")]
+def written(folder: Path, *, log_times: list[float] | None = None) -> float:
+    """When it last wrote: the latest message or mailbox entry, report in log mode, or journal."""
+    times = _outbox_times(folder) if log_times is None else list(log_times)
     journal = folder / "journal.md"
     if journal.exists():
         times.append(journal.stat().st_mtime)
     return max(times, default=0.0)
 
 
-def wrote(folder: Path) -> bool:
+def _outbox_times(folder: Path) -> list[float]:
+    box = folder / "outbox"
+    if not box.is_dir():
+        raise FileNotFoundError(f"{box} does not exist")
+    return [p.stat().st_mtime for p in box.iterdir() if p.is_file() and not p.name.startswith(".")]
+
+
+def wrote(folder: Path, *, log_times: list[float] | None = None) -> bool:
     """Whether the initiative manager itself has written anything: an outbox entry, or a journal
     line. What the creation script puts there (the journal's header, .gitkeep) is not its writing."""
-    if any(p.is_file() and not p.name.startswith(".") for p in (folder / "outbox").iterdir()):
+    if _has_output(folder, log_times):
         return True
     journals = [folder / "journal.md", *sorted((folder / "archive" / "journal").glob("*.md"))]
     return any(ENTRY.search(j.read_text(encoding="utf-8", errors="replace")) for j in journals if j.is_file())
+
+
+def _has_output(folder: Path, log_times: list[float] | None) -> bool:
+    if log_times is not None:
+        return bool(log_times)
+    return any(p.is_file() and not p.name.startswith(".") for p in (folder / "outbox").iterdir())
+
+
+def _log_times(folder: Path, messages: dict[str, float] | None) -> list[float] | None:
+    if messages is None:
+        return None
+    recent = [messages[folder.name]] if folder.name in messages else []
+    return recent + report_times(folder)
 
 
 def hc(*args: str) -> dict:
@@ -116,13 +134,15 @@ class InitiativeWatchdog(Source):
             return []
         now = time.time()
         sessions = self.sessions()
+        messages = latest_writes(inst.home, time.time) if instance.message_mode(inst.home) == "log" else None
         signals: List[Signal] = []
         for name, folder in managers.items():
             mem = memory.setdefault(name, {})
-            last = written(folder)                       # raises when its outbox/ is gone
+            log_times = _log_times(folder, messages)
+            last = written(folder, log_times=log_times)
             terminal = None if sessions is None else sessions.get(os.path.realpath(folder))
             if not mem.get("started"):
-                if not (terminal or wrote(folder)):
+                if not (terminal or wrote(folder, log_times=log_times)):
                     continue                             # made, never started: not a silent agent
                 mem["started"] = True
             if mem.get("silent"):

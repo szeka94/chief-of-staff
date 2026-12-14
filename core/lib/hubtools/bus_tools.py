@@ -108,16 +108,17 @@ def bus_listener(session: _Session) -> str | None:
     return listener_of(session) if bus_settings(session) is not None else None
 
 
-def bus_instructions(session: _Session) -> str:
+def bus_instructions(session: _Session, *, mailbox: bool = True) -> str:
     """Tell an eligible session how the bus delivers work."""
     if bus_listener(session) is None:
         return ""
     delivery = (
         "The signals bus delivers through this hub. " if session.channel else "The signals bus queues your work. "
     )
+    records = "waiting work and mailbox entries" if mailbox else "waiting work"
     return (
-        " " + delivery + "Use read_messages for waiting work and mailbox entries, and resolve for owned "
-        "events. Do not start or re-arm signals.py --wait."
+        f" {delivery}Use read_messages for {records}, and resolve for owned events. "
+        "Do not start or re-arm signals.py --wait."
     )
 
 

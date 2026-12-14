@@ -465,7 +465,25 @@ for an initiative manager its `initiative`, the manager's home (`parent`) and th
 folder (`repo`). Sources read it with `instance.load()` (`core/lib/instance.py`) and watch only
 that initiative; the watch drops any line its sources tag for another initiative.
 
-**The mailboxes.** One Markdown file per message, never edited once it is there, named
+**Messages without mailboxes.** With the owner's yes, set `[hub] messages = "log"` in the
+portfolio manager's `manager.toml` (not each initiative's). The default stays `"mailbox"`;
+`"both"` adds the durable queue but keeps writing mailbox files. This setting is independent of
+`[signals] engine`.
+
+In log mode, `send` does not write an inbox or outbox file. A task or ticket reaches a running
+initiative manager at once; if it is down, the task waits and `status` shows waiting work. The
+manager can start it if the work cannot wait. A report is never pushed: take it with
+`read_messages` at the briefing. The decision source raises Attention items from the log.
+The two mailbox sources stop emitting lines. The watchdog uses outgoing log messages,
+`reports/` and the journal instead of the outbox, and a new initiative manager has no mailboxes.
+
+The first hub started in `"log"` imports entries the delivery ledger does not show as delivered.
+Each becomes a pointer to the file where it is; nothing is moved or deleted. Do not write new
+mailbox entries after switching. Before switching an installed home, follow the
+[agent news note](../core/news/2026-12-14-mailbox-retirement.md): bring the procedure in its
+missions and playbooks up to date and restart the running hubs with the owner's approval.
+
+**The mailboxes (default and both modes).** One Markdown file per message, never edited once it is there, named
 `YYYY-MM-DD-HHMM-<slug>.md`, with four frontmatter fields:
 
 ```
@@ -576,8 +594,8 @@ agents are listed: the shells and servers in a space (`term`, `services`) are no
 | `raise` | every agent with the hub | An item in the owner's Attention list (section 15); the same key updates it. The answer comes to the item's initiative manager (or the manager), which relays it. |
 | `answer` | every agent with the hub | Records an answer the owner gave in chat to an Attention item: the manager any item, an initiative manager its initiative's, an agent the ones it raised. It goes on like a panel answer, to the item's manager, but not back to the one that recorded it. |
 | `attention` | every agent with the hub | Lists the Attention items it may see, with the same scope as `answer`: open (default), answered (the history: the answer and who decided) or all; one item in full by id. |
-| `read_messages` | the managers | The newest mailbox entries sent to this session, whole. |
-| `status`, `start`, `stop`, `check` | the managers | `cos status`, `cos run`, `cos stop`, `cos check` (section 13). |
+| `read_messages` | the managers, and workers with a durable listener | Takes waiting messages in `both` or `log`, including quiet reports. Shows newest mailbox entries to managers unless in `log`. |
+| `status`, `start`, `stop`, `check` | the managers | `cos status`, `cos run`, `cos stop`, `cos check` (section 13). In log mode, `check` is only available from the shell. |
 | `restart` | the managers | `cos restart` (section 13): yourself, once your turn has ended; the manager also an initiative manager. |
 | `new_initiative` | the manager | `cos new`. |
 | `open_agent` | the managers | A new tab in an initiative's space, through the initiative's launcher, with the hub and a first message; it returns the new agent's id. |
@@ -646,7 +664,15 @@ To give a project loop's ticket agents the tools too, add the same two arguments
 
 **There is one hub.** Each session runs its own copy of the server (Claude Code starts stdio
 servers per session); all of them share the registry and the queue. No daemon has to stay up,
-and the mailbox files stay the record in git.
+and in mailbox and both modes the mailbox files stay the record in git.
+
+**Pointers instead of copies.** In `both` and `log`, use `send` with `file` pointing to an
+existing document (absolute or relative to the manager home). For `task`, write the document in
+`initiatives/<i>/briefs/`; reports can go in the initiative's `reports/` or the manager's
+`reports/`. Put a one-line summary in `body`, not a copy of the document. A `report` answers a
+`task` by putting the same brief path in `re`; `status` stops listing that task as open. In
+`log`, queued messages live in `.signals/bus/log/` and the runtime spool still delivers to live
+terminals.
 
 **Adding a message kind.** A mailbox kind lives in several places, and they must agree. A kind in
 `ENTRY_KINDS` with no action in its source crashes that source on the first such message
@@ -687,7 +713,8 @@ a question. **Attention** is one list of them, in Herdr. The design record is
   `attention/<initiative>.<key>.md` and records who raised it, where, and its session. The same key
   again updates the item. An agent never writes the file itself.
 - **A decision an initiative manager sends you is an item too**, made by the `attention_decisions`
-  source from its outbox entry, once. Its answer goes back to that initiative manager.
+  source from the log message (or its outbox entry in mailbox mode), once. Its answer goes back
+  to that initiative manager.
 - **You see it** always, in the `attention` layout (`python3 core/bin/attention.py install-layout
   --switch` makes it from Herdr's main, once; `layout.switch main` goes back): a section of the
   sidebar between Spaces and Agents, "Attention" and how many are open, red while any are, with

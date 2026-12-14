@@ -63,15 +63,17 @@ the initiative's launcher when it starts one: `folder` the initiative's own fold
 and the hub's two arguments), `task` "Load the initiative-manager skill and follow its Starting
 part."; then pass the hub's startup warning: `python3 core/lib/hub.py confirm <its terminal>`.
 Other tabs come after it. Work for an initiative with an initiative manager goes to it
-with the hub's `send` (kind `task` or `ticket`), which writes the file in its `inbox/` and wakes
-it (docs/GUIDE.md sections 12 and 14), not to an agent of your own. Never type into an initiative
-manager's tab yourself.
+with the hub's `send` (kind `task` or `ticket`), not to an agent of your own. In mailbox and both
+modes, this writes an `inbox/` file and wakes it. In log mode, work for an initiative manager that
+is down waits in its queue; check `status` and start it if the work can't wait. Never type into an
+initiative manager's tab yourself.
 
 If the hub's `send` offers `file`, use the brief from step 2 for that hand-off: `kind: "task"`,
 `file: "initiatives/<i>/briefs/<topic>.md"` (relative to the manager home), a short title and a
 one-line summary in `body`. Ask the recipient to report back with `kind: "report"`, its report
 in `file`, and the same brief path in `re`. `status` lists the task until that report is sent.
-The mailbox is still written; without `file` in the tool, send the task as before.
+In `both` the mailbox is still written; in `log` it is not. Without `file` in the tool, send the
+task as before.
 
 Its space is named after the initiative. Look for it, then make a tab in it, or a new space:
 

@@ -85,5 +85,5 @@ engine = "watch"
 
 [hub]
 # "mailbox" keeps today's delivery. "both" also queues messages while a session is down.
-# "log" is reserved for mailbox retirement; mailbox files are still written in this release.
+# "log" queues messages instead of writing mailboxes. Set it in the portfolio manager's home.
 messages = "mailbox"

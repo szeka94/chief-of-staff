@@ -1,0 +1,6 @@
+id = "mailbox-retirement"
+question = "Use hub messages instead of inbox and outbox files?"
+why = "Tasks can point at briefs, and reports wait quietly without making a second file for each message. Existing mailbox files stay where they are."
+recommended = 'Yes: review the mailbox instructions in the manager and initiative managers’ missions, playbooks and overrides with the owner. Follow core/news/2026-12-14-mailbox-retirement.md, then set messages = "log" in [hub] in the portfolio manager’s manager.toml and restart the hubs at a quiet moment. Use read_messages for waiting work and reports. Leave mailbox mode alone if you do not want the switch.'
+record_to = "manager.toml"
+done_when = "PYTHONPATH=core/lib python3 -c 'from pathlib import Path; from instance import message_mode; raise SystemExit(message_mode(Path(\".\")) != \"log\")'"

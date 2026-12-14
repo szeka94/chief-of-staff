@@ -138,7 +138,7 @@ class Messages(BusTools, HubBase):
             if kind == "report":
                 raise Refused("a quiet report needs a recipient with a stable session id")
             return self._mailbox_send(d, me, target, address=address, content=content)
-        box = _mailbox(me, recipient)
+        box = _mailbox(me, recipient) if self.dispatch.message_mode != "log" else ""
         filed = kind in instance.ENTRY_KINDS.get(box, ())
         record = (
             self.file(initiative or me.initiative, box, kind, title, _mailbox_body(body, documents)) if filed else ""
@@ -263,6 +263,8 @@ class Messages(BusTools, HubBase):
         return "\n".join(lines)
 
     def boxes(self) -> List[Path]:
+        if self.dispatch.message_mode == "log":
+            return []
         if self.inst.kind == "initiative":
             return [self.inst.home / "inbox"]
         return [folder / "outbox" for folder in instance.initiative_managers(self.manager_home).values()]
@@ -340,6 +342,11 @@ def specs(session: Messages) -> dict[str, ToolSpec]:
         record = (" In this home, messages to a known offline recipient wait for its session. Use a worker's "
                   "session id if it is down. Mailbox kinds are still filed; task and ticket can start an "
                   "initiative manager. A worker's initiative manager gets its own FYI copy.")
+    if session.dispatch.message_mode == "log":
+        record = (" In log mode no mailbox files are written. Messages to a known offline recipient wait; "
+                  "use a worker's session id if it is down. For tasks and reports use file to point at a brief "
+                  "or report, and re to link a report back to its brief. A worker's initiative manager gets "
+                  "its own FYI copy.")
     out = [
         ("send", "Message another agent: the one way to reach one. It is pushed into its session, or typed "
             "into its terminal (after the owner's unfinished draft, never into a dialog), and wakes it, "
@@ -386,6 +393,8 @@ def _read_spec(session: Messages, *, durable: bool) -> tuple[str, str, dict[str,
     elif bus:
         description = ("Take unread bus messages and signals, including quiet reports and briefing signals. "
                        "Also show your open events without resolving them.")
-    if (bus or durable) and session.manages:
+    if session.dispatch.message_mode == "log":
+        props = {}
+    elif (bus or durable) and session.manages:
         description += " Also show the newest mailbox entries (limit applies to those alone)."
     return "read_messages", description, _schema(props, []), session.read_messages

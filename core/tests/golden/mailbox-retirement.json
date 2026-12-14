@@ -1,0 +1,225 @@
+{
+ "manager": {
+  "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. This home uses the message log, not inbox or outbox files. Use send with file to point at a brief or report, and re on a report to answer its brief. Reports stay quiet: use read_messages to take them. To validate initiative.toml, use cos check from the shell.",
+  "order": [
+   "send",
+   "list_agents",
+   "raise",
+   "answer",
+   "attention",
+   "read_messages",
+   "status",
+   "start",
+   "stop",
+   "restart",
+   "open_agent",
+   "read_agent",
+   "close_agent",
+   "new_initiative"
+  ],
+  "tools": [
+   {
+    "name": "send",
+    "description": "Message another agent: the one way to reach one. It is pushed into its session, or typed into its terminal (after the owner's unfinished draft, never into a dialog), and wakes it, except a report, which stays quiet. to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager. In log mode no mailbox files are written. Messages to a known offline recipient wait; use a worker's session id if it is down. For tasks and reports use file to point at a brief or report, and re to link a report back to its brief. A worker's initiative manager gets its own FYI copy.",
+    "inputSchema": {
+     "type": "object",
+     "properties": {
+      "to": {
+       "type": "string"
+      },
+      "body": {
+       "type": "string",
+       "description": "the message: what happened, the evidence, the ask"
+      },
+      "kind": {
+       "type": "string",
+       "description": "one word: task, ticket, report, escalation, decision, question, …"
+      },
+      "title": {
+       "type": "string",
+       "description": "one short line"
+      },
+      "file": {
+       "type": "string",
+       "description": "existing document in the initiative's briefs/ or reports/, or the manager's reports/; for a task use briefs/. Absolute or relative to the manager home. Summarize it in body; do not copy the document."
+      },
+      "re": {
+       "type": "string",
+       "description": "for a report, the initiative brief it answers (same path as the task's file)"
+      }
+     },
+     "required": [
+      "to",
+      "body"
+     ],
+     "additionalProperties": false
+    }
+   },
+   {
+    "name": "read_messages",
+    "description": "Take messages after your bookmark, including quiet reports.",
+    "inputSchema": {
+     "type": "object",
+     "properties": {},
+     "required": [],
+     "additionalProperties": false
+    }
+   },
+   {
+    "name": "status",
+    "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents. Includes waiting message counts, including quiet reports, and lists open document tasks.",
+    "inputSchema": {
+     "type": "object",
+     "properties": {
+      "initiative": {
+       "type": "string"
+      }
+     },
+     "required": [],
+     "additionalProperties": false
+    }
+   }
+  ]
+ },
+ "initiative_manager": {
+  "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. This home uses the message log, not inbox or outbox files. Use send with file to point at a brief or report, and re on a report to answer its brief. Reports stay quiet: use read_messages to take them. To validate initiative.toml, use cos check from the shell.",
+  "order": [
+   "send",
+   "list_agents",
+   "raise",
+   "answer",
+   "attention",
+   "read_messages",
+   "status",
+   "start",
+   "stop",
+   "restart",
+   "open_agent",
+   "read_agent",
+   "close_agent"
+  ],
+  "tools": [
+   {
+    "name": "send",
+    "description": "Message another agent: the one way to reach one. It is pushed into its session, or typed into its terminal (after the owner's unfinished draft, never into a dialog), and wakes it, except a report, which stays quiet. to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager. In log mode no mailbox files are written. Messages to a known offline recipient wait; use a worker's session id if it is down. For tasks and reports use file to point at a brief or report, and re to link a report back to its brief. A worker's initiative manager gets its own FYI copy.",
+    "inputSchema": {
+     "type": "object",
+     "properties": {
+      "to": {
+       "type": "string"
+      },
+      "body": {
+       "type": "string",
+       "description": "the message: what happened, the evidence, the ask"
+      },
+      "kind": {
+       "type": "string",
+       "description": "one word: task, ticket, report, escalation, decision, question, …"
+      },
+      "title": {
+       "type": "string",
+       "description": "one short line"
+      },
+      "file": {
+       "type": "string",
+       "description": "existing document in the initiative's briefs/ or reports/, or the manager's reports/; for a task use briefs/. Absolute or relative to the manager home. Summarize it in body; do not copy the document."
+      },
+      "re": {
+       "type": "string",
+       "description": "for a report, the initiative brief it answers (same path as the task's file)"
+      }
+     },
+     "required": [
+      "to",
+      "body"
+     ],
+     "additionalProperties": false
+    }
+   },
+   {
+    "name": "read_messages",
+    "description": "Take messages after your bookmark, including quiet reports.",
+    "inputSchema": {
+     "type": "object",
+     "properties": {},
+     "required": [],
+     "additionalProperties": false
+    }
+   },
+   {
+    "name": "status",
+    "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop). Includes waiting message counts, including quiet reports, and lists open document tasks.",
+    "inputSchema": {
+     "type": "object",
+     "properties": {
+      "initiative": {
+       "type": "string"
+      }
+     },
+     "required": [],
+     "additionalProperties": false
+    }
+   }
+  ]
+ },
+ "worker": {
+  "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. This home uses the message log, not inbox or outbox files. Use send with file to point at a brief or report, and re on a report to answer its brief. Reports stay quiet: use read_messages to take them. To validate initiative.toml, use cos check from the shell.",
+  "order": [
+   "send",
+   "list_agents",
+   "raise",
+   "answer",
+   "attention",
+   "read_messages"
+  ],
+  "tools": [
+   {
+    "name": "send",
+    "description": "Message another agent: the one way to reach one. It is pushed into its session, or typed into its terminal (after the owner's unfinished draft, never into a dialog), and wakes it, except a report, which stays quiet. to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager. In log mode no mailbox files are written. Messages to a known offline recipient wait; use a worker's session id if it is down. For tasks and reports use file to point at a brief or report, and re to link a report back to its brief. A worker's initiative manager gets its own FYI copy.",
+    "inputSchema": {
+     "type": "object",
+     "properties": {
+      "to": {
+       "type": "string"
+      },
+      "body": {
+       "type": "string",
+       "description": "the message: what happened, the evidence, the ask"
+      },
+      "kind": {
+       "type": "string",
+       "description": "one word: task, ticket, report, escalation, decision, question, …"
+      },
+      "title": {
+       "type": "string",
+       "description": "one short line"
+      },
+      "file": {
+       "type": "string",
+       "description": "existing document in the initiative's briefs/ or reports/, or the manager's reports/; for a task use briefs/. Absolute or relative to the manager home. Summarize it in body; do not copy the document."
+      },
+      "re": {
+       "type": "string",
+       "description": "for a report, the initiative brief it answers (same path as the task's file)"
+      }
+     },
+     "required": [
+      "to",
+      "body"
+     ],
+     "additionalProperties": false
+    }
+   },
+   {
+    "name": "read_messages",
+    "description": "Take messages after your bookmark, including quiet reports.",
+    "inputSchema": {
+     "type": "object",
+     "properties": {},
+     "required": [],
+     "additionalProperties": false
+    }
+   }
+  ]
+ }
+}

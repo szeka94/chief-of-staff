@@ -128,6 +128,7 @@ class MigrationTests(unittest.TestCase):
         steps = list(migrations.load(CORE.parent))
         legacy = [step for step in steps if step.version == "0.0.0"]
         self.assertEqual(
-            [step.id for step in legacy], ["space-by", "approval-relay", "attention", "hub-signals", "loop-watch"]
+            [step.id for step in legacy],
+            ["space-by", "approval-relay", "attention", "hub-signals", "loop-watch", "mailbox-retirement"],
         )
         self.assertTrue(all(step.kind == "ask" and step.done_when and not step.apply for step in legacy))

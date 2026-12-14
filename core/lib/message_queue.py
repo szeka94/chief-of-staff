@@ -174,6 +174,26 @@ class MessageQueue:
         msg = {**meta, "body": path.read_text(encoding="utf-8").split("---", 2)[-1].strip(), "file": str(path)}
         self.append(message_entry(origin, listeners.im(initiative) if inbox else listeners.MANAGER, msg), mailbox=True)
 
+    def restore_mailboxes(self, entries: Iterable[Record]) -> None:
+        """Import once per install, reusing any legacy file the queue already owes."""
+        done = self.folder / "mailboxes-imported"
+        if done.is_file():
+            return
+        with claim_lock(self.folder):
+            if done.is_file():
+                return
+            rows, tail = self.log.read(), self.log.tail_seq()
+            pending: dict[str, set[object]] = {}
+            for row in entries:
+                address = cast(str, row["to"])
+                if address not in pending:
+                    mark = bookmarks.get(self.marks, address, tail)
+                    pending[address] = {_mailbox_file(prev) for prev in _unread(rows, mark, address)}
+                if row["file"] not in pending[address]:
+                    self._append(row)
+                    pending[address].add(row["file"])
+            done.touch()
+
     def _append(self, row: Record) -> None:
         tail = self.log.tail_seq()
         for address in (row["to"], *cast("list[str]", row["cc"])):

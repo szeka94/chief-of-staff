@@ -43,7 +43,7 @@ class InitiativeReports(Source):
 
     def poll(self, memory: dict) -> List[Signal]:
         inst = instance.load(self.home)
-        if inst.kind != "manager":
+        if inst.kind != "manager" or instance.message_mode(inst.home) == "log":
             return []
         managers = instance.initiative_managers(inst.home)
         now = time.time()

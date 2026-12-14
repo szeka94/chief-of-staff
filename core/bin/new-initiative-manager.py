@@ -185,7 +185,7 @@ def make(initiative: str, repo: Path, owner: str):
         links[f".claude/skills/{skill}"] = Path(os.path.relpath(HOME / ".claude" / "skills" / skill,
                                                                 home / ".claude" / "skills"))
     added, kept = [], []
-    for box in MAILBOXES:
+    for box in (() if instance.message_mode(HOME) == "log" else MAILBOXES):
         folder = home / box
         if folder.is_dir() and any(folder.iterdir()):
             kept.append(box + "/")
