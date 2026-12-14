@@ -44,6 +44,7 @@ import uuid
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+import action_grants
 import harness
 import initiative as ini_lib
 import instance
@@ -65,7 +66,8 @@ FIELDS = ("key", "title", "kind", "status", "initiative", "raised_by", "raised_b
           "folder", "session", "hub_home", "opened_by", "created", "updated", "about", "decide",
           "recommendation", "options", "questions", "file", "source", "answered", "answer",
           "answered_via", "decided_by", "recorded_by", "sent_to", "delivered", "assistant", "assistant_session",
-          "assistant_brief", "relay", "replaces", "policy_request")
+          "assistant_brief", "relay", "replaces", "policy_request", "action", "approves", "grant_minutes",
+          "action_revision", "grant_result")
 RAISER = ("initiative", "raised_by", "raised_by_desc", "role", "folder", "session", "hub_home", "opened_by",
           "source")
 ASSISTANT = ("assistant", "assistant_session", "assistant_brief")    # Discuss's, when nobody else could talk
@@ -92,7 +94,7 @@ def queue_dir(home: Optional[Path] = None) -> Path:
 # Raise both together whenever one side needs something new of the other. 1 was the first release,
 # which had no `version` command; 4 added the panel's token (`--panel-token`).
 
-PROTOCOL = 5
+PROTOCOL = 6
 HEALTH = ".health.json"                  # in the queue: what the panel last saw (written by the mod)
 MOD_PROTOCOL = re.compile(r"^const PROTOCOL = (\d+);", re.M)
 MOD_FOLDER = Path("core/herdr/attention")
@@ -456,11 +458,22 @@ def scope_of(raiser: dict) -> str:
 
 
 def raise_item(queue: Path, fields: dict, raiser: dict,
-               now: Optional[datetime.datetime] = None) -> Tuple[str, bool]:
+               now: datetime.datetime | None = None, *, grant_folder: Path | None = None,
+               action_fields: dict | None = None) -> tuple[str, bool]:
     """Write an item (raiser: raised_by, raised_by_desc, role, initiative, folder, session, hub_home,
     opened_by). The same scope and key updates the open item. Returns (its id, whether it is new).
     The assistant Discuss started for an item updates it without becoming its raiser: the answer
     still names the raiser to its initiative manager, and Discuss finds both."""
+    if grant_folder is not None and (action_fields or grant_folder.is_dir()):
+        clean = check(fields)
+        with action_grants.locked(grant_folder):
+            action_grants.revoke(grant_folder, item_id(scope_of(raiser), clean["key"]))
+            return _write_raised(queue, fields, raiser, now, action_fields=action_fields)
+    return _write_raised(queue, fields, raiser, now)
+
+
+def _write_raised(queue: Path, fields: dict, raiser: dict, now: datetime.datetime | None, *,
+                  action_fields: dict | None = None) -> tuple[str, bool]:
     clean = check(fields)
     body = clean.pop("body")
     id = item_id(scope_of(raiser), clean["key"])
@@ -475,11 +488,13 @@ def raise_item(queue: Path, fields: dict, raiser: dict,
             new = False                         # a broken file of the same id: replaced
     if old.get("policy_request"):
         raise ValueError(f"{id}: already an open pi permission request; pick another key")
-    if is_assistant(old, raiser):
+    if not action_fields and is_assistant(old, raiser):
         raiser = old
     item = {**clean, "status": OPEN, "created": created, "updated": stamp,
             **{k: raiser.get(k, "") for k in RAISER if raiser.get(k)},
             **{k: old[k] for k in ASSISTANT if old.get(k)}}
+    if action_fields:
+        item.update(action_fields, action_revision=uuid.uuid4().hex)
     write(path, item, body)
     return id, new
 
@@ -616,6 +631,8 @@ def answer_text(item: dict, answer: dict, status: str, by: str = "") -> str:
             lines.append(f"{q['text']} {answer['answers'][q['id']]}")
     if answer["note"]:
         lines.append(f"Note: {answer['note']}")
+    if item.get("action"):
+        lines.append(item.get("grant_result") or action_grants.NO_GRANT)
     return "\n".join(lines)
 
 
@@ -804,10 +821,9 @@ def answer_message(record: dict, to: str, role: str, initiative: str, d=None, ab
 
 def respond(home: Path, queue: Path, id: str, payload: dict, drop: bool, via: str, herdr, spool,
             recorder: str = "", now: Optional[datetime.datetime] = None, decided_by: str = OWNER,
-            panel_token: str = "", panel_token_path: Optional[Path] = None) -> str:
+            panel_token: str = "", panel_token_path: Path | None = None, *, grant_result: str = "") -> str:
     """The one way an answer comes back, from the panel, from chat, or from the decision dispatcher.
-    It goes to the item's manager (manager_for), never straight to the raiser. `recorder` is the
-    agent that records an answer given in chat ("" from the panel): it isn't sent its own answer.
+    It goes to the item's manager, never directly to the raiser. The `recorder` in chat is not sent its own answer.
     `decided_by` is who decided: the owner, or what a dispatcher names. A permission prompt the
     hub relayed (an item with `relay`) is answered only with the panel's token, and its answer
     goes back to Claude Code as the prompt's verdict (answer_relay). A pi permission request also
@@ -817,6 +833,7 @@ def respond(home: Path, queue: Path, id: str, payload: dict, drop: bool, via: st
         return answer_relay(queue, item, body, payload, drop, via, spool, panel_token, now)
     if item.get("policy_request"):
         return answer_policy(home, queue, id, payload, drop, via, spool, panel_token, now, panel_token_path)
+    item.update({"grant_result": grant_result} if grant_result else {})
     answer = check_answer(item, payload, drop)
     status = DROPPED if drop else ANSWERED
     role, ini = manager_for(home, item)

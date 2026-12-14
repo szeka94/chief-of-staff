@@ -140,6 +140,22 @@ async function press(view, id, times = 1) {
 
 const SCENARIOS = {
   async submit(v) { await press(v, "attention-submit"); },
+  async "exact-action"(v) {
+    const command = "  echo 'Ann  shop'\necho '<blog>'  ";
+    Object.assign(items[0], { action: { command }, action_revision: "version-one", approves: "Yes", grant_minutes: 30 });
+    await v.refresh(asyncCx(), true);
+    await idle();
+    const shown = find(draw(v), "attention-action");
+    const lines = shown?.kids[2].node.kids.map((line) => line.node.kids[0]);
+    if (lines?.join("\n") !== command) throw new Error("the panel altered the command");
+    await press(v, "opt-0");
+    Object.assign(items[0], { action: { command: "echo blog" }, action_revision: "version-two" });
+    await v.refresh(asyncCx(), true);
+    await idle();
+    if (v.choice) throw new Error("the panel retained a choice from a different action");
+    await press(v, "opt-0");
+    await press(v, "attention-submit");
+  },
   async "submit-twice"(v) { await press(v, "attention-submit", 2); },
   async drop(v) { await press(v, "attention-drop"); },
   async end(v) {

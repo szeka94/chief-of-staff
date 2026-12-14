@@ -48,17 +48,22 @@ import argparse
 import json
 import os
 import sys
+from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import List, Optional, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
+import action_grants
 import attention  # noqa: E402
 import dispatch  # noqa: E402
+import hub
 import instance  # noqa: E402
 import paths
 import place
-from herdr import HerdrError, clean_env  # noqa: E402
+from herdr import Herdr, HerdrError, clean_env
+from hubtools.relay import run_grant_hook
 
 CODE = paths.ROOT
 
@@ -309,11 +314,11 @@ def tab_ids(value: str):
     return space, tab
 
 
-def who_answers(token: str, by: str = "") -> Tuple[str, str]:
+def who_answers(token: str, by: str = "", *, path: Path | None = None) -> tuple[str, str]:
     """(answered_via, decided_by) of an answer or a drop from this CLI. Only the panel is the owner,
     and only its token shows it is the panel: without it, a shell decided (or whom `--by` names,
     never the owner)."""
-    if attention.panel_ok(token):
+    if attention.panel_ok(token, path):
         return "panel", attention.OWNER
     by = " ".join((by or "").split())
     if by.lower() in (attention.OWNER, "the owner"):
@@ -321,10 +326,39 @@ def who_answers(token: str, by: str = "") -> Tuple[str, str]:
     return attention.CLI, by or attention.SHELL
 
 
-def hub_parts():
-    import hub
-    from herdr import Herdr
-    return Herdr(), hub.Spool(hub.default_spool())
+def answer_from_cli(home: Path, queue: Path, args: argparse.Namespace, herdr: Herdr, *, spool: hub.Spool) -> str:
+    """Pass the panel's version and token only when answering a displayed action."""
+    revision = getattr(args, "action_revision", "")
+    token_path = place.current(home).herdr_home / attention.TOKEN if revision else None
+    via, by = who_answers(args.panel_token, args.by, path=token_path)
+    drop = args.command == "drop"
+    if drop:
+        payload = {"note": args.note}
+    else:
+        payload = json.loads(args.data if args.data is not None else sys.stdin.read() or "{}")
+    save = partial(attention.respond, home, queue, args.id, payload, via=via, drop=drop,
+                   herdr=herdr, spool=spool, decided_by=by, panel_token=args.panel_token)
+    if revision:
+        text = action_grants.record_answer(
+            action_grants.folder_for(spool.root, home),
+            action_grants.PanelAnswer(revision, args.panel_token, via == "panel"),
+            load_item=lambda: attention.load(queue, args.id)[0], save=save,
+            checks=action_grants.AnswerChecks(
+                lambda item: attention.check_answer(item, payload)["choice"] == item.get("approves"),
+                lambda: action_grants.enabled(home) and attention.panel_ok(args.panel_token, token_path),
+            ),
+            now=datetime.now().astimezone(),
+        )
+    else:
+        text = save(grant_result="")
+    if by != attention.OWNER:
+        text += f" (recorded as {by}'s, not the owner's: only the panel's click, with its token, is the owner's)"
+    return text
+
+
+def hub_parts(at: place.Place | None = None) -> tuple[Herdr, hub.Spool]:
+    """Use the explicit place for grants; otherwise keep the ordinary CLI's routing."""
+    return Herdr(at), hub.Spool(hub.default_spool(at))
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -346,6 +380,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         p.add_argument("id")
         if name == "answer":
             p.add_argument("--data", help="the answer as JSON (default: read from stdin)")
+            p.add_argument("--action-revision", default="", help=argparse.SUPPRESS)
         else:
             p.add_argument("--note", default="")
         p.add_argument("--panel-token", default="",
@@ -372,7 +407,11 @@ def main(argv: Optional[List[str]] = None) -> int:
     p.add_argument("--json", action="store_true")
     p = sub.add_parser("install-layout")
     p.add_argument("--switch", action="store_true", help="switch to it afterwards")
+    sub.add_parser("action-grants-hook").add_argument("home", type=Path)
     args = ap.parse_args(argv)
+    if args.command == "action-grants-hook":
+        return run_grant_hook(args.home, os.environ, sys.stdin, out=sys.stdout, user_home=Path.home(),
+                              now=lambda: datetime.now().astimezone())
     home = instance.default_home(called=__file__)
     if args.command == "resume" and instance.load(home).kind == "initiative":
         home = instance.load(home).parent             # an initiative manager's: the list is its manager's
@@ -424,6 +463,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 0
         if args.command == "show":
             item, body = attention.load(queue, args.id)
+            if item.get("action"):
+                item["action_revision"] = action_grants.revision(item)
             item["body"] = body = attention.strip_front_matter(body)
             item["preview"] = attention.preview(item.get("file", ""))
             if item["preview"].get("type") == "markdown" and body and item["preview"]["text"].strip() == body.strip():
@@ -443,12 +484,14 @@ def main(argv: Optional[List[str]] = None) -> int:
             raiser = {"raised_by": os.environ.get("HC_TERMINAL_ID", ""), "role": "other",
                       "raised_by_desc": "a shell", "folder": os.getcwd(),
                       "initiative": fields.pop("initiative", "") if isinstance(fields, dict) else ""}
-            id, new = attention.raise_item(queue, fields, raiser)
-            routed, said = dispatch.run(queue.parent, queue, id)     # the queue is <home>/attention
-            print(json.dumps({"id": id, "new": new, **({"routed": routed, "dispatch": said} if said else {})},
+            folder = (action_grants.folder_for(place.current(home).hub_dir, home)
+                      if action_grants.enabled(home) else None)
+            item_id, new = attention.raise_item(queue, fields, raiser, grant_folder=folder)
+            routed, said = dispatch.run(queue.parent, queue, item_id)     # the queue is <home>/attention
+            print(json.dumps({"id": item_id, "new": new, **({"routed": routed, "dispatch": said} if said else {})},
                              ensure_ascii=False))
             return 0
-        herdr, spool = hub_parts()
+        herdr, spool = hub_parts(place.current(home) if getattr(args, "action_revision", "") else None)
         if args.command == "visitors":
             print(json.dumps({"visitors": attention.visitors(herdr, *tab_ids(args.source))}))
             return 0
@@ -469,16 +512,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             out = attention.discuss(home, queue, args.id, herdr, spool, into=into, below=args.below)
             print(json.dumps(out, ensure_ascii=False))
             return 1 if "error" in out else 0
-        via, by = who_answers(args.panel_token, args.by)
-        if args.command == "answer":
-            payload = json.loads(args.data if args.data is not None else sys.stdin.read() or "{}")
-            text = attention.respond(home, queue, args.id, payload, False, via, herdr, spool,
-                                     decided_by=by, panel_token=args.panel_token)
-        else:
-            text = attention.respond(home, queue, args.id, {"note": args.note}, True, via, herdr, spool,
-                                     decided_by=by, panel_token=args.panel_token)
-        if by != attention.OWNER:
-            text += f" (recorded as {by}'s, not the owner's: only the panel's click, with its token, is the owner's)"
+        text = answer_from_cli(home, queue, args, herdr, spool=spool)
         print(json.dumps({"ok": text}, ensure_ascii=False))
         return 0
     except (ValueError, OSError, UnicodeDecodeError, HerdrError) as exc:

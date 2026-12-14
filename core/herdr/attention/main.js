@@ -51,7 +51,7 @@ import { exec, appHome, props, theme, settings, spaces, panes, run, watchFolder,
   closeOverlay, window, checking, nextCommand, shared, setShared, layout, readTextFile,
   writeTextFile, focused } from "herdr";
 
-const PROTOCOL = 5;             // what this mod needs of the CLI: core/lib/attention.py PROTOCOL, raised together
+const PROTOCOL = 6;             // what this mod needs of the CLI: core/lib/attention.py PROTOCOL, raised together
 const NAME = "attention";       // this mod's folder in mods/ (a trial copy under another name says its own)
 const SHOWN = `${NAME}.shown`;  // shared: the id of the item the pane shows
 const SECTION = "attention-section";   // the sidebar block's id in the layout (install-layout)
@@ -364,6 +364,7 @@ export default class Attention extends View {
           this.note = null;
           this.free = {};
         }
+        const previousRevision = this.detail?.action_revision;
         this.reset();
         this.detail = item;
         const choices = item.options?.length || item.questions?.length;
@@ -372,7 +373,9 @@ export default class Attention extends View {
           if (q.free) this.free[q.id] = was?.free[q.id] || InputState.new({ placeholder: q.options.length ? "…or type an answer" : "Your answer" });
           if (was && q.options.includes(was.answers[q.id])) this.answers[q.id] = was.answers[q.id];
         }
-        if (was && (item.options || []).includes(was.choice)) this.choice = was.choice;
+        if (was && item.action_revision === previousRevision && (item.options || []).includes(was.choice)) {
+          this.choice = was.choice;
+        }
         const pv = item.preview || {};
         if (pv.type === "code" || pv.type === "html") {
           const t = theme();
@@ -703,6 +706,7 @@ export default class Attention extends View {
     if (!id || this.busy || this.gone?.id === id) return;
     const args = drop ? ["drop", id, "--note", this.note ? this.note.value().trim() : ""]     // as shown at the click
       : ["answer", id, "--data", JSON.stringify(this.payload())];
+    if (!drop && this.detail?.action_revision) args.push("--action-revision", this.detail.action_revision);
     this.act(drop ? "Dropping" : "Sending", async () => {
       let token = "";
       try { token = await this.token(); } catch { /* without it, an ordinary item is answered all the same */ }
@@ -902,6 +906,7 @@ export default class Attention extends View {
         .child(this.section("About", d.about, t, false, v))
         .child(this.section("To decide", d.decide, t, false, v))
         .when(Boolean(d.recommendation), (el) => el.child(this.section("Recommendation", d.recommendation, t, true, v)))
+        .when(Boolean(d.action), (el) => el.child(this.actionCommand(d, t)))
         .child(this.controls(d, t))
         .when(Boolean(d.body), (el) => el.child(v_flex().gap(6).pt(6).border_t(1).border_color(t.border)
           .child(this.markdown(`body-${d.id}-${v}`, d.body))))
@@ -918,6 +923,14 @@ export default class Attention extends View {
       if (!/^https?:\/\/[^/\s]/i.test(url)) return;
       try { cx.open_url(url); } catch { /* refused: nothing to do */ }
     });
+  }
+
+  actionCommand(d, t) {
+    return v_flex().id("attention-action").gap(4)
+      .child(div().font_medium().text_color(t.accent).child("Exact Bash command"))
+      .child(div().text_color(t.dim).child(`“${d.approves}” allows this command once for ${d.grant_minutes} minutes.`))
+      .child(v_flex().p(8).rounded(8).bg(t.surface).font_family(settings()?.font_family)
+        .children(d.action.command.split("\n").map((line) => div().child(line || " "))));
   }
 
   section(title, text, t, accent, version) {

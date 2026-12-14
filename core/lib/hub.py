@@ -67,6 +67,7 @@ import typing
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
+from action_grants import hook_settings
 from message_log import ShadowLog
 
 CODE = Path(__file__).resolve().parents[2]
@@ -608,6 +609,10 @@ class Dispatcher:
 
 
 def main(argv: List[str]) -> int:
+    if argv[:1] == ["action-grants-settings"] and len(argv[1:]) == 1:
+        entry = CODE / "core" / "bin" / "attention.py"
+        sys.stdout.write(json.dumps(hook_settings(entry, Path(argv[1]).resolve()), indent=2) + "\n")
+        return 0
     if len(argv) == 2 and argv[0] == "args":
         print("\n".join(claude_args(Path(argv[1]).resolve())))
         return 0

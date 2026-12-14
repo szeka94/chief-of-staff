@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import List, Optional
+from typing import Optional, cast
 
+import action_grants
 import attention
 import dispatch
 import hub
@@ -15,6 +16,7 @@ from hub import INITIATIVE_MANAGER, MANAGER, Agent, Directory
 
 from .base import S, HubBase, Refused, _ToolEntry, _schema, _specs
 from .catalog import ToolSpec
+from .relay import verified_raiser
 
 
 class AttentionTools(HubBase):
@@ -30,25 +32,53 @@ class AttentionTools(HubBase):
             return Agent(self.me, self.role, self.inst.initiative if self.inst.kind == "initiative"
                          else self.initiative, opened_by=self.opened_by)
 
-    def raise_item(self, **fields) -> str:
+    def offers_action_grants(self) -> bool:
+        """Expose action fields only to opted-in Claude Code channels that relay Bash."""
+        home = self.manager_home or self.inst.home
+        return (self.channel and not self.bridge_session and action_grants.enabled(home)
+                and any(rule == "Bash" or rule.startswith("Bash(") for rule in self.relay))
+
+    def _exact_action(self, fields: dict, raiser: dict) -> dict:
+        given = {k: fields.pop(k) for k in ("action", "approves", "grant_minutes") if k in fields}
+        if not given:
+            return {}
+        if not self.offers_action_grants():
+            raise ValueError("exact-action grants are not enabled for this session")
+        home = self.manager_home or self.inst.home
+        who = verified_raiser(self.herdr, home, self.me, self.claude_session or "", pid=self.pid)
+        if who is None:
+            raise ValueError("exact-action grants require a verified Claude Code session")
+        action = action_grants.checked_action(given, attention.check(fields)["options"])
+        if not attention.relay_match(self.relay, "Bash", json.dumps(action["action"])):
+            raise ValueError("no Attention relay rule matches this Bash command")
+        raiser.update(raised_by=who.terminal, session=who.session, role=who.role, initiative=who.initiative)
+        return action
+
+    def raise_item(self, **fields: object) -> str:
+        """Raise a regular item or an opt-in request for one exact Bash command."""
         me = self.me_or_role()
         raiser ={"raised_by": me.id, "raised_by_desc": me.describe(), "role": me.role,
                   "initiative": "" if me.role == MANAGER else me.initiative, "folder": os.getcwd(),
                   "session": os.environ.get("CLAUDE_CODE_SESSION_ID", ""), "hub_home": str(self.inst.home),
                   "opened_by": me.opened_by}
-        queue = attention.queue_dir(self.manager_home)
+        home = self.manager_home or self.inst.home
+        queue = attention.queue_dir(home)
         try:
-            id, new = attention.raise_item(queue, fields, raiser)
+            grant = self._exact_action(fields, raiser)
+            folder = action_grants.folder_for(self.spool.root, home)
+            item_id, new = attention.raise_item(queue, fields, raiser, grant_folder=folder, action_fields=grant)
         except ValueError as exc:
             raise Refused(str(exc)) from None
-        routed, said = dispatch.run(self.manager_home, queue, id, self.herdr, self.spool)
+        if grant:
+            return f"{'raised' if new else 'updated'} {item_id}: only the owner's click can grant the exact action."
+        routed, said = dispatch.run(home, queue, item_id, self.herdr, self.spool)
         if routed == dispatch.DECIDED:
-            return f"{'raised' if new else 'updated'} {id}, and {said}"
+            return f"{'raised' if new else 'updated'} {item_id}, and {said}"
         back = ("comes back to you through the hub" if me.role in (MANAGER, INITIATIVE_MANAGER) else
                 "comes back to you through your initiative manager (the manager, outside the initiatives), "
                 "which relays it" + ("" if me.id else ": this session has no Herdr id, so it may brief "
                                      "another agent instead"))
-        return (f"{'raised' if new else 'updated'} {id}: it is in the owner's Attention list. Their answer "
+        return (f"{'raised' if new else 'updated'} {item_id}: it is in the owner's Attention list. Their answer "
                 + back + (f"\n\n{said}" if said else ""))
 
     def answer(self, id: str, choice: str = "", answers: Optional[dict] = None, note: str = "",
@@ -140,7 +170,7 @@ class AttentionTools(HubBase):
         return "\n".join(lines)
 
     @staticmethod
-    def attention_lines(i: dict) -> List[str]:
+    def attention_lines(i: dict) -> list[str]:
         """One item of the `attention` tool's list: its line, its title, and an answered one's answer."""
         if i.get("error"):
             return [f"{i['id']} · UNREADABLE: {i['error']}"]
@@ -196,10 +226,21 @@ def _raise_spec(session: AttentionTools) -> _ToolEntry:
                 ["key", "title", "kind", "about", "decide"]), session.raise_item)
 
 
+def _with_action(entry: _ToolEntry) -> _ToolEntry:
+    name, description, schema, handler = entry
+    return name, description, {**schema, "properties": {**cast("dict[str, object]", schema["properties"]),
+        "action": _schema({"command": {**S, "description": "the exact Bash command"}}, ["command"]),
+        "approves": {**S, "description": "the option that approves the exact action"},
+        "grant_minutes": {"type": "integer", "minimum": 1, "maximum": action_grants.MAX_MINUTES,
+                          "default": action_grants.DEFAULT_MINUTES},
+    }}, handler
+
+
 def specs(session: AttentionTools) -> dict[str, ToolSpec]:
     """Describe the Attention tools available to this session."""
+    raise_spec = _raise_spec(session)
     return _specs([
-        _raise_spec(session),
+        _with_action(raise_spec) if session.offers_action_grants() else raise_spec,
         ("answer", "Record the owner's answer to an Attention item when they gave it in chat, not in "
             "the panel: the same checks, it leaves the list, and it goes to the item's initiative manager "
             "(the manager, for an item of no initiative), naming the agent that raised it, to relay; not "

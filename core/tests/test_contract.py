@@ -15,7 +15,7 @@ from test_cos_mcp import ROOT, Base, cos_mcp, hub
 
 GOLDEN = Path(__file__).with_name("golden")
 # Name each changed tool here, with the phase that changed it.
-CHANGED: list[str] = ["status", "open_agent", "close_agent", "list_agents", "send"]  # H2, H3, H4 (send)
+CHANGED: list[str] = ["status", "open_agent", "close_agent", "list_agents", "send", "raise"]  # H2-H4, L2
 
 
 class Contract(Base):
@@ -153,6 +153,14 @@ class Contract(Base):
                 **self.defaults(),
             },
         )
+
+    def test_opted_in_raise(self) -> None:
+        """Snapshot only the changed tool in a home that enabled Bash grants."""
+        path = self.home / "manager.toml"
+        with path.open("a", encoding="utf-8") as config:
+            config.write("\n[attention]\naction_grants = true\nrelay = [\"Bash(echo *)\"]\n")
+        tools = self.catalog(self.hub(self.home, "t1"))
+        self.assert_golden("exact-action-grants.json", next(tool for tool in tools if tool["name"] == "raise"))
 
     def test_original_tools(self) -> None:
         """Check the frozen original even when the working snapshots are being regenerated."""
