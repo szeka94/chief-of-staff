@@ -69,3 +69,16 @@ login = "{{login}}"
 hold = ""
 # "" uses the install URL, or the clone's upstream then origin.
 source = ""
+
+[signals]
+# How signals are polled and delivered: "watch" (classic) or "bus" (the signals bus service).
+engine = "watch"
+# Optional overrides (durations in seconds):
+# wait_urgent = 0
+# wait_important = 600
+# wait_info = 3600
+# pass_urgent = 900
+# pass_important = 7200
+# pass_info = 0  # 0 means pass at day_ends in the owner's time zone
+# day_ends = "18:00"
+# long_absence = 14400

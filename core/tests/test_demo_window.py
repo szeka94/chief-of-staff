@@ -292,6 +292,9 @@ class WindowTests(Setup, unittest.TestCase):
         config = self.directory / "home/manager.toml"
         with config.open("a") as stream:
             stream.write('\n[signals]\nengine = "bus"\n')
+        root = self.base / "code-without-bus"
+        (root / "core/bin").mkdir(parents=True)
+        window.deps = replace(window.deps, ctx=replace(window.deps.ctx, root=root))
         with self.assertRaisesRegex(ValueError, "signals bus is not available"):
             open_bus(window, self.fake.spaces[0])
 

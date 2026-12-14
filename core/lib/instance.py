@@ -58,10 +58,11 @@ from pathlib import Path
 from typing import Dict, List, Optional
 
 import paths
-from flat_toml import loads
+from flat_toml import Table, loads
 
 if typing.TYPE_CHECKING:
     import place
+    from bus.levels import BusSettings
 
 KINDS = ("manager", "initiative")
 ENTRY_KINDS = {"outbox": ("report", "escalation", "decision"), "inbox": ("task", "ticket")}
@@ -94,6 +95,7 @@ class Instance:
         self.parent, self.repo, self.silent_after = parent, repo, silent_after
         self.harness = {} if harness is None else harness
         self.pi = {} if pi is None else pi
+        self.signals: BusSettings | None = None
 
     @property
     def scope(self) -> str:
@@ -102,6 +104,25 @@ class Instance:
 
     def in_scope(self, tag: str) -> bool:
         return not self.scope or tag in ("", self.scope)
+
+
+def _signals(raw: Table, path: Path, parent: Path | None) -> BusSettings | None:
+    if parent is not None:
+        path = parent / "manager.toml"
+        raw = loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    section = raw.get("signals")
+    try:
+        settings = import_module("bus.levels")
+    except ModuleNotFoundError as exc:
+        if exc.name != "bus" or section is not None:
+            raise
+        return None  # Classic watch also supports a standalone copy without the bus package.
+    if section is not None and not isinstance(section, dict):
+        raise ValueError(f"{path}: [signals] must be a section")
+    try:
+        return typing.cast("BusSettings", settings.load_settings(section))
+    except ValueError as exc:
+        raise ValueError(f"{path}: [signals] {exc}") from None
 
 
 def load(home: Optional[Path] = None) -> Instance:
@@ -122,8 +143,10 @@ def load(home: Optional[Path] = None) -> Instance:
     silent_after = inst.get("initiative_silent_after", SILENT_AFTER)
     if isinstance(silent_after, bool) or not isinstance(silent_after, int) or silent_after <= 0:
         raise ValueError(f"{path}: [instance] initiative_silent_after must be a positive number of seconds")
-    return Instance(home, kind, initiative, parent, _path(str(inst.get("repo", "") or "").strip()),
-                    silent_after, harness=raw.get("harness"), pi=raw.get("pi"))
+    loaded = Instance(home, kind, initiative, parent, _path(str(inst.get("repo", "") or "").strip()),
+                      silent_after, harness=raw.get("harness"), pi=raw.get("pi"))
+    loaded.signals = _signals(raw, path, parent if kind == "initiative" else None)
+    return loaded
 
 
 def initiative_managers(home: Path) -> Dict[str, Path]:

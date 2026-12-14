@@ -1,0 +1,13 @@
+# Fill {{python3}} and {{home}}; see core/scheduling/README.md.
+[Unit]
+Description=chief-of-staff: signals bus
+
+[Service]
+Type=simple
+WorkingDirectory={{home}}
+ExecStart="{{python3}}" "{{home}}/core/bin/cos-bus.py" --home "{{home}}" run
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=default.target

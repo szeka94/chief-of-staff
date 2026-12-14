@@ -38,8 +38,9 @@ PACKAGE_LAYERS: dict[str, dict[str, str]] = {
         "runner": "logic",
         "legacy_source": "logic",
         "ingest": "logic",
+        "service": "service",
     },
-    "checks": {"_discovery": "service", "loop_config": "logic", "machine": "logic"},
+    "checks": {"_discovery": "service", "loop_config": "logic", "machine": "logic", "signals_bus": "logic"},
     "commands": {"_discovery": "service"},
     "demo": {
         "__init__": "model",
