@@ -18,6 +18,7 @@ ORDER = (
     "status",
     "start",
     "stop",
+    "ready_to_stop",
     "restart",
     "check",
     "open_agent",

@@ -21,6 +21,7 @@ CHANGED: list[str] = [
     "list_agents", "send", "raise",  # H4, L2, H6 and H7 (send in both), H8 (send in log)
     "read_messages", "resolve",  # B7 (bus), H6 and H7 (read_messages in both), H8 (read_messages in log)
     "check",  # H8 (absent in log)
+    "stop", "ready_to_stop",  # L1 (opt-in)
 ]
 
 
@@ -223,3 +224,16 @@ class Contract(Base):
                 "tools": [tool for tool in catalog if tool["name"] in {"send", "read_messages", "status"}],
             }
         self.assert_golden("mailbox-retirement.json", shape)
+
+    def test_opted_in_wind_down(self) -> None:
+        """Snapshot only the wind-down tools in opted-in sessions."""
+        (self.home / "manager.toml").write_text('[cos]\nstop = "wind-down"\n', encoding="utf-8")
+        sessions = {
+            "manager": self.hub(self.home, "t1"),
+            "initiative_manager": self.hub(self.shop, "t2"),
+            "worker": self.hub(self.shop, "t3", agent=True, opened_by="t2"),
+        }
+        self.assert_golden("wind-down.json", {
+            name: [tool for tool in self.catalog(session) if tool["name"] in {"stop", "ready_to_stop"}]
+            for name, session in sessions.items()
+        })

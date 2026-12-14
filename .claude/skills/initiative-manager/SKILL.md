@@ -54,6 +54,11 @@ mid-flight), journal first, then `cos restart <your initiative> manager` from yo
 hub's `restart`) as the last thing in your turn, and end the turn. You come back on this
 conversation a few seconds later; arm the watch again then.
 
+When a wind-down `task` from `cos stop` arrives and you have `ready_to_stop`, close your workers,
+stop your loops, journal progress, and put the pick-up point under `## Now` in `state.md`. Commit
+the records. Call `ready_to_stop` with a short handoff note as the last action of your turn, then
+end the turn. The task is transient; there is no inbox file to look for.
+
 ## Reviewing pi permission requests
 
 A `permission` review from the hub gives the request id, exact blocked call and reason. Check that the

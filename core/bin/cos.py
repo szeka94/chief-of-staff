@@ -50,6 +50,7 @@ import instance  # noqa: E402
 import paths
 import place
 import watch  # noqa: E402
+import winddown
 from checks import _discovery
 from commands import _discovery as command_discovery
 from herdr import Herdr, HerdrError, Snapshot, clean_env, pass_channels_warning  # noqa: E402
@@ -668,14 +669,15 @@ class Cos:
     # --- stop ------------------------------------------------------------------------------
 
     def stop(self, name: str, words: List[str], force: bool = False) -> int:
-        ini = self.load(name)
-        if ini is None:
-            return 1
-        try:
-            names = list(reversed(ini.words(words)))
-        except ValueError as exc:
-            self.say(f"cos: {exc}")
-            return 1
+        return winddown.stop(self, name, words, self.stop_run(force=force))
+
+    def stop_run(self, *, force: bool, options: winddown.Options = winddown.DEFAULT_OPTIONS) -> winddown.Run:
+        """Bind the command's runtime inputs to the stop registration."""
+        return winddown.Run(options, force, lambda: hub.Spool(self.place.hub_dir), time.time)
+
+    def stop_parts(self, ini: Initiative, names: list[str], *, force: bool) -> int:
+        """Stop the selected parts in reverse order and report running dependents."""
+        name = ini.name
         failed = False
         for pname in names:
             part = ini.parts[pname]
@@ -901,6 +903,7 @@ def main(argv=None) -> int:
     p.add_argument("initiative")
     p.add_argument("words", nargs="*", help="parts or profiles")
     p.add_argument("--force", action="store_true", help="close an agent's tab even while it is working")
+    winddown.arguments(p)
     p = sub.add_parser("restart", help="close an initiative manager's tab (or the manager's) and open it "
                                        "again on the same conversation, with new tools and skills")
     p.add_argument("initiative", nargs="?")
@@ -929,7 +932,8 @@ def _run_builtin(ap: argparse.ArgumentParser, args: argparse.Namespace, home: Pa
     if args.cmd == "run":
         return cos.run(args.initiative, args.words, light=args.light)
     if args.cmd == "stop":
-        return cos.stop(args.initiative, args.words, args.force)
+        return winddown.from_cli(cos, args, cos.stop_run(
+            force=args.force, options=winddown.Options(args.now, args.timeout, args.close_space)))
     if args.cmd == "restart":
         if bool(args.manager) == bool(args.initiative):
             ap.error("restart: name an initiative, or --manager for the manager's own tab")

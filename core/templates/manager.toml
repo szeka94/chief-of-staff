@@ -87,3 +87,9 @@ engine = "watch"
 # "mailbox" keeps today's delivery. "both" also queues messages while a session is down.
 # "log" queues messages instead of writing mailboxes. Set it in the portfolio manager's home.
 messages = "mailbox"
+
+[cos]
+# In the portfolio home, "wind-down" asks a running initiative manager to prepare before stopping.
+# "now" keeps immediate stop. The deadline includes waiting for the manager's turn to end.
+stop = "now"
+stop_timeout = 600

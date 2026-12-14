@@ -45,7 +45,10 @@ PACKAGE_LAYERS: dict[str, dict[str, str]] = {
         "service": "service",
         "connector": "service",
     },
-    "checks": {"_discovery": "service", "loop_config": "logic", "machine": "logic", "signals_bus": "logic"},
+    "checks": {
+        "_discovery": "service", "loop_config": "logic", "machine": "logic", "signals_bus": "logic",
+        "winddown": "logic",
+    },
     "commands": {"_discovery": "service"},
     "demo": {
         "__init__": "model",
