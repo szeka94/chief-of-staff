@@ -11,13 +11,14 @@ import instance
 from hub import AGENT, INITIATIVE_MANAGER, MANAGER, TICKET_AGENT, Agent, Directory
 
 from .base import S, HubBase, Refused, _schema, _specs
+from .bus_tools import BusTools, bus_listener
 from .catalog import ToolSpec
 
 
 FOUND_WAIT = 30  # seconds an initiative manager just started has to show up in Herdr
 
 
-class Messages(HubBase):
+class Messages(BusTools, HubBase):
     """Deliver and file messages between agents."""
 
     def _recipient(self, d: Directory, me: Agent, to: str) -> tuple[Agent | None, str]:
@@ -164,11 +165,12 @@ class Messages(HubBase):
         return [folder / "outbox" for folder in instance.initiative_managers(self.manager_home).values()]
 
     def read_messages(self, limit: int = 5) -> str:
-        files = sorted((p for box in self.boxes() if box.is_dir() for p in box.iterdir()
+        boxes = self.boxes() if self.manages or bus_listener(self) is None else []
+        files = sorted((p for box in boxes if box.is_dir() for p in box.iterdir()
                         if p.suffix == ".md" and not p.name.startswith(".")), key=lambda p: p.name, reverse=True)
-        if not files[:limit]:
-            return "no messages"
-        return "\n\n".join(f"## {p}\n{p.read_text(encoding='utf-8').strip()}" for p in files[:limit])
+        mailbox = [f"## {p}\n{p.read_text(encoding='utf-8').strip()}" for p in files[:limit]]
+        queue = self.bus_read_messages()
+        return "\n\n".join(queue + mailbox) or "no messages"
 
 
 def _copies_manager_message(sender: Agent, recipient: Agent) -> bool:
@@ -203,11 +205,15 @@ def specs(session: Messages) -> dict[str, ToolSpec]:
             "message is pushed (it has the hub) or typed, with session ids when known. Agents only: "
             "the shells and servers in a space are not listed."), _schema({}, []), session.list_agents),
     ]
-    if session.manages:
-        out += [
-            ("read_messages", "The newest mailbox entries sent to you, whole, newest first (the record of "
-                "what send delivered).",
-                _schema({"limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 5}}, []),
-                session.read_messages),
-        ]
+    listener = bus_listener(session)
+    if session.manages or listener is not None:
+        mailbox = "The newest mailbox entries sent to you, whole, newest first (the record of what send delivered)."
+        description = mailbox
+        props = {"limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 5}} if session.manages else {}
+        if listener is not None:
+            description = ("Take unread bus messages and signals, including quiet reports and briefing signals. "
+                           "Also show your open events without resolving them.")
+            if session.manages:
+                description += " Also show the newest mailbox entries (limit applies to those alone)."
+        out.append(("read_messages", description, _schema(props, []), session.read_messages))
     return _specs(out)

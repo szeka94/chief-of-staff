@@ -14,6 +14,7 @@ ORDER = (
     "answer",
     "attention",
     "read_messages",
+    "resolve",
     "status",
     "start",
     "stop",

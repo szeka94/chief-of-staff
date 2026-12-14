@@ -1,0 +1,267 @@
+{
+ "manager_channel": {
+  "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. The signals bus delivers through this hub. Use read_messages for waiting work and mailbox entries, and resolve for owned events. Do not start or re-arm signals.py --wait.",
+  "order": [
+   "send",
+   "list_agents",
+   "raise",
+   "answer",
+   "attention",
+   "read_messages",
+   "resolve",
+   "status",
+   "start",
+   "stop",
+   "restart",
+   "check",
+   "open_agent",
+   "read_agent",
+   "close_agent",
+   "new_initiative"
+  ],
+  "tools": [
+   {
+    "name": "read_messages",
+    "description": "Take unread bus messages and signals, including quiet reports and briefing signals. Also show your open events without resolving them. Also show the newest mailbox entries (limit applies to those alone).",
+    "inputSchema": {
+     "type": "object",
+     "properties": {
+      "limit": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 50,
+       "default": 5
+      }
+     },
+     "required": [],
+     "additionalProperties": false
+    }
+   },
+   {
+    "name": "resolve",
+    "description": "Resolve an owned signal event from the bus: handled (done), delegated (handed to a worker while you stay the owner), or passed (escalate to the next owner in the chain, or Attention at the end).",
+    "inputSchema": {
+     "type": "object",
+     "properties": {
+      "event": {
+       "type": "string",
+       "description": "Event id shown in the signal line (e.g. orders:ord_99)."
+      },
+      "outcome": {
+       "type": "string",
+       "enum": [
+        "handled",
+        "delegated",
+        "passed"
+       ],
+       "description": "How you are resolving this owned event."
+      },
+      "note": {
+       "type": "string",
+       "description": "One-line summary (required for handled and passed; optional for delegated)."
+      }
+     },
+     "required": [
+      "event",
+      "outcome"
+     ],
+     "additionalProperties": false
+    }
+   },
+   {
+    "name": "status",
+    "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents. Includes waiting work and open signal events.",
+    "inputSchema": {
+     "type": "object",
+     "properties": {
+      "initiative": {
+       "type": "string"
+      }
+     },
+     "required": [],
+     "additionalProperties": false
+    }
+   }
+  ]
+ },
+ "manager_without_channel": {
+  "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. The signals bus queues your work. Use read_messages for waiting work and mailbox entries, and resolve for owned events. Do not start or re-arm signals.py --wait.",
+  "order": [
+   "send",
+   "list_agents",
+   "raise",
+   "answer",
+   "attention",
+   "read_messages",
+   "resolve",
+   "status",
+   "start",
+   "stop",
+   "restart",
+   "check",
+   "open_agent",
+   "read_agent",
+   "close_agent",
+   "new_initiative"
+  ],
+  "tools": [
+   {
+    "name": "read_messages",
+    "description": "Take unread bus messages and signals, including quiet reports and briefing signals. Also show your open events without resolving them. Also show the newest mailbox entries (limit applies to those alone).",
+    "inputSchema": {
+     "type": "object",
+     "properties": {
+      "limit": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 50,
+       "default": 5
+      }
+     },
+     "required": [],
+     "additionalProperties": false
+    }
+   },
+   {
+    "name": "resolve",
+    "description": "Resolve an owned signal event from the bus: handled (done), delegated (handed to a worker while you stay the owner), or passed (escalate to the next owner in the chain, or Attention at the end).",
+    "inputSchema": {
+     "type": "object",
+     "properties": {
+      "event": {
+       "type": "string",
+       "description": "Event id shown in the signal line (e.g. orders:ord_99)."
+      },
+      "outcome": {
+       "type": "string",
+       "enum": [
+        "handled",
+        "delegated",
+        "passed"
+       ],
+       "description": "How you are resolving this owned event."
+      },
+      "note": {
+       "type": "string",
+       "description": "One-line summary (required for handled and passed; optional for delegated)."
+      }
+     },
+     "required": [
+      "event",
+      "outcome"
+     ],
+     "additionalProperties": false
+    }
+   },
+   {
+    "name": "status",
+    "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents. Includes waiting work and open signal events.",
+    "inputSchema": {
+     "type": "object",
+     "properties": {
+      "initiative": {
+       "type": "string"
+      }
+     },
+     "required": [],
+     "additionalProperties": false
+    }
+   }
+  ]
+ },
+ "initiative_manager": {
+  "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. The signals bus delivers through this hub. Use read_messages for waiting work and mailbox entries, and resolve for owned events. Do not start or re-arm signals.py --wait.",
+  "order": [
+   "send",
+   "list_agents",
+   "raise",
+   "answer",
+   "attention",
+   "read_messages",
+   "resolve",
+   "status",
+   "start",
+   "stop",
+   "restart",
+   "check",
+   "open_agent",
+   "read_agent",
+   "close_agent"
+  ],
+  "tools": [
+   {
+    "name": "read_messages",
+    "description": "Take unread bus messages and signals, including quiet reports and briefing signals. Also show your open events without resolving them. Also show the newest mailbox entries (limit applies to those alone).",
+    "inputSchema": {
+     "type": "object",
+     "properties": {
+      "limit": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 50,
+       "default": 5
+      }
+     },
+     "required": [],
+     "additionalProperties": false
+    }
+   },
+   {
+    "name": "resolve",
+    "description": "Resolve an owned signal event from the bus: handled (done), delegated (handed to a worker while you stay the owner), or passed (escalate to the next owner in the chain, or Attention at the end).",
+    "inputSchema": {
+     "type": "object",
+     "properties": {
+      "event": {
+       "type": "string",
+       "description": "Event id shown in the signal line (e.g. orders:ord_99)."
+      },
+      "outcome": {
+       "type": "string",
+       "enum": [
+        "handled",
+        "delegated",
+        "passed"
+       ],
+       "description": "How you are resolving this owned event."
+      },
+      "note": {
+       "type": "string",
+       "description": "One-line summary (required for handled and passed; optional for delegated)."
+      }
+     },
+     "required": [
+      "event",
+      "outcome"
+     ],
+     "additionalProperties": false
+    }
+   },
+   {
+    "name": "status",
+    "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop). Includes waiting work and open signal events.",
+    "inputSchema": {
+     "type": "object",
+     "properties": {
+      "initiative": {
+       "type": "string"
+      }
+     },
+     "required": [],
+     "additionalProperties": false
+    }
+   }
+  ]
+ },
+ "agent": {
+  "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself.",
+  "order": [
+   "send",
+   "list_agents",
+   "raise",
+   "answer",
+   "attention"
+  ],
+  "tools": []
+ }
+}

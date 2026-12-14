@@ -85,7 +85,8 @@ class HubBase:
         self.manager_home = home if self.inst.kind == "manager" else self.inst.parent
         self.place = place.current(self.manager_home)
         self.herdr = herdr if herdr is not None else Herdr(self.place)
-        me = self.place.terminal(me, os.environ)
+        env = os.environ
+        me = self.place.terminal(me, env)
         self.notify = notify or (lambda content, meta: None)
         self.sleep, self.clock, self.poll, self.now = sleep, clock, poll, now
         self.me, self.channel, self.opened_by = me, channel, opened_by
@@ -94,8 +95,9 @@ class HubBase:
         self.specialist: specialist_role.Identity | None = None
         hub.ROLE_MESSAGE_RULES.setdefault(hub.SPECIALIST, specialist_role.may_message)
         self.spool = spool or hub.Spool(hub.default_spool(self.place))
-        self.claude_session = os.environ.get("CLAUDE_CODE_SESSION_ID")
-        self.bridge_session = self.claude_session is None and os.environ.get("COS_HARNESS") == "pi"
+        self.session_home = env.get("MANAGER_HOME")
+        self.claude_session = env.get("CLAUDE_CODE_SESSION_ID")
+        self.bridge_session = self.claude_session is None and env.get("COS_HARNESS") == "pi"
         self.review_tool_enabled = self.bridge_session
         self.finished_reviews: set = set()       # immutable request ids that no longer need a timer
         self.registered_session: Optional[str] = None

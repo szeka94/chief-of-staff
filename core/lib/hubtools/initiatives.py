@@ -6,6 +6,7 @@ import io
 import os
 import tempfile
 import typing
+from functools import partial
 from pathlib import Path
 from typing import Callable, List, Optional
 
@@ -13,9 +14,10 @@ import initiative as ini_lib
 import paths
 from herdr import Herdr, HerdrError, Snapshot
 from hub import MANAGER, discover
-from overview import overview, specialist_status
+from overview import BusCounts, initiative_waiting, overview, specialist_status
 
 from .base import WORDS, HubBase, Refused, S, _schema, _specs, cos_cli
+from .bus_tools import bus_settings
 from .catalog import ToolSpec
 from .specialist_launch import enabled
 
@@ -52,7 +54,9 @@ class Initiatives(HubBase):
             initiative = initiative or self.inst.initiative
         name = self.mine(initiative) if initiative else None
         user_home = paths.user_home(os.environ) if enabled(self.manager_home) else None
-        return self.cos(lambda c: _status(c, name, user_home=user_home))
+        settings, home = bus_settings(self), self.manager_home
+        bus = partial(initiative_waiting, home, now=self.now(), settings=settings) if settings and home else None
+        return self.cos(lambda c: _status(c, name, user_home=user_home, bus=bus))
 
     def start(self, initiative: str, words: Optional[List[str]] = None) -> str:
         name = self.mine(initiative)
@@ -122,7 +126,9 @@ def _known_sessions(herdr: Herdr, home: Path, name: str) -> list[tuple[str, str]
     return [(a.tab, a.session) for a in agents if a.initiative == name and a.session]
 
 
-def _status(c: _StatusReader, name: str | None, *, user_home: Path | None) -> int:
+def _status(
+    c: _StatusReader, name: str | None, *, user_home: Path | None, bus: Callable[[str], BusCounts] | None,
+) -> int:
     names = [name] if name else ini_lib.names(c.home)
     if not names:
         c.say(f"cos: no initiative has an initiative.toml yet (in {c.home}/initiatives)")
@@ -142,6 +148,8 @@ def _status(c: _StatusReader, name: str | None, *, user_home: Path | None) -> in
         sessions = _known_sessions(c.herdr, c.home, name) if name and not ini.problems else []
         specialists = specialist_status(c.home, ini.name, user_home=user_home) if user_home is not None else ()
         view = overview(ini.name, declared, ini.problems, states, sessions=sessions, specialists=specialists)
+        if bus is not None:
+            view = view.with_bus(bus(ini.name))
         for line in view.lines(detailed=bool(name)):
             c.say(line)
     return 0
@@ -156,9 +164,11 @@ def specs(session: Initiatives) -> dict[str, ToolSpec]:
     out = []
     if session.manages:
         specialists = " Includes recorded specialist interfaces." if enabled(session.manager_home) else ""
+        bus = " Includes waiting work and open signal events." if bus_settings(session) is not None else ""
         out += [
             ("status", "Running parts and initiative.toml problems: one line per initiative, "
-                "or details for one initiative, including known session ids of live agents" + mine + "." + specialists,
+                "or details for one initiative, including known session ids of live agents" + mine + "."
+                + specialists + bus,
                 _schema({"initiative": S}, []), session.status),
             ("start", "Start an initiative's parts (cos run): only what isn't running, each part's needs first"
                 + mine + ".", _schema({"initiative": S, "words": WORDS}, ["initiative"]), session.start),

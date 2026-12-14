@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 import paths
 import place
 from bus import bookmarks, claims, proc, router, source_spec, tree, tree_loader
+from bus.connector import claim_lock
 from bus.entries import EventTrace, make_event, make_source
 from bus.event import Event, FactValue
 from bus.ingest import Ingest, Seen
@@ -295,10 +296,11 @@ class Service:
     def _finish(self, runner: Runner, counts: dict[str, int], settings: BusSettings) -> None:
         now = self.ctx.clock()
         up = bookmarks.live_listeners(self.folder / "listeners", now, import_module("hub").pid_alive)
-        records = self.log.read()
-        passed = claims.expire(claims.state(records), now=now, up=up, tz=self.ctx.tz, settings=settings)
-        for entry in passed:
-            self.log.append(entry)
+        with claim_lock(self.folder):
+            records = self.log.read()
+            passed = claims.expire(claims.state(records), now=now, up=up, tz=self.ctx.tz, settings=settings)
+            for entry in passed:
+                self.log.append(entry)
         self.log.compress_closed_months(now)
         states = {name: {k: v for k, v in row.items() if k != "bookmark"} for name, row in runner.states().items()}
         status = {

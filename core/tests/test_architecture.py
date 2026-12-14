@@ -39,6 +39,7 @@ PACKAGE_LAYERS: dict[str, dict[str, str]] = {
         "legacy_source": "logic",
         "ingest": "logic",
         "service": "service",
+        "connector": "service",
     },
     "checks": {"_discovery": "service", "loop_config": "logic", "machine": "logic", "signals_bus": "logic"},
     "commands": {"_discovery": "service"},

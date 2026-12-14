@@ -18,6 +18,7 @@ GOLDEN = Path(__file__).with_name("golden")
 CHANGED: list[str] = [
     "status", "open_agent",  # H2, H3, S6 (S6 only with a specialist store)
     "close_agent", "list_agents", "send", "raise",  # H3, H4, L2
+    "read_messages", "resolve",  # B7 (also status; only with the bus engine)
 ]
 
 
@@ -180,3 +181,22 @@ class Contract(Base):
         (self.home / "store" / "specialists").mkdir(parents=True)
         tools = self.catalog(self.hub(self.home, "t1"))
         self.assert_golden("specialist-jobs.json", [tool for tool in tools if tool["name"] in {"status", "open_agent"}])
+
+    def test_opted_in_bus(self) -> None:
+        """Snapshot the bus-only catalog and instructions for eligible and ineligible sessions."""
+        (self.home / "manager.toml").write_text('[signals]\nengine = "bus"\n', encoding="utf-8")
+        sessions = {
+            "manager_channel": self.hub(self.home, "t1"),
+            "manager_without_channel": self.hub(self.home, "t1", channel=False),
+            "initiative_manager": self.hub(self.shop, "t2"),
+            "agent": self.hub(self.shop, "t3", agent=True, opened_by="t2"),
+        }
+        shape = {}
+        for name, session in sessions.items():
+            catalog = self.catalog(session)
+            shape[name] = {
+                "instructions": cos_mcp.Server(session, out=io.StringIO()).instructions(),
+                "order": [tool["name"] for tool in catalog],
+                "tools": [tool for tool in catalog if tool["name"] in {"read_messages", "resolve", "status"}],
+            }
+        self.assert_golden("signals-bus.json", shape)

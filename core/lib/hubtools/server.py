@@ -17,6 +17,7 @@ from hub import INITIATIVE_MANAGER, MANAGER
 from .agents import Agents
 from .attention_tools import AttentionTools
 from .base import CODE, HubBase, Refused
+from .bus_tools import bus_instructions, bus_listener, bus_settings
 from .initiatives import Initiatives
 from .messages import Messages
 from .pi_permissions import PiPermissions
@@ -44,7 +45,9 @@ class Server:
         hub.dispatch.before_typed_review = self.announce_review_tool
         hub.notify = self.channel
         hub.verdict = self.permission
-        self.hub_signals = self.wants_signal_watch()
+        self.bus_session = bus_listener(hub) is not None
+        self.bus_signals = self.bus_session and bool(hub.channel)
+        self.hub_signals = bus_settings(hub) is None and self.wants_signal_watch()
         if self.hub_signals:
             self.signal_delivery = threading.Lock()
 
@@ -97,6 +100,8 @@ class Server:
                 "kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. "
                 "list_agents shows whom you may message, by id; send is the one way to reach them: never "
                 "type into another agent's terminal yourself.")
+        if bus_settings(self.hub) is not None:
+            return text + bus_instructions(self.hub)
         if self.hub.role == MANAGER:
             text += (" A message with a record file from an initiative manager is that initiative_report "
                      "(the signal skips what was delivered here). Initiative managers' reports are never "
@@ -202,10 +207,16 @@ class Server:
         except Exception as exc:  # a failed push leaves the batch pending; the hub still serves
             print(f"cos-mcp: signal watch stopped: {exc}", file=sys.stderr)
 
+    def _start_signal_worker(self, stop: threading.Event) -> threading.Thread:
+        target = self.hub.start_bus_connector if self.bus_signals else self.watch_signals
+        worker = threading.Thread(target=target, args=(stop,), daemon=True)
+        worker.start()
+        return worker
+
     def serve(self, lines) -> None:
         stop = threading.Event()
         threading.Thread(target=self.watch, args=(stop,), daemon=True).start()
-        watching_signals = False
+        worker = None
         try:
             for line in lines:
                 if not line.strip():
@@ -218,12 +229,13 @@ class Server:
                 reply = self.handle(msg) if isinstance(msg, dict) else None
                 if reply is not None:
                     self.write(reply)
-                if self.hub_signals and not watching_signals and self.ready.is_set():
-                    threading.Thread(target=self.watch_signals, args=(stop,), daemon=True).start()
-                    watching_signals = True
+                if (self.hub_signals or self.bus_signals) and worker is None and self.ready.is_set():
+                    worker = self._start_signal_worker(stop)
         finally:
             stop.set()
-            if watching_signals:
+            if worker is not None and self.bus_signals:
+                worker.join()
+            elif worker is not None:
                 with self.signal_delivery:
                     pass  # Finish saving a written batch without waiting for a source poll.
             if self.hub.channel:
@@ -246,8 +258,8 @@ def serve_session(h: Hub, me: str, make_server: Callable[[Hub], Server]) -> int:
             print(f"cos-mcp: registering {me}: {exc}", file=sys.stderr)
     try:
         server = make_server(h)
-        if server.hub_signals:
-            # Keep the wire separate from stdout used by sources and their subprocesses.
+        if server.hub_signals or server.bus_session:
+            # Keep the wire separate from sources and Attention dispatch.
             sys.stdout.flush()
             with os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding=sys.stdout.encoding,
                            errors=sys.stdout.errors) as out:

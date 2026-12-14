@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
+from bus import claims, waiting
+from bus.levels import BusSettings
+from bus.listeners import im
+from bus.log import Log
 from specialists import registry, store
 
 
@@ -20,6 +24,15 @@ class PartStatus:
 
 
 @dataclass(frozen=True)
+class BusCounts:
+    """Unread work and owned events still awaiting resolution."""
+
+    waiting: int
+    urgent: int
+    opened: int
+
+
+@dataclass(frozen=True)
 class Overview:
     """A snapshot of an initiative that needs no further probes to display."""
 
@@ -28,11 +41,16 @@ class Overview:
     problems: tuple[str, ...]
     sessions: tuple[tuple[str, str], ...] = ()
     specialists: tuple[str, ...] = ()
+    bus: BusCounts | None = None
 
     @property
     def running(self) -> int:
         """Count the declared parts known to be running."""
         return sum(part.state == "running" for part in self.parts)
+
+    def with_bus(self, counts: BusCounts) -> Overview:
+        """Include the bus counts in this initiative snapshot."""
+        return replace(self, bus=counts)
 
     def lines(self, *, detailed: bool) -> list[str]:
         """Show a summary, with individual part states and problems when requested."""
@@ -42,6 +60,10 @@ class Overview:
             counts += f" ({unknown} unknown)"
         health = f"{len(self.problems)} problem(s) in initiative.toml" if self.problems else "ok"
         lines = [f"{self.name} · {counts} · {health}"]
+        if self.bus is not None:
+            bus = self.bus
+            events = "event" if bus.opened == 1 else "events"
+            lines[0] += f" · {bus.waiting} waiting ({bus.urgent} urgent) · {bus.opened} open {events}"
         if self.specialists:
             lines.append(f"{self.name} · specialists: " + " · ".join(self.specialists))
         if detailed:
@@ -77,3 +99,13 @@ def specialist_status(home: Path, name: str, *, user_home: Path) -> tuple[str, .
         available = registry.availability(home, ref, cls, user_home=user_home)
         result.append(f"{cls} ok" if available.ok else f"{cls} unavailable ({available.reason})")
     return tuple(result)
+
+
+def initiative_waiting(home: Path, initiative: str, *, now: float, settings: BusSettings) -> BusCounts:
+    """Read unread queue counts and open claims without advancing the initiative's cursors."""
+    folder = home / ".signals" / "bus"
+    log = Log(folder / "log", lambda: now)
+    listener = im(initiative)
+    queue = waiting.waiting(log, folder / "bookmarks", listener, now=now, settings=settings)
+    opened = sum(claim.owner == listener for claim in claims.state(log.read()).values())
+    return BusCounts(len(queue.messages) + len(queue.signals), queue.urgent, opened)
