@@ -61,7 +61,7 @@ class LegacySourceTest(unittest.TestCase):
 
     def test_every_shipped_source_matches_direct_poll(self):
         files = sorted((CORE / "sources").glob("*.py"))
-        self.assertEqual(len(files), 12)
+        self.assertEqual(len(files), 13)
         (self.shop / "initiative.toml").write_text(
             '[loops.shop]\ncheck = "/bin/sh -c \'echo running\'"\n', encoding="utf-8"
         )
@@ -71,6 +71,21 @@ class LegacySourceTest(unittest.TestCase):
         self.assertIn("initiative_loops", {item.name for item in load_sources(CORE / "sources", home=self.shop)})
         for home, prefix in ((self.home, ""), (self.shop, "shop.")):
             self.check_home(files, home, prefix, specs)
+
+    def test_specialist_health_is_excluded_only_when_bundled(self):
+        bus_dir = self.home / ".signals/bus"
+        names = {item.name for item in load_all(self.home, CORE.parent, bus_dir)}
+        self.assertNotIn("specialist_health", names)
+        self.assertNotIn("shop.specialist_health", names)
+        programs = {}
+        for home, prefix in ((self.home, ""), (self.shop, "shop.")):
+            program = home / "sources" / "specialist_health.py"
+            program.parent.mkdir()
+            program.write_text("from watch import Source\nclass Local(Source):\n    pass\n", encoding="utf-8")
+            programs[prefix + program.stem] = program
+        specs = {item.name: item for item in load_all(self.home, CORE.parent, bus_dir)}
+        for name, program in programs.items():
+            self.assertEqual(specs[name].program, program)
 
     def test_installed_source_with_same_name_is_still_discovered(self):
         sources = self.shop / "sources"

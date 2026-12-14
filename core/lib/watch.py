@@ -172,9 +172,7 @@ def load_sources(*folders: Path, home: Optional[Path] = None,
                     files[path.name] = path
     sources: List[Source] = []
     for path in files.values():
-        if path.name == "initiative_loops.py" and not importlib.import_module("loops").source_enabled(
-            path, Path(lib).parent, home
-        ):
+        if not _source_enabled(path, Path(lib).parent, home):
             continue
         try:
             spec = importlib.util.spec_from_file_location(f"cos_source_{path.stem}", path)
@@ -204,6 +202,14 @@ def load_sources(*folders: Path, home: Optional[Path] = None,
     if dupes:
         raise ValueError(f"two sources share a name: {dupes}")
     return sources
+
+
+def _source_enabled(path: Path, core: Path, home: Path | None) -> bool:
+    if path.name == "initiative_loops.py":
+        return bool(importlib.import_module("loops").source_enabled(path, core, home))
+    if path.name == "specialist_health.py" and path.parent.resolve() == (core / "sources").resolve():
+        return bool(importlib.import_module("specialists.registry").health_enabled(home or core.parent))
+    return True
 
 
 @contextlib.contextmanager

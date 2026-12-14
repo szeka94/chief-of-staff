@@ -292,8 +292,8 @@ def _load_scope(ctx: _Scope) -> list[SourceSpec]:
     programs: dict[str, Path] = {}
     for folder in folders:
         for program in sorted(folder.glob("*.py")):
-            if program == folders[0] / "initiative_loops.py":
-                continue  # Bundled loop watch belongs to the initiative's classic watch.
+            if folder == folders[0] and program.name in {"initiative_loops.py", "specialist_health.py"}:
+                continue  # These bundled sources belong to the classic watch.
             if re.fullmatch(_STEM, program.stem):
                 programs[program.stem] = program
     specs = []

@@ -90,6 +90,7 @@ PACKAGE_LAYERS: dict[str, dict[str, str]] = {
         "decision": "logic",
         "registry": "service",
         "class_policy": "service",
+        "standing": "service",
     },
     "wiring": {
         "__init__": "model",

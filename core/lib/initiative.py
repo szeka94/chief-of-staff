@@ -30,6 +30,7 @@ import re
 import shlex
 import shutil
 import typing
+from collections.abc import Callable
 from importlib import import_module
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -277,7 +278,7 @@ def _dot_mcp(folder: Path) -> Dict[str, dict]:
     return servers if isinstance(servers, dict) else {}
 
 
-def load(home: Path, name: str) -> Initiative:
+def load(home: Path, name: str, *, add_parts: Callable[[Initiative], None] | None = None) -> Initiative:
     """The initiative as its file says; every mistake in `problems`. A missing file is a problem."""
     ini = Initiative(name, notes_folder(home, name))
     if not NAME.fullmatch(name):
@@ -314,17 +315,17 @@ def load(home: Path, name: str) -> Initiative:
     else:
         ini.mcp = dict(mcp)
 
+    _read_layout(raw, ini, add_parts)
+    _check_parts(ini)
+    return ini
+
+
+def _read_layout(raw: dict[str, object], ini: Initiative, add_parts: Callable[[Initiative], None] | None) -> None:
     parts = raw.get("parts", {})
     if not isinstance(parts, dict):
         ini.problem("parts must be a table")
         parts = {}
-    if not parts:
-        ini.problem("no parts yet: add one under [parts]")
-    for pname, praw in parts.items():
-        if not NAME.fullmatch(pname):
-            ini.problem(f"parts.{pname}: use letters, digits, - and _")
-            continue
-        ini.parts[pname] = _part(pname, praw, ini)
+    _load_parts(parts, ini, add_parts)
 
     profiles = raw.get("profiles", {})
     if not isinstance(profiles, dict):
@@ -341,8 +342,18 @@ def load(home: Path, name: str) -> Initiative:
                 ini.problem(f"profiles.{prof}: no part {m!r}")
         ini.profiles[prof] = [m for m in members if m in ini.parts]
 
-    _check_parts(ini)
-    return ini
+
+def _load_parts(parts: dict[str, object], ini: Initiative, add_parts: Callable[[Initiative], None] | None) -> None:
+    for pname, praw in parts.items():
+        if not NAME.fullmatch(pname):
+            ini.problem(f"parts.{pname}: use letters, digits, - and _")
+            continue
+        ini.parts[pname] = _part(pname, praw, ini)
+
+    if add_parts is not None:
+        add_parts(ini)
+    if not parts and not ini.parts:
+        ini.problem("no parts yet: add one under [parts]")
 
 
 def _check_top(raw: dict[str, object], ini: Initiative) -> None:

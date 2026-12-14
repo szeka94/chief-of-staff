@@ -346,3 +346,54 @@ def _home_command(home: Path, command: Command, run: Run) -> tuple[bool, str]:
     if action == "suspend":
         return True, _suspend(home, name, ref)
     raise ValueError(f"unknown specialist command: {action}")
+
+
+def _approved_names(home: Path, ref: HomeRef) -> tuple[str, ...]:
+    names = []
+    for path in sorted(store.home_specialists_dir(home, ref).glob("*/onboarding.json")):
+        name = path.parent.name
+        try:
+            record = _read(store.instance_onboarding(home, ref, name), name, ref)
+        except (OSError, ValueError, RecursionError):
+            continue
+        if record.get("state") in ("onboarded", "suspended") and _approved(record):
+            names.append(name)
+    return tuple(names)
+
+
+def approved_instances(home: Path, ref: HomeRef | None = None) -> tuple[tuple[HomeRef, str], ...]:
+    """List approved home records, including suspensions, without inspecting the classes."""
+    refs = (ref,) if ref is not None else (HomeRef.owner(), *store.initiative_refs(home))
+    return tuple((target, name) for target in refs for name in _approved_names(home, target))
+
+def health_enabled(home: Path) -> bool:
+    """Register the bundled source only when its selected scope has an approved record."""
+    try:
+        root, ref = store.health_scope(home)
+        return bool(approved_instances(root, ref))
+    except (OSError, ValueError):
+        return False
+
+
+def standing_class(home: Path, name: str) -> SpecialistClass | None:
+    """Identify standing session classes without implying they are available."""
+    cls = manifest.load(store.class_dir(home, name)).specialist
+    return cls if cls is not None and cls.mode == "session" and cls.lifetime == "standing" else None
+
+
+def listeners(home: Path, *, user_home: Path | None = None) -> tuple[str, ...]:
+    """Name available standing listeners; owner instances have no initiative branch."""
+    return tuple(
+        f"specialist.{ref.initiative}.{name}"
+        for ref, name in approved_instances(home)
+        if not ref.is_owner and standing_class(home, name) and availability(home, ref, name, user_home=user_home).ok
+    )
+
+
+def validate_listener(home: Path, listener: str, branch: str, *, user_home: Path | None = None) -> str | None:
+    """Return a problem unless the address names an available standing specialist in this branch."""
+    if not branch or not listener.startswith(f"specialist.{branch}."):
+        return f"{listener!r} is only allowed inside its own initiative's branch"
+    if listener not in listeners(home, user_home=user_home):
+        return f"{listener!r} is not an available standing specialist"
+    return None

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from importlib import import_module
 from pathlib import Path
 from typing import Literal
 
@@ -234,3 +235,25 @@ def transcripts_dir(home: Path, ref: HomeRef, name: str) -> Path:
 def job_transcripts(home: Path, ref: HomeRef, name: str, job: str) -> Path:
     """Return the archived transcripts directory for a specialist job."""
     return transcripts_dir(home, ref, name) / _check_name(job, "job")
+
+
+def standing_record(home: Path, ref: HomeRef, name: str) -> Path:
+    """Return the durable record of the standing tab expected to be live."""
+    return instance_dir(home, ref, name) / "standing.json"
+
+
+def initiative_refs(home: Path) -> tuple[HomeRef, ...]:
+    """Find the named initiative homes in this portfolio."""
+    return tuple(
+        HomeRef.for_initiative(path.parent.name)
+        for path in sorted((home / "initiatives").glob("*/initiative.toml"))
+        if _NAME_RE.fullmatch(path.parent.name)
+    )
+
+
+def health_scope(home: Path) -> tuple[Path, HomeRef | None]:
+    """Look up the portfolio and optional initiative of the selected watch home."""
+    loaded = import_module("instance").load(home)
+    if loaded.scope and loaded.parent is not None:
+        return Path(loaded.parent), HomeRef.for_initiative(loaded.scope)
+    return home, None

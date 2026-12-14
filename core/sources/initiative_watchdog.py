@@ -43,10 +43,14 @@ from typing import Dict, List, Optional
 
 import harness
 import instance
+import place
+from herdr import Herdr, HerdrError, Snapshot
 from hubtools.message_activity import latest_writes, report_times
+from specialists import standing
 from watch import IMPORTANT, INFO, Signal, Source
 
 HC_TIMEOUT = 10
+_STANDING = "specialist.parts"
 ENTRY = re.compile(r"(?m)^\s*(?:[-*]\s*)?\d{1,2}:\d{2}\s")   # a journal line: `HH:MM [tag] …`
 
 
@@ -131,7 +135,7 @@ class InitiativeWatchdog(Source):
             return []
         managers = instance.initiative_managers(inst.home)
         if not managers:
-            return []
+            return self._specialists(inst.home, memory)
         now = time.time()
         sessions = self.sessions()
         messages = latest_writes(inst.home, time.time) if instance.message_mode(inst.home) == "log" else None
@@ -169,6 +173,40 @@ class InitiativeWatchdog(Source):
             signals.append(Signal(
                 "initiative_silent", f"{name}'s initiative manager: {never}; {state} · {folder}",
                 f"{look}; until it is back, {name}'s signals are yours", tag=name, level=IMPORTANT))
-        for gone in set(memory) - set(managers):
+        for gone in set(memory) - set(managers) - {_STANDING}:
             del memory[gone]
-        return signals
+        return signals + self._specialists(inst.home, memory)
+
+    def _specialists(self, home: Path, memory: dict) -> list[Signal]:
+        tracked = standing.tracked(home)
+        if not tracked:
+            memory.pop(_STANDING, None)
+            return []
+        herdr = Herdr(place.current(home))
+        if not herdr.available():
+            return []
+        try:
+            snap = herdr.snapshot()
+        except HerdrError:
+            return []
+        return _standing_changes(tracked, snap, memory.setdefault(_STANDING, {}))
+
+
+def _standing_changes(tracked: dict[tuple[str, str], str], snap: Snapshot, memory: dict) -> list[Signal]:
+    signals = []
+    current = {}
+    for (scope, name), terminal in tracked.items():
+        label = f"{scope or 'owner'} {name}"
+        key = f"{scope}/{name}"
+        live = harness.is_agent(snap.live.get(terminal, {}).get("agent"))
+        current[key] = live
+        if live == memory.get(key, True):
+            continue
+        if live:
+            signals.append(Signal("specialist_up", f"{label}: running again", tag=scope, level=INFO))
+        else:
+            signals.append(Signal("specialist_down", f"{label}: its standing session ended",
+                                  f"Check the specialist and start it with cos run {label}", tag=scope))
+    memory.clear()
+    memory.update(current)
+    return signals

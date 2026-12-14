@@ -54,6 +54,7 @@ from checks import _discovery
 from commands import _discovery as command_discovery
 from herdr import Herdr, HerdrError, Snapshot, clean_env, pass_channels_warning  # noqa: E402
 from initiative import Initiative, Part  # noqa: E402
+from specialists import standing
 
 CODE = paths.ROOT
 HOME: Path | None = None
@@ -121,6 +122,8 @@ class Cos:
 
     def state(self, ini: Initiative, part: Part, snap: Optional[Snapshot]) -> Tuple[str, str]:
         """(running | stopped | unknown, a few words on why)."""
+        if part.kind == "specialist":
+            return standing.state(self, ini, part, snap)
         if not part.in_tab:
             return (RUNNING if self.up(part) else STOPPED), "its up check"
         if snap is None:
@@ -168,7 +171,7 @@ class Cos:
         return True
 
     def load(self, name: str) -> Optional[Initiative]:
-        ini = ini_lib.load(self.home, name)
+        ini = standing.load(self.home, name)
         if ini.problems:
             self.say(f"cos: {name}: initiative.toml has {len(ini.problems)} problem(s); nothing done:")
             for p in ini.problems:
@@ -181,7 +184,7 @@ class Cos:
     def status(self, name: Optional[str]) -> int:
         if name:
             return self.status_one(name)
-        names = ini_lib.names(self.home)
+        names = standing.names(self.home)
         if not names:
             self.say(f"cos: no initiative has an initiative.toml yet (in {self.home}/initiatives)")
             return 0
@@ -193,7 +196,7 @@ class Cos:
                 self.say(f"cos: Herdr: {exc}")
         width = max(len(n) for n in names)
         for n in names:
-            ini = ini_lib.load(self.home, n)
+            ini = standing.load(self.home, n)
             if ini.problems:
                 self.say(f"{n:<{width}}  {len(ini.problems)} problem(s) in initiative.toml: cos check {n}")
                 continue
@@ -205,7 +208,7 @@ class Cos:
         return 0
 
     def status_one(self, name: str) -> int:
-        ini = ini_lib.load(self.home, name)
+        ini = standing.load(self.home, name)
         if ini.problems:
             self.say(f"{name}: {len(ini.problems)} problem(s) in initiative.toml: cos check {name}")
             return 0
@@ -264,7 +267,7 @@ class Cos:
                     self.say(f"{name} {part.name}: not started, it may be running: {why}")
                     failed.append(part.name)
                     continue
-                ok = self.start_tab(ini, part, snap) if part.in_tab else self.start_command(name, part)
+                ok = self.start_part(ini, part, snap)
             except HerdrError as exc:
                 self.say(f"{name} {part.name}: Herdr: {exc}")
                 ok = False
@@ -274,6 +277,17 @@ class Cos:
             if not ok:
                 failed.append(part.name)
         return 1 if failed else 0
+
+    def start_part(self, ini: Initiative, part: Part, snap: Snapshot | None) -> bool:
+        """Dispatch the part to its registered launcher."""
+        if part.kind == "specialist":
+            return standing.start(self, ini, part, self.standing_context())
+        return self.start_tab(ini, part, snap) if part.in_tab else self.start_command(ini.name, part)
+
+    def standing_context(self) -> standing.LaunchContext:
+        """Pass machine defaults to the opted-in standing launcher."""
+        return standing.LaunchContext(CODE, paths.user_home(os.environ), os.environ,
+                                      datetime.datetime.now(datetime.timezone.utc))
 
     def start_command(self, name: str, part: Part) -> bool:
         self.say(f"{name} {part.name}: starting: {part.run}")
@@ -428,13 +442,11 @@ class Cos:
 
     def restart(self, name: Optional[str], words: List[str], session: str = "", when_idle: bool = False,
                 force: bool = False) -> int:
-        """Close an initiative manager's tab (name None: the manager's) and open it again with
-        `--resume <session>`, so it comes back with new tools and skills, and its context.
-
-        The session id is the one its hub registered on its terminal (`cos.session`), or --session.
-        Run from inside that very session (its terminal is `me`), the restart would kill its own
-        caller mid-call: it starts a copy of itself detached instead, which waits until the
-        session's turn has ended (--when-idle) and then restarts it."""
+        """Resume a manager's conversation (detach if self), or start a new standing job."""
+        handled = standing.restart(self, name, words, self.standing_context,
+                                   options=standing.RestartOptions(session, when_idle, force))
+        if handled is not None:
+            return handled
         target = self.restart_target(name, words)
         if target is None:
             return 1
@@ -685,6 +697,8 @@ class Cos:
         return 1 if failed else 0
 
     def stop_part(self, ini: Initiative, part: Part, force: bool) -> bool:
+        if part.kind == "specialist":
+            return standing.stop(self, ini, part, force=force)
         label = f"{ini.name} {part.name}"
         if not part.in_tab:
             if not self.up(part):
