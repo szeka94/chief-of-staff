@@ -76,6 +76,19 @@ function ago(stamp) {
   return "now";
 }
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// The stamp itself, short: "16:43" today, "Dec 11 16:43" this year, "Dec 11 2025" before.
+function when(stamp) {
+  const t = new Date(Date.parse(stamp));
+  if (!stamp || Number.isNaN(t.getTime())) return "";
+  const now = new Date();
+  const hm = `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
+  const day = `${MONTHS[t.getMonth()]} ${t.getDate()}`;
+  if (t.toDateString() === now.toDateString()) return hm;
+  return t.getFullYear() === now.getFullYear() ? `${day} ${hm}` : `${day} ${t.getFullYear()}`;
+}
+
 function findNode(node, id) {
   if (!node || typeof node !== "object") return null;
   if (node.id === id) return node;
@@ -845,7 +858,7 @@ export default class Attention extends View {
       .child(this.kind(i.kind, t, true))
       .child(div().flex_1().min_w(0).truncate().text_color(i.error ? t.blocked : t.foreground)
         .child(i.error ? `unreadable: ${i.error}` : i.title))
-      .child(div().flex_none().text_size(11.5).text_color(t.dim).child(ago(i.updated)));
+      .child(div().flex_none().text_size(11.5).text_color(t.dim).child(when(i.updated)));
   }
 
   // --- the pane --------------------------------------------------------------------------------------
@@ -877,7 +890,8 @@ export default class Attention extends View {
       return v_flex().p(24).gap(8).child(div().text_color(t.dim).child("Reading the item…"))
         .when(Boolean(this.flash?.error), (el) => el.child(div().text_color(t.blocked).child(this.flash.text)));
     }
-    const who = [d.raised_by_desc || d.raised_by, ago(d.created) && `raised ${ago(d.created)} ago`]
+    const who = [d.raised_by_desc || d.raised_by, when(d.created) && `raised ${when(d.created)} (${ago(d.created) === "now" ? "just now" : `${ago(d.created)} ago`})`,
+      d.updated && d.updated !== d.created && `updated ${when(d.updated)}`]
       .filter(Boolean).join(" · ");
     const badge = this.badge(d, t);
     const v = d.updated || "";

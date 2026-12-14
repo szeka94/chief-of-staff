@@ -17,7 +17,7 @@ the agent that raised it.
    between Spaces and Agents, that looks and behaves like Agents. Its heading says "Attention" and
    how many items are open, with a dot that is red while any are. Below it, the items grouped by
    initiative, the group with the newest item first; a click on a group's name folds it (each
-   group's fold is remembered). Each row is the item's kind, its title and its age. The row of the
+   group's fold is remembered). Each row is the item's kind, its title and when it was last updated (a time today, a date before). The row of the
    item the pane shows is highlighted. In a folded sidebar (a rail) it is the dot and the count. The
    command palette's "Attention" opens the pane on the newest item, or closes it. (Earlier releases
    had a column of the items at the right of the window, then a button at the top right that
@@ -45,7 +45,8 @@ the agent that raised it.
    marked "answered elsewhere", with one button to the next item (or Close). An empty queue never
    leaves an empty pane: the palette's toggle doesn't open one, and a pane drawn with nothing to
    show closes. "Nothing needs you" is the section's empty state.
-6. **The item.** A header (kind, initiative, who raised it, how long ago); what it is about, what to
+6. **The item.** A header (kind, initiative, who raised it, when: date, time and how long ago, and
+   when it was last updated); what it is about, what to
    decide, the recommendation; the options and questions as buttons (one row per question) and a
    free-text box where the item allows one; the item's Markdown body, rendered; the file it points
    at, below (Markdown rendered, HTML as text, code highlighted, a log as its last lines with the
