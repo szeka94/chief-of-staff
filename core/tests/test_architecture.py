@@ -73,6 +73,15 @@ PACKAGE_LAYERS: dict[str, dict[str, str]] = {
         "interface": "logic",
         "registry": "service",
     },
+    "wiring": {
+        "__init__": "model",
+        "prefix": "model",
+        "items": "store",
+        "install_links": "logic",
+        "machine_files": "logic",
+        "panel": "logic",
+        "machine_wiring": "service",
+    },
 }
 # Discovered tool and command modules are logic unless declared otherwise.
 _PACKAGE_DEFAULT_LAYERS = {"hubtools": "logic", "commands": "logic"}
