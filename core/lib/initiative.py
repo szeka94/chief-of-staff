@@ -29,6 +29,8 @@ import os
 import re
 import shlex
 import shutil
+import typing
+from importlib import import_module
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -36,13 +38,16 @@ import harness
 import instance
 import toml_lite
 
+if typing.TYPE_CHECKING:
+    from loops import Loop
+
 FILE = "initiative.toml"
 MANAGER = "manager"            # the one fixed part name: the initiative manager, always tab 1
 DEFAULT = "default"            # the profile `run` and `stop` use with no words
 WAIT = 60                      # default seconds `up` may take after `run`
 NAME = re.compile(r"[A-Za-z0-9_-]+")
 TOP_KEYS = ("folder", "repos", "space", "space_by", "launcher", "env", "parts", "profiles", "mcp",
-            "harness", "model")
+            "harness", "model", "loops")
 COMMAND_KEYS = ("run", "up", "stop", "wait", "tab", "folder", "env", "needs")
 AGENT_KEYS = ("launcher", "prompt", "task", "mcp", "tab", "folder", "env", "needs", "resume", "harness", "model")
 
@@ -94,6 +99,7 @@ class Initiative:
         self.parts: Dict[str, Part] = {}
         self.profiles: Dict[str, List[str]] = {}
         self.mcp: Dict[str, dict] = {}
+        self.loops: dict[str, Loop] = {}
         self.problems: List[str] = []
 
     def problem(self, text: str) -> None:
@@ -285,9 +291,7 @@ def load(home: Path, name: str) -> Initiative:
     except ValueError as exc:
         ini.problem(f"{ini.path}: {exc}")
         return ini
-    for key in raw:
-        if key not in TOP_KEYS:
-            ini.problem(f"{key}: unknown key (known: {', '.join(TOP_KEYS)})")
+    _check_top(raw, ini)
     if raw.get("folder"):
         ini.folder = _path(_string(raw, "folder", "", ini), ini.notes)
     if not ini.folder.is_dir():
@@ -339,6 +343,16 @@ def load(home: Path, name: str) -> Initiative:
 
     _check_parts(ini)
     return ini
+
+
+def _check_top(raw: dict[str, object], ini: Initiative) -> None:
+    for key in raw:
+        if key not in TOP_KEYS:
+            known = TOP_KEYS if "loops" in raw else TOP_KEYS[:-1]
+            ini.problem(f"{key}: unknown key (known: {', '.join(known)})")
+    if "loops" in raw:
+        ini.loops, problems = import_module("loops").parse(raw["loops"])
+        ini.problems.extend(problems)
 
 
 def _check_parts(ini: Initiative) -> None:

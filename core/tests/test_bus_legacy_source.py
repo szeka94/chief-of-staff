@@ -61,10 +61,24 @@ class LegacySourceTest(unittest.TestCase):
 
     def test_every_shipped_source_matches_direct_poll(self):
         files = sorted((CORE / "sources").glob("*.py"))
-        self.assertEqual(len(files), 11)
+        self.assertEqual(len(files), 12)
+        (self.shop / "initiative.toml").write_text(
+            '[loops.shop]\ncheck = "/bin/sh -c \'echo running\'"\n', encoding="utf-8"
+        )
         specs = {item.name: item for item in load_all(self.home, CORE.parent, self.home / ".signals/bus")}
+        self.assertNotIn("initiative_loops", specs)
+        self.assertNotIn("shop.initiative_loops", specs)
+        self.assertIn("initiative_loops", {item.name for item in load_sources(CORE / "sources", home=self.shop)})
         for home, prefix in ((self.home, ""), (self.shop, "shop.")):
             self.check_home(files, home, prefix, specs)
+
+    def test_installed_source_with_same_name_is_still_discovered(self):
+        sources = self.shop / "sources"
+        sources.mkdir()
+        program = sources / "initiative_loops.py"
+        program.write_text("from watch import Source\nclass Shop(Source):\n    pass\n", encoding="utf-8")
+        specs = {item.name: item for item in load_all(self.home, CORE.parent, self.home / ".signals/bus")}
+        self.assertEqual(specs["shop.initiative_loops"].program, program)
 
     def check_home(self, files, home, prefix, specs):
         with patch.dict(os.environ, self.env, clear=True):

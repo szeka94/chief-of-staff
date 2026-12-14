@@ -25,3 +25,14 @@
 
 [profiles]
 # default = ["services", "agent"]
+
+# Opt in to loop watch in this initiative manager's home. Relative paths are from this folder.
+# [loops.shop]
+# socket = "shop.sock"             # process-compose Unix socket
+# gate = "shop-secrets"            # optional; name the gate if this loop has one
+# waiting_after = 60               # seconds of observed startup or blocked gate before waiting
+# Or define a check instead of the three settings above. It must exit 0 and print exactly one
+# of: running, starting, waiting, off, stopped, down, disabled. Arguments are split as words;
+# use a script for shell syntax. Keep it read-only. cos check only validates the table.
+# [loops.blog]
+# check = "./blog-check"

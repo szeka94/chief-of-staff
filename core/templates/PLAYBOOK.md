@@ -140,6 +140,16 @@ initiative) or the manager is down. The line says why and the tab's last lines.
 - **Reaches {{owner}}:** in the briefing when `cos run` brought it back; at once, in one line with what
   the tab shows, when it didn't (a broken launcher is theirs to fix).
 
+## loop_waiting (important) · loop_off (important) · loop_back (info)
+Sent by the initiative manager's `initiative_loops` source only for processes in its
+`initiative.toml` `[loops]` table. A loop is waiting on startup or a gate, stopped unexpectedly,
+or running again after a problem. A stack that is down, a disabled process, and a last log line
+with `[stop]` are intended stops, not outages. The source never starts or stops a loop.
+- **Do:** check the stack and the loop's last log line. For `loop_waiting`, check the gate if there
+  is one; for `loop_off`, find out why the process exited. Act within your authority; send a
+  blocker that needs help to the manager. For `loop_back`, record the recovery in the briefing.
+- **Reaches {{owner}}:** through the manager, only when they must act.
+
 <!-- Copy this block for each kind:
 
 ## <kind> (<level>)

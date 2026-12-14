@@ -39,7 +39,9 @@ class MigrationRecommendationsTests(unittest.TestCase):
                         ask_id=data["id"],
                     )
                 )
-        self.assertEqual(len(expected), 4)
+        self.assertEqual(
+            [ask["id"] for ask in expected], ["space-by", "approval-relay", "attention", "hub-signals", "loop-watch"]
+        )
         self.assertEqual(actual, expected)
 
     def test_only_asks_reach_recommend(self) -> None:

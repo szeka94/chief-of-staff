@@ -155,14 +155,10 @@ def render(record: dict) -> str:
 
 def load_sources(*folders: Path, home: Optional[Path] = None,
                  log: Optional[Callable[[str], None]] = None) -> List[Source]:
-    """One instance of every Source subclass defined in each folder's *.py (files starting with _
-    skipped; a folder that doesn't exist is skipped too).
+    """Load Source subclasses from public Python files in the folders that exist.
 
-    Folders are given in order, defaults first (`core/sources/`, then the fork's `sources/`): a file
-    in a later folder replaces the earlier folder's file of the same name, so a fork overrides a
-    default source by writing its own file of that name (an empty one turns it off). Two sources
-    with the same name that are not overridden this way still raise. The hub supplies its session's
-    home to sources that accept one and logs a broken source file rather than losing the watch.
+    A later file overrides one of the same name (an empty file turns it off). Duplicate source
+    names otherwise raise. The hub passes its home to sources that accept one and logs broken files.
     """
     lib = str(Path(__file__).resolve().parent)
     if lib not in sys.path:
@@ -176,6 +172,10 @@ def load_sources(*folders: Path, home: Optional[Path] = None,
                     files[path.name] = path
     sources: List[Source] = []
     for path in files.values():
+        if path.name == "initiative_loops.py" and not importlib.import_module("loops").source_enabled(
+            path, Path(lib).parent, home
+        ):
+            continue
         try:
             spec = importlib.util.spec_from_file_location(f"cos_source_{path.stem}", path)
             module = importlib.util.module_from_spec(spec)

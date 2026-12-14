@@ -127,5 +127,7 @@ class MigrationTests(unittest.TestCase):
     def test_shipped_recommendations_are_legacy_asks(self) -> None:
         steps = list(migrations.load(CORE.parent))
         legacy = [step for step in steps if step.version == "0.0.0"]
-        self.assertEqual([step.id for step in legacy], ["space-by", "approval-relay", "attention", "hub-signals"])
+        self.assertEqual(
+            [step.id for step in legacy], ["space-by", "approval-relay", "attention", "hub-signals", "loop-watch"]
+        )
         self.assertTrue(all(step.kind == "ask" and step.done_when and not step.apply for step in legacy))
