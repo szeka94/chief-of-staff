@@ -14,23 +14,28 @@ import shlex
 import tempfile
 import uuid
 from collections import Counter
+from collections.abc import Callable, Collection, Sequence
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, Optional
 
 import attention
 import initiative
 from hub import SERVER
+from specialists import decision
 
 DEFAULTS = Path(__file__).resolve().parents[1] / "templates" / "policy-defaults.json"
-ROLES = ("initiative-manager", "agent", "ticket-agent")
+_LEGACY_ROLES = ("initiative-manager", "agent", "ticket-agent")
+SPECIALIST = "specialist"
+ROLES = (*_LEGACY_ROLES, SPECIALIST)
 KINDS = ("allow", "ask", "deny")
 TOOLS = dict(bash="Bash", read="Read", edit="Edit", write="Write", grep="Grep", find="Glob", ls="LS")
 READS = ("Read", "Grep", "Glob", "LS")
 WRITES = ("Edit", "Write")
 NAME = re.compile(r"[A-Za-z0-9_-]+")
 SCOPES = ("once", "task", "always")
-ASK_OWNER = "needs the owner each time"
+ASK_OWNER = decision.ASK_OWNER
 PANEL_SECRET = "the Attention panel's token is not available to agents"
 OWNER_GRANT_MINUTES = 10
 RECORD_ID = re.compile(r"[dr]-[0-9a-f]{32}")
@@ -89,7 +94,7 @@ def _validate(data: dict) -> dict:
     if type(data.get("version")) is not int or data["version"] != 1:
         raise ValueError("policy version must be 1")
     for key, value in data.items():
-        if key in ROLES:
+        if key in _LEGACY_ROLES:
             if not isinstance(value, dict) or set(value) - set(KINDS):
                 raise ValueError(f"{key}: use allow, ask and deny lists")
             lists = value.values()
@@ -148,7 +153,7 @@ def show(home: Path, name: str) -> dict:
     local, defaults = _local(home, name), _defaults(home)
     return {"version": 1, **{role: {kind: list(dict.fromkeys(_rules(local, role, kind) +
                                                             _rules(defaults, role, kind))) for kind in KINDS}
-                              for role in ROLES},
+                              for role in _LEGACY_ROLES},
             "im_may_grant": local.get("im_may_grant", []), "grants": local.get("grants", [])}
 
 
@@ -521,8 +526,54 @@ def _result(decision: str, rule: str, reason: str) -> dict:
             "denial": f"d-{uuid.uuid4().hex}" if decision == "deny" else ""}
 
 
+_Owner = tuple[Path, str, str, str, str, Path, Path, tuple, dict, dt.datetime, Optional[Path]]
+
+
+def _legacy_allows(default: list, tool: Tool, cwd: Path, ini: initiative.Initiative, *, role: str) -> list:
+    if not tool.server:
+        return default
+    if role == "initiative-manager":
+        manager = ini.parts.get(initiative.MANAGER)
+        local_servers: Collection[str] = manager.mcp if manager else ()
+    else:
+        local_servers = set(mcp_servers(cwd / ".mcp.json")) | set(mcp_servers(ini.folder / ".mcp.json"))
+    return [*default, f"mcp__{tool.server}__*"] if tool.server in local_servers else default
+
+
+def _legacy_rules(defaults: dict, local: dict, owner: _Owner, tool: Tool, *,
+                  ini: initiative.Initiative) -> decision.Rules:
+    home, name, role, agent, session, cwd, _, _, call, now, _ = owner
+    def allowances() -> tuple[list, list]:
+        active = [g for g in local.get("grants", []) if _for_session(g, role, agent, session, now)]
+        allow = [g["rule"] for g in active if "call" not in g] + _rules(local, role, "allow")
+        return allow, _legacy_allows(_rules(defaults, role, "allow"), tool, cwd, ini, role=role)
+
+    def once() -> str:
+        if any("call" in g and "mac" not in g and _for_session(g, role, agent, session, now)
+               for g in local.get("grants", [])):
+            return _use_once(home, name, role, agent, session, call_key(cwd, call), now)
+        return ""
+
+    return decision.Rules(_rules(local, role, "deny") + _rules(defaults, role, "deny"),
+                  _rules(local, role, "ask") + _rules(defaults, role, "ask"), allowances, once)
+
+
+def _specialist_rules(source: decision.ClassRules, local: dict, owner: _Owner, tool: Tool) -> decision.Rules:
+    _, name, role, agent, session, _, _, _, _, now, _ = owner
+
+    def allowances() -> tuple[Sequence[str], Sequence[str]]:
+        grants = tuple(g["rule"] for g in local.get("grants", []) if agent and g["agent"] == agent and
+                       "call" not in g and _for_session(g, role, agent, session, now)
+                       and source.covers_grant(g["rule"]))
+        return grants + source.allow, ()
+
+    return decision.Rules(source.deny, source.ask, allowances, only=source.only_for(tool.name), label=name)
+
+
 def check(home: Path, name: str, role: str, call: dict, *, cwd: Path, user_home: Path,
-          servers: tuple = (), agent: str = "", session: str = "", now=None, panel_token_path: Path = None) -> dict:
+          servers: tuple = (), agent: str = "", session: str = "", now: dt.datetime | None = None,
+          panel_token_path: Path | None = None,
+          rule_source: Callable[[], decision.ClassRules] | None = None) -> dict:
     """Check {tool, input}; cwd and the server names come from the session, not the tool input."""
     if not isinstance(call, dict) or not isinstance(call.get("tool"), str) or not isinstance(call.get("input"), dict):
         raise ValueError("a call needs a tool name and an input object")
@@ -552,54 +603,38 @@ def check(home: Path, name: str, role: str, call: dict, *, cwd: Path, user_home:
             if _use_owner_grant(*owner):
                 return _result("allow", rule, "one-call grant from the owner")
             return _result("deny", rule, reason)
-    local, defaults = _local(home, name), _defaults(home)
-    # 3. A deny in either file wins over ask, grants and allow.
-    for rule in _rules(local, role, "deny") + _rules(defaults, role, "deny"):
-        if any(_matches(rule, tool, part, cwd, user_home, "deny", servers) for part in parts):
-            return _result("deny", rule, "denied by policy")
-    # 4. A signed grant for a call not on the never-list still cannot override deny.
-    if _use_owner_grant(*owner, local=local):
-        return _result("allow", "owner", "one-call grant from the owner")
-    # 5. An ask on any part requires the owner's exact-call approval, even with a broad allow.
-    for rule in _rules(local, role, "ask") + _rules(defaults, role, "ask"):
-        if any(_matches(rule, tool, part, cwd, user_home, "ask", servers) for part in parts):
-            return _result("deny", rule, ASK_OWNER)
-    active = [g for g in local.get("grants", []) if _for_session(g, role, agent, session, now)]
-    grants = [g["rule"] for g in active if "call" not in g]
-    allow = _rules(local, role, "allow")
-    default = _rules(defaults, role, "allow")
-    if tool.server:
-        if role == "initiative-manager":
-            manager = ini.parts.get(initiative.MANAGER)
-            local_servers = manager.mcp if manager else ()
-        else:
-            local_servers = set(mcp_servers(cwd / ".mcp.json")) | set(mcp_servers(ini.folder / ".mcp.json"))
-        if tool.server in local_servers:
-            default = [*default, f"mcp__{tool.server}__*"]
-    # 6. Grants, then allow rules. Each part needs its own coverage.
-    matched = []
-    uncovered = []
-    for part in parts:
-        rule = next((r for r in grants + allow if _matches(r, tool, part, cwd, user_home, "allow", servers)), "")
-        rule = rule or next((r for r in default if _default_allow(r, tool, part, cwd, user_home, ini, role, servers)), "")
-        if rule:
-            matched.append(rule)
-        else:
-            uncovered.append(part)
-    if not uncovered:
-        return _result("allow", matched[0], "allowed by policy")
-    # A reviewer's exact-call grant is an ordinary grant, never an owner override.
-    if any("call" in g and "mac" not in g for g in active):
-        rule = _use_once(home, name, role, agent, session, call_key(cwd, call), now)
-        if rule:
-            return _result("allow", rule, "one-call grant")
-    # 7. Fail closed.
-    return _result("deny", "", "no rule allows this call")
+    return _check_rules(owner, tool, parts, ini, rule_source=rule_source)
+
+
+def _check_rules(owner: _Owner, tool: Tool, parts: Sequence[Part], ini: initiative.Initiative, *,
+                 rule_source: Callable[[], decision.ClassRules] | None) -> dict:
+    home, name, role, _, _, cwd, user_home, servers, _, _, _ = owner
+    local = _local(home, name)
+    if role == SPECIALIST:
+        if rule_source is None:
+            return _result("deny", "", "no class policy for this specialist")
+        try:
+            source = rule_source()
+        except (OSError, ValueError) as exc:
+            return _result("deny", "", str(exc))
+        rules = _specialist_rules(source, local, owner, tool)
+        servers = source.servers
+    else:
+        rules = _legacy_rules(_defaults(home), local, owner, tool, ini=ini)
+
+    def match(rule: str, part: Part, kind: str) -> bool:
+        if kind == "default":
+            return _default_allow(rule, tool, part, cwd, user_home, ini, role, servers)
+        return _matches(rule, tool, part, cwd, user_home, kind, servers)
+
+    return _result(*decision.decide(rules, parts, match, partial(_use_owner_grant, *owner, local=local)))
 
 
 def explain(home: Path, name: str, role: str, call: dict, *, cwd: Path, user_home: Path,
-            servers: tuple = (), agent: str = "") -> dict:
-    result = check(home, name, role, call, cwd=cwd, user_home=user_home, servers=servers, agent=agent)
+            servers: tuple = (), agent: str = "", rule_source: Callable[[], decision.ClassRules] | None = None) -> dict:
+    """Explain a policy decision along with the action it evaluated."""
+    result = check(home, name, role, call, cwd=cwd, user_home=user_home, servers=servers, agent=agent,
+                   rule_source=rule_source)
     action, _ = describe_call(call, servers)
     return {**result, "sentence": f"The agent wants to {action}." if action else ""}
 
@@ -850,7 +885,12 @@ def _check_pending_asks(root: Path, home: Path, ini, role: str, rule: str, agent
 
 
 def grant(home: Path, name: str, role: str, rule: str, *, why: str, user_home: Path, by: str = "manager",
-          until: str = "", agent: str = "", request: str = "", now=None, root: Path = None) -> dict:
+          until: str = "", agent: str = "", request: str = "", now: dt.datetime | None = None,
+          root: Path | None = None,
+          rule_source: Callable[[], decision.ClassRules] | None = None) -> dict:
+    """Grant a rule, subject to the selected specialist class ceiling when applicable."""
+    if role == SPECIALIST and not (agent and rule_source and rule_source().covers_grant(rule)):
+        raise ValueError("a specialist grant needs a class, a terminal and a rule within may_grant")
     path = _path(home, name)
     ini = initiative.load(home, name)
     _check_grant(rule, ini.folder, user_home, _launchers(ini, ini.folder, user_home))
@@ -931,7 +971,7 @@ def grant_request(home: Path, denial: dict, request: str, scope: str, *, reviewe
     path = _path(home, name)
     if denial["reason"] == PANEL_SECRET:
         raise ValueError(PANEL_SECRET)
-    if owner_only(denial):
+    if owner_only(denial) or role == SPECIALIST:
         raise ValueError("only the owner may grant this call (never-list or ask rule)")
     tool = translate(call["tool"], call["input"], servers)
     if not tool.name or tool.server == SERVER:

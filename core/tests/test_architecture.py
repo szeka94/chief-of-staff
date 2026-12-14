@@ -71,7 +71,10 @@ PACKAGE_LAYERS: dict[str, dict[str, str]] = {
         "store": "store",
         "manifest": "store",
         "interface": "logic",
+        "mcp_access": "logic",
+        "decision": "logic",
         "registry": "service",
+        "class_policy": "service",
     },
     "wiring": {
         "__init__": "model",
