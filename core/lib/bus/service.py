@@ -11,7 +11,9 @@ from argparse import Namespace
 from collections.abc import Callable, Generator, Iterator, Mapping
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import asdict, dataclass, field
+from datetime import timedelta
 from importlib import import_module
+from itertools import chain
 from math import isfinite
 from pathlib import Path
 from threading import Event as StopEvent
@@ -20,7 +22,20 @@ from zoneinfo import ZoneInfo
 
 import paths
 import place
-from bus import bookmarks, claims, proc, router, source_spec, tree, tree_loader
+from bus import (
+    bookmarks,
+    claims,
+    diagram,
+    digest,
+    fixtures,
+    lookup,
+    proc,
+    replay,
+    router,
+    source_spec,
+    tree,
+    tree_loader,
+)
 from bus.connector import claim_lock
 from bus.entries import EventTrace, make_event, make_source
 from bus.event import Event, FactValue
@@ -171,10 +186,16 @@ def _settings(home: Path) -> BusSettings:
 
 
 def _decision(
-    event: Event, root: tree.Tree, clock: Callable[[], float], label: object, *, known: set[str]
+    event: Event,
+    root: tree.Tree,
+    clock: Callable[[], float],
+    label: object,
+    *,
+    known: set[str],
+    lookups: tree.LookupAsk,
 ) -> tree.Decision:
     if not isinstance(label, str) or not (match := tree.find_leaf(root, label)):
-        return tree.classify(event, root, clock=clock)
+        return tree.classify(event, root, clock=clock, lookups=lookups)
     path, leaf = match
     refused = isinstance(leaf, tree.Drop) and event.level == URGENT
     if refused:
@@ -188,6 +209,7 @@ class _Pipeline:
         self.ctx, self.log, self.folder = service.ctx, service.log, service.folder
         self.settings, self.known = settings, {MANAGER, *(im(scope) for scope in homes if scope)}
         self.root, self.problem = tree_loader.load(self.ctx.home / "signals" / "tree.py")
+        self.lookups = service.lookups()
         tail = self.log.tail_seq()
         for listener in sorted(self.known | {OWNER}):
             bookmarks.ensure(self.folder / "bookmarks", listener, tail)
@@ -196,7 +218,7 @@ class _Pipeline:
         return Ingest(Seen(self.folder / "seen"), self.ctx.clock, on_event=lambda event: self._record(event, label))
 
     def _record(self, event: Event, label: object) -> Event:
-        decision = _decision(event, self.root, self.ctx.clock, label, known=self.known)
+        decision = _decision(event, self.root, self.ctx.clock, label, known=self.known, lookups=self.lookups.ask)
         trace = EventTrace(
             decision.labels,
             decision.classified_by,
@@ -251,13 +273,24 @@ class Service:
         self.log = Log(self.folder / "log", ctx.clock)
         self._problem = ""
 
-    def _runner(self, homes: Mapping[str, Path]) -> Runner:
+    def _place_env(self) -> dict[str, str]:
         ctx = self.ctx
         at = place.load(ctx.home, env=ctx.env, user_home=paths.user_home(ctx.env))
         env = dict(ctx.env)
         if not at.primary:
             env.pop("HERDR_HOME", None)
         env.update(at.env())
+        return env
+
+    def lookups(self) -> lookup.Lookups:
+        """Set up the approved lookup programs for one evaluation pass."""
+        ctx = self.ctx
+        specs = lookup.load_lookups(ctx.home, self.folder)
+        return lookup.Lookups(specs, env=self._place_env() if specs else {}, cwd=ctx.home, run_proc=ctx.run_proc)
+
+    def _runner(self, homes: Mapping[str, Path]) -> Runner:
+        ctx = self.ctx
+        env = self._place_env()
         specs = source_spec.load_all(ctx.home, ctx.root, self.folder)
         if any(homes.get(spec.scope) != spec.home for spec in specs):
             raise RuntimeError("initiative homes changed while acquiring watch locks; retry")
@@ -296,13 +329,15 @@ class Service:
     def _finish(self, runner: Runner, counts: dict[str, int], settings: BusSettings) -> None:
         now = self.ctx.clock()
         up = bookmarks.live_listeners(self.folder / "listeners", now, import_module("hub").pid_alive)
+        states = {name: {k: v for k, v in row.items() if k != "bookmark"} for name, row in runner.states().items()}
         with claim_lock(self.folder):
             records = self.log.read()
             passed = claims.expire(claims.state(records), now=now, up=up, tz=self.ctx.tz, settings=settings)
             for entry in passed:
                 self.log.append(entry)
+            self._count_duplicates(counts.get("duplicates", 0), now)
+            self._daily(records + passed, states, now)
         self.log.compress_closed_months(now)
-        states = {name: {k: v for k, v in row.items() if k != "bookmark"} for name, row in runner.states().items()}
         status = {
             "ts": now,
             "sources": states,
@@ -312,6 +347,36 @@ class Service:
             "open_claims": {key: asdict(claim) for key, claim in claims.state(records + passed).items()},
         }
         _save(self.folder / "status.json", status)
+
+    def _count_duplicates(self, count: int, now: float) -> None:
+        if not count:
+            return
+        path = self.folder / "digest_state.json"
+        state = _read(path)
+        counts = cast(dict[str, int], state.get("duplicates", {}))
+        day = digest.local_day(now, self.ctx.tz).isoformat()
+        counts[day] = counts.get(day, 0) + count
+        _save(path, {**state, "duplicates": counts})
+
+    def _daily(self, records: list[dict[str, object]], states: Mapping[str, Mapping[str, object]], now: float) -> None:
+        path = self.folder / "digest_state.json"
+        day = digest.local_day(now, self.ctx.tz) - timedelta(days=1)
+        state = _read(path)
+        last_day = state.get("last_day")
+        day_key = day.isoformat()
+        if isinstance(last_day, str) and last_day >= day_key:
+            return
+        counts = cast(dict[str, int], state.get("duplicates", {}))
+        if last_day is not None or any(
+            isinstance(ts := row.get("ts"), (int, float)) and digest.local_day(ts, self.ctx.tz) == day
+            for row in records
+        ):
+            for entry in digest.daily_event(
+                records, states, day=day_key, now=now, tz=self.ctx.tz, duplicates=counts.get(day_key, 0)
+            ):
+                self.log.append(entry)
+        remaining = {key: count for key, count in counts.items() if key > day_key}
+        _save(path, {"last_day": day_key, **({"duplicates": remaining} if remaining else {})})
 
     def _ticks(self, *, slept: float = 0) -> Generator[dict[str, int], None, None]:
         settings = _settings(self.ctx.home)
@@ -349,7 +414,10 @@ class Service:
         scope, sep, stem = req.source.rpartition(".")
         if sep:
             im(scope)
-        event, _ = pipe.take(RawPollEvent(_source_name(scope, stem), raw, scope))
+        event, duplicate = pipe.take(RawPollEvent(_source_name(scope, stem), raw, scope))
+        if duplicate:
+            with claim_lock(self.folder):
+                self._count_duplicates(1, self.ctx.clock())
         return event
 
 
@@ -375,7 +443,7 @@ def run_cli(args: Namespace, ctx: ServiceEnv, *, stop: StopEvent | None = None) 
 
 
 def _command(args: Namespace, service: Service, stop: StopEvent | None) -> int:
-    _settings(service.ctx.home)
+    settings = _settings(service.ctx.home)
     if args.command == "run":
         return service.run(stop, pretend_slept=args.pretend_slept)
     if args.command == "tick":
@@ -395,8 +463,66 @@ def _command(args: Namespace, service: Service, stop: StopEvent | None) -> int:
             )
         )
         result = {"id": event.id} if event else {"duplicate": True}
-    else:
+    elif args.command == "approve":
         approval = source_spec.approve_program(service.ctx.home, service.folder, args.target, now=service.ctx.clock())
         result = approval._asdict()
+    else:
+        return _tool(args, service, settings)
     sys.stdout.write(json.dumps(result, sort_keys=True) + "\n")
+    return 0
+
+
+def _load_tree(path: Path) -> tree.Node | tree.Leaf:
+    root, problem = tree_loader.load(path)
+    if problem:
+        raise ValueError(problem)
+    return root
+
+
+def _fixtures(service: Service, root: tree.Node | tree.Leaf, settings: BusSettings) -> int:
+    home = service.ctx.home
+    known = {MANAGER, *(im(name) for name in _homes(home) if name)}
+    results = fixtures.run(root, fixtures.load(home / "signals" / "fixtures"), known_listeners=known, settings=settings)
+    for row in results:
+        result = "; ".join(row.problems) if row.problems else "ok"
+        sys.stdout.write(f"{row.name} ({row.path}): {result}\n")
+    sys.stdout.write(f"{len(results)} fixtures\n")
+    return int(any(row.problems for row in results))
+
+
+def _history(service: Service, days: int | None) -> Iterator[dict[str, object]]:
+    history = chain(replay.classic_entries(service.ctx.home / ".signals" / "log.jsonl"), service.log.read())
+    now = service.ctx.clock()
+    start = None if days is None else now - days * 86400
+    for row in history:
+        ts = row.get("ts")
+        if start is None or (isinstance(ts, (int, float)) and start <= ts <= now):
+            yield row
+
+
+def _tool(args: Namespace, service: Service, settings: BusSettings) -> int:
+    ctx = service.ctx
+    if args.command == "digest":
+        day = args.date or (digest.local_day(ctx.clock(), ctx.tz) - timedelta(days=1)).isoformat()
+        states = {path.stem: _read(path) for path in (service.folder / "sources").glob("*.json")}
+        records = service.log.read()
+        counts = cast(dict[str, int], _read(service.folder / "digest_state.json").get("duplicates", {}))
+        text = digest.saved_daily(records, day) or digest.daily(
+            records, states, day=day, tz=ctx.tz, duplicates=counts.get(day, 0)
+        )
+    else:
+        root, problem = tree_loader.load(ctx.home / "signals" / "tree.py")
+        if args.command == "fixtures":
+            if problem:
+                raise ValueError(problem)
+            return _fixtures(service, root, settings)
+        if problem:
+            sys.stderr.write(f"cos-bus: {problem}; using the manager route\n")
+        if args.command == "tree":
+            text = diagram.mermaid(root) if args.mermaid else diagram.outline(root)
+        else:
+            candidate = _load_tree(args.tree) if args.tree else root
+            diff = replay.replay(_history(service, args.days), root, candidate, lookups=service.lookups().ask)
+            text = json.dumps(asdict(diff), sort_keys=True)
+    sys.stdout.write(text + "\n")
     return 0

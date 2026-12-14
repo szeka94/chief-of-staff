@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 
-from bus.tree import Drop, Keep, Pick, Raise, Route, Rule, Tree, edges
+from bus.tree import Drop, Keep, Lookup, Model, Pick, Raise, Route, Rule, Tree, edges
 
 
 def _describe(node: Tree | None) -> str:
-    if isinstance(node, (Rule, Pick)):
+    if isinstance(node, (Rule, Pick, Lookup, Model)):
         return f"{type(node).__name__} {node.name}"
     if isinstance(node, Route):
         return f"Route: {' → '.join(node.owner_chain)}" + (f"; FYI: {', '.join(node.fyi)}" if node.fyi else "")

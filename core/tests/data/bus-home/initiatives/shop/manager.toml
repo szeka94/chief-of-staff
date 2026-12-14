@@ -1,0 +1,4 @@
+[instance]
+kind = "initiative"
+initiative = "shop"
+parent = "/tmp/ann-home"

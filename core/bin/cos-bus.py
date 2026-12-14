@@ -10,6 +10,7 @@ import sys
 import time
 from collections.abc import Sequence
 from contextlib import suppress
+from datetime import date
 from pathlib import Path
 from threading import Event
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -47,6 +48,20 @@ def _timezone(home: Path) -> ZoneInfo:
     return ZoneInfo("UTC")
 
 
+def _days(value: str) -> int:
+    days = int(value)
+    if days < 1:
+        raise argparse.ArgumentTypeError("days must be positive")
+    return days
+
+
+def _date(value: str) -> str:
+    try:
+        return date.fromisoformat(value).isoformat()
+    except ValueError:
+        raise argparse.ArgumentTypeError("use a date like 2030-04-01") from None
+
+
 def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
     parent = argparse.ArgumentParser(add_help=False)
     parent.add_argument("--home", type=Path, default=argparse.SUPPRESS, help="the manager home")
@@ -66,6 +81,14 @@ def _parse(argv: Sequence[str] | None) -> argparse.Namespace:
     emit.add_argument("--fact", action="append", default=[], metavar="k=v")
     approve = commands.add_parser("approve", help="approve the current program hash", parents=[parent])
     approve.add_argument("target")
+    commands.add_parser("fixtures", help="check branch fixtures", parents=[parent])
+    replay = commands.add_parser("replay", help="compare a candidate tree over logged events", parents=[parent])
+    replay.add_argument("--days", type=_days, help="limit replay to the last N days (default: all history)")
+    replay.add_argument("--tree", type=Path, metavar="FILE", help="candidate tree (default: the current tree)")
+    digest = commands.add_parser("digest", help="summarize a local calendar day", parents=[parent])
+    digest.add_argument("--date", type=_date, metavar="YYYY-MM-DD", help="local day to summarize (default: yesterday)")
+    tree = commands.add_parser("tree", help="draw the install's decision tree", parents=[parent])
+    tree.add_argument("--mermaid", action="store_true")
     return ap.parse_args(argv)
 
 

@@ -145,3 +145,24 @@ class SignalsClassifyTest(unittest.TestCase):
         self.assertEqual(len(error.splitlines()), 1)
         self.assertIn("using the manager route", error)
         self.assertEqual(self.invoke("--classify", "0")[0], "")
+
+
+class ExtendedLoaderTests(unittest.TestCase):
+    def test_load_lookup_with_model_branch_and_validate_both(self) -> None:
+        with TemporaryDirectory() as temp:
+            path = Path(temp) / "tree.py"
+            code = (
+                "from bus.tree import Keep, Lookup, Model, ModelAnswer\n"
+                "model = Model('review', lambda _: ModelAnswer('yes', 0.8), 0.7, {'yes': Keep()})\n"
+                "ROOT = Lookup('books', 'in_books', {'shop': model})\n"
+            )
+            path.write_text(code, encoding="utf-8")
+            root, problem = load(path)
+            self.assertEqual(problem, "")
+            self.assertEqual(check(root), [])
+            path.write_text(code + "ROOT = model\n", encoding="utf-8")
+            self.assertEqual(load(path)[1], "")
+            path.write_text(code.replace("0.7", "1.1"), encoding="utf-8")
+            self.assertIn("ROOT: Model needs", load(path)[1])
+            path.write_text(code.replace("in_books", "../in_books"), encoding="utf-8")
+            self.assertIn("ROOT: Lookup needs a program stem", load(path)[1])

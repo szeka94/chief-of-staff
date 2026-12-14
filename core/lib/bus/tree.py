@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
+from math import isfinite
 from types import MappingProxyType
 from typing import Union
 
@@ -51,6 +52,35 @@ class Pick:
 
 
 @dataclass(frozen=True)
+class Lookup:
+    """Choose a destination in this branch using an approved fact-only program."""
+
+    name: str
+    program: str
+    branches: Mapping[str, Node | Leaf | Unsure]
+    unsure: Node | Leaf | Unsure | None = UNSURE
+
+
+@dataclass(frozen=True)
+class ModelAnswer:
+    """An owner-supplied model's branch choice and confidence in [0, 1]."""
+
+    choice: str
+    confidence: float
+
+
+@dataclass(frozen=True)
+class Model:
+    """Choose a branch only if the owner's model meets the confidence threshold."""
+
+    name: str
+    ask: Callable[[Event], ModelAnswer]
+    threshold: float
+    branches: Mapping[str, Node | Leaf | Unsure]
+    unsure: Node | Leaf | Unsure | None = UNSURE
+
+
+@dataclass(frozen=True)
 class Route:
     """Give the event to an owner chain and optionally copy FYI listeners."""
 
@@ -80,9 +110,10 @@ class Drop:
     reason: str
 
 
-Node = Union[Rule, Pick]
+Node = Union[Rule, Pick, Lookup, Model]
 Leaf = Union[Route, Keep, Raise, Drop]
 Tree = Union[Node, Leaf, Unsure]
+LookupAsk = Callable[[str, str, Mapping[str, FactValue]], Union[str, None]]
 
 
 @dataclass(frozen=True)
@@ -100,15 +131,35 @@ class Decision:
     cost_ms: float = 0
 
 
-def _choose(node: Node, data: RuleInput) -> tuple[Tree | None, str | None]:
+def _model_choice(node: Model, event: Event) -> tuple[str | None, float]:
+    answer = node.ask(event)
+    if not isinstance(answer, ModelAnswer) or not isinstance(answer.choice, str):
+        return None, 0
+    score = answer.confidence
+    if isinstance(score, bool) or not isfinite(score) or not 0 <= score <= 1:
+        return None, 0
+    return (answer.choice if score >= node.threshold else None), score
+
+
+def _choose(
+    node: Node, event: Event, data: RuleInput, lookups: LookupAsk | None
+) -> tuple[Tree | None, str | None, float]:
     with suppress(Exception):  # An install's callback may fail on any event.
         if isinstance(node, Rule):
-            return (node.yes, node.name) if node.test(data) else (node.no, None)
-        key = node.choose(data)
+            return (node.yes, node.name, 1) if node.test(data) else (node.no, None, 1)
+        confidence = 1.0
+        if isinstance(node, Model):
+            key, confidence = _model_choice(node, event)
+        elif isinstance(node, Lookup):
+            key = lookups(node.program, event.id, data.facts) if lookups is not None else None
+        else:
+            key = node.choose(data)
+        if key is None:
+            return (node.unsure if isinstance(node, Pick) else UNSURE), None, confidence
         if key in node.branches:
-            return node.branches[key], key
-        return node.unsure, None
-    return UNSURE, None
+            return node.branches[key], None if isinstance(node, Lookup) else key, confidence
+        return node.unsure, None, confidence
+    return UNSURE, None, 0 if isinstance(node, Model) else 1
 
 
 def _labels(path: tuple[str, ...], leaf: Leaf | Unsure | None) -> tuple[str, ...]:
@@ -120,16 +171,23 @@ def _labels(path: tuple[str, ...], leaf: Leaf | Unsure | None) -> tuple[str, ...
     return labels
 
 
-def classify(event: Event, root: Tree, *, clock: Callable[[], float] | None = None) -> Decision:
+def classify(
+    event: Event, root: Tree, *, lookups: LookupAsk | None = None, clock: Callable[[], float] | None = None
+) -> Decision:
     """Evaluate an already checked tree; leave delivery to the router."""
     start = clock() if clock else 0
     data = RuleInput(event.source, event.kind, event.level, MappingProxyType(event.facts))
     current: Tree | None = root
     segments: list[str] = []
     steps: list[str] = []
-    while isinstance(current, (Rule, Pick)):
+    classified_by = "rule:ROOT"
+    confidence = 1.0
+    while isinstance(current, (Rule, Pick, Lookup, Model)):
         steps.append(current.name)
-        current, segment = _choose(current, data)
+        kind = type(current).__name__.lower() if isinstance(current, (Lookup, Model)) else "rule"
+        classified_by = f"{kind}:{current.name}"
+        current, segment, score = _choose(current, event, data, lookups)
+        confidence = min(confidence, score)
         if segment is not None:
             segments.append(segment)
     path = tuple(segments)
@@ -143,7 +201,8 @@ def classify(event: Event, root: Tree, *, clock: Callable[[], float] | None = No
         path,
         current,
         _labels(path, current),
-        f"rule:{node}",
+        classified_by,
+        confidence=confidence,
         steps=tuple(steps),
         unsure_at=unsure_at,
         drop_refused=drop_refused,
@@ -156,9 +215,9 @@ def edges(tree: Tree) -> Iterator[tuple[str, str | None, Tree | None]]:
     if isinstance(tree, Rule):
         yield "yes", tree.name, tree.yes
         yield "no", None, tree.no
-    elif isinstance(tree, Pick):
+    elif isinstance(tree, (Pick, Lookup, Model)):
         for key, child in tree.branches.items():
-            yield key, key, child
+            yield key, None if isinstance(tree, Lookup) else key, child
         yield "unsure", None, tree.unsure
 
 

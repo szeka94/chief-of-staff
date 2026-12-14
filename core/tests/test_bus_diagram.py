@@ -75,3 +75,16 @@ class DiagramTests(unittest.TestCase):
 
     def test_mermaid_escapes_captions(self) -> None:
         self.assertIn('n0["Drop: #34;routine#34;#10;check"]', mermaid(Drop('"routine"\ncheck')))
+
+    def test_lookup_and_model_edges(self) -> None:
+        from bus.tree import Lookup, Model, ModelAnswer
+
+        model = Model("review", lambda _: ModelAnswer("yes", 1), 0.8, {"yes": Keep()})
+        root = Lookup("books", "in_books", {"shop": model}, unsure=None)
+        self.assertEqual(
+            outline(root).splitlines(),
+            ["Lookup books", "  shop: Model review", "    yes: Keep", "    unsure: UNSURE", "  unsure: no branch"],
+        )
+        graph = mermaid(root)
+        for text in ('["Lookup books"]', '["Model review"]', '-->|"shop"|', '-->|"yes"|', '-->|"unsure"|'):
+            self.assertIn(text, graph)

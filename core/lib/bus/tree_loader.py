@@ -5,11 +5,12 @@ from __future__ import annotations
 from collections.abc import Mapping, Set
 from math import isfinite
 from pathlib import Path
+from re import fullmatch
 from runpy import run_path
 from types import TracebackType
 
 from bus.levels import LEVELS
-from bus.tree import Drop, Keep, Leaf, Node, Pick, Raise, Route, Rule, Unsure, walk
+from bus.tree import Drop, Keep, Leaf, Lookup, Model, Node, Pick, Raise, Route, Rule, Unsure, walk
 
 DEFAULT_ROOT = Route(("manager",))
 _RAISE_KINDS = ("review", "approve", "merge", "error", "question", "decision")
@@ -55,11 +56,26 @@ def _node_problems(node: Node) -> list[str]:
     if isinstance(node, Rule):
         if not callable(node.test) or node.yes is None or node.no is None:
             problems.append("Rule needs a callable test and yes and no destinations")
-    elif not callable(node.choose) or not isinstance(node.branches, Mapping):
-        problems.append("Pick needs a callable chooser and a branch mapping")
-    elif any(not _segment(key) or child is None for key, child in node.branches.items()):
-        problems.append("Pick needs named branches with destinations")
+    else:
+        problems.extend(_branch_problems(node))
     return problems
+
+
+def _branch_problems(node: Pick | Lookup | Model) -> list[str]:
+    kind = type(node).__name__
+    if isinstance(node, Pick) and not callable(node.choose):
+        return ["Pick needs a callable chooser and a branch mapping"]
+    if isinstance(node, Lookup) and (
+        not isinstance(node.program, str) or not fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]*", node.program)
+    ):
+        return ["Lookup needs a program stem"]
+    if isinstance(node, Model) and (not callable(node.ask) or not _valid_wait(node.threshold) or node.threshold > 1):
+        return ["Model needs a callable ask and a threshold in [0, 1]"]
+    if not isinstance(node.branches, Mapping):
+        return [f"{kind} needs a branch mapping"]
+    if any(not _segment(key) or child is None for key, child in node.branches.items()):
+        return [f"{kind} needs named branches with destinations"]
+    return []
 
 
 def _names(value: object) -> bool:
@@ -101,13 +117,13 @@ def _leaf_problems(leaf: object, known: Set[str] | None) -> list[str]:
 
 def check(root: object, *, known_listeners: Set[str] | None = None) -> list[str]:
     """Check structure and, if supplied, names in the install's listener set."""
-    if not isinstance(root, (Rule, Pick, Route, Keep, Raise, Drop)):
+    if not isinstance(root, (Rule, Pick, Lookup, Model, Route, Keep, Raise, Drop)):
         return ["ROOT must be a node or a leaf"]
     problems: list[str] = []
     try:
         for path, item in walk(root):
             where = "/".join(path) or "ROOT"
-            if isinstance(item, (Rule, Pick)):
+            if isinstance(item, (Rule, Pick, Lookup, Model)):
                 invalid = _node_problems(item)
                 if invalid:  # Broken edges cannot be walked safely.
                     return [*problems, *(f"{where}: {problem}" for problem in invalid)]
