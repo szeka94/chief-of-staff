@@ -26,6 +26,9 @@ PACKAGE_LAYERS: dict[str, dict[str, str]] = {
         "log": "store",
         "bookmarks": "store",
         "waiting": "logic",
+        "tree": "logic",
+        "tree_loader": "logic",
+        "diagram": "logic",
     },
     "checks": {"_discovery": "service", "machine": "logic"},
     "commands": {"_discovery": "service"},
@@ -70,6 +73,7 @@ _FILE_LOADERS = {
     ("core.lib.hubtools.base", "load_cos_cli", "path"): None,
     ("core.lib.watch", "load_sources", "path"): None,
     ("core.lib.dispatch", "load_file", "path"): None,
+    ("core.lib.bus.tree_loader", "load", "path"): None,
 }
 _PATH_CALLS = {"spec_from_file_location", "SourceFileLoader", "SourcelessFileLoader", "run_path"}
 _NAME_CALLS = {"import_module", "__import__", "run_module"}

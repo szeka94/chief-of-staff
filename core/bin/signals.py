@@ -12,6 +12,7 @@
                                writing and testing a source.
     signals.py --list          the sources found, with their interval and health.
     signals.py --tags          tag counts in the last 30 days, marking unknown initiatives.
+    signals.py --classify [N]  show how the manager tree would classify the last N signals (default 20).
 
 The repo is found from this file's place (or $MANAGER_HOME). State: <repo>/.signals/ (git-ignored).
 In an initiative manager's home (manager.toml [instance] kind = "initiative"), only lines for its
@@ -22,8 +23,11 @@ from __future__ import annotations
 
 import argparse
 import copy
+import json
 import sys
 import time
+from collections import deque
+from collections.abc import Iterable, Iterator
 from importlib import import_module
 from pathlib import Path
 
@@ -52,7 +56,12 @@ def main() -> int:
     mode.add_argument("--try", dest="try_name", metavar="NAME")
     mode.add_argument("--list", action="store_true")
     mode.add_argument("--tags", action="store_true")
+    mode.add_argument("--classify", nargs="?", const=20, type=int, metavar="N")
     args = ap.parse_args()
+    if args.classify is not None:
+        if args.classify < 0:
+            ap.error("--classify needs a non-negative count")
+        return _run_classify(args.classify)
     return _run_tags() if args.tags else _run_watch(args)
 
 
@@ -64,6 +73,47 @@ def _run_tags() -> int:
     manager_home = instance.load(HOME).parent or HOME
     for line in tags.report(HOME / ".signals" / "log.jsonl", set(hub.known(manager_home)), time.time()):
         print(line)
+    return 0
+
+
+def _records(lines: Iterable[str]) -> Iterator[dict[str, object]]:
+    for line in lines:
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            continue  # A live watch may not have finished the last line.
+        if isinstance(record, dict):
+            yield record
+
+
+def _run_classify(count: int) -> int:
+    try:
+        event = import_module("bus.event")
+        tree = import_module("bus.tree")
+        loader = import_module("bus.tree_loader")
+    except ModuleNotFoundError as exc:
+        if exc.name != "bus":
+            raise
+        print("signals: --classify requires the bus package", file=sys.stderr)
+        return 2
+    manager_home = instance.load(HOME).parent or HOME
+    root, problem = loader.load(manager_home / "signals" / "tree.py")
+    if problem:
+        print(f"signals: {problem}; using the manager route", file=sys.stderr)
+    try:
+        with (HOME / ".signals" / "log.jsonl").open(encoding="utf-8") as journal:
+            recent = deque(_records(journal), maxlen=count)
+    except FileNotFoundError:
+        return 0
+    for record in recent:
+        try:
+            item = event.from_record(record)
+        except (TypeError, ValueError):
+            continue
+        decision = tree.classify(item, root)
+        label = "/".join(decision.path) or "ROOT"
+        leaf = "no branch" if decision.leaf is None else repr(decision.leaf)
+        print(f"{item.id or item.kind}: {label} → {leaf}")
     return 0
 
 
