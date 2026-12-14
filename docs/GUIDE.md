@@ -320,6 +320,47 @@ others are mapped to their CLIs and less tested.
   its outcome this way (`owner_command`), so the manager hears when it ran, failed or was
   cancelled, without asking.
 
+### With the bus
+
+If the owner asks about switching, review the [signals bus recommendation](../core/recommendations/2026-12-13-signals-bus.toml) together.
+
+The default is still `engine = "watch"`. With the owner's OK, set `engine = "bus"` under
+`[signals]` in the manager's `manager.toml`; initiative homes inherit it. End the classic
+watches for that home and its initiatives before starting the bus: it uses the same locks.
+Run one `python3 core/bin/cos-bus.py run` from the manager home, or set up the user service
+in [core/scheduling/README.md](../core/scheduling/README.md). Neither install nor `cos run`
+starts it. Restart the manager and initiative manager sessions at a quiet moment so their
+hubs use the new engine. The first tick brings over classic source memory and pending
+signals. `python3 core/bin/cos-bus.py status` shows the last tick without polling.
+
+The manager owns the listeners and `signals/tree.py`, which exports `ROOT` (start with
+`core/templates/tree.py`). Rules use facts, not signal text. A leaf can route to an owner
+chain and FYI listeners, keep an event for the briefing, raise Attention, or log a drop.
+Urgent events are never dropped. `Model` takes an owner-supplied `ask(event)`; a confidence
+below its `threshold` yields `UNSURE`, not a model choice. The framework ships no model client.
+
+From the manager home, use `python3 core/bin/cos-bus.py tree` to inspect the tree and
+`python3 core/bin/cos-bus.py fixtures` to check expected paths, leaves and recipients from
+`signals/fixtures/*.json`. Compare a candidate before installing it with
+`python3 core/bin/cos-bus.py replay --days 7 --tree signals/candidate.py`. Replay counts old
+records without facts as skipped. `python3 core/bin/cos-bus.py digest` summarizes yesterday.
+
+Classic sources run through an adapter; new bus programs can start from
+`core/templates/bus-source.py` and `core/templates/bus-source.toml`. Review local source or
+lookup code and its sidecar before running `python3 core/bin/cos-bus.py approve <target>`
+from the manager home (for example, `sources/orders.py` or `lookup:in_books`). This records
+that exact hash; changing the program or sidecar requires another approval.
+
+When the hub says it uses the bus, don't arm `signals.py --wait`. `read_messages` takes
+waiting work and briefing signals. For an event you own, call `resolve` with its event id
+and `handled` when done, `delegated` while a worker handles it and you stay its owner, or
+`passed` when the next owner should take it. Add a short note on `handled` and `passed`.
+An event passed by its last owner goes to Attention. Don't resolve FYI or briefing copies.
+Initiative managers ask the manager for tree or listener changes via `send`.
+For session instructions, read [signals](../.claude/skills/signals/BUS.md) and
+[session-start](../.claude/skills/session-start/BUS.md); initiative managers also read
+[initiative-manager](../.claude/skills/initiative-manager/BUS.md).
+
 ## 9. When to add a hook
 
 The skeleton ships one hook: `SessionStart` on `compact` in the settings template, which tells the
@@ -664,7 +705,8 @@ To give a project loop's ticket agents the tools too, add the same two arguments
 
 **There is one hub.** Each session runs its own copy of the server (Claude Code starts stdio
 servers per session); all of them share the registry and the queue. No daemon has to stay up,
-and in mailbox and both modes the mailbox files stay the record in git.
+and in mailbox and both modes the mailbox files stay the record in git. If the signals bus
+is on, its separate `cos-bus.py run` service must stay up to poll and route signals (section 8).
 
 **Pointers instead of copies.** In `both` and `log`, use `send` with `file` pointing to an
 existing document (absolute or relative to the manager home). For `task`, write the document in

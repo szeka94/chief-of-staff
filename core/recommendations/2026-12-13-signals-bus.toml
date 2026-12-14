@@ -1,0 +1,6 @@
+id = "signals-bus"
+question = "Use the signals bus instead of arming a watch in each session?"
+why = "One service polls sources and routes events. Owned events stay open until resolved or passed to the next owner."
+recommended = "Yes: follow GUIDE section 8, With the bus. End the classic watches, set engine = \"bus\" in [signals] in the manager's manager.toml, review and approve local sources, start the bus service, and restart the manager and initiative managers at a quiet moment. Leave engine = \"watch\" if you do not want the switch."
+record_to = "manager.toml"
+done_when = "test -f manager.toml && grep -qE '^engine *= *\"bus\"' manager.toml"

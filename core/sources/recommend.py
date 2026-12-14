@@ -142,7 +142,7 @@ class Recommend(Source):
         if any(a.get("origin") == ORIGIN for a in asks.open_asks(home)):
             return []                                 # one at a time
         for ask in self.candidates(home):
-            if asks.exists(home, ask["id"]) or asks.done_passes(home, ask):
+            if ask["id"] == "signals-bus" or asks.exists(home, ask["id"]) or asks.done_passes(home, ask):
                 continue
             if not self.dry_run:
                 asks.save(home, ask)

@@ -16,7 +16,8 @@ after a pull this source runs in every home without a restart, and tells each on
   counted as had and not sent: a fresh install starts with the skills those notes describe. That
   day is when the home's `mission.md` was first committed, or the stamp's install day for a
   non-git home (today if neither applies). A home made earlier that pulls several releases at
-  once gets every note it hasn't had, one line each.
+  once gets every note it hasn't had, one line each. The signals-bus note is sent on the first
+  poll in bus mode regardless of install date: its advice is not in the default skills.
 - **Fail loudly.** A broken note raises: it shipped with core, so it is fixed, not skipped.
 
 The format of a note: core/news/README.md.
@@ -101,16 +102,19 @@ class News(Source):
 
     def poll(self, memory: dict) -> List[Signal]:
         inst = instance.load(self.home)
+        bus_enabled = getattr(inst.signals, "engine", "watch") == "bus"
         notes = {p: read_note(p) for p in sorted(self.folder.glob("*.md")) if p.name != "README.md"}
         first = "had" not in memory
         since = made_on(inst.home) if first else ""
         had = set(memory.get("had", []))
         signals: List[Signal] = []
         for path, meta in notes.items():
+            if meta["id"] == "signals-bus" and not bus_enabled:
+                continue
             if meta["id"] in had or meta["for"] not in FOR[inst.kind]:
                 continue
             had.add(meta["id"])
-            if first and meta["date"] <= since:
+            if first and meta["date"] <= since and meta["id"] != "signals-bus":
                 continue                       # older than the home: it starts with this already
             restart = " (it brings a hub tool: you have it after a restart, the note says how)" \
                 if meta["restart"] == "true" else ""
