@@ -13,6 +13,8 @@ import hub
 import watch
 from herdr import HerdrError
 from hub import INITIATIVE_MANAGER, MANAGER
+from owner.clock import local_offset
+from owner.prompt import instructions as owner_instructions
 
 from .agents import Agents
 from .attention_tools import AttentionTools
@@ -98,6 +100,12 @@ class Server:
                     "params": {"request_id": request_id, "behavior": behavior}})
 
     def instructions(self) -> str:
+        """Describe the hub and include only the owner fields for this session's role."""
+        return self._hub_instructions() + owner_instructions(
+            self.hub.manager_home, self.hub.role, os.environ, root=Path("/"), offset=local_offset
+        )
+
+    def _hub_instructions(self) -> str:
         text = ("The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" "
                 "kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. "
                 "list_agents shows whom you may message, by id; send is the one way to reach them: never "

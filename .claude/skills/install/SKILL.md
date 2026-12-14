@@ -1,6 +1,6 @@
 ---
 name: install
-description: Turn a fresh clone or a home scaffolded by `cos install` into the owner's working manager. Interviews the owner (name, what they want from a manager, where their initiatives are), creates the manager's files from core/templates, links each initiative to its folder, and writes .claude/settings.json last, after which `claude` in this folder starts as the manager. Use only on "/install", or when `cos install` or `./bin/manager` starts it on a first run; never for work on the framework's code, even in a clone with no .claude/settings.json.
+description: Turn a fresh clone or a home scaffolded by `cos install` into the owner's working manager. Interviews the owner (name, language, company, daily tools, what they want from a manager, where their initiatives are), creates the manager's files from core/templates, links each initiative to its folder, and writes .claude/settings.json last, after which `claude` in this folder starts as the manager. Use only on "/install", or when `cos install` or `./bin/manager` starts it on a first run; never for work on the framework's code, even in a clone with no .claude/settings.json.
 ---
 
 # Install
@@ -64,23 +64,32 @@ The manager and the agents it opens run in the Herdr GUI: the `herdr-app` window
 
 ## 1. Interview
 
-**One question at a time.** Start with one line: "Just 3 questions, then I'll look your initiatives
+**One question at a time.** Start with one line: "Just 6 questions, then I'll look your initiatives
 up myself." Then ask Q1, wait for the answer, ask Q2, and so on. Each with your recommended answer
 where you have one:
 
 ```
-**Question 1 of 3 · <short title>**: <the question>
+**Question 1 of 6 · <short title>**: <the question>
 ➡️ <your recommended answer>
 ```
 
-### The three questions
+### The six questions
 1. **Your name**, and how the manager should address you.
-2. **What do you want from a manager?** Two or three lines, in their own words. It goes into the
+2. **Language.** What language should your agents answer in?
+3. **Company.** What company should your manager know you work with, if any?
+4. **Daily tools.** Which tools do you use every day? Ask for names, not logins or keys.
+5. **What do you want from a manager?** Two or three lines, in their own words. It goes into the
    mission's Purpose.
-3. **What are you running?** Your initiatives: a codebase, a client account, a marketing push,
+6. **What are you running?** Your initiatives: a codebase, a client account, a marketing push,
    anything with a goal. For each, a folder if it has one, or just a name (at least one
    recommended). None is fine too: initiatives can be added later by asking the manager. In debug
    mode, recommend the demo initiative `../acme-shop` beside this repo.
+
+### State the time zone
+
+Run `python3 core/bin/cos.py profile --home "$PWD" show`. Say “I'll use <timezone>, from
+this machine” when inferred. Name a stored correction as such. Don't ask for the zone; record
+it only if the owner corrects it.
 
 ### Look each initiative up
 Facts are your job, never the owner's. Give each initiative a short lowercase name (from its
@@ -168,6 +177,14 @@ templates stay in `core/templates/`; the manager reads them from there.
 - Keep the mission's principles as they are. The mission stays small: the owner's later corrections
   go into the skills that run each procedure (a core skill's in `overrides/<skill>.md`), and only
   principles and hard limits into the mission.
+
+**Owner profile.** In the manager's home, run `python3 core/bin/cos.py profile --home "$PWD" init`
+to create `owner.toml` from the template. Use `python3 core/bin/cos.py profile --home "$PWD" set <field> <value>`
+for each answer (`name`, `language`, `company`, `tools`). Give `tools` as one JSON array argument,
+for example `'["mail", "chat"]'`. This creates one “Connect <tool>?” ask per tool. Use `set timezone`
+only for a correction. Leave skipped answers blank, and keep their asks pointed at `owner.toml`.
+Don't copy the profile into a mission or brief. If the file already existed, change only fields the
+owner approved. Check your work with `profile show`.
 
 **Check:** `grep -rn '{{' mission.md state.md journal.md TODO.md IDEAS.md initiatives/ sources/` prints
 nothing (add `manager.toml` when it exists), and `python3 core/bin/cos.py check` says ok for each
@@ -277,7 +294,7 @@ prints this home's absolute path, not a parent folder). Otherwise skip this sect
 a repository here.
 
 Stage the files you created or filled **by explicit path** (never `git add -A` or `git add .`),
-including `manager.toml` and `asks/` if present. In a split home keep the machine's `.cos/root`
+including `owner.toml`, `manager.toml` and `asks/` if present. In a split home keep the machine's `.cos/root`
 link out of git, but include `.cos/version.toml`. Commit:
 `install: <owner>'s manager with <n> initiatives`. Don't push.
 

@@ -1,0 +1,6 @@
+[owner]
+name = ""
+language = ""
+company = ""
+tools = []
+timezone = "" # Leave blank to use the machine's time zone.

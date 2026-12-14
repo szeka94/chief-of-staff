@@ -18,6 +18,8 @@ import harness  # noqa: E402
 import instance  # noqa: E402
 import place
 from launch_args import WARN, arguments
+from owner.clock import local_offset
+from owner.prompt import instructions as owner_instructions
 
 IMPORT = re.compile(r"`+[^`]*`+|(?<![\w@])@([^\s`<>()]+)")
 COMPACT_IM = ('The context was just compacted: load the initiative-manager skill and follow its '
@@ -131,6 +133,31 @@ def _session_dir(env: dict[str, str], role: str) -> list[str]:
     return ["--session-dir", folder] if role == "specialist" and folder else []
 
 
+def _owner_prompt(server: object, env: dict[str, str]) -> str:
+    if not isinstance(server, dict):
+        return ""
+    args = server.get("args", [])
+    prefix = [str(CORE / "bin" / "cos-mcp.py"), "--home"]
+    if not isinstance(args, list) or args[:len(prefix)] != prefix or len(args) <= len(prefix):
+        return ""
+    if not isinstance(args[2], str) or not Path(args[2]).is_absolute():
+        return ""
+    try:
+        inst = instance.load(Path(args[2]))
+    except (OSError, ValueError):
+        return ""  # Let the hub report configuration errors as before.
+    role = "agent" if "--agent" in args[3:] else "initiative-manager" if inst.parent else "manager"
+    return owner_instructions(
+        inst.parent or inst.home, role, env, root=Path("/"), offset=local_offset
+    )
+
+
+def _owner_args(servers: dict, env: dict[str, str], run: Path, terminal: str) -> list[str]:
+    if text := _owner_prompt(servers.get("cos"), env):
+        return ["--append-system-prompt", str(put(run / f"{terminal}.owner.md", text))]
+    return []
+
+
 def translate(argv, env: dict, folder: Path, home: Path, run: Path, terminal: str, log: dict) -> list:
     options = json_object(env.get("COS_HARNESS_OPTIONS", "{}"), "wrapper options")
     if env.get("COS_HARNESS") != "pi" or not options.get("model"):
@@ -194,7 +221,7 @@ def translate(argv, env: dict, folder: Path, home: Path, run: Path, terminal: st
             servers["cos"].update(lifecycle="keep-alive", directTools=True)
         path = put(run / f"{terminal}.mcp.json", json.dumps({"mcpServers": servers}) + "\n")
         cmd += ["--mcp-config", str(path)]
-    cmd += _session_dir(env, role) + _skill_args(dirs, folder, home, options)
+    cmd += _owner_args(servers, env, run, terminal) + _session_dir(env, role) + _skill_args(dirs, folder, home, options)
     agent = agent or settings_agent
     if agent:
         path = put(run / f"{terminal}.agent.md", agent_prompt(agent, settings, dirs, folder))
