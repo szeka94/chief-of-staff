@@ -1,0 +1,9 @@
+name = "stamp"
+schema = 1
+summary = "Adds a home's text stamp to a document."
+mode = "skills"
+skills = ["stamp-document"]
+
+[interface]
+required = ["docs/stamp.txt"]
+check = "python3 check.py"

@@ -56,6 +56,7 @@ PACKAGE_LAYERS: dict[str, dict[str, str]] = {
     "specialists": {
         "__init__": "model",
         "store": "store",
+        "manifest": "store",
     },
 }
 # Discovered tool and command modules are logic unless declared otherwise.

@@ -20,6 +20,13 @@ class SkillsTest(unittest.TestCase):
             with self.subTest(skill=path.parent.name):
                 check_skill(path)
 
+    def test_specialist_example_skills(self) -> None:
+        paths = sorted((ROOT / "core" / "examples" / "specialists").glob("*/skills/*/SKILL.md"))
+        self.assertTrue(paths)
+        for path in paths:
+            with self.subTest(skill=path.parent.name):
+                check_skill(path)
+
     def test_the_check(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "shop" / "SKILL.md"

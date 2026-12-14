@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "allow": ["Read(./**)", "Write(./**)", "Bash(make-card *)"],
+  "ask": ["mcp__*__send_*"],
+  "deny": [],
+  "may_grant": []
+}

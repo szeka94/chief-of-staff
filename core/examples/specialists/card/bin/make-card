@@ -1,0 +1,31 @@
+#!/usr/bin/env python3
+"""Write a greeting card for one job."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+
+def main() -> None:
+    """Read an explicit message and write out/card.txt under the given job."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from check import write_card
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--interface", type=Path, required=True)
+    parser.add_argument("--job", type=Path, required=True)
+    parser.add_argument("--to", required=True)
+    parser.add_argument("--message", type=Path, required=True)
+    args = parser.parse_args()
+    write_card(
+        args.interface,
+        args.job / "out" / "card.txt",
+        recipient=args.to,
+        message=args.message.read_text(encoding="utf-8"),
+    )
+
+
+if __name__ == "__main__":
+    main()
