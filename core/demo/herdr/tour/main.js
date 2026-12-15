@@ -23,7 +23,7 @@ export default class Tour extends View {
   }
 
   button(label, args) {
-    return div().id(`tour-${label}`).px(8).py(4).border_1().rounded(4).child(label)
+    return div().id(`tour-${label}`).px(8).py(4).border_1().border_color(api.theme().border).rounded(4).cursor_pointer().child(label)
       .on_click((_event, cx) => cx.spawn(async (cx) => {
         if (this.busy || !this.argv?.length) return;
         this.busy = true;
