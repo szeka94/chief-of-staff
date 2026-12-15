@@ -15,7 +15,7 @@ import hub
 import initiative as ini_lib
 import instance
 import paths
-from herdr import HerdrError, Snapshot
+from herdr import AT_REST, HerdrError, Snapshot
 from hub import AGENT, INITIATIVE_MANAGER, MANAGER, Agent
 
 from . import specialist_launch
@@ -210,7 +210,7 @@ class Agents(HubBase):
         terminals = snapshot.live_terminals(tab)
         if len(terminals) != 1 or terminals[0]["terminal"] != id or len(tab["terminals"]) != 1:
             raise Refused(f"{id} must be alone in its tab to restart it")
-        if terminals[0].get("status") != "idle":
+        if terminals[0].get("status") not in AT_REST:
             raise Refused(f"{id} is not idle; left it running")
         live = snapshot.live[id]
         if live.get("agent") != harness_lib.AGENT_NAMES["pi"]:
@@ -343,7 +343,7 @@ class Agents(HubBase):
         terms = snap.live_terminals(tab)
         if len(tab["terminals"]) != 1 or len(terms) != 1:
             raise Refused(f"{a.id} must be alone in its tab to close it with its session")
-        if terms[0].get("status") != "idle" and not force:
+        if terms[0].get("status") not in AT_REST and not force:
             raise Refused(f"{a.id} is not idle; left it (force closes it)")
         position = next(
             index for space in snap.spaces for index, entry in enumerate(space["tabs"], start=1)

@@ -211,6 +211,13 @@ class ResumeTests(Base):
             agent_record.load(self.home, SESSION)
         self.assertEqual(self.herdr.calls, [])
 
+    def test_close_records_a_turn_that_finished_unseen(self):
+        # Herdr says "done" for a finished turn nobody has looked at yet; it is at rest, not busy.
+        self._worker("claude-code")
+        self.herdr.statuses["t3"] = "done"
+        self.assertIn("closed t3", self.session.close_agent("t3"))
+        self.assertEqual(agent_record.load(self.home, SESSION)["session"], SESSION)
+
     def test_status_reports_only_the_named_initiatives_sessions_after_parts(self):
         self._worker("claude-code")
         self.herdr.labels["t5"] = {"cos": "1", "cos.session": OTHER}

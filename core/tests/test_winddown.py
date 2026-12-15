@@ -135,6 +135,15 @@ class WindDown(Base):
         self.assertIn("worktree / review: left a working tab", self.out.getvalue())
         self.assertIn("Pick up after review", self.out.getvalue())
 
+    def test_a_turn_that_ended_unseen_counts_as_quiet(self):
+        # Herdr says "done" for an initiative manager whose tab nobody is looking at.
+        self.enable()
+        self.herdr.statuses["t2"] = "done"
+        self.steps[1] = self.ready
+        self.assertEqual(self.stop(), 0)
+        self.assertIn("shop: ready to stop: Pick up after review", self.out.getvalue())
+        self.assertEqual(self.stop_order, ["web", "manager"])
+
     folders = staticmethod(hub.Folders)
 
     def test_closes_an_empty_configured_space_by_id(self):

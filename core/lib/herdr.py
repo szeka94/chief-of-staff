@@ -44,6 +44,10 @@ class HerdrError(Exception):
     pass
 
 
+# A turn that has ended: Herdr says "done" until someone looks at the tab, then "idle".
+AT_REST = ("idle", "done")
+
+
 class Snapshot:
     """The window's spaces and the live terminals, read once."""
 

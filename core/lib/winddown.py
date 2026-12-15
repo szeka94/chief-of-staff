@@ -18,7 +18,7 @@ import attention
 import flat_toml
 import hub
 import instance
-from herdr import Herdr, HerdrError, Snapshot
+from herdr import AT_REST, Herdr, HerdrError, Snapshot
 from initiative import MANAGER, Initiative
 
 DEFAULT_TIMEOUT = 600
@@ -178,7 +178,7 @@ def _quiet(herdr: Herdr, terminal: str) -> bool:
     found = attention.locate(snap.spaces, terminal)
     if not found:
         return terminal not in snap.live
-    return all(t.get("status") == "idle" for t in snap.live_terminals(found[1]) if t["terminal"] == terminal)
+    return all(t.get("status") in AT_REST for t in snap.live_terminals(found[1]) if t["terminal"] == terminal)
 
 
 def _wait(cos: Command, request: Path, terminal: str, deadline: float) -> str | None:
