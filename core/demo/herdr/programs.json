@@ -1,1 +1,1 @@
-{"programs": [{"match": "claude-code", "label": "stand-in"}]}
+{"programs": {"claude": {"name": "Claude (stand-in)"}}}

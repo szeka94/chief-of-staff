@@ -19,9 +19,10 @@ from .play import FeedCue, scoped_path, write_cue
 from .preflight import ResolvedDemo
 from .standin_io import bus_args
 from .window import active_window, close_tab, manager_space, open_bus, tabs, wait_for_bus
-from .window_proc import Window, WindowDeps
+from .window_proc import Window, WindowDeps, objects
 
 CUE_WAIT = 10
+SETTLE_QUIET = 1.0
 REAL_WAIT = 15
 HEADLESS_CHECKS = {"unchanged_home", "guard_clean"}
 
@@ -149,9 +150,8 @@ def _step(window: Window, beat: Beat, cue: dict[str, object], *, auto: bool) -> 
 
 def _initiative_cue(window: Window, args: list[str], *, simulated_outage: bool) -> None:
     verb, name, _ = initiative_args(args)
-    home = window.resolved.place.home
     if verb == "run":
-        window.deps.out.write(window.script("cos.py", "--home", str(home), *args))
+        window.deps.out.write(window.script("cos.py", *args))
         return
     if not simulated_outage:
         _run_stop(window, args)
@@ -170,7 +170,7 @@ def _initiative_cue(window: Window, args: list[str], *, simulated_outage: bool) 
 
 def _run_stop(window: Window, args: list[str]) -> None:
     entry = window.deps.ctx.root / "core/bin/cos.py"
-    result = window.call("python3", str(entry), "--home", str(window.resolved.place.home), *args, check=False)
+    result = window.call("python3", str(entry), *args, check=False)
     reply = stop_result(result.returncode, result.stdout + result.stderr)
     window.deps.out.write(reply.text)
     path = scoped_path(window.directory, Path("log/manager.jsonl"))
@@ -242,6 +242,29 @@ def _remaining(window: Window, beats: Sequence[Beat]) -> Sequence[Beat]:
     raise ValueError("the saved tour beat is unknown; run demo reset")
 
 
+def _working(window: Window) -> list[str]:
+    return [
+        string(row["terminal"])
+        for space in window.spaces() for tab in tabs(space) for row in objects(tab.get("terminals", []))
+        if row.get("status") == "working"
+    ]
+
+
+def _settle(window: Window) -> None:
+    """Let the agents finish the last beat's turns first, as the headless tour's settle does.
+
+    Herdr shows a turn a moment after its message lands, so wait for a quiet second, not one look.
+    """
+    quiet_since = [window.deps.clock()]
+
+    def quiet() -> bool:
+        if _working(window):
+            quiet_since[0] = window.deps.clock()
+        return window.deps.clock() - quiet_since[0] >= SETTLE_QUIET
+
+    window.wait(quiet, "the demo agents did not settle", timeout=CUE_WAIT)
+
+
 def _play(window: Window, beat: Beat, *, auto: bool) -> None:
     see = beat.see
     if all(row["check"] in HEADLESS_CHECKS for row in beat.after):
@@ -251,6 +274,7 @@ def _play(window: Window, beat: Beat, *, auto: bool) -> None:
     progress = {**_tour_state(window), "beat": beat.id, "title": beat.title, "see": see}
     path = window.directory / "tour.json"
     write_json(path, progress)
+    _settle(window)
     for cue in beat.cue:
         _step(window, beat, cue, auto=auto)
     _check(window, beat)

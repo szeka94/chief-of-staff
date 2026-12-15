@@ -15,8 +15,10 @@ from demo.beats import load_beats
 from demo.manifest import read_record, write_json
 from demo.model import Beat, parse_beat
 from demo.window import active_window
-from demo.window_tour import _advance, _check, _play, cue_one
+from demo.window_tour import SETTLE_QUIET, _advance, _check, _play, cue_one
 from test_demo_window import Setup
+
+SETTLE_LOOK = ["herdr-app", "ls"]  # each beat first waits for the agents to settle
 
 
 class TourTests(Setup, unittest.TestCase):
@@ -124,7 +126,7 @@ class TourTests(Setup, unittest.TestCase):
         ):
             self.fake.calls.clear()
             self.assertEqual(self.cli("tour", "--auto"), 0, self.err.getvalue())
-            calls = [argv for argv, *_ in self.fake.calls]
+            calls = [argv for argv, *_ in self.fake.calls if argv != SETTLE_LOOK]
             self.assertEqual(calls[1], ["herdr-app", "shot"])
             self.assertEqual(
                 calls[2][2:], ["answer", "shop-banner", "--data", '{"choice": "Keep"}', "--panel-token", "ann"]
@@ -132,7 +134,7 @@ class TourTests(Setup, unittest.TestCase):
             self.assertEqual(read_record(self.state)["see"], "Choose Keep.")
             self.fake.calls.clear()
             self.assertEqual(cue_one(self.resolved(), beat.id, self.deps), 0)
-            self.assertEqual([argv for argv, *_ in self.fake.calls], [["herdr-app", "status"]])
+            self.assertEqual([argv for argv, *_ in self.fake.calls if argv != SETTLE_LOOK], [["herdr-app", "status"]])
             self.assertIn("choose Keep for Shop banner", self.out.getvalue())
         with (
             patch("demo.window_tour._items", return_value=[item, item]),
@@ -167,7 +169,7 @@ class TourTests(Setup, unittest.TestCase):
         )
         window = active_window(self.resolved(), self.deps)
         _play(window, beat, auto=True)
-        self.assertEqual(self.now, 2)
+        self.assertEqual(self.now, SETTLE_QUIET + 2)
         home, hub = self.resolved().place.home, self.resolved().place.hub_dir
         state = home / ".signals/bus/sources/shop.json"
         request = hub / "requests/r-shop.json"
@@ -188,4 +190,4 @@ class TourTests(Setup, unittest.TestCase):
         self.assertEqual(calls[-2], ("tab.close", {"confirmed": True, "id": bus_id}))
         self.assertEqual(calls[-1][0], "tab.new")
         self.assertEqual(calls[-1][1]["argv"][1:], [str(script), "run", "--home", str(home)])
-        self.assertEqual(self.now, 2)
+        self.assertEqual(self.now, SETTLE_QUIET + 2)

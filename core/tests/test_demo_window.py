@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import shutil
+import socket
 import subprocess
 import sys
 import unittest
@@ -70,7 +72,7 @@ class Fake:
             assert [child["id"] for child in tree["children"][0]["children"]] == ["spaces", "agents"]
             (self.herdr / "layouts/attention.json").write_text("{}")
         if "run" in args:
-            name = args[-1]
+            name = args[args.index("run") + 1]
             if not any(space["name"] == name for space in self.spaces):
                 self.space(name, "notes" if name == "acme" else "manager")
         return "shop · running\n"
@@ -114,11 +116,16 @@ class Setup:
             path.mkdir()
         self.live = self.base / "live"
         self.live.mkdir()
+        self.tools = self.base / "tools"  # the owner's Herdr commands, linked into the demo's bin
+        self.tools.mkdir()
+        for name in ("herdr-app", "hc"):
+            (self.tools / name).write_text("#!/bin/sh\nexit 97\n")
+            (self.tools / name).chmod(0o700)
         self.env = {
             "HOME": str(user),
             "XDG_RUNTIME_DIR": str(runtime),
             "XDG_STATE_HOME": str(state),
-            "PATH": "/usr/bin:/bin",
+            "PATH": f"{self.tools}:/usr/bin:/bin",
             "HC_SESSION": "default",
             "HC_SCOPE": "shop",
             "HC_TERMINAL_ID": "t1",
@@ -173,7 +180,7 @@ class WindowTests(Setup, unittest.TestCase):
         self.assertTrue((herdr / "mods/tour/main.js").is_file())
         self.assertTrue((herdr / "layouts/attention.json").is_file())
         self.assertIn(f'up --dir "{self.directory}"', (self.directory / "chief-of-staff-demo.desktop").read_text())
-        self.assertEqual({row["name"] for row in self.fake.spaces}, {"👑 manager", "shop", "blog", "acme"})
+        self.assertEqual({row["name"] for row in self.fake.spaces}, {"👑 manager", "shop", "blog"})  # acme has no manager
         self.assertEqual(self.cli("status", before=True), 0, self.err.getvalue())
         self.assertIn("shop · running", self.out.getvalue())
         manifest = load_manifest(self.directory)
@@ -209,7 +216,7 @@ class WindowTests(Setup, unittest.TestCase):
             "XDG_STATE_HOME": self.env["XDG_STATE_HOME"],
             "XDG_CONFIG_HOME": str(os_home / ".config"),
             "XDG_DATA_HOME": str(os_home / ".local/share"),
-            "PATH": f"{directory}/bin:/usr/bin:/bin",
+            "PATH": f"{directory}/bin:{self.tools}:/usr/bin:/bin",
             "DO_NOT_TRACK": "1",
             "HERDR_APP_NO_UPDATE": "1",
             "HERDR_APP_NO_SOUND": "1",
@@ -284,6 +291,20 @@ class WindowTests(Setup, unittest.TestCase):
         self.assertEqual(self.cli("rm"), 1)
         self.assertEqual([argv for argv, *_ in self.fake.calls], [["herdr-app", "status"]])
 
+    def test_a_closed_window_leaves_a_socket_nobody_listens_on(self):
+        self.assertEqual(self.cli("up"), 0, self.err.getvalue())
+        self.fake.unresponsive = True
+        self.fake.app.unlink()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as live:
+            live.bind(str(self.fake.app))
+            live.listen()
+            self.assertEqual(self.cli("rm"), 1)  # something still listens: not ours to clear
+            self.assertIn("did not answer", self.err.getvalue())
+            self.assertTrue(self.fake.app.is_socket())
+        self.assertTrue(self.fake.app.is_socket())  # closing the listener leaves its file behind
+        self.assertEqual(self.cli("rm"), 0, self.err.getvalue())
+        self.assertFalse(self.directory.exists())
+
     def test_tab_and_bus_guards(self):
         self.assertEqual(self.cli("up"), 0, self.err.getvalue())
         window = active_window(self.resolved(), self.deps)
@@ -301,7 +322,7 @@ class WindowTests(Setup, unittest.TestCase):
         self.fake.calls.clear()
         self.assertEqual(self.cli("up"), 0, self.err.getvalue())
         self.assertNotIn(["herdr-app"], [argv for argv, *_ in self.fake.calls])
-        self.assertEqual(len(self.fake.spaces), 4)
+        self.assertEqual(len(self.fake.spaces), 3)  # the manager, shop and blog
         self.assertEqual(self.cli("down"), 0, self.err.getvalue())
         self.assertEqual(self.cli("up"), 0, self.err.getvalue())
         self.assertEqual(self.cli("rm"), 0, self.err.getvalue())
@@ -311,7 +332,7 @@ class WindowTests(Setup, unittest.TestCase):
     def test_refuses_symlinked_child_home_and_herdr_paths(self):
         self.assertEqual(self.cli("init"), 0)
         original = self.directory / "os-home"
-        original.rmdir()
+        shutil.rmtree(original)
         original.symlink_to(self.live, target_is_directory=True)
         self.assertEqual(self.cli("up"), 1)
         self.assertIn("must not follow a link", self.err.getvalue())

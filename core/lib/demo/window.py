@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import fcntl
 import json
+import socket as sock
 from importlib import import_module
 from pathlib import Path
-from shutil import rmtree
+from shutil import rmtree, which
 from typing import cast
+from xml.sax.saxutils import escape
 
 from .manifest import forget_absent, load_manifest, record_made, reserve_outside, verify_outside, write_json
 from .model import object_data, string
@@ -53,7 +55,20 @@ def _check_paths(window: Window) -> set[Path]:
 
 def _closed(window: Window) -> bool:
     socket = window.resolved.place.herdr_home / "herdr-app.sock"
+    if socket.is_socket() and not socket.is_symlink() and _stale(socket):
+        socket.unlink()  # the owner closed the window; Herdr leaves its socket behind
     return not socket.exists() and not socket.is_symlink()
+
+
+def _stale(path: Path) -> bool:
+    with sock.socket(sock.AF_UNIX, sock.SOCK_STREAM) as probe:
+        try:
+            probe.connect(str(path))
+        except ConnectionRefusedError:
+            return True
+        except OSError:
+            return False
+    return False
 
 
 def _require_closed(window: Window, owned: set[Path]) -> None:
@@ -83,6 +98,31 @@ def _core(window: Window, owned: set[Path]) -> None:
                 record_made(window.directory, kind, path)
 
 
+def _fonts(window: Window) -> None:
+    """Let the window read the owner's own fonts; its XDG folders are the demo's."""
+    folder = window.directory / "os-home/.config/fontconfig"
+    for path in (folder.parent.parent, folder.parent, folder, folder / "fonts.conf"):
+        if path.is_symlink():
+            raise ValueError(f"demo font config must not follow a link: {path.name}")
+    folder.mkdir(parents=True, exist_ok=True)
+    user = window.deps.ctx.user_home
+    dirs = "".join(f"<dir>{escape(str(path))}</dir>" for path in (user / ".local/share/fonts", user / ".fonts"))
+    (folder / "fonts.conf").write_text(f"<?xml version=\"1.0\"?>\n<fontconfig>{dirs}</fontconfig>\n", encoding="utf-8")
+
+
+def _herdr_on_path(window: Window) -> None:
+    """The stand-ins run with the demo PATH; give its bin the window's own herdr-app and hc."""
+    for name in ("herdr-app", "hc"):
+        link = window.directory / "bin" / name
+        found = which(name, path=window.deps.ctx.env.get("PATH"))
+        if found is None:
+            raise ValueError(f"{name} is not on PATH")
+        if link.is_symlink() and link.readlink() == Path(found):
+            continue
+        link.unlink(missing_ok=True)
+        link.symlink_to(found)
+
+
 def _layout(window: Window) -> None:
     target = window.resolved.place.herdr_home
     source = window.deps.ctx.root / "core/demo/herdr"
@@ -96,6 +136,8 @@ def _layout(window: Window) -> None:
     for name in ("settings.json", "programs.json", "layouts/main.json"):
         data = object_data(json.loads((source / name).read_text(encoding="utf-8")))
         write_json(target / name, data)
+    _fonts(window)
+    _herdr_on_path(window)
     tour_mod = target / "mods/tour"
     if not tour_mod.is_symlink() or tour_mod.readlink() != source / "tour":
         tour_mod.symlink_to(source / "tour", target_is_directory=True)
@@ -138,7 +180,9 @@ def close_tab(window: Window, tab: dict[str, object]) -> None:
 def _manager(window: Window, space: dict[str, object]) -> None:
     selected = window.resolved.place
     args = cast(list[str], import_module("hub").claude_args(selected.home, at=selected))
-    argv = [str(window.directory / "bin/claude"), *args]
+    # Herdr gives a tab its login environment, not the window's: name the demo folder explicitly.
+    place_env = {**selected.env(), "MANAGER_HOME": str(selected.home), "COS_DEMO_DIR": str(window.directory)}
+    argv = ["env", *(f"{key}={value}" for key, value in place_env.items()), str(window.directory / "bin/claude"), *args]
     folder = str(selected.home)
     if not space:
         window.do("space.new", name=MANAGER_SPACE, folder=folder, tab="manager", argv=argv, task="Start the tour.")
@@ -189,8 +233,9 @@ def _start_tabs(window: Window) -> None:
     space = manager_space(window)
     _tour_tab(window, space)
     open_bus(window, space)
-    for name in ("shop", "blog", "acme"):
-        window.deps.out.write(window.script("cos.py", "--home", str(window.resolved.place.home), "run", name))
+    # Like the headless tour, start only initiative managers: acme has none and stays stopped.
+    for name in ("shop", "blog"):
+        window.deps.out.write(window.script("cos.py", "run", name, "manager"))
 
 
 def up(resolved: ResolvedDemo, deps: WindowDeps) -> int:
@@ -299,7 +344,7 @@ def window_status(resolved: ResolvedDemo, deps: WindowDeps) -> None:
         window = Window(resolved, deps)
         _check_paths(window)
         if _running(window):
-            deps.out.write(window.script("cos.py", "--home", str(resolved.place.home), "status"))
+            deps.out.write(window.script("cos.py", "status"))
 
 
 def active_window(resolved: ResolvedDemo, deps: WindowDeps) -> Window:

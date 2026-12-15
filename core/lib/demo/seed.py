@@ -55,6 +55,8 @@ def materialize(paths: SeedPaths, key: str) -> None:
     """Copy the seed, expand its path tokens and wire the homes to ROOT."""
     _materialize_homes(paths, key)
     (paths.demo_dir / "os-home").mkdir(mode=0o700)
+    # Herdr starts tabs in an interactive shell; without an rc file zsh stops on its first-run menu.
+    (paths.demo_dir / "os-home" / ".zshrc").write_text("# chief-of-staff demo\n", encoding="utf-8")
     launchers = paths.demo_dir / "bin"
     launchers.mkdir()
     (launchers / "claude").symlink_to(paths.root / "core/demo/bin/claude")

@@ -27,8 +27,8 @@ class WindowLifecycleTests(Setup, unittest.TestCase):
         commands = []
 
         def run(argv, env, folder, *, detach=False):
-            if argv[:1] == ["python3"] and argv[4] == "stop":
-                commands.append((argv[4:], env["COS_HUB_DIR"]))
+            if argv[:1] == ["python3"] and argv[2:3] == ["stop"]:
+                commands.append((argv[2:], env["COS_HUB_DIR"]))
                 if argv[-1] == "--now":
                     return CompletedProcess(argv, 0, "blog manager stopped", "")
                 return CompletedProcess(argv, 1, "shop: wind-down timed out after 8 s; stopped nothing", "")
