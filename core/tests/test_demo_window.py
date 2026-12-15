@@ -180,7 +180,8 @@ class WindowTests(Setup, unittest.TestCase):
         self.assertTrue((herdr / "mods/tour/main.js").is_file())
         self.assertTrue((herdr / "layouts/attention.json").is_file())
         self.assertIn(f'up --dir "{self.directory}"', (self.directory / "chief-of-staff-demo.desktop").read_text())
-        self.assertEqual({row["name"] for row in self.fake.spaces}, {"👑 manager", "shop", "blog"})  # acme has no manager
+        # acme has no initiative manager, so startup leaves it stopped
+        self.assertEqual({row["name"] for row in self.fake.spaces}, {"👑 manager", "shop", "blog"})
         self.assertEqual(self.cli("status", before=True), 0, self.err.getvalue())
         self.assertIn("shop · running", self.out.getvalue())
         manifest = load_manifest(self.directory)
@@ -304,6 +305,37 @@ class WindowTests(Setup, unittest.TestCase):
         self.assertTrue(self.fake.app.is_socket())  # closing the listener leaves its file behind
         self.assertEqual(self.cli("rm"), 0, self.err.getvalue())
         self.assertFalse(self.directory.exists())
+
+    def test_an_unleased_stale_socket_is_kept_and_refused(self):
+        self.assertEqual(self.cli("init"), 0, self.err.getvalue())
+        self.fake.herdr.mkdir()
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as gone:
+            gone.bind(str(self.fake.app))  # nobody listens: stale, but no lease says it is ours
+        for command in ("up", "down", "reset"):
+            self.assertEqual(self.cli(command), 1, command)
+            self.assertIn("without its demo lease", self.err.getvalue())
+            self.assertTrue(self.fake.app.is_socket(), command)
+        self.assertFalse(self.fake.calls)
+
+    def test_herdr_links_refuse_foreign_entries_and_point_at_resolved_binaries(self):
+        self.assertEqual(self.cli("init"), 0, self.err.getvalue())
+        bin_dir = self.directory / "bin"
+        foreign = bin_dir / "herdr-app"
+        foreign.write_text("mine\n")
+        self.assertEqual(self.cli("up"), 1)
+        self.assertIn("bin/herdr-app exists and is not the demo's link", self.err.getvalue())
+        self.assertEqual(foreign.read_text(), "mine\n")
+        foreign.unlink()
+        foreign.symlink_to(self.live)
+        self.assertEqual(self.cli("up"), 1)
+        self.assertEqual(foreign.readlink(), self.live)
+        foreign.unlink()
+        self.assertEqual(self.cli("up"), 0, self.err.getvalue())
+        for name in ("herdr-app", "hc"):
+            target = (bin_dir / name).readlink()
+            self.assertTrue(target.is_absolute())
+            self.assertEqual(target, (self.tools / name).resolve())
+        self.assertEqual(self.cli("up"), 0, self.err.getvalue())  # its own links are kept
 
     def test_tab_and_bus_guards(self):
         self.assertEqual(self.cli("up"), 0, self.err.getvalue())

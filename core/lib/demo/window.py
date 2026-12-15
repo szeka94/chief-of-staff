@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import os
 import socket as sock
 from importlib import import_module
 from pathlib import Path
@@ -55,9 +56,17 @@ def _check_paths(window: Window) -> set[Path]:
 
 def _closed(window: Window) -> bool:
     socket = window.resolved.place.herdr_home / "herdr-app.sock"
-    if socket.is_socket() and not socket.is_symlink() and _stale(socket):
-        socket.unlink()  # the owner closed the window; Herdr leaves its socket behind
     return not socket.exists() and not socket.is_symlink()
+
+
+def _clear_stale(window: Window) -> None:
+    """Remove the socket a window the owner closed left behind; only nobody listening on it proves that."""
+    herdr = window.resolved.place.herdr_home
+    socket = herdr / "herdr-app.sock"
+    if herdr.resolve() != herdr or socket.is_symlink() or not socket.is_socket():
+        return
+    if _stale(socket):
+        socket.unlink()
 
 
 def _stale(path: Path) -> bool:
@@ -76,9 +85,11 @@ def _require_closed(window: Window, owned: set[Path]) -> None:
         raise ValueError("window or core exists without its demo lease")
 
 
-def _running(window: Window) -> bool:
+def _running(window: Window, *, leased: bool) -> bool:
     if window.status():
         return True
+    if leased:  # only a verified lease makes the socket ours to clear
+        _clear_stale(window)
     if not _closed(window):
         raise ValueError("demo window socket exists but the window did not answer")
     return False
@@ -112,15 +123,23 @@ def _fonts(window: Window) -> None:
 
 def _herdr_on_path(window: Window) -> None:
     """The stand-ins run with the demo PATH; give its bin the window's own herdr-app and hc."""
+    folder = window.directory / "bin"
+    if folder.resolve() != folder:
+        raise ValueError("demo bin must not follow a link")
     for name in ("herdr-app", "hc"):
-        link = window.directory / "bin" / name
+        link = folder / name
         found = which(name, path=window.deps.ctx.env.get("PATH"))
         if found is None:
             raise ValueError(f"{name} is not on PATH")
-        if link.is_symlink() and link.readlink() == Path(found):
+        target = Path(found).resolve(strict=True)
+        runnable = target.is_absolute() and target.is_file() and os.access(target, os.X_OK)
+        if not runnable or target.is_relative_to(window.directory):
+            raise ValueError(f"{name} must resolve to an executable outside the demo: {target}")
+        if link.is_symlink() and link.readlink() == target:
             continue
-        link.unlink(missing_ok=True)
-        link.symlink_to(found)
+        if link.exists() or link.is_symlink():
+            raise ValueError(f"demo bin/{name} exists and is not the demo's link; remove it or the demo")
+        link.symlink_to(target)
 
 
 def _layout(window: Window) -> None:
@@ -249,7 +268,7 @@ def up(resolved: ResolvedDemo, deps: WindowDeps) -> int:
     _desktop(window)
     write_json(window.directory / "window.json", window_lease(resolved))
     _core(window, owned)
-    if not _running(window):
+    if not _running(window, leased=leased):
         window.call("herdr-app", detach=True)
         window.wait(window.status, "demo window did not open")
     window.script("attention.py", "install-layout", "--switch")
@@ -272,7 +291,7 @@ def down(resolved: ResolvedDemo, deps: WindowDeps) -> int:
     if not leased:
         _require_closed(window, owned)
         return 0
-    if _running(window):
+    if _running(window, leased=True):
         _close_tabs(window)
         window.do("window.close")
         window.wait(lambda: _closed(window), "the demo window did not close")
@@ -322,7 +341,7 @@ def reset(resolved: ResolvedDemo, deps: WindowDeps) -> int:
     leased = check_stop_allowed(resolved)
     window = Window(resolved, deps)
     owned = _check_paths(window)
-    opened = leased and _running(window)
+    opened = leased and _running(window, leased=True)
     if opened:
         _close_tabs(window, keep_tour=True)
         window.wait(lambda: _quiet(window), "demo agents did not stop")
@@ -343,7 +362,7 @@ def window_status(resolved: ResolvedDemo, deps: WindowDeps) -> None:
     if check_stop_allowed(resolved):
         window = Window(resolved, deps)
         _check_paths(window)
-        if _running(window):
+        if _running(window, leased=True):
             deps.out.write(window.script("cos.py", "status"))
 
 
@@ -353,6 +372,6 @@ def active_window(resolved: ResolvedDemo, deps: WindowDeps) -> Window:
     if not check_stop_allowed(resolved):
         raise ValueError("run demo up before playing the tour")
     _check_paths(window)
-    if not _running(window):
+    if not _running(window, leased=True):
         raise ValueError("run demo up before playing the tour")
     return window
