@@ -998,3 +998,33 @@ hub's runtime `assembly/` folder. Today this is exact on pi (`--no-skills` plus 
 `--skill` paths) and additive on Claude Code (`--add-dir` alongside the working folder's own
 `.claude/skills/`).
 
+
+## 18. Chat: talking to the manager in a window
+
+Chat is a Herdr window in which you read and talk to the manager and to each initiative manager.
+It is a second face of their sessions: what you see is drawn from each session's own transcript,
+and what you type goes into that agent's terminal as your own turn. An agent can show you a chart,
+a table, a file or an Attention item in the window with its `show` tool. It is off until you switch
+it on; the design is `docs/design/chat.md`.
+
+1. **Switch it on** in `manager.toml`:
+
+   ```toml
+   [chat]
+   enabled = true
+   ```
+
+   Agents get `show` the next time they start. `python3 core/bin/chat.py version --json` says
+   whether it is on.
+2. **Link the mod** into Herdr: `python3 core/bin/chat.py install-mod` (with `--check` it only
+   says what is wrong). It never replaces a folder or link of Herdr's that is not ours.
+3. **Open it** from the command palette ("Chat"). Pick Manager or an initiative on the left.
+
+What you will see: a thread that is not running says so ("start it from its space"); a thread
+waiting on a prompt in its terminal says so and has an **Open terminal** button; if a message
+cannot be sent (a dialog is open, or you have an unfinished draft in that terminal) the window
+says why and keeps your text. Chat with it off, or with no home found, shows one sentence saying
+what is missing, never made-up data.
+
+Not built: starting a stopped initiative manager from the window, earlier sessions, voice,
+streaming word by word, blocks inside `raise`, and threads for worker agents.
