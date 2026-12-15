@@ -1,0 +1,109 @@
+"""Link the chat window into Herdr, by the Attention panel's rules, and say whether it is linked.
+
+`<herdr home>/mods/chat` becomes a link to `<home>/core/herdr/chat`. Like `attention.install_mod`,
+it never replaces a link or a folder that isn't a chat mod, and it makes the panel token. The
+`cos-home` pointer is the Attention panel's too, so it is written only when there is none and the
+Attention panel runs from this home; one naming another home is left alone, and so is the link.
+Nothing runs this by itself: the owner asks for it (`chat.py install-mod`).
+"""
+
+from __future__ import annotations
+
+import os
+import tempfile
+from pathlib import Path
+
+import attention
+import instance
+from chat import settings
+
+MOD_FOLDER = Path("core/herdr/chat")
+MOD_NAME = "chat"
+
+
+def link_path(herdr: Path) -> Path:
+    """Where Herdr finds the chat mod."""
+    return herdr / "mods" / MOD_NAME
+
+
+def _manager_home(home: Path) -> None:
+    if not (home / "manager.toml").is_file():
+        raise ValueError(f"{home} is not a manager's home (no manager.toml): run install-mod in the manager's home")
+    if instance.load(home).kind != "manager":
+        raise ValueError(f"{home} is an initiative manager's home: run install-mod in the manager's home")
+
+
+def _pointer_missing(home: Path, herdr: Path) -> bool:
+    """Whether the pointer must be written; ValueError when it, or the Attention panel, is another home's."""
+    panel = attention.mod_link(home, herdr)
+    if panel["pointer_problem"]:
+        raise ValueError(f"{panel['pointer_problem']}; the Attention panel reads it too, so it was left alone")
+    if (herdr / attention.MOD_POINTER).exists():
+        return False
+    if panel["installed"] and not panel["link_ours"]:
+        raise ValueError(
+            f"the Attention panel ({panel['link']}) runs from {panel['target']}, not this home, and "
+            f"a {attention.MOD_POINTER} pointer here would move it: left it alone"
+        )
+    return True
+
+
+def _write_pointer(path: Path, home: Path) -> None:
+    text = str(home)
+    if not text.startswith("/") or "\n" in text or "\r" in text or "\0" in text:
+        raise ValueError("the chat window's home must be one absolute path")
+    with tempfile.TemporaryDirectory(dir=path.parent) as folder:
+        tmp = Path(folder) / path.name
+        tmp.write_text(f"{text}\n", encoding="utf-8")
+        tmp.replace(path)
+
+
+def install(home: Path, herdr: Path) -> dict[str, object]:
+    """Link the mod and reload it: {"link", "target", "changed"}.
+
+    Raises ValueError, having changed nothing, when something there isn't ours.
+    """
+    home = home.absolute()
+    _manager_home(home)
+    mod, link = home / MOD_FOLDER, link_path(herdr)
+    if not herdr.is_dir():
+        raise ValueError(f"there is no Herdr home at {herdr}")
+    if not mod.is_dir():
+        raise ValueError(f"there is no chat mod at {mod}")
+    current = link.readlink() if link.is_symlink() else None
+    if current is not None and not current.as_posix().endswith(MOD_FOLDER.as_posix()):
+        raise ValueError(f"{link} links to {current}, not a chat mod: left it alone")
+    if current is None and link.exists():
+        raise ValueError(f"{link} is a folder of its own: left it alone")
+    if _pointer_missing(home, herdr):
+        _write_pointer(herdr / attention.MOD_POINTER, home)
+    if current != mod:
+        link.unlink(missing_ok=True)
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to(mod)
+    os.utime(link, follow_symlinks=False)  # Herdr reloads a mod whose link changed
+    attention.make_token(attention.token_path(herdr))
+    return {"link": str(link), "target": str(mod), "changed": current != mod}
+
+
+def check(home: Path, herdr: Path) -> dict[str, object]:
+    """What is linked, changing nothing.
+
+    {"link", "target", "installed", "ours", "pointer_problem", "enabled", "ok"}; ok when the link is
+    this home's mod, the pointer is right and chat is on.
+    """
+    home = home.absolute()
+    link = link_path(herdr)
+    target = Path(os.path.normpath(link.parent / link.readlink())) if link.is_symlink() else link
+    ours = link.is_symlink() and link.is_dir() and target == home / MOD_FOLDER
+    problem = attention.mod_link(home, herdr)["pointer_problem"]
+    on = settings.enabled(home)
+    return {
+        "link": str(link),
+        "target": str(target),
+        "installed": link.is_symlink() or link.exists(),
+        "ours": ours,
+        "pointer_problem": problem,
+        "enabled": on,
+        "ok": ours and not problem and on,
+    }
