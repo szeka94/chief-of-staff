@@ -225,6 +225,19 @@ class Contract(Base):
             }
         self.assert_golden("mailbox-retirement.json", shape)
 
+    def test_opted_in_chat(self) -> None:
+        """Snapshot where `show` sits in each session's list, and the tool itself, with chat on."""
+        with (self.home / "manager.toml").open("a", encoding="utf-8") as config:
+            config.write("\n[chat]\nenabled = true\n")
+        sessions = self.sessions()
+        catalogs = {name: self.catalog(session) for name, session in sessions.items()}
+        show = [tool for tool in catalogs["manager_channel"] if tool["name"] == "show"]
+        self.assertTrue(all(show == [t for t in tools if t["name"] == "show"] for tools in catalogs.values()))
+        self.assert_golden("chat.json", {
+            "order": {name: [tool["name"] for tool in tools] for name, tools in catalogs.items()},
+            "show": show,
+        })
+
     def test_opted_in_wind_down(self) -> None:
         """Snapshot only the wind-down tools in opted-in sessions."""
         (self.home / "manager.toml").write_text('[cos]\nstop = "wind-down"\n', encoding="utf-8")
