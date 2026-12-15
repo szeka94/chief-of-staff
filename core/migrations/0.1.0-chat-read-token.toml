@@ -1,0 +1,8 @@
+id = "chat-read-token"
+version = "0.1.0"
+kind = "ask"
+question = "Keep your Claude Code agents from the chat window's read token, so they can't read your conversations with the manager through the chat CLI?"
+why = "With chat on, the window shows the chat CLI it is yours with a read token in Herdr's home. An agent that reads that file can read any thread, which the hub's read_agent refuses it. pi agents are denied the file by the gate already; Claude Code agents are only when your own settings say so."
+recommended = "Yes: add to ~/.claude/settings.json permissions.deny: \"Read(~/.config/herdr-app/cos-chat-read-token)\", \"Edit(~/.config/herdr-app/cos-chat-read-token)\", \"Bash(*cos-chat-read-token*)\". New sessions get the rule when they start. docs/design/attention.md, \"The token, and its limits\", says what such a rule does and doesn't prove."
+record_to = "~/.claude/settings.json"
+done_when = "! test -f core/bin/chat.py || python3 core/bin/chat.py version --json | grep -q '\"enabled\": false' || grep -qs 'cos-chat-read-token' \"$HOME/.claude/settings.json\""

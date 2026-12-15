@@ -309,9 +309,14 @@ What it is and isn't:
   an argument: the window opens the file as the CLI's stdin, and no process list shows it. The
   panel's token stays off the command line between clicks. The chat compares both only in the
   Herdr home `install-mod` recorded, never in one the caller's `HERDR_APP_HOME` names, and
-  `install-mod` never moves that record. Denying agents the read token's file as above keeps
-  conversations from being read through the CLI. The limit is the same as the panel token's: the
-  same Unix user, so a command that reaches the file without naming it gets past a text rule.
+  `install-mod` never moves that record. Agents must be denied the read token's file too, or they
+  can read conversations through the CLI. The pi gate denies both files by name
+  (`policy.OWNER_SECRETS`), and neither can be requested. For Claude Code it is the same three
+  rules as above with the read token's name, in the owner's own settings: nothing in the repo can
+  set those, so a release ask (`core/migrations/0.1.0-chat-read-token.toml`) has the manager ask
+  the owner while chat is on and the rule is missing. The limit is the same as the panel
+  token's: the same Unix user, so a command that reaches the file without naming it gets past a
+  text rule.
 - A forged verdict file in the spool fails the HMAC; a verdict for a request the hub didn't issue,
   or another hub's, is never sent; Claude Code itself drops a verdict for an id it didn't issue or
   has seen.

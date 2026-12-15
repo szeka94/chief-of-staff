@@ -146,7 +146,9 @@ it records in the manager's home (`.signals/chat-herdr-home`, per machine and ne
 Never with a folder the caller's environment names: a caller whose place has another Herdr home
 (another `HERDR_APP_HOME`, or `HOME`) is refused, so a token file made up in another folder never
 counts. An agent that cannot read the files cannot be the owner (see `docs/design/attention.md`,
-"The token, and its limits", for what that does and doesn't prove). Commands marked *token*
+"The token, and its limits", for what that does and doesn't prove). The pi gate denies agents both
+files by name; Claude Code agents are denied them only by deny rules in the owner's own settings,
+which the manager asks for once (`core/migrations/0.1.0-chat-read-token.toml`). Commands marked *token*
 refuse, or return less, without theirs.
 
 ### `version`
