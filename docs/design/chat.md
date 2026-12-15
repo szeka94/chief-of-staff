@@ -8,8 +8,10 @@ decisions behind them. The guide (section 18) says how an owner switches it on.
 Built, off by default. The switch, the `show` tool, the chat CLI (`version`, `threads`, `read`,
 `traffic`, `say`, `install-mod`) and the window are in the code, and this file says what they do.
 The window is tested under Node stand-ins for Herdr, including one end-to-end test that runs the
-real CLI over real session records (see "Verifying it"). It has not yet been opened in a live Herdr
-window: that waits for the owner on a display.
+real CLI over real session records (see "Verifying it"). In a real Herdr it has been opened only in
+the demo's own window, with chat switched on in the demo home: the thread list, a thread read from
+its session record, the off sentence and the scripted source were seen there. Sending from the
+composer and answering a card have not been tried in a real window: those wait for the owner.
 
 ## Why
 
@@ -358,7 +360,7 @@ without opening a window. Nothing here starts an agent or touches a live Herdr w
   Every block type is accepted, every limit is refused with a message naming the block (an integer
   too large for a float included), lone surrogates and bidi overrides are stripped, the tool is
   absent with chat off and present with it on (`core/tests/golden/chat.json`), and every command
-  file is listed by `chat.py --help`. `git diff --stat 4bfef49 -- core/tests/golden/hub-tools.json`
+  file is listed by `chat.py --help`. `git diff --stat <base> -- core/tests/golden/hub-tools.json`
   prints nothing. `python3 core/bin/chat.py --home <a home with [chat] enabled = true> version --json`
   prints `{"version": 1, "enabled": true}`.
 - **Read side** (`threads`, `read`, `traffic`): `T core/tests/test_chat_read.py
@@ -400,8 +402,14 @@ without opening a window. Nothing here starts an agent or touches a live Herdr w
   "not sent"), watches the record's folder, reads the other thread's own record, answers a card
   through `attention.py` with the token, never answers a relayed Claude Code prompt (no button, no
   `attention.py answer`, no verdict file), and its composer's message reaches the one terminal as
-  `hc send t2 <cleaned text>`. Then the whole suite (`T core/tests`), the quality check (`python3
-  tools/quality/check.py --base 4bfef49`), and `herdr-app check core/herdr/attention`.
+  `hc send t2 <cleaned text>`. Then the whole suite (`T core/tests`) and `herdr-app check
+  core/herdr/attention`.
+- **Quality check**: `python3 tools/quality/check.py --base <base>`, where `<base>` is the commit
+  the change started from. It does **not** pass for this change. Its strict type pass runs over the
+  new files in `core/lib/` and also prints the type errors of the older modules they import
+  (`attention.py`, `policy.py`, `watch.py`, `herdr.py` and others). No finding names a file this
+  change added or edited, and the same older modules give the same findings when the same strict
+  pass runs over them alone at `<base>`. Lint, format, size and shape print nothing.
 
 A test that cannot fail is not a check: for at least one test per package, break the code it
 covers, see the test fail, and restore it.
