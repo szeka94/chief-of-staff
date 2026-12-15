@@ -152,7 +152,7 @@ class AsksTest(unittest.TestCase):
 
     def test_the_core_default_ask_is_valid(self) -> None:
         created = asks.seed(self.home, ROOT / "core" / "asks", on=DAY)
-        self.assertEqual(created, ["secrets-manager"])                     # no manager.toml here
+        self.assertEqual(created, ["backup", "secrets-manager"])                     # no manager.toml here
         ask = asks.find(self.home, "secrets-manager")
         self.assertIn("manager.toml [secrets]", ask["record_to"])
         self.assertIn("secret.py provider", ask["done_when"])

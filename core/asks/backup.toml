@@ -1,0 +1,8 @@
+# A default ask: `core/bin/ask.py seed` copies it into the home's asks/, unless a Git remote
+# is already configured or `[backup] choice = "declined"` is set in manager.toml.
+id = "backup"
+question = "Your manager's files aren't backed up. Put them in a private repository of your own?"
+why = "Everything the manager knows is in this folder, on this machine only."
+recommended = "Yes: a private repository. I'll give you the two commands; nothing is pushed without you."
+record_to = "manager.toml [backup] choice"
+done_when = "PYTHONPATH=core/lib python3 -c 'from pathlib import Path; from backup_ask import is_done; raise SystemExit(not is_done(Path()))'"

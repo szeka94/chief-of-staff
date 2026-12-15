@@ -31,6 +31,7 @@ import subprocess
 from pathlib import Path
 from typing import Dict, List, Optional
 
+import backup_ask
 import instance
 from release.version import read_stamp
 from watch import INFO, Signal, Source
@@ -111,10 +112,14 @@ class News(Source):
         for path, meta in notes.items():
             if meta["id"] == "signals-bus" and not bus_enabled:
                 continue
+            if meta["id"] == "backup-ask" and (
+                inst.kind != "manager" or not backup_ask.needs_backup_reminder(inst.home)
+            ):
+                continue
             if meta["id"] in had or meta["for"] not in FOR[inst.kind]:
                 continue
             had.add(meta["id"])
-            if first and meta["date"] <= since and meta["id"] != "signals-bus":
+            if first and meta["date"] <= since and meta["id"] not in ("signals-bus", "backup-ask"):
                 continue                       # older than the home: it starts with this already
             restart = " (it brings a hub tool: you have it after a restart, the note says how)" \
                 if meta["restart"] == "true" else ""

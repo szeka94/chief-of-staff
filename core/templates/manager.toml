@@ -93,3 +93,7 @@ messages = "mailbox"
 # "now" keeps immediate stop. The deadline includes waiting for the manager's turn to end.
 stop = "now"
 stop_timeout = 600
+
+[backup]
+# Set to "declined" to stop the backup reminder without configuring a Git remote.
+choice = ""
