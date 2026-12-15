@@ -157,9 +157,12 @@ def _layout(window: Window) -> None:
         write_json(target / name, data)
     _fonts(window)
     _herdr_on_path(window)
-    tour_mod = target / "mods/tour"
-    if not tour_mod.is_symlink() or tour_mod.readlink() != source / "tour":
-        tour_mod.symlink_to(source / "tour", target_is_directory=True)
+    # The chat preview is scripted and opens only from the tour's button; its icons need this name.
+    mods = {"tour": source / "tour", "chat-preview": window.deps.ctx.root / "core/herdr/chat-preview"}
+    for name, mod in mods.items():
+        link = target / "mods" / name
+        if not link.is_symlink() or link.readlink() != mod:
+            link.symlink_to(mod, target_is_directory=True)
     window.script("attention.py", "install-mod")  # F5 writes cos-home and the panel token.
 
 

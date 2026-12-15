@@ -97,8 +97,9 @@ header says "demo replies, not connected", and voice mode says nothing is record
 conversation lives in memory and is gone when the window closes. The only thing it writes is a file
 you choose to save, into a folder you pick.
 
-It is not part of the tour, and nothing opens it for you. To try it in a Herdr window, link it
-under the name `chat-preview` (its icons are found by that name), then open it:
+In the demo window, the tour tab's **Chat preview (demo)** button opens it, and a second click
+closes it. It is not a beat of the tour, and nothing opens it for you. To try it in another Herdr
+window, link it under the name `chat-preview` (its icons are found by that name), then open it:
 
 ```sh
 ln -s "$PWD/core/herdr/chat-preview" "${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods/chat-preview"

@@ -25,6 +25,38 @@ const asks = [...demo.COMMANDS.map((c) => c.cmd), ...demo.SUGGESTIONS.map((s) =>
 console.log(JSON.stringify(asks.map((ask, n) => ({ ask, reply: demo.replyFor(ask, n) }))));
 """
 
+# The tour mod under Node with the Attention tests' stand-ins for Herdr: draw it, click its chat button.
+TOUR_CLICK = """
+import { register } from "node:module";
+const [stubs, tour] = process.argv.slice(1);
+const hook = `
+const STUBS = {"gpui-kit": "gpui-kit.mjs", "gpui-base": "gpui-base.mjs", herdr: "herdr.mjs"};
+export async function resolve(s, c, next) {
+  return STUBS[s] ? { url: new URL(STUBS[s], ${JSON.stringify(stubs)}).href, shortCircuit: true } : next(s, c);
+}
+export async function load(u, c, next) {
+  return next(u, u === ${JSON.stringify(tour)} ? { ...c, format: "module" } : c);
+}`;
+register("data:text/javascript," + encodeURIComponent(hook));
+const { world } = await import(new URL("herdr.mjs", stubs).href);
+const { default: Tour } = await import(tour);
+const cx = { spawn: (f) => f(cx), timer: { every() {}, after() {} }, notify() {} };
+const view = new Tour();
+view.init({}, cx);
+const find = (el, id) => {
+  const n = el?.node;
+  if (!n) return null;
+  if (n.id === id) return n;
+  for (const k of n.kids) { const hit = find(k, id); if (hit) return hit; }
+  return null;
+};
+const button = find(view.render(), "tour-chat");
+const before = { runs: world.runs.length, calls: world.calls.length };
+await button.on.on_click({}, cx);
+await new Promise((r) => setTimeout(r, 10));
+console.log(JSON.stringify({ runs: world.runs.slice(before.runs), calls: world.calls.slice(before.calls) }));
+"""
+
 
 def hub_tools() -> dict[str, set[str]]:
     """Each hub tool's name and argument names, from the contract snapshot."""
@@ -50,6 +82,15 @@ class Shape(unittest.TestCase):
         mod = json.loads((MOD / "mod.json").read_text(encoding="utf-8"))
         self.assertEqual(mod["place"], "none")
         self.assertEqual(mod["overlay"]["kind"], "window")
+
+    def test_the_demo_opens_it_only_from_the_tours_button(self) -> None:
+        mod = json.loads((MOD / "mod.json").read_text(encoding="utf-8"))
+        self.assertNotIn("keep", mod["overlay"])  # a kept window would reopen on its own
+        self.assertNotIn("chat-preview", (ROOT / "core/demo/herdr/layouts/main.json").read_text(encoding="utf-8"))
+        tour = (ROOT / "core/demo/herdr/tour/main.js").read_text(encoding="utf-8")
+        self.assertEqual(tour.count("chat-preview"), 2, "the comment and the one call")
+        self.assertIn('.on_click(() => { api.run("mod.open", { name: "chat-preview" }); })', tour)
+        self.assertIn("Chat preview (demo)", tour)
 
     def test_imports_nothing_that_reaches_an_agent(self) -> None:
         for name in ("main.js", "blocks.js", "demo.js"):
@@ -107,6 +148,19 @@ class Replies(unittest.TestCase):
                 name = step["name"].removeprefix("cos.")
                 self.assertIn(name, tools, r["ask"])
                 self.assertLessEqual(set(json.loads(step["args"])), tools[name], f"{r['ask']}: {step['name']}")
+
+    def test_the_tours_chat_button_opens_the_preview_and_nothing_else(self) -> None:
+        stubs = (ROOT / "core/tests/attention_mod").as_uri() + "/"
+        tour = (ROOT / "core/demo/herdr/tour/main.js").as_uri()
+        r = subprocess.run(
+            [str(NODE), "--input-type=module", "-e", TOUR_CLICK, stubs, tour],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout), {"runs": [["mod.open", {"name": "chat-preview"}]], "calls": []})
 
     def test_a_send_says_nothing_was_sent(self) -> None:
         sends = [s for r in self.replies for s in r["reply"]["steps"] if s.get("name") == "cos.send"]

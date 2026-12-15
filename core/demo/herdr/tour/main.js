@@ -40,12 +40,21 @@ export default class Tour extends View {
       }));
   }
 
+  // The scripted chat preview (core/herdr/chat-preview), only when asked: a second click closes it.
+  chatButton(t) {
+    return div().id("tour-chat").px(8).py(4).border_1().border_color(t.border).rounded(4).cursor_pointer()
+      .tooltip("A scripted chat window: replies are demos, and it reaches no agent")
+      .child("Chat preview (demo)")
+      .on_click(() => { api.run("mod.open", { name: "chat-preview" }); });
+  }
+
   render() {
     const t = api.theme();
     return v_flex().size_full().p(16).gap(10).bg(t.background).text_color(t.foreground)
       .child(div().child(this.state.beat ? `${this.state.beat} · ${this.state.title}` : "The demo tour"))
       .child(div().child(this.state.see || "Press Next to begin."))
-      .child(h_flex().gap(8).child(this.button("Next", ["cue", "next"])).child(this.button("Reset", ["reset"])))
+      .child(h_flex().gap(8).child(this.button("Next", ["cue", "next"])).child(this.button("Reset", ["reset"]))
+        .child(this.chatButton(t)))
       .child(div().child(this.error || ""));
   }
 }
