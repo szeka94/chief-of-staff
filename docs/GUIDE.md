@@ -1007,7 +1007,35 @@ and what you type goes into that agent's terminal as your own turn. An agent can
 a table, a file or an Attention item in the window with its `show` tool. It is off until you switch
 it on; the design is `docs/design/chat.md`.
 
-1. **Switch it on** in `manager.toml`:
+1. **Deny your Claude Code agents the window's read token, before you switch chat on.** Step 3
+   makes a file, `cos-chat-read-token`, in Herdr's home. Whoever can read it can read your
+   conversations with the manager and the initiative managers through the chat CLI. pi agents are
+   denied the file by the gate. Claude Code agents are denied it only by rules you write yourself
+   in your Claude Code user settings: nothing here adds them, checks them, or reminds you. For the
+   default Herdr home:
+
+   ```json
+   { "permissions": { "deny": ["Read(~/.config/herdr-app/cos-chat-read-token)",
+                               "Edit(~/.config/herdr-app/cos-chat-read-token)",
+                               "Bash(*cos-chat-read-token*)"] } }
+   ```
+
+   - **Another Herdr home.** If `HERDR_APP_HOME` is set, or `manager.toml` pins `[machine]
+     herdr_home`, the file is in that folder and the two path rules must name it. Under your home
+     folder write `~/…`. Anywhere else start with two slashes, as in
+     `Read(//srv/herdr/cos-chat-read-token)`: in Claude Code's rules a path with one leading slash
+     is relative to the settings file, not the root of the disk, so it would match nothing. After
+     step 3, `.signals/chat-herdr-home` in the manager's home names the folder that counts.
+   - **Which settings file.** Your user settings, `~/.claude/settings.json`; a deny there holds in
+     every project. If your agents start with `CLAUDE_CONFIG_DIR` set (a launcher may do that),
+     Claude Code keeps its settings in that folder: put the rules in that folder's `settings.json`
+     as well, for every such folder your agents use.
+   - **What the rules do not give.** The same limits as the panel token's
+     (`docs/design/attention.md`, "The token, and its limits"). The path rules bind Claude Code's
+     own file tools, its search tools only on a best effort. The `Bash` rule matches the command's
+     text and is not a boundary: a command that reaches the file without naming it gets past it.
+     They raise the bar. If that is not enough for you, leave chat off.
+2. **Switch it on** in `manager.toml`:
 
    ```toml
    [chat]
@@ -1016,16 +1044,14 @@ it on; the design is `docs/design/chat.md`.
 
    Agents get `show` the next time they start. `python3 core/bin/chat.py version --json` says
    whether it is on.
-2. **Link the mod** into Herdr, from the manager's home: `python3 core/bin/chat.py install-mod`
+3. **Link the mod** into Herdr, from the manager's home: `python3 core/bin/chat.py install-mod`
    (with `--check` it changes nothing and says what is wrong). It never replaces a folder or link
    of Herdr's that is not ours, and it leaves things alone when Herdr's Attention panel runs from
    another home. Run it yourself, right after switching chat on: it records this Herdr home as the
    window's, once, and a later run from another Herdr home is refused. It also makes the window's
-   read token beside the panel's (`cos-chat-read-token`). pi agents are denied that file by the
-   gate. Claude Code agents are not until you add it to the deny rules of "The token, and its
-   limits" in `docs/design/attention.md`; the manager asks you once, at a briefing, while chat is on
-   and the rule is missing. Without the rule an agent can read your conversations through the CLI.
-3. **Open it** from the command palette ("Chat with the manager and initiative managers"; the same
+   read token beside the panel's. `--check` does not look at your Claude Code settings: step 1 is
+   yours to verify.
+4. **Open it** from the command palette ("Chat with the manager and initiative managers"; the same
    entry closes it). Pick Manager or an initiative on the left.
 
 What you will see: a thread that is not running says so ("start it from its space"); a thread

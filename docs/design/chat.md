@@ -147,9 +147,9 @@ Never with a folder the caller's environment names: a caller whose place has ano
 (another `HERDR_APP_HOME`, or `HOME`) is refused, so a token file made up in another folder never
 counts. An agent that cannot read the files cannot be the owner (see `docs/design/attention.md`,
 "The token, and its limits", for what that does and doesn't prove). The pi gate denies agents both
-files by name; Claude Code agents are denied them only by deny rules in the owner's own settings,
-which the manager asks for once (`core/migrations/0.1.0-chat-read-token.toml`). Commands marked *token*
-refuse, or return less, without theirs.
+files by name. Claude Code agents are denied them only by deny rules the owner writes in their own
+settings, by hand, before switching chat on (`docs/GUIDE.md`, section 18): nothing here sets or
+checks those rules. Commands marked *token* refuse, or return less, without theirs.
 
 ### `version`
 
@@ -353,6 +353,8 @@ traffic rail (hidden with its reason when unavailable).
 - Token-by-token streaming: the window shows what the transcript holds.
 - Blocks inside `raise`.
 - Threads for worker agents.
+- A check that the owner's Claude Code settings deny agents the two token files, for the Herdr home
+  in use. Writing those rules is manual, and `install-mod --check` does not look at them.
 
 ## Verifying it
 

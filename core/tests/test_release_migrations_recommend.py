@@ -51,9 +51,7 @@ class MigrationRecommendationsTests(unittest.TestCase):
                 "mailbox-retirement",
             ],
         )
-        # They come first and unchanged; asks shipped as release migrations (core/migrations) follow.
-        self.assertEqual(actual[: len(expected)], expected)
-        self.assertEqual([ask["id"] for ask in actual[len(expected) :]], ["chat-read-token"])
+        self.assertEqual(actual, expected)
 
     def test_only_asks_reach_recommend(self) -> None:
         with TemporaryDirectory() as directory:
