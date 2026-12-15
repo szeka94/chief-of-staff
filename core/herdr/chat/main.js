@@ -1,0 +1,532 @@
+// Chat: the owner's conversations with the manager and each initiative manager, in Herdr, without a
+// terminal (docs/design/chat.md). A second face of each agent's own session, not a new messaging
+// system.
+//
+// One view, two sources:
+//   live.js   (the default) the real threads, read from each agent's session through the chat CLI
+//             (core/bin/chat.py): the thread list, the timeline with its tool trace, hub rows and
+//             `show` blocks, the Attention cards it raised, the composer (typed into the agent's
+//             terminal as the owner's message), and a side panel with the team, the inbox and the
+//             hub's traffic. Off unless the home's manager.toml has [chat] enabled = true; it never
+//             shows made-up data: what is missing is said in one sentence.
+//   demo.js   props {source: "demo"}: the scripted preview (the demo tour's button), labelled as a
+//             demo. Every reply is canned; nothing is sent anywhere.
+// blocks.js draws what both show: traces, charts, tables, files, decision cards, the team.
+//
+// Open it as a floating window (mod.json's overlay; the palette's "Chat"):
+// `herdr-app do mod.open --name chat` (again closes it). The scripted one opens with props, through
+// openOverlay({mod: "chat", props: {source: "demo"}, kind: "window", key: "chat"}). Its icons are
+// found under mods/chat, so link it by that name (core/bin/chat.py install-mod).
+import { View, div } from "gpui-kit";
+import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
+import { props, theme, closeOverlay, checking, pickFolder, exec, window } from "herdr";
+import { writeFile, exists } from "fs/promises";
+import { platform } from "os";
+import { COMMANDS, SUGGESTIONS, Scripted } from "./demo.js";
+import { Live } from "./live.js";
+import { BLOCKS, icon, markdown, trace, teamGraph, trafficRow, kbd, pill, initiativeColor, decision } from "./blocks.js";
+
+const COLUMN = 760;             // the conversation's widest, so a full-screen window still reads well
+const PANEL = 330;              // the side panel's width
+const WIDE = 820;               // narrower than this, the side panel takes the whole window
+const LIST = 640;               // this wide or more, the threads are a column; narrower, a row of chips
+const CONTEXT = "Chat";
+const KEYS = [
+  ["alt-v", "voice"], ["alt-t", "team"], ["ctrl-e", "traces"], ["ctrl-l", "clear"], ["ctrl-/", "keys"],
+  ["escape", "escape"],
+];
+const STATUS = { working: "working", blocked: "blocked", idle: "idle", done: "done", unknown: "unknown" };
+
+function clock(ms) {
+  if (!ms) return "";
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
+
+function ago(ms) {
+  if (!ms) return "";
+  const s = Math.round((Date.now() - ms) / 1000);
+  return s < 5 ? "now" : s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m` : `${Math.floor(s / 3600)}h`;
+}
+
+export default class Chat extends View {
+  init(_props, cx) {
+    const p = props() || {};
+    this.overlay = p.overlay || null;      // set when it is the floating window
+    this.source = p.source === "demo" ? new Scripted(this) : new Live(this);
+    this.panel = false;         // the side panel: the team (and, live, the inbox and the traffic)
+    this.width = 0;
+    this.scroll = ScrollHandle.new();
+    this.input = InputState.new({ placeholder: this.source.placeholder });
+    this.input.on("submit", (_e, cx) => this.source.submit(this.input.value(), cx));
+    this.input.on("change", (_e, cx) => cx.notify());   // the Send button and the command list follow it
+    if (checking()) return;
+    this.bind(cx);
+    cx.timer.after(0, () => this.input.focus());
+    this.source.start(cx);
+  }
+
+  // The shortcuts, while the keyboard is in this view. One bad chord leaves the others bound.
+  bind(cx) {
+    for (const [keystroke, name] of KEYS) {
+      try { cx.bind_keys([{ keystroke, action: `chat_${name}`, context: CONTEXT }]); } catch { /* skipped */ }
+    }
+  }
+
+  action(name, cx) {
+    const s = this.source;
+    if (name === "team") this.togglePanel(cx);
+    else if (name === "traces") {
+      const traced = s.rows().filter((m) => m.trace?.steps.length);
+      const open = !traced.some((m) => m.trace.open);
+      for (const m of traced) m.trace.open = open;
+    } else if (!s.demo) return;
+    else if (name === "voice") s.voice ? s.endVoice(true, cx) : s.startVoice(cx);
+    else if (name === "clear") s.clear(cx);
+    else if (name === "keys") s.submit("/keys", cx);
+    else if (name === "escape") {
+      if (s.voice) s.endVoice(false, cx);
+      else if (s.working()) s.stop(cx);
+    }
+    cx.notify();
+  }
+
+  visible() {
+    return window()?.visible !== false;
+  }
+
+  // Keep the newest row in view.
+  follow() {
+    const n = this.source.rows().length + this.source.cards().length;
+    if (n) this.scroll.scroll_to_item(n - 1);
+  }
+
+  togglePanel(cx) {
+    this.panel = !this.panel;
+    if (this.panel && this.source.demo && !this.source.feed.length) this.source.play(cx);
+    if (this.panel && !this.source.demo) this.source.loadTraffic(cx);
+    cx.notify();
+  }
+
+  // --- what the blocks' buttons do ------------------------------------------------------------------
+
+  copy(b, cx) {
+    cx.write_to_clipboard(b.content ?? b.path ?? b.text ?? "");
+    b.copied = true;
+    cx.timer.after(1500, (cx) => { b.copied = false; cx.notify(); });
+    cx.notify();
+  }
+
+  // A download: the owner picks the folder; an existing file there is never replaced.
+  save(b, cx) {
+    cx.spawn(async (cx) => {
+      try {
+        const dir = await pickFolder({ prompt: "Save here" });
+        if (!dir) return;
+        const dot = b.name.lastIndexOf(".");
+        let path = `${dir}/${b.name}`;
+        for (let n = 2; await exists(path); n++) path = `${dir}/${b.name.slice(0, dot)} (${n})${b.name.slice(dot)}`;
+        await writeFile(path, b.content);
+        b.saved = path;
+        b.error = null;
+      } catch (e) {
+        b.error = `Not saved: ${String(e?.message ?? e)}`;
+      }
+      cx.notify();
+    });
+  }
+
+  opener() {
+    return platform() === "darwin" ? "open" : "xdg-open";
+  }
+
+  openFile(b) {
+    exec(this.opener(), [b.saved]).catch(() => {});
+  }
+
+  // A file an agent pointed at: its folder opens, never the file itself.
+  openFolder(path) {
+    exec(this.opener(), [path.slice(0, path.lastIndexOf("/")) || "/"]).catch(() => {});
+  }
+
+  answer(b, option, cx) {
+    this.source.answer(b, option, cx);
+  }
+
+  // --- drawing -------------------------------------------------------------------------------------
+
+  render(_cx) {
+    const t = theme();
+    let root = v_flex().id("chat").size_full().min_h(0).bg(t.background).text_color(t.foreground)
+      .text_size(13.5).key_context(CONTEXT)
+      .on_size_change((size) => { this.width = size.width; })
+      .child(this.header(t));
+    for (const [, name] of KEYS) root = root.on_action(`chat_${name}`, (_e, cx) => this.action(name, cx));
+    const s = this.source;
+    if (s.problem || (!s.demo && s.connecting)) {
+      return root.child(v_flex().flex_1().min_h(0).items_center().justify_center().px(32)
+        .child(div().id("chat-problem").max_w(520).text_center().text_size(13.5).line_height("21px")
+          .text_color(s.problem ? t.foreground : t.dim).child(s.problem || "Connecting…")));
+    }
+    const wide = this.width >= WIDE;
+    const list = s.threads().length > 0 && this.width >= LIST && (!this.panel || wide);
+    const body = h_flex().flex_1().min_h(0).items_start()
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation());     // only the header drags the window
+    if (list) body.child(this.threadList(t));
+    if (!this.panel || wide) {
+      body.child(v_flex().flex_1().min_w(0).h_full()
+        .when(s.threads().length > 0 && !list, (el) => el.child(this.threadChips(t)))
+        .child(this.banner(t)).child(this.log(t)).child(this.composer(t)));
+    }
+    if (this.panel) body.child(this.sidePanel(t, wide));
+    return root.child(body);
+  }
+
+  iconButton(t, id, glyph, tip, onClick, on = false) {
+    return h_flex().id(id).size(30).flex_none().items_center().justify_center().rounded(7).cursor_pointer()
+      .text_color(on ? t.accent : t.dim).when(on, (el) => el.bg(t.hover))
+      .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip)
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => { onClick(cx); cx.notify(); }).child(icon(glyph, 16));
+  }
+
+  header(t) {
+    const s = this.source;
+    return h_flex().flex_none().h(54).px(16).gap(6).items_center().bg(t.chrome).border_b(1).border_color(t.border)
+      .child(div().flex_none().size(28).rounded_full().bg(t.accent).flex().items_center().justify_center()
+        .text_color(t.accent_foreground).child(icon("spark", 15)))
+      .child(v_flex().flex_1().min_w(0).pl(4)
+        .child(div().text_size(14).font_semibold().truncate().child(s.title()))
+        .child(div().text_size(11.5).text_color(t.dim).truncate().child(s.subtitle())))
+      .when(!s.problem, (el) => el.child(this.iconButton(t, "chat-team", "users",
+        s.demo ? "The team on the hub (Alt T)" : "The team, the inbox and the hub's traffic (Alt T)",
+        (cx) => this.togglePanel(cx), this.panel)))
+      .when(s.demo, (el) => el.child(this.iconButton(t, "chat-keys", "keyboard", "Keyboard shortcuts (Ctrl /)",
+        (cx) => s.submit("/keys", cx))))
+      .when(s.demo && s.rows().length > 0, (el) => el.child(this.iconButton(t, "chat-clear", "x",
+        "New conversation (Ctrl L)", (cx) => s.clear(cx))))
+      .when(Boolean(this.overlay), (el) => el.child(div().w(1).h(20).mx(4).bg(t.border))
+        .child(this.iconButton(t, "chat-close", "x",
+          s.demo ? "Close the window (the conversation is not kept)" : "Close the window",
+          () => closeOverlay(this.overlay))));
+  }
+
+  // --- the threads: the manager and each initiative manager ----------------------------------------
+
+  statusColor(th, t) {
+    return th.running ? t[STATUS[th.status] || "unknown"] : t.dim;
+  }
+
+  threadList(t) {
+    const col = v_flex().id("chat-threads").flex_none().w(200).h_full().py(8).gap(2).bg(t.chrome)
+      .border_r(1).border_color(t.border).overflow_y_scroll();
+    for (const th of this.source.threads()) {
+      const on = th.id === this.source.selected;
+      col.child(h_flex().id(`thread-${th.id}`).mx(8).h(40).px(10).gap(8).items_center().rounded(8).cursor_pointer()
+        .when(on, (el) => el.bg(t.selected)).hover((s) => s.bg(t.hover))
+        .on_click((_e, cx) => { this.source.select(th.id, cx); cx.notify(); })
+        .child(div().flex_none().size(8).rounded_full().when(th.running, (el) => el.bg(this.statusColor(th, t)))
+          .when(!th.running, (el) => el.border_1().border_color(t.dim)))
+        .child(v_flex().flex_1().min_w(0)
+          .child(div().truncate().text_size(12.5).font_medium().child(th.title))
+          .child(div().truncate().text_size(10.5).text_color(t.dim).child(th.running ? (th.status || "running") : "not running")))
+        .when(th.open > 0, (el) => el.child(pill(t, String(th.open), t.blocked).tooltip("Open Attention items it raised"))));
+    }
+    return col;
+  }
+
+  threadChips(t) {
+    const row = h_flex().id("chat-thread-chips").flex_none().w_full().px(12).py(8).gap(6).flex_wrap()
+      .border_b(1).border_color(t.border).bg(t.chrome);
+    for (const th of this.source.threads()) {
+      const on = th.id === this.source.selected;
+      row.child(h_flex().id(`thread-${th.id}`).h(26).px(10).gap(6).items_center().rounded(13).border_1()
+        .border_color(on ? t.accent : t.border).cursor_pointer().text_size(12)
+        .on_click((_e, cx) => { this.source.select(th.id, cx); cx.notify(); })
+        .child(div().size(7).rounded_full().bg(this.statusColor(th, t))).child(th.title)
+        .when(th.open > 0, (el) => el.child(div().text_color(t.blocked).child(String(th.open)))));
+    }
+    return row;
+  }
+
+  // What the owner must know about the thread shown: not running, waiting on a prompt, unreadable.
+  banner(t) {
+    const b = this.source.banner();
+    if (!b) return div();
+    return h_flex().id("chat-banner").flex_none().w_full().px(16).py(8).gap(10).items_center()
+      .bg(b.error ? `${t.blocked}22` : t.surface).border_b(1).border_color(t.border)
+      .child(div().flex_1().min_w(0).text_size(12.5).text_color(b.error ? t.blocked : t.foreground).child(b.text))
+      .when(Boolean(b.button), (el) => el.child(h_flex().id(b.button.id).flex_none().h(28).px(10).items_center()
+        .rounded(7).bg(t.solid).text_color(t.solid_foreground).text_size(12).cursor_pointer()
+        .on_click(() => b.button.click()).child(b.button.label)));
+  }
+
+  // --- the timeline ----------------------------------------------------------------------------------
+
+  log(t) {
+    const list = v_flex().id("chat-log").flex_1().min_h(0).w_full().px(16).py(18).gap(18).items_center()
+      .overflow_y_scroll().track_scroll(this.scroll);
+    const rows = this.source.rows(), cards = this.source.cards();
+    if (!rows.length && !cards.length) {
+      if (this.source.demo) return list.justify_center().child(this.welcome(t));
+      return list.justify_center().child(div().text_size(12.5).text_color(t.dim)
+        .child(this.source.loaded() ? "Nothing in this session yet." : "Reading…"));
+    }
+    for (const m of rows) list.child(this.row(m, t));
+    for (const c of cards) {
+      list.child(v_flex().id(`card-${c.id}`).w_full().max_w(COLUMN).child(decision(this, c, t, `card-${c.id}`)));
+    }
+    return list;
+  }
+
+  row(m, t) {
+    if (m.from === "you") return this.mine(m, t);
+    if (m.from === "agent") return this.agent(m, t);
+    if (m.from === "out") return this.out(m, t);
+    if (m.from === "notice") {
+      return div().id(`msg-${m.id}`).w_full().max_w(COLUMN).text_center().text_size(11.5).text_color(t.dim).child(m.text);
+    }
+    return this.theirs(m, t);
+  }
+
+  welcome(t) {
+    const chips = h_flex().flex_wrap().justify_center().gap(8).pt(10).max_w(560);
+    SUGGESTIONS.forEach((s, n) => chips.child(div().id(`chat-suggest-${n}`).h(32).px(13).flex().items_center()
+      .rounded(16).border_1().border_color(t.border).bg(t.surface).text_size(12.5).text_color(t.muted).cursor_pointer()
+      .hover((st) => st.bg(t.hover).text_color(t.foreground))
+      .on_click((_e, cx) => { this.source.submit(s.text, cx); cx.notify(); })
+      .child(s.label)));
+    return v_flex().w_full().max_w(COLUMN).items_center().gap(6).px(24)
+      .child(div().size(44).rounded_full().bg(t.accent).flex().items_center().justify_center().mb(6)
+        .text_color(t.accent_foreground).child(icon("spark", 22)))
+      .child(div().text_size(17).font_semibold().child("How can I help?"))
+      .child(div().text_size(12.5).text_color(t.dim).text_center()
+        .child("A preview: replies are demos, and nothing you write leaves this window."))
+      .child(chips);
+  }
+
+  mine(m, t) {
+    return v_flex().id(`msg-${m.id}`).w_full().max_w(COLUMN).gap(4).items_end()
+      .child(div().max_w("80%").px(13).py(9).rounded(14).line_height("20px").bg(t.accent).text_color(t.accent_foreground)
+        .child(m.text))
+      .child(div().text_size(10.5).text_color(t.dim).child(clock(m.at)));
+  }
+
+  // A hub message that reached this agent, in its sender's initiative colour: who, what kind.
+  agent(m, t) {
+    const who = this.source.describe(m);
+    const color = initiativeColor(who.initiative, t);
+    return h_flex().id(`msg-${m.id}`).w_full().max_w(COLUMN).gap(10).items_start()
+      .child(div().flex_none().size(24).mt(1).rounded_full().bg(color).flex().items_center().justify_center()
+        .text_size(11).font_semibold().text_color(t.background).child((who.name[0] || "?").toUpperCase()))
+      .child(v_flex().flex_1().min_w(0).gap(5)
+        .child(h_flex().gap(6).items_center().text_size(12)
+          .child(div().font_semibold().text_color(color).child(who.name))
+          .child(div().text_color(t.dim).child(who.role))
+          .when(Boolean(m.kind), (el) => el.child(pill(t, m.kind, color)))
+          .when(Boolean(m.fresh), (el) => el.child(div().text_size(10.5).font_medium().text_color(color).child("new"))))
+        .child(div().max_w("85%").px(13).py(9).rounded(12).border_l(3).border_color(color)
+          .bg(m.fresh ? `${color}2e` : `${color}17`).line_height("20px").child(m.text))
+        .child(h_flex().gap(10).items_center().text_size(10.5).text_color(t.dim)
+          .child(div().child(`via the hub · ${clock(m.at)}`))
+          .when(this.source.demo, (el) => el.child(div().id(`reply-${m.id}`).cursor_pointer()
+            .hover((s) => s.text_color(t.foreground))
+            .on_click((_e, cx) => { this.input.set_value(`@${m.agent} `); this.input.focus(); cx.notify(); })
+            .child("Reply")))));
+  }
+
+  // A hub message this agent sent (its `send` call): one compact row.
+  out(m, t) {
+    const who = this.source.describe({ agent: m.to });
+    return h_flex().id(`msg-${m.id}`).w_full().max_w(COLUMN).gap(7).items_center().pl(34).text_size(11.5)
+      .text_color(t.dim)
+      .child(icon("send", 11))
+      .child(div().flex_none().child(`to ${who.name}`))
+      .when(Boolean(m.kind), (el) => el.child(pill(t, m.kind, t.dim)))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(m.title))
+      .child(div().flex_none().text_size(10.5).child(clock(m.at)));
+  }
+
+  theirs(m, t) {
+    const col = v_flex().flex_1().min_w(0).gap(10);
+    if (m.trace?.steps.length) col.child(trace(this, m, t));
+    m.blocks.forEach((b, n) => col.child(this.block(b, t, `b-${m.id}-${n}`)));
+    if (m.status === "done") {
+      col.child(h_flex().gap(8).items_center().text_size(10.5).text_color(t.dim)
+        .child(div().child(`${this.source.demo ? "Demo reply · " : ""}${clock(m.at)}`))
+        .when(Boolean(m.text), (el) => el.child(div().id(`copy-${m.id}`).flex().items_center().gap(4).cursor_pointer()
+          .hover((s) => s.text_color(t.foreground)).on_click((_e, cx) => this.copy(m, cx))
+          .child(icon(m.copied ? "check" : "copy", 11)).child(m.copied ? "Copied" : "Copy"))));
+    } else if (!m.trace?.steps.length && !m.blocks.length) {
+      col.child(div().text_color(t.dim).child("…"));
+    }
+    return h_flex().id(`msg-${m.id}`).w_full().max_w(COLUMN).gap(10).items_start()
+      .child(div().flex_none().size(24).mt(1).rounded_full().bg(t.surface).border_1().border_color(t.border)
+        .flex().items_center().justify_center().text_color(t.accent).child(icon("spark", 12)))
+      .child(col);
+  }
+
+  // One block; one that can't be drawn says so, and the rest of the reply still shows.
+  block(b, t, key) {
+    try {
+      if (b.type === "md") return markdown(key, b.text, t);
+      if (BLOCKS[b.type]) return BLOCKS[b.type](this, b, t, key);
+    } catch { /* below */ }
+    return div().text_size(12).text_color(t.dim).child(`(a ${String(b?.type || "")} block this window can't draw)`);
+  }
+
+  // --- the composer ----------------------------------------------------------------------------------
+
+  composer(t) {
+    const s = this.source;
+    const area = v_flex().w_full().max_w(COLUMN).gap(8);
+    const typed = this.input.value();
+    if (s.demo && !s.voice && /^\/\S*$/.test(typed)) {
+      const hits = COMMANDS.filter((c) => c.cmd.startsWith(typed.toLowerCase()));
+      if (hits.length) {
+        const menu = v_flex().p(4).rounded(10).border_1().border_color(t.border).bg(t.surface);
+        hits.forEach((c) => menu.child(h_flex().id(`cmd-${c.cmd}`).h(30).px(10).gap(10).items_center().rounded(6)
+          .cursor_pointer().hover((st) => st.bg(t.hover)).on_click((_e, cx) => { s.submit(c.cmd, cx); cx.notify(); })
+          .child(div().w(64).flex_none().text_size(12.5).font_medium().text_color(t.accent).child(c.cmd))
+          .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(c.about))));
+        area.child(menu);
+      }
+    }
+    if (s.note) {
+      area.child(div().id("chat-note").text_size(12).text_color(s.note.error ? t.blocked : t.dim).child(s.note.text));
+    }
+    area.child(s.demo && s.voice ? this.voiceBar(t) : this.inputRow(t));
+    if (s.demo) {
+      area.child(h_flex().justify_center().gap(14).text_size(10.5).text_color(t.dim)
+        .child(h_flex().gap(5).items_center().child(kbd(t, "Enter")).child("send"))
+        .child(h_flex().gap(5).items_center().child(kbd(t, "/")).child("commands"))
+        .child(h_flex().gap(5).items_center().child(kbd(t, "Alt + V")).child("voice"))
+        .child(h_flex().gap(5).items_center().child(kbd(t, "Ctrl + /")).child("shortcuts")));
+    } else if (s.hint()) {
+      area.child(div().text_center().text_size(10.5).text_color(t.dim).child(s.hint()));
+    }
+    return h_flex().flex_none().w_full().justify_center().px(16).pt(10).pb(10).border_t(1).border_color(t.border)
+      .bg(t.chrome).child(area);
+  }
+
+  inputRow(t) {
+    const s = this.source;
+    const working = s.demo && Boolean(s.working());
+    const ready = Boolean(this.input.value().trim()) && s.canSend();
+    const round = (id, glyph, tip, style, onClick) => style(h_flex().id(id).size(34).flex_none().items_center()
+      .justify_center().rounded_full().cursor_pointer().tooltip(tip).on_click((_e, cx) => { onClick(cx); cx.notify(); })
+      .child(icon(glyph, 16)));
+    const action = working
+      ? round("chat-stop", "stop", "Stop the reply (Esc)", (el) => el.bg(t.solid).text_color(t.solid_foreground), (cx) => s.stop(cx))
+      : round("chat-send", "send", "Send (Enter)", (el) => ready ? el.bg(t.solid).text_color(t.solid_foreground)
+        : el.bg(t.hover).text_color(t.dim), (cx) => s.submit(this.input.value(), cx));
+    return h_flex().w_full().h(46).pl(s.demo ? 6 : 16).pr(6).gap(6).items_center().rounded(23).border_1().border_color(t.input)
+      .bg(t.background)
+      .when(s.demo, (el) => el.child(round("chat-mic", "mic", "Voice mode (Alt V): a demo, nothing is recorded",
+        (st) => st.text_color(t.dim).hover((h) => h.bg(t.hover).text_color(t.foreground)), (cx) => s.startVoice(cx))))
+      .child(div().flex_1().min_w(0).cursor_text().child(Input.new(this.input).w_full().text_size(13.5).text_color(t.foreground)))
+      .child(action);
+  }
+
+  voiceBar(t) {
+    const bars = h_flex().h(28).gap(3).items_center();
+    for (let n = 0; n < 28; n++) {
+      const peak = 8 + ((n * 37) % 19);
+      bars.child(div().w(3).rounded(2).bg(t.accent).h(4).loop("height", { from: 4, to: peak, period: 420 + ((n * 53) % 480) }));
+    }
+    const s = this.source;
+    const heard = s.voice.heard;
+    return v_flex().w_full().gap(8).p(12).rounded(18).border_1().border_color(t.accent).bg(t.background)
+      .child(h_flex().gap(10).items_center()
+        .child(div().size(9).rounded_full().bg(t.blocked).loop("opacity", { from: 0.25, to: 1, period: 1100 }))
+        .child(div().text_size(12.5).font_medium().child(heard ? "Listening…" : "Listening… say something"))
+        .child(div().flex_1().text_size(11).text_color(t.dim).child("Demo: nothing is recorded"))
+        .child(this.iconButton(t, "voice-cancel", "x", "Leave voice mode (Esc)", (cx) => s.endVoice(false, cx)))
+        .child(h_flex().id("voice-send").h(30).px(12).gap(6).items_center().rounded(15).cursor_pointer()
+          .bg(t.solid).text_color(t.solid_foreground).text_size(12).tooltip("Send what was heard (Alt V)")
+          .on_click((_e, cx) => s.endVoice(true, cx)).child(icon("send", 13)).child("Send")))
+      .child(h_flex().justify_center().child(bars))
+      .child(div().min_h(20).text_size(13.5).text_color(heard ? t.foreground : t.dim).text_center()
+        .child(heard || " "));
+  }
+
+  // --- the side panel ------------------------------------------------------------------------------
+
+  sidePanel(t, wide) {
+    const s = this.source;
+    const scroll = v_flex().id("team-scroll").flex_1().min_h(0).overflow_y_scroll();
+    if (s.demo) {
+      const feed = v_flex().px(14).pb(12);
+      s.feed.forEach((m, n) => feed.child(div().when(n > 0, (el) => el.border_t(1).border_color(t.border))
+        .child(trafficRow(t, m, `feed-${m.n}`, ago(m.at)))));
+      const w = wide ? PANEL - 28 : Math.min(this.width - 28, 520);
+      scroll.child(h_flex().justify_center().py(12).child(teamGraph(t, w, 230, "panel", s.flow)))
+        .child(this.railHead(t, "Latest messages")).child(feed);
+    } else {
+      scroll.child(this.railHead(t, "Team on the hub")).child(this.teamRail(t))
+        .child(this.railHead(t, "Needs you")).child(this.inboxRail(t))
+        .child(this.railHead(t, "Hub traffic")).child(this.trafficRail(t));
+    }
+    return v_flex().flex_none().h_full().min_h(0).when(wide, (el) => el.w(PANEL).border_l(1).border_color(t.border))
+      .when(!wide, (el) => el.flex_1()).bg(t.chrome)
+      .child(h_flex().h(40).px(14).gap(8).items_center().border_b(1).border_color(t.border)
+        .child(div().text_color(t.dim).child(icon("users", 14)))
+        .child(div().flex_1().text_size(12.5).font_medium().child(s.demo ? "Team on the hub" : "The hub"))
+        .when(s.demo, (el) => el.child(div().text_size(10.5).text_color(t.dim).child("demo traffic")))
+        .child(this.iconButton(t, "team-close", "x", "Close the panel (Alt T)", (cx) => this.togglePanel(cx))))
+      .child(scroll);
+  }
+
+  railHead(t, title) {
+    return div().px(14).pt(12).pb(4).text_size(11).font_medium().text_color(t.dim).child(title);
+  }
+
+  railText(t, text, error) {
+    return div().px(14).pb(6).text_size(12).text_color(error ? t.blocked : t.dim).child(text);
+  }
+
+  teamRail(t) {
+    const team = this.source.team;
+    if (!team.length) return this.railText(t, "Nobody is on the hub.");
+    const col = v_flex().px(14).gap(4);
+    for (const a of team) {
+      const who = this.source.describe({ agent: a.id });
+      col.child(h_flex().id(`team-${a.id}`).h(26).gap(8).items_center().text_size(12)
+        .child(div().flex_none().size(7).rounded_full().bg(t[STATUS[a.status] || "unknown"]))
+        .child(div().flex_none().font_medium().text_color(initiativeColor(who.initiative, t)).child(who.name))
+        .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(who.role))
+        .child(div().flex_none().text_size(10.5).text_color(t.dim).child(a.status || "")));
+    }
+    return col;
+  }
+
+  inboxRail(t) {
+    const s = this.source;
+    if (s.inboxError) return this.railText(t, s.inboxError, true);
+    if (s.inbox === null) return this.railText(t, "Reading…");
+    if (!s.inbox.length) return this.railText(t, "Nothing needs you.");
+    const col = v_flex().px(14).gap(2);
+    for (const i of s.inbox) {
+      const thread = i.initiative || (i.role === "manager" ? "manager" : "");
+      col.child(h_flex().id(`inbox-${i.id}`).h(28).gap(8).items_center().text_size(12).rounded(6).cursor_pointer()
+        .hover((st) => st.bg(t.hover)).tooltip(thread ? `Show the ${thread} thread` : i.title || "")
+        .on_click((_e, cx) => { if (thread) s.select(thread, cx); cx.notify(); })
+        .child(pill(t, i.kind || "item", t.accent))
+        .child(div().flex_1().min_w(0).truncate().child(i.title || i.id))
+        .when(Boolean(thread), (el) => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child(thread))));
+    }
+    return col;
+  }
+
+  trafficRail(t) {
+    const s = this.source;
+    if (!s.traffic) return this.railText(t, s.trafficReason || "Reading…", Boolean(s.trafficReason));
+    if (!s.traffic.length) return this.railText(t, "No messages yet.");
+    const col = v_flex().px(14).pb(12);
+    const who = { name: (id) => s.describe({ agent: id }).name,
+      color: (id, t) => initiativeColor(s.describe({ agent: id }).initiative, t) };
+    s.traffic.forEach((m, n) => col.child(div().when(n > 0, (el) => el.border_t(1).border_color(t.border))
+      .child(trafficRow(t, m, `traffic-${m.seq}`, ago(Date.parse(m.at || "") || 0), who))));
+    return col;
+  }
+}

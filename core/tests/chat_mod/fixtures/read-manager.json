@@ -1,0 +1,44 @@
+{
+  "thread": "manager",
+  "session": "6f1c2a3e-0000-4000-8000-000000000001",
+  "state": "running",
+  "detail": "full",
+  "cursor": "6f1c2a3e-0000-4000-8000-000000000001:4096",
+  "reset": false,
+  "events": [
+    {"id": "1", "at": "2026-12-15T09:00:00Z", "type": "notice", "text": "The conversation was compacted."},
+    {"id": "2", "at": "2026-12-15T09:00:05Z", "type": "owner", "text": "How is shop doing this week?"},
+    {"id": "3", "at": "2026-12-15T09:00:06Z", "type": "step", "call": "c1", "tool": "mcp__cos__list_agents", "summary": "{} MARKER-ARGS"},
+    {"id": "4", "at": "2026-12-15T09:00:07Z", "type": "step_result", "call": "c1", "status": "ok", "why": ""},
+    {"id": "5", "at": "2026-12-15T09:00:08Z", "type": "step", "call": "c2", "tool": "Bash", "summary": "git log --oneline -5"},
+    {"id": "6", "at": "2026-12-15T09:00:09Z", "type": "step_result", "call": "c2", "status": "denied", "why": "a rule asks first"},
+    {"id": "7", "at": "2026-12-15T09:00:10Z", "type": "step", "call": "c4", "tool": "Read", "summary": "/srv/shop/README.md"},
+    {"id": "8", "at": "2026-12-15T09:00:11Z", "type": "step_result", "call": "c4", "status": "error", "why": "no such file"},
+    {"id": "9", "at": "2026-12-15T09:00:12Z", "type": "assistant", "text": "**shop** shipped the checkout fix."},
+    {"id": "10", "at": "2026-12-15T09:00:13Z", "type": "blocks", "call": "c3", "blocks": [
+      {"type": "md", "text": "Here is the week in numbers."},
+      {"type": "chart", "kind": "bars", "title": "Hours this week", "unit": "h",
+       "data": [{"label": "shop", "value": 12.5}, {"label": "blog", "value": 6}]},
+      {"type": "chart", "kind": "line", "title": "Orders per day", "unit": "",
+       "data": [{"label": "Mon", "value": 3}, {"label": "Tue", "value": 5}, {"label": "Wed", "value": 4}]},
+      {"type": "table", "title": "Initiatives",
+       "columns": [{"key": "name", "label": "Initiative", "num": false, "pill": false},
+                   {"key": "open", "label": "Open", "num": true, "pill": false},
+                   {"key": "state", "label": "State", "num": false, "pill": true}],
+       "rows": [{"name": "shop", "open": 1, "state": "working"}, {"name": "blog", "open": 2, "state": "idle"}]},
+      {"type": "file", "path": "/srv/reports/weekly.md", "note": "The weekly report"},
+      {"type": "attention", "id": "shop-12"}
+    ]},
+    {"id": "11", "at": "2026-12-15T09:00:14Z", "type": "hub_out", "to": "t3a1", "kind": "task", "title": "Draft the launch post"},
+    {"id": "12", "at": "2026-12-15T09:00:15Z", "type": "hub_in", "from": "t3a1", "kind": "report", "title": "Checkout fix merged",
+     "body": "Tests pass. MARKER-BODY"}
+  ],
+  "attention": [
+    {"id": "shop-12", "kind": "review", "initiative": "shop", "title": "Merge the checkout fix?",
+     "about": "It stops the double charge on retry.", "decide": "Merge it now, or wait for the call?",
+     "recommendation": "Merge it", "options": ["Merge it", "Wait"], "questions": [], "relay": false},
+    {"id": "blog-3", "kind": "question", "initiative": "blog", "title": "When does the post go out?",
+     "about": "The draft is ready.", "decide": "", "recommendation": "", "options": [],
+     "questions": [{"id": "q1", "text": "Which day?", "options": ["Monday", "Tuesday"], "free": false}], "relay": false}
+  ]
+}

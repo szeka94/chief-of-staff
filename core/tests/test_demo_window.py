@@ -178,7 +178,7 @@ class WindowTests(Setup, unittest.TestCase):
         self.assertEqual((herdr / "cos-home").read_text(), f"{self.directory / 'home'}\n")
         self.assertTrue((herdr / "mods/attention").is_dir())
         self.assertTrue((herdr / "mods/tour/main.js").is_file())
-        self.assertTrue((herdr / "mods/chat-preview/main.js").is_file())
+        self.assertTrue((herdr / "mods/chat/main.js").is_file())
         self.assertTrue((herdr / "layouts/attention.json").is_file())
         self.assertIn(f'up --dir "{self.directory}"', (self.directory / "chief-of-staff-demo.desktop").read_text())
         # acme has no initiative manager, so startup leaves it stopped

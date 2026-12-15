@@ -1,0 +1,2 @@
+{"id": "shop-12", "kind": "review", "initiative": "shop", "title": "Merge the checkout fix?",
+ "about": "It stops the double charge on retry.", "options": ["Merge it", "Wait"], "questions": [], "body": "", "preview": {}}

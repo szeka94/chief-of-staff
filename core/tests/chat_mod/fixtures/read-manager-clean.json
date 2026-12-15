@@ -1,0 +1,15 @@
+{
+  "thread": "manager",
+  "session": "6f1c2a3e-0000-4000-8000-000000000001",
+  "state": "running",
+  "detail": "clean",
+  "cursor": "6f1c2a3e-0000-4000-8000-000000000001:4096",
+  "reset": false,
+  "events": [
+    {"id": "2", "at": "2026-12-15T09:00:05Z", "type": "owner", "text": "How is shop doing this week?"},
+    {"id": "3", "at": "2026-12-15T09:00:06Z", "type": "step", "call": "c1", "tool": "mcp__cos__list_agents", "summary": ""},
+    {"id": "4", "at": "2026-12-15T09:00:07Z", "type": "step_result", "call": "c1", "status": "ok", "why": ""},
+    {"id": "9", "at": "2026-12-15T09:00:12Z", "type": "assistant", "text": "**shop** shipped the checkout fix."}
+  ],
+  "attention": []
+}

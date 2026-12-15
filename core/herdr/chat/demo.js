@@ -1,6 +1,7 @@
-// The preview's demo content: made-up initiatives, team traffic and canned replies. Nothing here is
-// read from a manager, and nothing is sent anywhere. The tool names in the traces are cos's own hub
-// tools (core/bin/cos-mcp.py), to show what a connected assistant's work could look like.
+// The chat window's scripted source (props {source: "demo"}, what the demo tour opens): made-up
+// initiatives, team traffic and canned replies, played in the same view as the live source. Nothing
+// here is read from a manager, and nothing is sent anywhere. The tool names in the traces are cos's
+// own hub tools (core/bin/cos-mcp.py), to show what a connected assistant's work could look like.
 
 export const OWNER = "Ann";
 
@@ -93,7 +94,8 @@ const HOURS = [
   { label: "chief-of-staff", value: 4 },
 ];
 
-const TRAFFIC_WEEK = { labels: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], values: [14, 22, 18, 31, 26, 7, 11] };
+const TRAFFIC_WEEK = [["Mon", 14], ["Tue", 22], ["Wed", 18], ["Thu", 31], ["Fri", 26], ["Sat", 7], ["Sun", 11]]
+  .map(([label, value]) => ({ label, value }));
 
 const STATUS = {
   columns: [
@@ -107,7 +109,7 @@ const STATUS = {
     { initiative: "shop", open: 2, hours: 12.5, last: "Review the checkout fix", state: "needs you" },
     { initiative: "blog", open: 1, hours: 6, last: "First draft ready", state: "working" },
     { initiative: "acme", open: 1, hours: 9.5, last: "Invoice due Friday", state: "waiting" },
-    { initiative: "chief-of-staff", open: 0, hours: 4, last: "Chat preview is live", state: "idle" },
+    { initiative: "chief-of-staff", open: 0, hours: 4, last: "The chat window is live", state: "idle" },
   ],
 };
 
@@ -142,7 +144,7 @@ const REPLIES = {
     blocks: [
       { type: "md", text: "**32 hours** this week so far. shop took the most, mostly the checkout fix." },
       { type: "chart", kind: "bars", title: "Hours this week", unit: "h", data: HOURS },
-      { type: "chart", kind: "line", title: "Hub messages per day", data: TRAFFIC_WEEK },
+      { type: "chart", kind: "line", title: "Hub messages per day", unit: "messages", data: TRAFFIC_WEEK },
     ],
   }),
   table: () => ({
@@ -231,3 +233,190 @@ export function replyFor(text, turn) {
 }
 
 export const VOICE_LINE = "How is every initiative doing this week?";
+
+// --- the scripted source: what the view asks of a source, played from the replies above -----------
+
+const TICK_MS = 3500;           // the team panel plays a message this often
+const ARRIVE_MS = 20000;        // a message from the team arrives this often, on its own…
+const ARRIVE_MAX = 4;           // …this many times in a session, so the demo doesn't nag
+
+// One conversation, held in memory and gone when the window closes. `view` is the chat view: its
+// input, whether the team panel is open, whether the window is shown, and keeping the newest in view.
+export class Scripted {
+  constructor(view) {
+    this.view = view;
+    this.demo = true;
+    this.problem = null;        // the live source's "can't connect"; the demo always can
+    this.placeholder = "Message the assistant, or type / for commands";
+    this.messages = [];         // {id, from: "you", text, at}, {id, from: "reply", at, status, trace, blocks, text}
+                                // or {id, from: "agent", agent, initiative, role, kind, text, at, fresh}
+    this.next = 1;              // message ids
+    this.turn = 0;
+    this.run = 0;               // the reply being written; a new one, Stop or Clear makes the old one's timers moot
+    this.voice = null;          // {heard, run}: voice mode is on
+    this.flow = null;           // the hub message the team panel shows on its way
+    this.feed = [];             // what the team panel has played, newest first
+    this.played = 0;
+    this.arrived = 0;           // messages from the team so far (the next one is INBOX[arrived])
+    this.unprompted = 0;        // of those, how many came on their own
+  }
+
+  start(cx) {
+    cx.timer.every(TICK_MS, (cx) => {
+      if (!this.view.panel || !this.view.visible()) return;
+      this.play(cx);
+    });
+    const unprompted = (cx) => {
+      if (this.unprompted >= ARRIVE_MAX || this.working() || this.voice || !this.view.visible()) return;
+      this.unprompted++;
+      this.arrive(cx);
+    };
+    cx.timer.after(8000, unprompted);
+    cx.timer.every(ARRIVE_MS, unprompted);
+  }
+
+  title() { return "Assistant"; }
+  subtitle() { return "Preview · demo replies, not connected"; }
+  threads() { return []; }
+  rows() { return this.messages; }
+  cards() { return []; }
+  banner() { return null; }
+  item() { return null; }
+  hint() { return null; }
+  loaded() { return true; }
+  canSend() { return !this.working(); }
+
+  // A message from the team: who sent it, in the demo's words.
+  describe(m) {
+    return { name: m.agent, initiative: m.initiative,
+      role: m.role === "worker" ? `worker in ${m.initiative}` : "initiative manager" };
+  }
+
+  working() {
+    return this.messages.find((m) => m.status === "working") || null;
+  }
+
+  submit(raw, cx) {
+    const text = raw.trim();
+    if (!text || this.working()) return;
+    this.view.input.set_value("");
+    this.messages.push({ id: this.next++, from: "you", text, at: Date.now() });
+    this.reply(replyFor(text, this.turn++), cx);
+    this.view.input.focus();
+  }
+
+  // Play a scripted reply: its steps appear one by one in the trace, then its blocks.
+  reply(script, cx) {
+    const run = ++this.run;
+    const m = { id: this.next++, from: "reply", at: Date.now(), status: "working", blocks: [], text: "",
+      trace: { steps: script.steps.map((s) => ({ ...s })), shown: 0, started: Date.now(), ended: 0, open: false } };
+    this.messages.push(m);
+    const step = (n, cx) => {
+      if (this.run !== run || m.status !== "working") return;
+      if (n > 0) m.trace.steps[n - 1].done = true;
+      if (n < m.trace.steps.length) {
+        m.trace.shown = n + 1;
+        cx.timer.after(m.trace.steps[n].ms, (cx) => step(n + 1, cx));
+      } else {
+        cx.timer.after(350, (cx) => {
+          if (this.run !== run) return;
+          m.status = "done";
+          m.blocks = script.blocks;
+          for (let n = 0; n < (script.then?.inbox || 0); n++) {
+            cx.timer.after(900 + n * 1300, (cx) => { if (this.run === run) this.arrive(cx); });
+          }
+          m.text = m.blocks.filter((b) => b.type === "md").map((b) => b.text).join("\n\n");   // what Copy copies
+          m.trace.ended = Date.now();
+          m.at = Date.now();
+          this.view.follow();
+          cx.notify();
+        });
+      }
+      this.view.follow();
+      cx.notify();
+    };
+    cx.timer.after(250, (cx) => step(0, cx));
+    this.view.follow();
+    cx.notify();
+  }
+
+  // A message from an initiative manager or a worker reaches the owner.
+  arrive(cx) {
+    const m = INBOX[this.arrived++ % INBOX.length];
+    const msg = { ...m, id: this.next++, from: "agent", at: Date.now(), fresh: true };
+    this.messages.push(msg);
+    cx.timer.after(2500, (cx) => { msg.fresh = false; cx.notify(); });
+    this.view.follow();
+    cx.notify();
+  }
+
+  stop(cx) {
+    const m = this.working();
+    if (!m) return;
+    this.run++;
+    m.status = "stopped";
+    m.trace.ended = Date.now();
+    m.blocks = [];
+    cx.notify();
+  }
+
+  clear(cx) {
+    this.run++;
+    this.messages = [];
+    this.turn = 0;
+    if (this.voice) this.endVoice(false, cx);
+    this.view.input.focus();
+    cx.notify();
+  }
+
+  answer(b, option, cx) {
+    if (this.working()) return;
+    b.answered = option;
+    b.result = "Demo: nothing was sent.";
+    this.reply({
+      steps: [{ kind: "tool", name: "cos.answer", args: `{"id": "shop-12", "choice": "${option}"}`,
+        result: "recorded; the manager relays it to shop (demo: nothing was sent)", ms: 700 }],
+      blocks: [{ type: "md", text: `Done. shop will hear **“${option}”** through the manager, and the item leaves your Attention list.` }],
+    }, cx);
+  }
+
+  // --- voice mode: a demo; nothing listens and nothing is recorded ---------------------------------
+
+  startVoice(cx) {
+    if (this.working()) return;
+    const run = ++this.run;
+    this.voice = { heard: "", run };
+    const words = VOICE_LINE.split(" ");
+    const say = (n, cx) => {
+      if (this.voice?.run !== run) return;
+      if (n < words.length) {
+        this.voice.heard = words.slice(0, n + 1).join(" ");
+        cx.timer.after(170, (cx) => say(n + 1, cx));
+      } else {
+        cx.timer.after(800, (cx) => { if (this.voice?.run === run) this.endVoice(true, cx); });
+      }
+      cx.notify();
+    };
+    cx.timer.after(1300, (cx) => say(0, cx));
+    cx.notify();
+  }
+
+  endVoice(send, cx) {
+    const heard = this.voice?.heard || "";
+    this.voice = null;
+    this.run++;
+    if (send && heard) this.submit(heard, cx);
+    cx.notify();
+  }
+
+  // --- the team panel: the next hub message shows at its sender, then slides to its receiver -------
+
+  play(cx) {
+    const m = TRAFFIC[this.played % TRAFFIC.length];
+    this.flow = { ...m, n: this.played++, arrived: false };
+    this.feed.unshift({ ...m, at: Date.now(), n: this.flow.n });
+    this.feed.length = Math.min(this.feed.length, 12);
+    cx.timer.after(60, (cx) => { if (this.flow) { this.flow.arrived = true; cx.notify(); } });
+    cx.notify();
+  }
+}

@@ -1,5 +1,0 @@
-{
-  "place": "none",
-  "title": "Chat preview",
-  "overlay": { "kind": "window", "key": "chat-preview", "width": 540, "height": 720 }
-}

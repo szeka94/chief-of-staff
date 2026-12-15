@@ -1,12 +1,14 @@
 // The rich parts of a reply: thinking traces, charts, tables, files, the team, decision cards and the
-// shortcut sheet. Each draws from the block's own data and calls back into the view (`v`) for what a
-// click does; none of them reads or writes anything outside the window.
+// shortcut sheet. Both sources draw through these: the scripted one (demo.js) and the live one
+// (live.js, whose blocks are the `show` tool's, core/lib/chat/blocks.py). Each draws from the block's
+// own data and calls back into the view (`v`) for what a click does; none of them reads or writes
+// anything outside the window itself.
 import { div, svg, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, TextView, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "gpui-base";
 import { settings, spaces, shared } from "herdr";
 import { TEAM, LINKS, TRAFFIC, KIND_COLOR, SHORTCUTS, DEMO_COLORS, stateColor } from "./demo.js";
 
-const ICONS = "mods/chat-preview/icons";
+const ICONS = "mods/chat/icons";
 const PALETTE = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];   // the sidebar's space colours
 const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
@@ -16,7 +18,7 @@ export function icon(name, size = 14) {
 
 function hash(text) {
   let h = 0;
-  for (const c of text) h = (h * 31 + c.codePointAt(0)) >>> 0;
+  for (const c of String(text)) h = (h * 31 + c.codePointAt(0)) >>> 0;
   return h;
 }
 
@@ -27,16 +29,20 @@ export function initiativeColor(initiative, t) {
   const space = spaces().find((s) => s.name === initiative);
   const picked = space && (shared("space.colors") || {})[space.id];
   if (typeof picked === "string" && /^#[0-9a-f]{6}$/i.test(picked)) return picked;
-  return t[picked] ?? t[DEMO_COLORS[initiative]] ?? t[PALETTE[hash(initiative) % PALETTE.length]];
+  return t[picked] ?? t[DEMO_COLORS[initiative]] ?? t[PALETTE[hash(initiative || "") % PALETTE.length]];
 }
 
-// A person on the team: the owner and the manager have their own colours, everyone else their initiative's.
+// A person on the demo's team: the owner and the manager have their own colours, everyone else their
+// initiative's.
 export function memberColor(id, t) {
   const n = TEAM.find((m) => m.id === id);
   if (!n || n.role === "owner") return t.accent;
   if (n.role === "manager") return t.foreground;
   return initiativeColor(n.initiative, t);
 }
+
+// The demo's names and colours for a hub row; the live source passes its own (the hub directory's).
+const DEMO_WHO = { name: (id) => TEAM.find((n) => n.id === id)?.label || id, color: memberColor };
 
 function mono() {
   return settings()?.font_family || "monospace";
@@ -59,7 +65,7 @@ function cardHead(t, glyph, title, extra) {
 
 export function pill(t, text, color) {
   return div().flex_none().px(7).h(18).flex().items_center().rounded(9).border_1().border_color(color)
-    .text_color(color).text_size(10.5).font_medium().child(text);
+    .text_color(color).text_size(10.5).font_medium().child(String(text));
 }
 
 function button(t, id, label, glyph, onClick, solid = false) {
@@ -71,23 +77,37 @@ function button(t, id, label, glyph, onClick, solid = false) {
     .child(label);
 }
 
-// --- text --------------------------------------------------------------------------------------------
-
-export function markdown(id, text, t) {
-  return TextView.markdown(id, text).selectable(true).w_full().text_size(13.5).text_color(t.foreground);
+// A number as a person reads it: at most two decimals, no trailing zeros.
+function num(value) {
+  return String(Math.round(value * 100) / 100);
 }
 
-// --- the thinking trace: cos tool calls and thoughts, live while it works, folded when done --------
+function withUnit(value, unit) {
+  return unit ? `${num(value)} ${unit}` : num(value);
+}
 
+// --- text --------------------------------------------------------------------------------------------
+
+// An agent's Markdown: HTML in it shows as the text it is, never as markup.
+export function markdown(id, text, t) {
+  return TextView.markdown(id, text).raw_html(false).selectable(true).w_full().text_size(13.5).text_color(t.foreground);
+}
+
+// --- the thinking trace: tool calls and thoughts, live while it works, folded when done ------------
+
+// m.trace: {steps, shown, started, ended, open}; a step is a thought {kind: "think", text} or a tool
+// call {kind: "tool", name, args, result, status ("" | "ok" | "error" | "denied"), done}. `started` 0:
+// no times known (a transcript without them), so the label counts the calls only.
 export function trace(v, m, t) {
   const tr = m.trace;
   const working = m.status === "working";
   const open = working || tr.open;
   const tools = tr.steps.filter((s) => s.kind === "tool").length;
-  const secs = ((tr.ended || Date.now()) - tr.started) / 1000;
+  const calls = `${tools} tool call${tools === 1 ? "" : "s"}`;
+  const secs = tr.started ? ((tr.ended || Date.now()) - tr.started) / 1000 : null;
   const label = working ? (tr.shown ? stepLabel(tr.steps[tr.shown - 1]) : "Thinking")
-    : m.status === "stopped" ? `Stopped after ${secs.toFixed(1)}s`
-    : `Worked for ${secs.toFixed(1)}s · ${tools} tool call${tools === 1 ? "" : "s"}`;
+    : m.status === "stopped" ? `Stopped after ${(secs ?? 0).toFixed(1)}s`
+    : secs !== null ? `Worked for ${secs.toFixed(1)}s · ${calls}` : calls;
   const head = h_flex().id(`trace-${m.id}`).gap(7).items_center().h(24).cursor_pointer().text_size(12)
     .text_color(t.dim).hover((s) => s.text_color(t.foreground))
     .on_click((_e, cx) => { tr.open = !tr.open; cx.notify(); })
@@ -103,13 +123,14 @@ export function trace(v, m, t) {
       steps.child(div().text_size(12).italic().text_color(t.muted).line_height("18px").child(s.text));
       return;
     }
+    const failed = s.status === "error" || s.status === "denied";
     steps.child(v_flex().gap(3)
       .child(h_flex().gap(6).items_center().text_size(12)
-        .child(div().text_color(live ? t.accent : t.dim).child(icon("tool", 12)))
+        .child(div().text_color(live ? t.accent : failed ? t.blocked : t.dim).child(icon("tool", 12)))
         .child(div().font_family(mono()).text_color(t.foreground).child(s.name))
-        .child(div().flex_1().min_w(0).truncate().font_family(mono()).text_size(11).text_color(t.dim).child(s.args)))
-      .child(div().pl(18).text_size(11.5).text_color(live ? t.dim : t.muted)
-        .child(live ? "running…" : `→ ${s.result}`)));
+        .child(div().flex_1().min_w(0).truncate().font_family(mono()).text_size(11).text_color(t.dim).child(s.args || "")))
+      .when(live || Boolean(s.result), (el) => el.child(div().pl(18).text_size(11.5)
+        .text_color(failed ? t.blocked : live ? t.dim : t.muted).child(live ? "running…" : `→ ${s.result}`))));
   });
   return v_flex().w_full().gap(4).child(head).child(steps);
 }
@@ -118,51 +139,58 @@ function stepLabel(s) {
   return s.kind === "tool" ? `Calling ${s.name}` : "Thinking";
 }
 
-// --- charts ------------------------------------------------------------------------------------------
+// --- charts: both kinds take data [{label, value}] ----------------------------------------------------
 
 export function chart(v, b, t, key) {
   return b.kind === "line" ? lineChart(b, t, key) : barChart(b, t, key);
 }
 
 function barChart(b, t, key) {
-  const max = Math.max(...b.data.map((d) => d.value));
+  const max = Math.max(...b.data.map((d) => Math.abs(d.value))) || 1;
   const total = b.data.reduce((s, d) => s + d.value, 0);
   const colors = [t.accent, t.ansi4, t.ansi5, t.ansi6];
   const rows = v_flex().p(14).gap(10);
   b.data.forEach((d, n) => {
-    const pct = Math.max(2, (d.value / max) * 100);
+    const pct = Math.max(2, (Math.abs(d.value) / max) * 100);
+    const share = total > 0 && d.value >= 0 ? ` (${Math.round((d.value / total) * 100)}% of the total)` : "";
     rows.child(h_flex().id(`${key}-bar-${n}`).gap(10).items_center().text_size(12)
-      .tooltip(`${d.label}: ${d.value} ${b.unit || ""} (${Math.round((d.value / total) * 100)}% of the week)`)
+      .tooltip(`${d.label}: ${withUnit(d.value, b.unit)}${share}`)
       .child(div().w(110).flex_none().truncate().text_color(t.muted).child(d.label))
       .child(div().flex_1().h(14).rounded(4).bg(t.hover)
-        .child(div().h_full().w(`${pct}%`).rounded(4).bg(colors[n % colors.length])))
-      .child(div().w(44).flex_none().text_color(t.foreground).font_medium().child(`${d.value} ${b.unit || ""}`)));
+        .child(div().h_full().w(`${pct}%`).rounded(4).bg(d.value < 0 ? t.blocked : colors[n % colors.length])))
+      .child(div().w(64).flex_none().truncate().text_color(t.foreground).font_medium().child(withUnit(d.value, b.unit))));
   });
-  return card(t).child(cardHead(t, "chart", b.title, div().text_size(11.5).text_color(t.dim).child(`${total} ${b.unit} in all`)))
+  return card(t).child(cardHead(t, "chart", b.title, div().text_size(11.5).text_color(t.dim)
+    .child(`${withUnit(total, b.unit)} in all`)))
     .child(rows);
 }
 
 function lineChart(b, t, key) {
-  const { labels, values } = b.data;
-  const max = Math.max(...values) * 1.15;
-  const pts = values.map((val, n) => [(n / (values.length - 1)) * 100, 100 - (val / max) * 100]);
+  const values = b.data.map((d) => d.value);
+  const top = Math.max(...values), bottom = Math.min(0, ...values);
+  const span = (top - bottom) * 1.15 || 1;
+  const x = (n) => (values.length > 1 ? (n / (values.length - 1)) * 100 : 50);
+  const pts = values.map((val, n) => [x(n), 100 - ((val - bottom) / span) * 100]);
   const at = (p) => [`${p[0]}%`, `${p[1]}%`];
   // Each builder call answers the builder to use next.
   let line = PathBuilder.stroke(2);
   pts.forEach((p, n) => { line = n ? line.line_to(...at(p)) : line.move_to(...at(p)); });
-  let area = PathBuilder.fill().move_to("0%", "100%");
+  let area = PathBuilder.fill().move_to(`${pts[0][0]}%`, "100%");
   pts.forEach((p) => { area = area.line_to(...at(p)); });
-  area = area.line_to("100%", "100%").close();
+  area = area.line_to(`${pts[pts.length - 1][0]}%`, "100%").close();
   const plot = div().relative().w_full().h(130);
   for (const g of [25, 50, 75]) plot.child(div().absolute().left(0).w_full().top(`${g}%`).h(1).bg(t.border));
   plot.child(paint(area.build(), `${t.accent}26`)).child(paint(line.build(), t.accent));
   pts.forEach((p, n) => plot.child(div().id(`${key}-pt-${n}`).absolute().left(`${p[0]}%`).top(`${p[1]}%`)
     .child(div().absolute().left(-4).top(-4).size(8).rounded_full().bg(t.background).border_2().border_color(t.accent)
-      .tooltip(`${labels[n]}: ${values[n]} messages`))));
+      .tooltip(`${b.data[n].label}: ${withUnit(values[n], b.unit)}`))));
+  // The axis names the first, the middle and the last point when there are many.
+  const shown = b.data.length <= 8 ? b.data.map((_, n) => n) : [0, Math.floor((b.data.length - 1) / 2), b.data.length - 1];
   const axis = h_flex().justify_between().pt(8).text_size(11).text_color(t.dim);
-  labels.forEach((l) => axis.child(div().child(l)));
-  const sum = values.reduce((s, x) => s + x, 0);
-  return card(t).child(cardHead(t, "chart", b.title, div().text_size(11.5).text_color(t.dim).child(`${sum} this week`)))
+  shown.forEach((n) => axis.child(div().child(b.data[n].label)));
+  const last = b.data[b.data.length - 1];
+  return card(t).child(cardHead(t, "chart", b.title, div().text_size(11.5).text_color(t.dim)
+    .child(`${last.label}: ${withUnit(last.value, b.unit)}`)))
     .child(v_flex().px(18).pt(16).pb(12).child(plot).child(axis));
 }
 
@@ -170,21 +198,20 @@ function lineChart(b, t, key) {
 
 export function table(v, b, t, key) {
   const sort = b.sort || { key: null, desc: false };
-  const rows = [...b.rows];
+  const rows = b.rows.map((r, n) => [n, r]);
   if (sort.key) {
-    rows.sort((x, y) => {
-      const a = x[sort.key], c = y[sort.key];
-      const o = typeof a === "number" ? a - c : String(a).localeCompare(String(c));
+    rows.sort(([, x], [, y]) => {
+      const a = x[sort.key] ?? "", c = y[sort.key] ?? "";
+      const o = typeof a === "number" && typeof c === "number" ? a - c : String(a).localeCompare(String(c));
       return sort.desc ? -o : o;
     });
   }
-  const widths = { initiative: 130, open: 82, hours: 64, state: 92 };
-  const cell = (c, el) => (widths[c.key] ? el.w(widths[c.key]).flex_none() : el.flex_1().min_w(0));
+  const cell = (c, el) => (c.num || c.pill ? el.w(c.pill ? 96 : 76).flex_none() : el.flex_1().min_w(0));
   const head = TableRow.new(`${key}-head`, 1).flex().h(32).px(12).items_center().gap(8).bg(t.chrome)
     .border_b(1).border_color(t.border);
   b.columns.forEach((c, n) => {
     const on = sort.key === c.key;
-    head.child(cell(c, TableHead.new(`${key}-h-${c.key}`, n + 1).flex().gap(4).items_center().cursor_pointer()
+    head.child(cell(c, TableHead.new(`${key}-h-${n}`, n + 1).flex().gap(4).items_center().cursor_pointer()
       .text_size(11.5).font_medium().text_color(on ? t.foreground : t.dim).hover((s) => s.text_color(t.foreground))
       .on_click((_e, cx) => {
         b.sort = { key: c.key, desc: on ? !sort.desc : Boolean(c.num) };
@@ -193,25 +220,32 @@ export function table(v, b, t, key) {
       .child(c.label).when(on, (el) => el.child(sort.desc ? "↓" : "↑"))));
   });
   const body = TableBody.new().flex().flex_col();
-  rows.forEach((r, n) => {
-    const row = TableRow.new(`${key}-r-${r[b.columns[0].key]}`, n + 2).flex().h(36).px(12).gap(8).items_center()
+  rows.forEach(([at, r], n) => {
+    const row = TableRow.new(`${key}-r-${at}`, n + 2).flex().h(36).px(12).gap(8).items_center()
       .text_size(12.5).hover((s) => s.bg(t.hover)).when(n < rows.length - 1, (el) => el.border_b(1).border_color(t.border));
     b.columns.forEach((c, m) => {
-      const value = r[c.key];
-      const inner = c.pill ? pill(t, value, t[stateColor(value)])
-        : div().truncate().text_color(m === 0 ? t.foreground : t.muted).when(m === 0, (el) => el.font_medium()).child(String(value));
-      row.child(cell(c, TableCell.new(`${key}-c-${n}-${c.key}`, m + 1).flex().items_center().min_w(0).child(inner)));
+      const value = r[c.key] ?? "";
+      const inner = c.pill && value !== "" ? pill(t, value, t[stateColor(value)])
+        : div().truncate().text_color(m === 0 ? t.foreground : t.muted).when(m === 0, (el) => el.font_medium())
+          .child(typeof value === "number" ? num(value) : String(value));
+      row.child(cell(c, TableCell.new(`${key}-c-${at}-${m}`, m + 1).flex().items_center().min_w(0).child(inner)));
     });
     body.child(row);
   });
-  return card(t).child(cardHead(t, "table", b.title, div().text_size(11.5).text_color(t.dim).child(`${b.rows.length} rows`)))
-    .child(Table.new(key).accessibility_label(b.title).row_count(b.rows.length + 1).column_count(b.columns.length)
+  const title = b.title || "Table";
+  return card(t).child(cardHead(t, "table", title, div().text_size(11.5).text_color(t.dim)
+    .child(`${b.rows.length} row${b.rows.length === 1 ? "" : "s"}`)))
+    .child(Table.new(key).accessibility_label(title).row_count(b.rows.length + 1).column_count(b.columns.length)
       .flex().flex_col().child(TableHeader.new().child(head)).child(body));
 }
 
-// --- files to download -------------------------------------------------------------------------------
+// --- files -------------------------------------------------------------------------------------------
 
+// The demo's files are made in the window ({name, mime, content}: Copy, Save…); a live one is a file an
+// agent pointed at ({path, note}: Copy path, Open folder). Nothing opens the file itself: a click
+// never runs what an agent named.
 export function file(v, b, t, key) {
+  if (typeof b.path === "string") return pathFile(v, b, t, key);
   const kb = unescape(encodeURIComponent(b.content)).length / 1024;     // UTF-8 bytes
   const size = kb < 1 ? `${Math.round(kb * 1024)} bytes` : `${kb.toFixed(1)} KB`;
   const row = h_flex().p(12).gap(12).items_center()
@@ -227,7 +261,21 @@ export function file(v, b, t, key) {
   return card(t).child(row);
 }
 
-// --- the team: who talks to whom on the hub ---------------------------------------------------------
+function pathFile(v, b, t, key) {
+  const name = b.path.split("/").pop() || b.path;
+  const row = h_flex().p(12).gap(12).items_center()
+    .child(div().flex_none().size(36).rounded(8).bg(t.hover).flex().items_center().justify_center()
+      .text_color(t.accent).child(icon("file", 18)))
+    .child(v_flex().flex_1().min_w(0)
+      .child(div().truncate().text_size(13).font_medium().child(name))
+      .when(Boolean(b.note), (el) => el.child(div().text_size(12).text_color(t.muted).child(b.note)))
+      .child(div().truncate().font_family(mono()).text_size(11).text_color(t.dim).child(b.path)))
+    .child(button(t, `${key}-copy`, b.copied ? "Copied" : "Copy path", b.copied ? "check" : "copy", (cx) => v.copy(b, cx)))
+    .child(button(t, `${key}-folder`, "Open folder", "file", () => v.openFolder(b.path)));
+  return card(t).child(row);
+}
+
+// --- the team: who talks to whom on the hub (the demo's drawing) ------------------------------------
 
 // The team drawn in a w×h box: links, people, and (`flow`) a message on its way along one link.
 export function teamGraph(t, w, h, key, flow) {
@@ -259,14 +307,14 @@ export function teamGraph(t, w, h, key, flow) {
   return box;
 }
 
-export function trafficRow(t, m, key, when) {
-  const name = (id) => TEAM.find((n) => n.id === id)?.label || id;
+// One hub message: from → to, its kind and title. `who` names and colours the ends.
+export function trafficRow(t, m, key, when, who = DEMO_WHO) {
   const color = t[KIND_COLOR[m.kind]] || t.accent;
   return v_flex().id(key).gap(3).py(6)
     .child(h_flex().gap(6).items_center().text_size(11.5)
-      .child(div().text_color(memberColor(m.from, t)).font_medium().child(name(m.from)))
+      .child(div().text_color(who.color(m.from, t)).font_medium().child(who.name(m.from)))
       .child(div().text_color(t.dim).child("→"))
-      .child(div().text_color(memberColor(m.to, t)).font_medium().child(name(m.to)))
+      .child(div().text_color(who.color(m.to, t)).font_medium().child(who.name(m.to)))
       .child(pill(t, m.kind, color))
       .child(div().flex_1())
       .when(Boolean(when), (el) => el.child(div().text_size(10.5).text_color(t.dim).child(when))))
@@ -285,23 +333,43 @@ export function team(v, b, t, key) {
 
 // --- a decision, answered in the chat ----------------------------------------------------------------
 
+// b: an Attention item ({kind, initiative, title, about, decide?, recommendation?, options,
+// questions?}) plus what the window keeps on it: answered (the option sent), result (what the CLI
+// said), busy, error, and `elsewhere` (why this one is answered in the Attention panel instead).
 export function decision(v, b, t, key) {
   const color = t[KIND_COLOR[b.kind]] || t.accent;
   const body = v_flex().p(14).gap(10)
-    .child(h_flex().gap(6).child(pill(t, b.kind, color)).child(pill(t, b.initiative, t.dim)))
-    .child(div().text_size(14).font_semibold().child(b.title))
-    .child(div().text_size(12.5).line_height("19px").text_color(t.muted).child(b.about));
+    .child(h_flex().gap(6).child(pill(t, b.kind || "decision", color))
+      .when(Boolean(b.initiative), (el) => el.child(pill(t, b.initiative, t.dim))))
+    .child(div().text_size(14).font_semibold().child(b.title || ""))
+    .when(Boolean(b.about), (el) => el.child(div().text_size(12.5).line_height("19px").text_color(t.muted).child(b.about)))
+    .when(Boolean(b.decide), (el) => el.child(div().text_size(12.5).line_height("19px").child(b.decide)))
+    .when(Boolean(b.recommendation), (el) => el.child(div().text_size(12).text_color(t.dim)
+      .child(`Recommended: ${b.recommendation}`)));
   if (b.answered) {
     body.child(h_flex().gap(7).items_center().pt(2).text_size(12.5)
       .child(div().text_color(t.ansi2).child(icon("check", 14)))
       .child(div().child(`You answered “${b.answered}”.`))
-      .child(div().text_color(t.dim).child("Demo: nothing was sent.")));
+      .child(div().text_color(t.dim).child(b.result || "")));
+  } else if (b.elsewhere) {
+    body.child(div().text_size(12).text_color(t.dim).child(b.elsewhere));
   } else {
     const row = h_flex().gap(8).pt(2).flex_wrap();
-    b.options.forEach((o, n) => row.child(button(t, `${key}-o-${n}`, o, null, (cx) => v.answer(b, o, cx), n === 0)));
+    (b.options || []).forEach((o, n) => row.child(button(t, `${key}-o-${n}`, o, null,
+      (cx) => v.answer(b, o, cx), n === 0)));
     body.child(row);
+    if (b.busy) body.child(div().text_size(12).text_color(t.dim).child("Sending…"));
   }
+  if (b.error) body.child(div().text_size(12).text_color(t.blocked).child(b.error));
   return card(t).border_color(b.answered ? t.border : color).child(cardHead(t, "bell", "Needs you")).child(body);
+}
+
+// An Attention item named in a `show` call: drawn from the item as the source knows it.
+export function attention(v, b, t, key) {
+  const item = v.source.item(b.id);
+  if (item) return decision(v, item, t, key);
+  return card(t).child(cardHead(t, "bell", "Attention item"))
+    .child(div().p(14).text_size(12.5).text_color(t.dim).child(`${b.id}: answered, or no longer open.`));
 }
 
 // --- the shortcut sheet ------------------------------------------------------------------------------
@@ -323,4 +391,4 @@ export function shortcuts(v, b, t) {
   return card(t).child(cardHead(t, "keyboard", "Keyboard shortcuts")).child(list);
 }
 
-export const BLOCKS = { chart, table, file, team, card: decision, shortcuts };
+export const BLOCKS = { chart, table, file, attention, team, card: decision, shortcuts };

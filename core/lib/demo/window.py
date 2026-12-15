@@ -157,8 +157,8 @@ def _layout(window: Window) -> None:
         write_json(target / name, data)
     _fonts(window)
     _herdr_on_path(window)
-    # The chat preview is scripted and opens only from the tour's button; its icons need this name.
-    mods = {"tour": source / "tour", "chat-preview": window.deps.ctx.root / "core/herdr/chat-preview"}
+    # The chat window opens only from the tour's button, with its scripted source; its icons need this name.
+    mods = {"tour": source / "tour", "chat": window.deps.ctx.root / "core/herdr/chat"}
     for name, mod in mods.items():
         link = target / "mods" / name
         if not link.is_symlink() or link.readlink() != mod:

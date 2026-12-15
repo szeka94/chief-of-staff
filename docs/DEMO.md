@@ -85,25 +85,32 @@ deletes only the verified entries in `manifest.json`, and removes the demo folde
 - `herdr-app 0.1.21`
 - `hc 0.1.23`
 
-## A chat preview (separate from the tour)
+## The chat window, scripted (separate from the tour)
 
-`core/herdr/chat-preview/` is a Herdr mod that shows what talking to the assistant could look like
-without a terminal: a chat window with a live trace of hub tool calls, charts, a sortable table,
-files to save, a decision answered in the chat, messages arriving from initiative managers and
-workers, the team's hub traffic, a voice mode and slash commands.
+`core/herdr/chat/` is the chat window: the owner's conversations with the manager and each
+initiative manager, read from their own sessions (docs/design/chat.md). It has a second, scripted
+source for the demo: a chat with a live trace of hub tool calls, charts, a sortable table, files to
+save, a decision answered in the chat, messages arriving from initiative managers and workers, the
+team's hub traffic, a voice mode and slash commands.
 
-**Every reply is a demo.** It connects to nothing: no agent, no model, no hub, no network. The
-header says "demo replies, not connected", and voice mode says nothing is recorded. The
-conversation lives in memory and is gone when the window closes. The only thing it writes is a file
-you choose to save, into a folder you pick.
+**Every scripted reply is a demo.** That source connects to nothing: no agent, no model, no hub, no
+network. The header says "demo replies, not connected", and voice mode says nothing is recorded.
+The conversation lives in memory and is gone when the window closes. The only thing it writes is a
+file you choose to save, into a folder you pick.
 
-In the demo window, the tour tab's **Chat preview (demo)** button opens it, and a second click
-closes it. It is not a beat of the tour, and nothing opens it for you. To try it in another Herdr
-window, link it under the name `chat-preview` (its icons are found by that name), then open it:
+In the demo window, the tour tab's **Chat (demo)** button opens it with the scripted source (props
+`{"source": "demo"}`); its × closes it. It is not a beat of the tour, and nothing opens it for you.
+The demo links the mod as `chat` (its icons are found by that name). Without those props, as from
+the palette's **Chat** entry, the same window is the live one, and it says in one sentence why it
+can't show anything until chat is set up and switched on.
+
+To try the scripted window in another Herdr, link the mod under the name `chat`, then open it as a
+tab with the props (`mod.open` takes none):
 
 ```sh
-ln -s "$PWD/core/herdr/chat-preview" "${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods/chat-preview"
-herdr-app do mod.open '{"name": "chat-preview"}'     # again closes it
+ln -s "$PWD/core/herdr/chat" "${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods/chat"
+herdr-app do tab.new '{"mod": "chat", "props": {"source": "demo"}}'
 ```
 
-Type `/` for its commands, or start with **Show me everything**. Remove the link to take it away.
+Type `/` for its commands, or start with **Show me everything**. Close the tab, and remove the link
+to take it away.

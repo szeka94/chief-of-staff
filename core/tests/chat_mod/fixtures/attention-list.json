@@ -1,0 +1,8 @@
+{"queue": "/srv/cos-home/attention", "spaces": {},
+ "items": [
+   {"id": "shop-12", "kind": "review", "initiative": "shop", "role": "initiative-manager", "title": "Merge the checkout fix?",
+    "updated": "2026-12-15T09:00:13Z", "options": ["Merge it", "Wait"], "questions": []},
+   {"id": "blog-3", "kind": "question", "initiative": "blog", "role": "initiative-manager", "title": "When does the post go out?",
+    "updated": "2026-12-15T08:00:00Z", "options": [],
+    "questions": [{"id": "q1", "text": "Which day?", "options": ["Monday", "Tuesday"], "free": false}]}
+ ]}
