@@ -152,7 +152,9 @@ def _mod_pointer_problem(path: Path, home: Path) -> str:
         return f"{path} can't be read: {exc}"
     if not value.startswith("/") or "\n" in value or "\0" in value:
         return f"{path} must name one absolute home path"
-    return "" if Path(value) == home else f"{path} points to {value}, not this home ({home})"
+    if Path(value) == home or Path(value).resolve() == home.resolve():  # one may be a link to the other
+        return ""
+    return f"{path} points to {value}, not this home ({home})"
 
 
 def mod_link(home: Path, herdr: Path) -> dict:

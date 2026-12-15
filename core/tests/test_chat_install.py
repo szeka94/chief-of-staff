@@ -95,6 +95,13 @@ class Install(Home):
         self.pointer.write_text(f"{self.root / 'other'}\n", encoding="utf-8")
         self.refused("points to .*other, not this home.*the Attention panel reads it too, so it was left alone")
 
+    def test_a_pointer_through_a_link_to_this_home_is_this_home(self) -> None:
+        alias = self.root / "alias"
+        alias.symlink_to(self.home)
+        self.pointer.write_text(f"{alias}\n", encoding="utf-8")
+        self.assertTrue(install.install(self.home, self.herdr)["changed"])
+        self.assertEqual(self.pointer.read_text(encoding="utf-8"), f"{alias}\n")   # the owner's spelling stays
+
     def test_an_attention_panel_of_another_home_is_not_moved(self) -> None:
         (self.herdr / "mods").mkdir()
         (self.herdr / "mods" / "attention").symlink_to(self.root / "other" / "core" / "herdr" / "attention")
