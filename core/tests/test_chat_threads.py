@@ -36,6 +36,7 @@ class Threads(Home):
                 "status": "working",
                 "space": "👑 manager",
                 "tab": "manager",
+                "tab_id": "tab-t1",
                 "app": "claude-code",
                 "session": MGR,
                 "open": 1,
@@ -47,8 +48,14 @@ class Threads(Home):
         )
         for name in ("acme", "blog"):
             self.assertEqual(
-                (rows[name]["running"], rows[name]["agent"], rows[name]["status"], rows[name]["open"]),
-                (False, "", "", 0),
+                (
+                    rows[name]["running"],
+                    rows[name]["agent"],
+                    rows[name]["status"],
+                    rows[name]["tab_id"],
+                    rows[name]["open"],
+                ),
+                (False, "", "", "", 0),
             )
         self.assertEqual(rows["blog"]["space"], "blog")
         self.assertEqual(

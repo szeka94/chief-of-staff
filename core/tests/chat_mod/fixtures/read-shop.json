@@ -4,7 +4,7 @@
   "state": "running",
   "detail": "full",
   "cursor": "6f1c2a3e-0000-4000-8000-000000000002:128",
-  "reset": false,
+  "reset": false, "folder": "/srv/sessions/shop",
   "events": [
     {"id": "1", "at": "2026-12-15T08:00:00Z", "type": "assistant", "text": "I need permission to push."}
   ],

@@ -259,8 +259,8 @@ export class Live {
         r.attention = Array.isArray(out.attention) ? out.attention : [];
         r.error = null;
         r.loaded = true;
-        if (typeof out.transcript === "string" && out.transcript.startsWith("/")) {
-          this.watch(r, out.transcript.slice(0, out.transcript.lastIndexOf("/")) || "/", (cx) => this.read(id, cx), cx);
+        if (typeof out.folder === "string" && out.folder.startsWith("/")) {
+          this.watch(r, out.folder, (cx) => this.read(id, cx), cx);   // the session record's folder
         }
         if (id === this.selected && out.events?.length) this.view.follow();
       } catch (e) {
@@ -396,8 +396,8 @@ export class Live {
     if (r?.error) return { text: r.error, error: true };
     if (!th.running || r?.state === "stopped") return { text: "Not running: start it from its space." };
     if (th.status === "blocked") {
-      return { text: "Waiting on a prompt in its terminal.", button: { id: "chat-open-terminal", label: "Open terminal",
-        click: () => run("tab.select", { id: th.tab }) } };
+      return { text: "Waiting on a prompt in its terminal.", button: th.tab_id ? { id: "chat-open-terminal", label: "Open terminal",
+        click: () => run("tab.select", { id: th.tab_id }) } : undefined };
     }
     if (r?.state === "no-transcript") return { text: "Running, but its conversation can't be read: no transcript was found." };
     if (r?.detail === "clean") return { text: "Tool details and hub message bodies are hidden: the panel's token is missing." };

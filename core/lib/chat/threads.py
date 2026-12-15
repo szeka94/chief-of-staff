@@ -132,6 +132,7 @@ def listing(thread: Thread, items: list[dict[str, object]], spool: Path) -> dict
         "status": a.status if a else "",
         "space": a.space if a else thread.space,
         "tab": a.tab if a else thread.tab,
+        "tab_id": a.tab_id if a else "",  # Herdr's id of the live tab: what tab.select takes
         "app": a.app if a else "",
         "session": session_of(a, spool) if a else "",
         "open": sum(1 for i in items if "error" not in i and attention.scope_of(i) == thread.id),

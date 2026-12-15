@@ -4,7 +4,7 @@
   "state": "running",
   "detail": "full",
   "cursor": "6f1c2a3e-0000-4000-8000-000000000001:8192",
-  "reset": false,
+  "reset": false, "folder": "/srv/sessions/manager",
   "events": [
     {"id": "13", "at": "2026-12-15T09:01:00Z", "type": "assistant", "text": "One more thing: blog is waiting on you."}
   ],

@@ -3,6 +3,9 @@
 //
 //   node harness.mjs <scenario>           the CLI answers from fixtures/ (spec: docs/design/chat.md)
 //   node harness.mjs real <Herdr home>    the real CLI, in the home that Herdr home's cos-home names
+//                                         (real-shop: open shop's thread; real-say: send in it;
+//                                         real-answer: the Manager's card's first option;
+//                                         test_chat_e2e.py builds that home and its stand-in hc)
 //   node harness.mjs tour                 the demo tour's chat button, clicked
 //
 // As in Herdr (and attention_mod/harness.mjs), the cx a click or a render gets goes stale when the
@@ -194,7 +197,6 @@ const SCENARIOS = {
   async "traffic-off"(v) { await press(v, "chat-team"); },
   async inbox(v) { await press(v, "chat-team"); await press(v, "inbox-blog-3"); },
   async "file-folder"(v) { await press(v, "b-e-3-5-folder"); await press(v, "b-e-3-5-copy"); },
-  async watch() {},
   async off() {},
   async "no-home"() {},
   async "old-cli"() {},
@@ -205,6 +207,9 @@ const SCENARIOS = {
     await tick(40);
   },
   async real() {},
+  async "real-shop"(v) { await press(v, "thread-shop"); },
+  async "real-answer"(v) { await press(v, "card-manager.price-check-o-0"); },
+  async "real-say"(v) { await press(v, "thread-shop"); type(v, "Ship it\u0007 today"); await press(v, "chat-send"); },
 };
 
 const SETUP = {
@@ -213,7 +218,6 @@ const SETUP = {
     reason: "the owner has an unfinished draft in that terminal: nothing was typed" }) } },
   "answer-action": { replies: { "attention show": { ...fixture("show-shop-12"), action: { command: "gh pr merge 7" } } } },
   "traffic-off": { replies: { traffic: { available: false, reason: "this home has no bus log", cursor: 0, messages: [] } } },
-  watch: { replies: { read: () => ok({ ...fixture("read-manager"), transcript: "/srv/sessions/shop/6f1c.jsonl" }) } },
   off: { replies: { version: { version: 1, enabled: false } } },
   "old-cli": { replies: { version: { version: 2, enabled: true } } },
   demo: { props: { source: "demo" } },
@@ -238,7 +242,7 @@ if (!SCENARIOS[name]) {
   console.error(`scenarios: ${Object.keys(SCENARIOS).join(", ")}`);
   process.exit(2);
 }
-if (name === "real") world.real = { herdr: herdrHome };
+if (name.startsWith("real")) world.real = { herdr: herdrHome };
 const setup = SETUP[name] || {};
 const view = await start({ ...setup, linked: name !== "no-home" });
 const before = world.calls.length;

@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -139,7 +140,9 @@ class Cli(unittest.TestCase):
     def test_help_lists_the_commands_found(self) -> None:
         listed = self.chat("--help").stdout
         for path in sorted((ROOT / "core" / "lib" / "chat" / "commands").glob("[a-z]*.py")):
-            self.assertIn(path.stem, listed)
+            name = re.search(r'^NAME = "([^"]+)"$', path.read_text(encoding="utf-8"), re.MULTILINE)
+            self.assertIsNotNone(name, path)
+            self.assertIn(name[1] if name else "", listed)  # its NAME (install_mod.py is install-mod)
 
 
 class Discovery(unittest.TestCase):

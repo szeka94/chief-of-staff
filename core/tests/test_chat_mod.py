@@ -362,8 +362,9 @@ class Window(unittest.TestCase):
         self.assertIn(out["calls"], ([["xdg-open", "/srv/reports"]], [["open", "/srv/reports"]]))
         self.assertEqual(out["clipboard"], "/srv/reports/weekly.md")
 
-    def test_the_transcripts_folder_is_watched_when_the_cli_names_it(self) -> None:
-        self.assertIn("/srv/sessions/shop", self.scenario("watch")["watched"])
+    def test_the_records_folder_is_watched_when_the_cli_names_it(self) -> None:
+        self.assertIn("/srv/sessions/manager", self.scenario("live")["watched"])  # read's `folder`
+        self.assertNotIn("", self.scenario("not-running")["watched"])  # a stopped thread names none
 
     def test_the_scripted_source_draws_in_the_same_view_and_runs_nothing(self) -> None:
         out = self.scenario("demo")

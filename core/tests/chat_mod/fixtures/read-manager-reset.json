@@ -4,7 +4,7 @@
   "state": "running",
   "detail": "full",
   "cursor": "6f1c2a3e-0000-4000-8000-000000000009:512",
-  "reset": true,
+  "reset": true, "folder": "/srv/sessions/manager",
   "events": [
     {"id": "1", "at": "2026-12-15T10:00:00Z", "type": "notice", "text": "A new session started."},
     {"id": "2", "at": "2026-12-15T10:00:01Z", "type": "owner", "text": "Fresh start"}
