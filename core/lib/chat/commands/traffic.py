@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from argparse import ArgumentParser, Namespace
 from pathlib import Path
 
@@ -18,7 +19,11 @@ def arguments(parser: ArgumentParser) -> None:
     """The sequence to read after, how many, and the window's read token."""
     parser.add_argument("--after", type=int, default=0, help="the cursor a read returned (default: the newest)")
     parser.add_argument("--limit", type=int, default=200, help=f"at most this many messages, 1 to {LIMIT_MAX}")
-    parser.add_argument("--read-token", default="", help="the window's read token: without it nothing is read")
+    parser.add_argument(
+        "--read-token-stdin",
+        action="store_true",
+        help="the window's read token is the first line of stdin (never an argument); without it nothing is read",
+    )
     parser.add_argument("--json", action="store_true", help="print a JSON record")
 
 
@@ -38,7 +43,7 @@ def run(args: Namespace, home: Path) -> int:
     if args.after < 0 or not 1 <= args.limit <= LIMIT_MAX:
         raise ValueError(f"--after is 0 or more and --limit 1 to {LIMIT_MAX}")
     attention.check_home(home)
-    reason = _unavailable(home, args.read_token)
+    reason = _unavailable(home, owner.stdin_token(sys.stdin) if args.read_token_stdin else "")
     found: list[traffic.Message] = []
     cursor: int = args.after
     if not reason:

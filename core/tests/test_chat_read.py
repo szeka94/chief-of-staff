@@ -14,7 +14,7 @@ import shutil
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 from unittest.mock import patch
@@ -205,18 +205,21 @@ class Home(unittest.TestCase):
     def window_for(self, at) -> Window:
         return self.windows.get(at.hc_session, Window({}))
 
-    def chat(self, *argv: str, home: Path | None = None) -> tuple[int, dict]:
+    def chat(self, *argv: str, home: Path | None = None, token: str | None = None) -> tuple[int, dict]:
+        """Run the CLI; `token` is what the window would put on its stdin (read and traffic)."""
         out = io.StringIO()
+        piped = () if token is None else ("--read-token-stdin",)
         with (
             redirect_stdout(out),
+            patch.object(sys, "stdin", io.StringIO("" if token is None else f"{token}\n")),
             patch.object(read_command, "Herdr", self.window_for),
             patch.object(threads_command, "Herdr", self.window_for),
         ):
-            code = cli.main(["--home", str(home or self.home), *argv, "--json"])
+            code = cli.main(["--home", str(home or self.home), *argv, *piped, "--json"])
         return code, json.loads(out.getvalue())
 
-    def read(self, thread: str, *more: str, full: bool = True) -> dict:
-        code, out = self.chat("read", thread, *more, *(("--read-token", self.token) if full else ()))
+    def read(self, thread: str, *more: str, full: bool = True, token: str | None = None) -> dict:
+        code, out = self.chat("read", thread, *more, token=token if token is not None else self.token if full else None)
         self.assertEqual(code, 0, out)
         return out
 
@@ -275,8 +278,8 @@ class Read(Home):
         panel = attention.read_token(attention.make_token(self.herdr_home / attention.TOKEN))
         hidden = {"detail": "none", "state": "running", "session": "", "cursor": "", "folder": "", "events": []}
         for thread in ("manager", "shop"):
-            for wrong in (), ("--read-token", "not-the-token"), ("--read-token", ""), ("--read-token", panel):
-                out = self.read(thread, *wrong, full=False)
+            for wrong in (None, "not-the-token", "", panel):
+                out = self.read(thread, full=False, token=wrong)
                 self.assertEqual({k: out[k] for k in hidden}, hidden, wrong)
                 self.assertEqual(out["attention"], [])  # nor what it raised
                 self.assertNotIn("Mug", json.dumps(out))
@@ -286,12 +289,27 @@ class Read(Home):
             for marker in NEVER:
                 self.assertNotIn(marker, full)
 
+    def test_the_token_is_taken_from_stdin_and_never_as_an_argument(self) -> None:
+        self.assertEqual(self.read("manager")["detail"], "full")  # its first line, as the window pipes it
+        self.assertEqual(self.read("manager", token=f"\n{self.token}")["detail"], "none")  # not a later line
+        self.assertEqual(self.read("manager", token="x" * 10_000)["detail"], "none")
+        with patch.object(sys, "stdin", None):  # no stdin at all
+            self.assertEqual(owner.stdin_token(sys.stdin), "")
+        for argv in (
+            ("--read-token", self.token),
+            (f"--read-token={self.token}",),
+            (f"--read-token-stdin={self.token}",),
+        ):
+            with self.assertRaises(SystemExit) as refused, redirect_stderr(io.StringIO()):
+                self.chat("read", "manager", *argv)
+            self.assertEqual(refused.exception.code, 2, argv)
+
     def test_a_token_file_in_another_folder_never_counts(self) -> None:
         made_up = self.home.parent / "made-up"
         made_up.mkdir()
         (made_up / owner.READ_FILE).write_text("made-up\n", encoding="utf-8")
         with patch.dict(os.environ, {"HERDR_APP_HOME": str(made_up)}):
-            self.assertEqual(self.read("manager", "--read-token", "made-up", full=False)["detail"], "none")
+            self.assertEqual(self.read("manager", token="made-up")["detail"], "none")
             self.assertEqual(self.read("manager", full=True)["detail"], "none")  # not even the real one, from there
         (self.home / owner.RECORD).unlink()  # install-mod never ran: no Herdr home is the window's
         self.assertEqual(self.read("manager")["detail"], "none")

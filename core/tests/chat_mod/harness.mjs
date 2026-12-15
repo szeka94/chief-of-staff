@@ -249,7 +249,7 @@ const REFUSED_READ = { ...fixture("read-shop"), thread: "manager",
     { id: "7", at: "", type: "step_result", call: "c3", status: "ok", why: "" }] };
 
 const SETUP = {
-  hidden: { replies: { read: () => ok({ ...fixture("read-shop"), thread: "manager", detail: "none", session: "", cursor: "",
+  hidden: { readToken: false, replies: { read: () => ok({ ...fixture("read-shop"), thread: "manager", detail: "none", session: "", cursor: "",
     folder: "", events: [], attention: [] }) } },
   relay: { replies: { read: () => ok(RELAY_READ), "attention list": RELAY_LIST } },
   refused: { replies: { read: () => ok(REFUSED_READ) } },
@@ -293,6 +293,7 @@ console.log(JSON.stringify({
   ...out,
   setup: world.calls.slice(0, before),
   calls: world.calls.slice(before),
+  piped: world.piped,
   runs: world.runs,
   watched: world.watched,
   clipboard: world.clipboard ?? null,

@@ -6,9 +6,9 @@ only reading:
 
 - the panel's token (`attention.TOKEN`, the Attention panel's): `say`, and the window's answers
   through attention.py. It is on a command line only for the moment of an owner's click.
-- the read token (in READ_FILE): `read` with the conversation, and `traffic`. The window passes it on
-  every read while it is open, so anything listing processes as the owner's user may see it; it
-  unlocks reading and nothing else.
+- the read token (in READ_FILE): `read` with the conversation, and `traffic`. The window uses it on
+  every read while it is open, so it never goes on a command line: the window opens the token's
+  file as the CLI's stdin (`--read-token-stdin`). It unlocks reading and nothing else.
 
 Both are compared with files in the Herdr home that `install-mod` linked the window into, which it
 records in the manager's home (RECORD). Never with a folder the caller's environment names: a
@@ -20,10 +20,12 @@ from __future__ import annotations
 
 import tempfile
 from pathlib import Path
+from typing import TextIO
 
 import attention
 
 READ_FILE = "cos-chat-read-token"  # the read token, in Herdr's home beside attention.TOKEN; made by install-mod
+TOKEN_LINE_MAX = 256  # a token is 64 hex characters
 RECORD = Path(".signals") / "chat-herdr-home"  # in the manager's home: per machine, never committed
 
 
@@ -86,6 +88,19 @@ def herdr_home(home: Path, caller: Path) -> Path:
     if caller.resolve() != recorded:
         raise ValueError(f"this runs for the Herdr home {caller}, not the chat window's ({recorded})")
     return recorded
+
+
+def stdin_token(stream: TextIO | None) -> str:
+    """The token on the CLI's stdin, its first line; "" when there is no stdin or nothing on it.
+
+    The window opens the token's file as the CLI's stdin, so the token is never on a command line.
+    """
+    if stream is None:
+        return ""
+    try:
+        return stream.readline(TOKEN_LINE_MAX).strip()
+    except (OSError, ValueError):
+        return ""
 
 
 def may_read(home: Path, caller: Path, token: str) -> bool:

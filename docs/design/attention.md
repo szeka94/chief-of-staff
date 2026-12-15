@@ -304,12 +304,14 @@ What it is and isn't:
   owner proof"). Every other item is answered as before, from the panel, from chat (`answer`), or
   by the decision dispatcher, without it.
 - The chat window has a second secret beside it, the read token (`cos-chat-read-token`, made by
-  `chat.py install-mod`), for reading only: it goes with every read the window makes, so it is on
-  a command line every few seconds while the window is open, and it unlocks reading a thread and
-  the hub's traffic, never `say` or an answer. The panel's token stays off the command line
-  between clicks. The chat compares both only in the Herdr home `install-mod` recorded, never in
-  one the caller's `HERDR_APP_HOME` names. Denying agents the read token's file as above keeps
-  conversations from being read through the CLI; `ps` is the limit there.
+  `chat.py install-mod`), for reading only: it unlocks reading a thread and the hub's traffic,
+  never `say` or an answer. The window uses it every few seconds while it is open, so it is never
+  an argument: the window opens the file as the CLI's stdin, and no process list shows it. The
+  panel's token stays off the command line between clicks. The chat compares both only in the
+  Herdr home `install-mod` recorded, never in one the caller's `HERDR_APP_HOME` names, and
+  `install-mod` never moves that record. Denying agents the read token's file as above keeps
+  conversations from being read through the CLI. The limit is the same as the panel token's: the
+  same Unix user, so a command that reaches the file without naming it gets past a text rule.
 - A forged verdict file in the spool fails the HMAC; a verdict for a request the hub didn't issue,
   or another hub's, is never sent; Claude Code itself drops a verdict for an id it didn't issue or
   has seen.

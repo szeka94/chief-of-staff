@@ -184,9 +184,10 @@ class EndToEnd(unittest.TestCase):
         self.assertIsNone(out["problem"])
         return out
 
-    def cli(self, *args: str) -> dict:
+    def cli(self, *args: str, stdin: str = "") -> dict:
         r = subprocess.run(
             [sys.executable, str(self.home / "core/bin/chat.py"), "--home", str(self.home), *args, "--json"],
+            input=stdin,
             capture_output=True,
             text=True,
             timeout=60,
@@ -201,10 +202,9 @@ class EndToEnd(unittest.TestCase):
         return [json.loads(line) for line in text.splitlines()]
 
     def test_the_window_draws_what_the_real_read_found(self) -> None:
-        read = self.cli("read", "manager", f"--read-token={self.read_token}")
+        read = self.cli("read", "manager", "--read-token-stdin", stdin=f"{self.read_token}\n")
         self.assertEqual((read["state"], read["detail"], read["session"]), ("running", "full", MGR))
         out = self.window("real")
-        token = f"--read-token={self.read_token}"
         self.assertEqual(
             [c[:4] for c in out["setup"]],
             [
@@ -214,7 +214,10 @@ class EndToEnd(unittest.TestCase):
                 ["chat.py", "--home", str(self.home), "read"],
             ],
         )
-        self.assertEqual(out["setup"][-1][-1], token)
+        # The read token reaches the real CLI on its stdin (sh opens its file), and is on no command line.
+        self.assertEqual(out["setup"][-1][-1], "--read-token-stdin")
+        self.assertEqual(set(out["piped"]), {str(self.herdr / owner.READ_FILE)})
+        self.assertFalse([c for c in out["setup"] if any(self.read_token in a for a in c)])
         self.assertEqual(out["selected"], "manager")
         texts = out["texts"]
         events = read["events"]
@@ -295,7 +298,7 @@ class EndToEnd(unittest.TestCase):
             "input_preview": "git push origin --delete release && rm -rf build",
         }
         prompt, _ = attention.raise_relay(queue, request, {"raised_by": "t1", "role": "manager", "session": MGR}, 4242)
-        read = self.cli("read", "manager", f"--read-token={self.read_token}")
+        read = self.cli("read", "manager", "--read-token-stdin", stdin=f"{self.read_token}\n")
         card = next(c for c in read["attention"] if c["id"] == prompt)
         self.assertEqual((card["relay"], card["panel_only"]), (True, True))
         out = self.window("real-relay")  # no button is drawn; a click on its card all the same

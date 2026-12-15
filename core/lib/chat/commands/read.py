@@ -7,6 +7,7 @@ the hub's own `read_agent` lets it.
 
 from __future__ import annotations
 
+import sys
 from argparse import ArgumentParser, Namespace
 from functools import partial
 from pathlib import Path
@@ -29,7 +30,11 @@ def arguments(parser: ArgumentParser) -> None:
     parser.add_argument("thread", help='"manager" or an initiative\'s name')
     parser.add_argument("--after", default="", help="the cursor a read returned (default: the newest events)")
     parser.add_argument("--limit", type=int, default=200, help=f"at most this many events, 1 to {LIMIT_MAX}")
-    parser.add_argument("--read-token", default="", help="the window's read token: without it, the state only")
+    parser.add_argument(
+        "--read-token-stdin",
+        action="store_true",
+        help="the window's read token is the first line of stdin (never an argument); without it, the state only",
+    )
     parser.add_argument("--json", action="store_true", help="print a JSON record")
 
 
@@ -52,7 +57,8 @@ def run(args: Namespace, home: Path) -> int:
     if not settings.enabled(home):
         raise ValueError("chat is off ([chat] enabled = true in manager.toml turns it on)")
     at = instance.place_for(home)
-    full = owner.may_read(home, at.herdr_home, args.read_token)
+    token = owner.stdin_token(sys.stdin) if args.read_token_stdin else ""
+    full = owner.may_read(home, at.herdr_home, token)
     thread = threads.resolve(home, threads.directory(home, Herdr(at)), args.thread)
     queue = attention.queue_dir(home)
     out: dict[str, object] = {

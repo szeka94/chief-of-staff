@@ -87,10 +87,19 @@ class Shape(unittest.TestCase):
             self.assertLessEqual(imports, ALLOWED_IMPORTS, name)
         programs = {name: re.findall(r"(?<![.\w])exec\(([^,]+),", text) for name, text in texts.items()}
         # The view opens a saved file or a file's folder; the live source runs the two CLIs; nothing else runs.
+        # Its one `sh` is a fixed script that gives the CLI the read token's file as stdin: no text of
+        # ours or an agent's is ever part of the script.
         self.assertEqual(
             programs,
-            {"main.js": ["this.opener()", "this.opener()"], "blocks.js": [], "demo.js": [], "live.js": ['"python3"']},
+            {
+                "main.js": ["this.opener()", "this.opener()"],
+                "blocks.js": [],
+                "demo.js": [],
+                "live.js": ['"python3"', '"sh"'],
+            },
         )
+        self.assertIn("""const STDIN_FROM = 'exec "$@" < "$0"';""", texts["live.js"])
+        self.assertEqual(re.findall(r'exec\("sh", \[([^\]]*)\]', texts["live.js"]), ['"-c", STDIN_FROM, file, ...cli'])
         self.assertNotIn("herdr", set(re.findall(r'^import .* from "([^"]+)";', texts["demo.js"], re.MULTILINE)))
 
     def test_icons_drawn_are_shipped_and_shipped_are_drawn(self) -> None:
@@ -187,13 +196,18 @@ class Window(unittest.TestCase):
                 chat("version", "--json"),
                 chat("threads", "--json"),
                 ["attention.py", "list", "--json"],
-                chat("read", "manager", "--json", "--limit", "200", "--read-token=rtok"),
+                chat("read", "manager", "--json", "--limit", "200", "--read-token-stdin"),
             ],
         )
         self.assertEqual(out["selected"], "manager")
         self.assertIn("/srv/cos-home/attention", out["watched"])
         # The panel's token is on a command line only for a click (say, answer), never for reading.
-        self.assertFalse([c for c in out["setup"] + self.scenario("panel")["calls"] if "--panel-token=tok" in c])
+        panel = self.scenario("panel")
+        self.assertFalse([c for c in out["setup"] + panel["calls"] if "--panel-token=tok" in c])
+        # The read token is on no command line at all: its file is the stdin of each read and traffic.
+        for seen in (out, panel):
+            self.assertEqual(set(seen["piped"]), {"/herdr/cos-chat-read-token"})
+            self.assertFalse([c for c in seen["setup"] + seen["calls"] if any("rtok" in a for a in c)])
 
     def test_every_event_type_draws(self) -> None:
         out = self.scenario("live")
@@ -260,6 +274,8 @@ class Window(unittest.TestCase):
             "Run core/bin/chat.py install-mod in your manager home.",
         )
         self.assertEqual(out["rows"], 0)
+        self.assertEqual(out["piped"], [])  # no token file: the CLI is asked plainly, and gives the state only
+        self.assertFalse([c for c in out["setup"] if "--read-token-stdin" in c])
 
     def test_a_permission_prompt_is_never_answered_here(self) -> None:
         out = self.scenario("relay")
@@ -297,7 +313,7 @@ class Window(unittest.TestCase):
                     "200",
                     "--after",
                     "6f1c2a3e-0000-4000-8000-000000000001:4096",
-                    "--read-token=rtok",
+                    "--read-token-stdin",
                 )
             ],
         )
@@ -353,7 +369,7 @@ class Window(unittest.TestCase):
     def test_a_thread_not_running_says_so_and_sends_nothing(self) -> None:
         out = self.scenario("not-running")
         self.assert_drawn(out, "Not running: start it from its space.")
-        self.assertEqual(out["calls"], [chat("read", "blog", "--json", "--limit", "200", "--read-token=rtok")])
+        self.assertEqual(out["calls"], [chat("read", "blog", "--json", "--limit", "200", "--read-token-stdin")])
         self.assertEqual(out["input"], "hello")
 
     def test_a_blocked_thread_offers_its_terminal_and_does_nothing_else(self) -> None:
@@ -379,7 +395,7 @@ class Window(unittest.TestCase):
 
     def test_the_side_panel_shows_the_team_the_inbox_and_the_traffic(self) -> None:
         out = self.scenario("panel")
-        self.assertEqual(out["calls"], [chat("traffic", "--json", "--read-token=rtok")])
+        self.assertEqual(out["calls"], [chat("traffic", "--json", "--read-token-stdin")])
         self.assertIn("team-t3a1", out["ids"])
         self.assertIn("inbox-blog-3", out["ids"])
         self.assertIn("traffic-1234", out["ids"])

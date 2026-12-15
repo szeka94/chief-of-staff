@@ -133,10 +133,13 @@ from Herdr's home, each 32 random bytes in a mode-600 file that `install-mod` ma
 - The panel's token (`cos-panel-token`, the Attention panel's), as `--panel-token`: `say`, and the
   window's answers through `attention.py`. It is on a command line only for the moment of an
   owner's click.
-- The read token (`cos-chat-read-token`), as `--read-token`: `read` with the conversation, and
-  `traffic`. The window passes it on every read while it is open (every few seconds when the
-  manager is working), so anything listing processes as the owner's Unix user can see it. It
-  unlocks reading and nothing else: no `say`, no answer.
+- The read token (`cos-chat-read-token`): `read` with the conversation, and `traffic`. The window
+  uses it on every read while it is open (every few seconds when the manager is working), so it
+  never goes on a command line, where anything listing processes as the owner's Unix user would
+  see it all day. The window runs the CLI through one fixed `sh` line that opens the token's file
+  as the CLI's stdin (`sh -c 'exec "$@" < "$0"' <token file> python3 chat.py … --read-token-stdin`),
+  and the CLI takes the first line of stdin. A token given as an argument is refused. It unlocks
+  reading and nothing else: no `say`, no answer.
 
 Both are compared with files in one Herdr home: the one `install-mod` linked the window into, which
 it records in the manager's home (`.signals/chat-herdr-home`, per machine and never committed).
@@ -181,7 +184,7 @@ in the hub directory.
 
 ### `read`
 
-`read <thread> --json [--after <cursor>] [--limit N] [--read-token T]`:
+`read <thread> --json [--after <cursor>] [--limit N] [--read-token-stdin]`:
 
 ```json
 {"thread": "manager", "session": "<uuid or ''>", "state": "running",
@@ -190,10 +193,10 @@ in the hub directory.
 ```
 
 - `state` is `running`, `stopped` (no live agent) or `no-transcript` (live, but no readable record).
-- `detail` is `full` with the window's read token. Without it, or with a wrong one, it is `none`:
-  the read gives the thread's `state` (`running` for a live agent, whose record isn't looked at)
-  and nothing of its conversation: no `session`, `cursor` or `folder`, no events and no Attention
-  items. The conversation is the owner's, and an agent may read another's only as far as the hub's
+- `detail` is `full` with the window's read token on stdin. Without it, or with a wrong one, it
+  is `none`: the read gives the thread's `state` (`running` for a live agent, whose record isn't
+  looked at) and nothing of its conversation: no `session`, `cursor` or `folder`, no events and no
+  Attention items. The conversation is the owner's, and an agent may read another's only as far as the hub's
   `read_agent` lets it (never a worker, nor an initiative manager outside its initiative), so the
   CLI is no wider door.
 - `cursor` is opaque: pass back what the last read returned. A first read returns the newest
@@ -240,7 +243,7 @@ refused, as `agent_read` does. With chat off, `read` is an error.
 
 ### `traffic` (token)
 
-`traffic --json [--after <seq>] [--limit N] --read-token T`:
+`traffic --json [--after <seq>] [--limit N] --read-token-stdin`:
 
 ```json
 {"available": true, "reason": "", "cursor": 1234,
@@ -396,8 +399,8 @@ without opening a window. Nothing here starts an agent or touches a live Herdr w
   (`core/tests/chat_mod/harness.mjs`) against CLI answers in `core/tests/chat_mod/fixtures/`: it
   draws every event type and every block type, the composer makes one `say` call, an Attention
   option makes the `attention.py` calls, and the off, unlinked, other-release, not-running, blocked,
-  refused and hidden (no read token) states each show their sentence. Reads and traffic carry the
-  read token and never the panel's. A relayed prompt and a pi request get no buttons, as a card or
+  refused and hidden (no read token) states each show their sentence. Reads and traffic get the
+  read token's file as their stdin; neither token is on their command line. A relayed prompt and a pi request get no buttons, as a card or
   placed with `show`, and a click on a card that turns out to be one is refused after
   `attention.py show`. A refused `send` is drawn "not sent" and a refused `show` draws no blocks.
   The scripted source and the tour's button still work.

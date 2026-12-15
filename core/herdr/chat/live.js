@@ -10,8 +10,8 @@
 //   say <thread> --text=T --json        the owner's message, typed into that thread's terminal
 // and the Attention CLI (core/bin/attention.py) for the inbox and for answering a card. Two secrets
 // in Herdr's home show the CLI it is the owner's window (core/lib/chat/owner.py): the read token goes
-// with read and traffic, which run all the time; the panel's token (attention.py TOKEN) only with say
-// and answer, when the owner clicks, so what sits on a command line all day unlocks only reading.
+// with read and traffic, which run all the time, on the CLI's stdin and never on a command line; the
+// panel's token (attention.py TOKEN) goes as an argument only with say and answer, when the owner clicks.
 //
 // It never falls back to made-up data: no home, a CLI of another release, or chat switched off is
 // one plain sentence in the window. Nothing is retried on its own: a refused message stays in the
@@ -27,6 +27,7 @@ const TRAFFIC_KEEP = 50;
 const BODY_MAX = 4000;             // a hub message's body shown, at most
 const WATCH_PAUSE_MS = 1000;       // after a watched folder changes, this long before reading again
 const READ_TOKEN = "cos-chat-read-token";   // chat/owner.py READ_FILE, made by chat.py install-mod
+const STDIN_FROM = 'exec "$@" < "$0"';       // sh -c STDIN_FROM <file> <program> <args…>: the file is its stdin
 
 function plain(message) {
   return Object.assign(new Error(message), { plain: true });
@@ -139,6 +140,16 @@ class Timeline {
   }
 }
 
+// What a CLI printed: its JSON record, or an Error with the reason it gave.
+function parsed(r) {
+  let out = null;
+  try { out = JSON.parse(r.stdout); } catch { /* not JSON: the reason is on stderr */ }
+  if (r.code !== 0 || !out || typeof out !== "object") {
+    throw new Error(out?.error || out?.reason || r.stderr.trim().split("\n").pop() || `exit ${r.code}`);
+  }
+  return out;
+}
+
 export class Live {
   constructor(view) {
     this.view = view;
@@ -211,13 +222,7 @@ export class Live {
   // --- the CLIs ------------------------------------------------------------------------------------
 
   async call(cli, args) {
-    const r = await exec("python3", [cli, ...args], { timeout: 60000 });
-    let out = null;
-    try { out = JSON.parse(r.stdout); } catch { /* not JSON: the reason is on stderr */ }
-    if (r.code !== 0 || !out || typeof out !== "object") {
-      throw new Error(out?.error || out?.reason || r.stderr.trim().split("\n").pop() || `exit ${r.code}`);
-    }
-    return out;
+    return parsed(await exec("python3", [cli, ...args], { timeout: 60000 }));
   }
 
   chat(args) {
@@ -245,11 +250,15 @@ export class Live {
     return token ? [...args, `--panel-token=${token}`] : args;
   }
 
-  // The read token, for read and traffic; made by `chat.py install-mod`. "" without one: the CLI
-  // then gives the thread's state only, and the window says to run install-mod.
-  async withReadToken(args) {
-    const token = ((await readTextFile(`${appHome()}/${READ_TOKEN}`)) || "").trim();
-    return token ? [...args, `--read-token=${token}`] : args;
+  // read and traffic, with the read token (made by `chat.py install-mod`) on the CLI's stdin and
+  // never on a command line, where every process of this user could see it all day: sh opens the
+  // token's file ("$0") as the stdin of the CLI ("$@"). Nothing of ours is put into the script.
+  // Without the file the CLI gives the thread's state only, and the window says to run install-mod.
+  async reading(args) {
+    const file = `${appHome()}/${READ_TOKEN}`;
+    if (!((await readTextFile(file)) || "").trim()) return this.chat(args);
+    const cli = ["python3", `${this.home}/core/bin/chat.py`, "--home", this.home, ...args, "--read-token-stdin"];
+    return parsed(await exec("sh", ["-c", STDIN_FROM, file, ...cli], { timeout: 60000 }));
   }
 
   // --- reading -------------------------------------------------------------------------------------
@@ -281,7 +290,7 @@ export class Live {
       try {
         const args = ["read", id, "--json", "--limit", String(LIMIT)];
         if (r.cursor) args.push("--after", r.cursor);
-        const out = await this.chat(await this.withReadToken(args));
+        const out = await this.reading(args);
         if (out.reset) r.timeline = new Timeline();
         r.timeline.add(Array.isArray(out.events) ? out.events : []);
         r.cursor = typeof out.cursor === "string" ? out.cursor : "";
@@ -340,7 +349,7 @@ export class Live {
       try {
         const args = ["traffic", "--json"];
         if (this.trafficCursor !== null) args.push("--after", String(this.trafficCursor));
-        const out = await this.chat(await this.withReadToken(args));
+        const out = await this.reading(args);
         if (!out.available) {
           this.traffic = null;
           this.trafficReason = out.reason || "The hub's traffic isn't available.";
