@@ -84,3 +84,25 @@ deletes only the verified entries in `manifest.json`, and removes the demo folde
 
 - `herdr-app 0.1.21`
 - `hc 0.1.23`
+
+## A chat preview (separate from the tour)
+
+`core/herdr/chat-preview/` is a Herdr mod that shows what talking to the assistant could look like
+without a terminal: a chat window with a live trace of hub tool calls, charts, a sortable table,
+files to save, a decision answered in the chat, messages arriving from initiative managers and
+workers, the team's hub traffic, a voice mode and slash commands.
+
+**Every reply is a demo.** It connects to nothing: no agent, no model, no hub, no network. The
+header says "demo replies, not connected", and voice mode says nothing is recorded. The
+conversation lives in memory and is gone when the window closes. The only thing it writes is a file
+you choose to save, into a folder you pick.
+
+It is not part of the tour, and nothing opens it for you. To try it in a Herdr window, link it
+under the name `chat-preview` (its icons are found by that name), then open it:
+
+```sh
+ln -s "$PWD/core/herdr/chat-preview" "${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods/chat-preview"
+herdr-app do mod.open '{"name": "chat-preview"}'     # again closes it
+```
+
+Type `/` for its commands, or start with **Show me everything**. Remove the link to take it away.
