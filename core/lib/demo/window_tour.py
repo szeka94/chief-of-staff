@@ -12,6 +12,7 @@ from typing import NoReturn, cast
 from bus import bookmarks
 
 from .beats import CheckContext, load_beats, verify_after
+from .lifecycle import initiative_args, stop_result
 from .manifest import read_record, write_json
 from .model import Beat, CueFile, name_token, object_data, seconds, string
 from .play import FeedCue, scoped_path, write_cue
@@ -56,14 +57,17 @@ def _answer(window: Window, cue: dict[str, object], *, auto: bool) -> None:
     token = token_path.read_text(encoding="utf-8").strip()
     if not token:
         raise ValueError("the demo panel token is empty")
+    item = matches[0]
+    revision = import_module("action_grants").revision(item)
     window.script(
         "attention.py",
         "answer",
-        string(matches[0]["id"]),
+        string(item["id"]),
         "--data",
         json.dumps({key: cue[key] for key in ("choice", "note") if key in cue}),
         "--panel-token",
         token,
+        *(["--action-revision", revision] if revision else []),
     )
 
 
@@ -140,26 +144,47 @@ def _step(window: Window, beat: Beat, cue: dict[str, object], *, auto: bool) -> 
         args = bus_args(cast(list[str], cue["args"]), window.directory, window.deps.clock)
         window.deps.out.write(window.script("cos-bus.py", "--home", str(window.resolved.place.home), *args))
     else:
-        _initiative_cue(window, cast(list[str], cue["args"]))
+        _initiative_cue(window, cast(list[str], cue["args"]), simulated_outage=beat.phase == "TB")
 
 
-def _initiative_cue(window: Window, args: list[str]) -> None:
+def _initiative_cue(window: Window, args: list[str], *, simulated_outage: bool) -> None:
+    verb, name, _ = initiative_args(args)
     home = window.resolved.place.home
-    if args == ["run", "shop"]:
+    if verb == "run":
         window.deps.out.write(window.script("cos.py", "--home", str(home), *args))
         return
+    if not simulated_outage:
+        _run_stop(window, args)
+        if "--now" in args:
+            _wait_down(window, name)
+        return
     if args != ["stop", "shop"]:
-        raise ValueError("initiative command not allowed in this tour")
+        raise ValueError("initiative outage not allowed in this beat")
     space = next((row for row in window.spaces() if row["name"] == "shop"), {})
     tab = next((row for row in tabs(space) if row["name"] == "manager"), None)
     if tab is None:
         raise ValueError("shop's initiative manager is not open")
     close_tab(window, tab)
-    folder = scoped_path(window.directory, home / ".signals/bus/listeners")
+    _wait_down(window, name)
+
+
+def _run_stop(window: Window, args: list[str]) -> None:
+    entry = window.deps.ctx.root / "core/bin/cos.py"
+    result = window.call("python3", str(entry), "--home", str(window.resolved.place.home), *args, check=False)
+    reply = stop_result(result.returncode, result.stdout + result.stderr)
+    window.deps.out.write(reply.text)
+    path = scoped_path(window.directory, Path("log/manager.jsonl"))
+    row = {"type": "result", "tool": "cos stop", "text": reply.text, "is_error": reply.is_error}
+    with path.open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(row) + "\n")
+
+
+def _wait_down(window: Window, name: str) -> None:
+    folder = scoped_path(window.directory, window.resolved.place.home / ".signals/bus/listeners")
     alive = import_module("hub").pid_alive
     window.wait(
-        lambda: "im.shop" not in bookmarks.live_listeners(folder, window.deps.clock(), alive),
-        "shop's listener is still up",
+        lambda: f"im.{name}" not in bookmarks.live_listeners(folder, window.deps.clock(), alive),
+        f"{name}'s listener is still up",
         timeout=CUE_WAIT,
     )
 

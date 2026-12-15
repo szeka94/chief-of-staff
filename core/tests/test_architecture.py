@@ -60,6 +60,7 @@ PACKAGE_LAYERS: dict[str, dict[str, str]] = {
         "play": "logic",
         "beats": "logic",
         "herdr_mem": "logic",
+        "lifecycle": "logic",
         "tour": "service",
         "standin": "service",
         "standin_io": "service",

@@ -150,7 +150,7 @@ def document_fields(home: Path, initiative: str, kind: str, *, file: str, re: st
         raise ValueError("re is only for a report answering a brief")
     root = home.resolve()
     scoped = root / "initiatives" / initiative
-    briefs = (scoped / "briefs",) if initiative else ()
+    briefs = (root / "briefs", scoped / "briefs") if initiative else (root / "briefs",)
     reports = (root / "reports", scoped / "reports") if initiative else (root / "reports",)
     folders = briefs if kind == "task" else (*briefs, *reports)
     return {

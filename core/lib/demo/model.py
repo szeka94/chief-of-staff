@@ -292,6 +292,7 @@ _CHECK_FIELDS = {
     "unchanged_home": set(),
     "guard_clean": set(),
     "log_entry": {"entry_type", "contains"},
+    "file_exists": {"path", "exists"},
 }
 
 
@@ -308,8 +309,8 @@ def _beat_field(key: str, value: object) -> None:
     elif key in {"names", "args", "keys"} and isinstance(value, list):
         for item in value:
             string(item)
-    elif (key == "is_error" and isinstance(value, bool)) or (
-        key not in {"names", "args", "keys", "is_error", "count"} and string(value)
+    elif (key in {"is_error", "exists"} and isinstance(value, bool)) or (
+        key not in {"names", "args", "keys", "is_error", "exists", "count"} and string(value)
     ):
         return
     else:
@@ -328,7 +329,7 @@ def _beat_steps(raw: object, tag: str, schemas: dict[str, set[str]]) -> tuple[di
             fields = {*_CUE_FIELDS[operation], "note"}
         if operation == "release_feed" and "keys" in row:
             fields = {"keys"}
-        if operation in {"log_entry", "push"} and fields is not None and "count" in row:
+        if operation in {"gate", "log_entry", "push", "result"} and fields is not None and "count" in row:
             fields = {*fields, "count"}
         if fields is None or row.keys() != {tag, *fields}:
             raise ValueError(f"invalid beat {tag}: {row}")

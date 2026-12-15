@@ -26,5 +26,9 @@
   "sources/weekly_review.py": {
     "sha256": "a49b90dd5a5f927104e26fb0af69b03005b5c8cdc79424f62ba18761b21fd049",
     "approved_at": 0
+  },
+  "initiatives/shop/sources/worker_loop.py": {
+    "sha256": "6b28bb94be9aab8267c064f0f845fef96f7754c8289b25eb853f5894533981b9",
+    "approved_at": 0
   }
 }

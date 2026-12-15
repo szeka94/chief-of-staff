@@ -51,6 +51,80 @@
           }
         }
       ]
+    },
+    {
+      "id": "th-blog-note",
+      "when": {
+        "input": "push",
+        "kind": "signals",
+        "text": "\\[orders:blog-draft · owner\\]"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "resolve",
+            "arguments": {
+              "event": "orders:blog-draft",
+              "outcome": "handled",
+              "note": "Checked."
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "as handled",
+            "is_error": false
+          }
+        },
+        {
+          "call": {
+            "name": "read_messages",
+            "arguments": {}
+          }
+        },
+        {
+          "expect": {
+            "contains": "Blog report waits quietly.",
+            "is_error": false
+          }
+        },
+        {
+          "call": {
+            "name": "read_messages",
+            "arguments": {}
+          }
+        },
+        {
+          "expect": {
+            "contains": "no messages",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "th-ready",
+      "when": {
+        "input": "push",
+        "kind": "task",
+        "text": "^Wind down this initiative"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "ready_to_stop",
+            "arguments": {
+              "note": "Pick up at the blog draft."
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "Ready to stop.",
+            "is_error": false
+          }
+        }
+      ]
     }
   ]
 }

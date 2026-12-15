@@ -1,0 +1,106 @@
+{
+  "version": 1,
+  "id": "370-wind-down",
+  "phase": "TH",
+  "title": "Wind down, wait, or stop now",
+  "cue": [
+    {
+      "op": "cos_cmd",
+      "args": [
+        "stop",
+        "blog"
+      ]
+    },
+    {
+      "op": "cos_cmd",
+      "args": [
+        "run",
+        "blog"
+      ]
+    },
+    {
+      "op": "cos_cmd",
+      "args": [
+        "stop",
+        "blog",
+        "--now"
+      ]
+    },
+    {
+      "op": "cos_cmd",
+      "args": [
+        "run",
+        "blog"
+      ]
+    },
+    {
+      "op": "cos_cmd",
+      "args": [
+        "stop",
+        "shop"
+      ]
+    },
+    {
+      "op": "cos_cmd",
+      "args": [
+        "stop",
+        "shop",
+        "--now"
+      ]
+    }
+  ],
+  "after": [
+    {
+      "check": "result",
+      "agent": "im.blog",
+      "tool": "ready_to_stop",
+      "contains": "Ready to stop.",
+      "is_error": false,
+      "count": 1
+    },
+    {
+      "check": "result",
+      "agent": "manager",
+      "tool": "cos stop",
+      "contains": "blog: ready to stop",
+      "is_error": false
+    },
+    {
+      "check": "result",
+      "agent": "manager",
+      "tool": "cos stop",
+      "contains": "shop: wind-down timed out after 8 s; stopped nothing",
+      "is_error": true
+    },
+    {
+      "check": "result",
+      "agent": "manager",
+      "tool": "cos stop",
+      "contains": "shop manager: stopped (closed tab manager)",
+      "is_error": false
+    },
+    {
+      "check": "push",
+      "agent": "im.shop",
+      "kind": "task",
+      "contains": "Wind down this initiative",
+      "count": 1
+    },
+    {
+      "check": "tabs",
+      "space": "shop",
+      "names": [
+        "gate",
+        "pricing"
+      ]
+    },
+    {
+      "check": "tabs",
+      "space": "blog",
+      "names": [
+        "manager"
+      ]
+    }
+  ],
+  "see": "Blog saves a pick-up note and stops cleanly. Shop ignores the checklist: the deadline closes nothing. Stop now skips the checklist and closes only the selected manager tab."
+}

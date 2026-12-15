@@ -28,6 +28,8 @@ SHOP = Pick(
     lambda rule: rule.kind,
     {
         "order": OWNERS,
+        "loop_waiting": OWNERS,
+        "loop_back": OWNERS,
         "note": Keep(),
         "approval": Raise("decision"),
         "statement": Lookup("in_books", "in_books", {"yes": Drop("already in books"), "no": OWNERS}),
@@ -39,5 +41,5 @@ ROOT = Rule(
     "service_notice",
     lambda rule: rule.kind in {"scheduled_review", "source_down", "source_up", "source_unapproved"},
     Route(("manager",)),
-    Pick("initiative", initiative, {"shop": SHOP}),
+    Pick("initiative", initiative, {"shop": SHOP, "blog": Route(("im.blog", "manager"))}),
 )

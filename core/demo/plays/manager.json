@@ -54,7 +54,7 @@
         },
         {
           "expect": {
-            "contains": "sent to",
+            "contains": "queued for",
             "is_error": false
           }
         }
@@ -382,6 +382,245 @@
         {
           "expect": {
             "contains": "Duplicates: 1",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "th-ping",
+      "when": {
+        "input": "cue",
+        "name": "th-ping"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "send",
+            "arguments": {
+              "to": "shop",
+              "body": "Pricing note arrives now.",
+              "kind": "fyi"
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "queued for",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "th-queue",
+      "when": {
+        "input": "cue",
+        "name": "th-queue"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "send",
+            "arguments": {
+              "to": "blog",
+              "body": "Blog draft waits here.",
+              "kind": "fyi"
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "queued for",
+            "is_error": false
+          }
+        },
+        {
+          "call": {
+            "name": "send",
+            "arguments": {
+              "to": "blog",
+              "body": "Blog report waits quietly.",
+              "kind": "report"
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "queued for",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "th-blog-status",
+      "when": {
+        "input": "cue",
+        "name": "th-blog-status"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "status",
+            "arguments": {
+              "initiative": "blog"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "th-urgent",
+      "when": {
+        "input": "push",
+        "kind": "signals",
+        "text": "\\[orders:blog-urgent · owner\\]"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "resolve",
+            "arguments": {
+              "event": "orders:blog-urgent",
+              "outcome": "handled",
+              "note": "Checked."
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "as handled",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "th-brief",
+      "when": {
+        "input": "cue",
+        "name": "th-brief"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "send",
+            "arguments": {
+              "to": "shop",
+              "body": "Check the shop pricing sheet.",
+              "kind": "task",
+              "file": "briefs/shop-pricing.md"
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "queued for",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "th-read-report",
+      "when": {
+        "input": "cue",
+        "name": "th-read-report"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "read_messages",
+            "arguments": {}
+          }
+        },
+        {
+          "expect": {
+            "contains": "in reply to:",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "th-open-pricing",
+      "when": {
+        "input": "cue",
+        "name": "th-open-pricing"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "open_agent",
+            "arguments": {
+              "initiative": "shop",
+              "tab": "pricing",
+              "task": "Read briefs/shop-pricing.md and follow it."
+            },
+            "capture": {
+              "pricing": "its id: (t\\S+)"
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "running (tab pricing)",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "th-close-pricing",
+      "when": {
+        "input": "cue",
+        "name": "th-close-pricing"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "close_agent",
+            "arguments": {
+              "id": {
+                "$ref": "pricing"
+              }
+            },
+            "capture": {
+              "closed": "session id: ([a-f0-9-]+)"
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "session id:",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "th-resume-pricing",
+      "when": {
+        "input": "cue",
+        "name": "th-resume-pricing"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "open_agent",
+            "arguments": {
+              "initiative": "shop",
+              "tab": "pricing",
+              "resume": {
+                "$ref": "closed"
+              }
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "Resumed session:",
             "is_error": false
           }
         }

@@ -1,0 +1,114 @@
+{
+  "version": 1,
+  "id": "320-durable-queue-down",
+  "phase": "TH",
+  "title": "Catch up after blog comes back",
+  "cue": [
+    {
+      "op": "agent_cue",
+      "agent": "im.shop",
+      "name": "th-read-signal"
+    },
+    {
+      "op": "cos_cmd",
+      "args": [
+        "stop",
+        "blog",
+        "--now"
+      ]
+    },
+    {
+      "op": "agent_cue",
+      "agent": "manager",
+      "name": "th-queue"
+    },
+    {
+      "op": "release_feed",
+      "keys": [
+        "blog-urgent",
+        "blog-draft"
+      ]
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 3
+    },
+    {
+      "op": "agent_cue",
+      "agent": "manager",
+      "name": "th-blog-status"
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 2
+    },
+    {
+      "op": "cos_cmd",
+      "args": [
+        "run",
+        "blog"
+      ]
+    }
+  ],
+  "after": [
+    {
+      "check": "result",
+      "agent": "manager",
+      "tool": "status",
+      "contains": "2 messages",
+      "is_error": false
+    },
+    {
+      "check": "push",
+      "agent": "manager",
+      "kind": "signals",
+      "contains": "orders:blog-urgent · owner",
+      "count": 1
+    },
+    {
+      "check": "push",
+      "agent": "im.blog",
+      "kind": "signals",
+      "contains": "orders:blog-urgent",
+      "count": 0
+    },
+    {
+      "check": "push",
+      "agent": "im.blog",
+      "kind": "fyi",
+      "contains": "Blog draft waits here.",
+      "count": 1
+    },
+    {
+      "check": "push",
+      "agent": "im.blog",
+      "kind": "signals",
+      "contains": "orders:blog-draft · owner",
+      "count": 1
+    },
+    {
+      "check": "push",
+      "agent": "im.blog",
+      "kind": "report",
+      "contains": "Blog report waits quietly.",
+      "count": 0
+    },
+    {
+      "check": "result",
+      "agent": "im.blog",
+      "tool": "read_messages",
+      "contains": "Blog report waits quietly.",
+      "is_error": false,
+      "count": 1
+    },
+    {
+      "check": "result",
+      "agent": "im.blog",
+      "tool": "read_messages",
+      "contains": "no messages",
+      "is_error": false,
+      "count": 1
+    }
+  ],
+  "see": "With blog down, its draft queues and an urgent signal passes up. On return blog gets the draft before its waiting signal, then takes the quiet report with read_messages."
+}

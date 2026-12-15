@@ -6,6 +6,7 @@ import json
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import IO
 
 from bus.log import Log
 
@@ -56,6 +57,7 @@ def _matches(kind: str, check: dict[str, object], row: dict[str, object]) -> boo
         output = str(row.get("text", ""))
         if check["tool"] == "status" and text not in output:
             # An idle bus adds counters to the summary, not to the D3 part list.
+            output = output.replace(" · 0 messages waiting\n", "\n")
             output = output.replace(" · 0 waiting (0 urgent) · 0 open events\n", "\n")
         return row.get("tool") == check["tool"] and row.get("is_error") is check["is_error"] and text in output
     params = object_data(row.get("params", {}))
@@ -75,8 +77,10 @@ def _satisfied(check: dict[str, object], ctx: CheckContext) -> bool:
         return ctx.unchanged_home()
     if kind == "guard_clean":
         return not ctx.guard_leaks()
+    directory = ctx.log_dir.parent
+    if kind == "file_exists":
+        return scoped_path(directory, Path(string(check["path"]))).exists() is check["exists"]
     if kind == "log_entry":
-        directory = ctx.log_dir.parent
         log = Log(scoped_path(directory, Path("home/.signals/bus/log")), lambda: 0)
         matches = [
             row
@@ -102,3 +106,36 @@ def render_beats_table(beats: Sequence[Beat]) -> str:
         title, see = (" ".join(text.split()).replace("|", r"\|") for text in (beat.title, beat.see))
         rows.append(f"| `{beat.id}` · {title} | {see} |")
     return "\n".join(rows) + "\n"
+
+
+@dataclass(frozen=True)
+class TourReport:
+    """The ordered beat results and failure details."""
+
+    passed: tuple[str, ...]
+    failed: tuple[str, ...]
+
+    @property
+    def ok(self) -> bool:
+        """Whether all selected beats passed."""
+        return not self.failed
+
+
+def play_beats(cue: Callable[[Beat], None], beats: list[Beat], ctx: CheckContext, out: IO[str]) -> TourReport:
+    """Play and verify the selected beats in order, retaining each failure."""
+    passed, failed = [], []
+    for beat in beats:
+        try:
+            cue(beat)
+            problems = verify_after(beat, ctx)
+        except (OSError, RuntimeError, TypeError, ValueError, EOFError) as exc:
+            problems = [str(exc)]
+        if leaks := ctx.guard_leaks():
+            problems.append(f"guard called: {', '.join(leaks)}")
+        if problems:
+            failed.append(beat.id)
+            out.write(f"FAIL {beat.id}: {'; '.join(problems)}\n")
+        else:
+            passed.append(beat.id)
+            out.write(f"PASS {beat.id}: {beat.see}\n")
+    return TourReport(tuple(passed), tuple(failed))

@@ -11,3 +11,6 @@ manager = { task = "Load the initiative-manager skill and follow its Starting pa
 
 [profiles]
 default = ["manager"]
+
+[loops.worker_loop]
+check = "python3 sources/worker_loop.py ../../../feed/loop_state.json worker_loop"

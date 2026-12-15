@@ -256,12 +256,9 @@ class BusTools:
 
     def start_bus_connector(self: _Session, stop: Event) -> None:
         """Run the session's connector in its own thread until the server stops it."""
-        settings, listener = bus_settings(self), bus_listener(self)
-        if settings is None or listener is None or not self.channel:
+        connector = make_bus_connector(self, self.notify, durable=self.durable_messages)
+        if connector is None:
             return
-        hooks = ConnectorHooks(self.notify, partial(_raise_bus_attention, self), self.pid, self.me, "channel")
-        connector_type = _SignalsConnector if self.durable_messages else Connector
-        connector = connector_type(_bus_dir(self), listener, clock=self.now, settings=settings, hooks=hooks)
         try:
             while not stop.is_set():
                 try:
@@ -272,6 +269,18 @@ class BusTools:
                     break
         finally:
             connector.close()
+
+
+def make_bus_connector(
+    session: _Session, push: Callable[[str, dict[str, str]], None], *, durable: bool
+) -> Connector | None:
+    """Build the same connector for a session regardless of its wire transport."""
+    settings, listener = bus_settings(session), bus_listener(session)
+    if settings is None or listener is None or not session.channel:
+        return None
+    hooks = ConnectorHooks(push, partial(_raise_bus_attention, session), session.pid, session.me, "channel")
+    connector_type = _SignalsConnector if durable else Connector
+    return connector_type(_bus_dir(session), listener, clock=session.now, settings=settings, hooks=hooks)
 
 
 class _SignalsConnector(Connector):

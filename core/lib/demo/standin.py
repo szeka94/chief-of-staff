@@ -17,6 +17,7 @@ from uuid import uuid4
 import place
 from launch_args import CHANNELS, arguments
 
+from .lifecycle import native_gate
 from .manifest import read_marker
 from .mcp_client import LineReader, LineWriter, McpClient, ToolReply
 from .model import PlaySpec, TerminalPlace, name_token, object_data, parse_play, session_id, string, strings
@@ -53,6 +54,7 @@ class StandinEnv:
     runner: Callable[[list[str], Path], ToolReply]
     typed: Callable[[], str | None]
     poll: Callable[[], str] | None = None
+    permission: Callable[[dict[str, object]], dict[str, object]] | None = None
 
 
 @dataclass
@@ -371,11 +373,17 @@ def attach_session(plan: LaunchPlan, streams: tuple[LineReader, LineWriter], dep
     client = McpClient(*streams, log, deps.clock, poll=deps.poll)
     client.connect(plan.session, plan.spec.role, bridge=plan.spec.bridge)
     client.list_tools()
+
+    def gate(call: dict[str, object]) -> dict[str, object]:
+        if call["tool"] == "Bash" and deps.permission is not None and plan.spec.bridge == "claude":
+            return native_gate(plan.session, object_data(call["input"]), deps.permission)
+        return _gate(plan, call, deps.clock)
+
     play = PlayRunner(
         plan.spec,
         cursor,
         client,
-        PlayDeps(plan.demo_dir, screen, deps.sleep, deps.runner, lambda call: _gate(plan, call, deps.clock)),
+        PlayDeps(plan.demo_dir, screen, deps.sleep, deps.runner, gate),
     )
     play.status("idle")
     return play

@@ -34,7 +34,10 @@ class BusSeedTest(unittest.TestCase):
             specs = source_spec.load_all(home, root, folder)
             self.assertEqual(
                 {spec.name for spec in specs},
-                {"feed_events", "orders", "inbox_mail", "weekly_review", "skip_review", "shop_health"},
+                {
+                    "feed_events", "orders", "inbox_mail", "weekly_review", "skip_review", "shop_health",
+                    "shop.worker_loop",
+                },
             )
             for spec in specs:
                 self.assertEqual(spec.sha256, spec.approved_sha)

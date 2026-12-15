@@ -29,6 +29,8 @@ if TYPE_CHECKING:
 class Agents(HubBase):
     """Operate only on agents the caller may manage."""
 
+    resume_user_home: Path | None = None
+
     def load(self, name: str) -> "ini_lib.Initiative":
         ini = ini_lib.load(self.manager_home, name)
         if ini.problems:
@@ -65,7 +67,7 @@ class Agents(HubBase):
         if resume is not None:
             if folder:
                 raise Refused("resume uses the recorded folder; omit folder")
-            return self._resume(ini, tab, resume, harness=harness, user_home=Path.home())
+            return self._resume(ini, tab, resume, harness=harness, user_home=self.resume_user_home or Path.home())
         return self._open(ini, tab, task or "", folder=folder, harness=harness)
 
     def _open(self, ini: ini_lib.Initiative, tab: str, task: str, *, folder: str,
@@ -134,7 +136,11 @@ class Agents(HubBase):
             raise Refused("the saved conversation was not found in the recorded folder")
         home = self._record_home()
         item = dict(record, hub_home=str(home) if role == AGENT else "")
-        return attention.resume_argv(home, item, harness_override=harness)
+        argv, folder = attention.resume_argv(home, item, harness_override=harness)
+        if role == AGENT and not self.place.primary:
+            # The generated hub options end the invocation, also when wrapped for pi.
+            argv[-2:] = hub.claude_args(home, opened_by=record["opened_by"], at=self.place)
+        return argv, folder
 
     def _resume_snapshot(self, ini: ini_lib.Initiative, tab: str, record: agent_record.AgentRecord) -> Snapshot:
         deadline = self.clock() + cos_cli.TAB_TIMEOUT

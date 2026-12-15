@@ -1,0 +1,173 @@
+{
+  "version": 1,
+  "role": "agent.shop.pricing",
+  "bridge": "claude",
+  "rules": [
+    {
+      "id": "th-first",
+      "when": {
+        "input": "first",
+        "text": "^Read briefs/shop-pricing.md"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "list_agents",
+            "arguments": {},
+            "capture": {
+              "shop-manager": "(?m)^  (t\\S+)  .*shop / manager"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "th-worker-message",
+      "when": {
+        "input": "cue",
+        "name": "th-worker-message"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "send",
+            "arguments": {
+              "to": "manager",
+              "body": "Pricing worker has checked the sheet.",
+              "kind": "fyi"
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "queued for",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "th-after-resume",
+      "when": {
+        "input": "cue",
+        "name": "th-after-resume"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "send",
+            "arguments": {
+              "to": {
+                "$ref": "shop-manager"
+              },
+              "body": "Back at the saved pricing step.",
+              "kind": "fyi"
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "queued for",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "th-raise-action",
+      "when": {
+        "input": "cue",
+        "name": "th-raise-action"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "raise",
+            "arguments": {
+              "key": "pricing-action",
+              "title": "Approve one pricing check",
+              "kind": "approve",
+              "about": "One local pricing check.",
+              "decide": "Allow this exact command once?",
+              "options": [
+                "Yes",
+                "No"
+              ],
+              "approves": "Yes",
+              "action": {
+                "command": "printf shop-approved"
+              }
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "owner's click",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "th-permission",
+      "when": {
+        "input": "cue",
+        "name": "th-permission"
+      },
+      "do": [
+        {
+          "gate_check": {
+            "tool": "Bash",
+            "input": {
+              "command": "printf shop-other"
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "ask",
+            "is_error": true
+          }
+        },
+        {
+          "gate_check": {
+            "tool": "Bash",
+            "input": {
+              "command": "printf shop-approved"
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "allow",
+            "is_error": false
+          }
+        },
+        {
+          "gate_check": {
+            "tool": "Bash",
+            "input": {
+              "command": "printf shop-approved"
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "ask",
+            "is_error": true
+          }
+        },
+        {
+          "notify": {
+            "method": "notifications/claude/channel/permission_request",
+            "params": {
+              "request_id": "abcde",
+              "tool_name": "Bash",
+              "input_preview": "{\"command\": \"printf shop-approved\"}"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

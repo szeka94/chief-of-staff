@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "id": "380-loop-waiting",
+  "phase": "TH",
+  "title": "A waiting loop recovers",
+  "cue": [
+    {
+      "op": "cos_cmd",
+      "args": [
+        "run",
+        "shop"
+      ]
+    },
+    {
+      "op": "set_json",
+      "path": "feed/loop_state.json",
+      "data": {
+        "worker_loop": "waiting"
+      }
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 3
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 2
+    },
+    {
+      "op": "set_json",
+      "path": "feed/loop_state.json",
+      "data": {
+        "worker_loop": "running"
+      }
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 5
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 4
+    }
+  ],
+  "after": [
+    {
+      "check": "push",
+      "agent": "im.shop",
+      "kind": "signals",
+      "contains": "worker_loop is waiting",
+      "count": 1
+    },
+    {
+      "check": "push",
+      "agent": "im.shop",
+      "kind": "signals",
+      "contains": "worker_loop is running again",
+      "count": 1
+    }
+  ],
+  "see": "The loop probe reports that worker_loop is waiting, then reports recovery when it runs again."
+}

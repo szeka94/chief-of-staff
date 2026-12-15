@@ -18,8 +18,9 @@ from bus.connector import Connector
 from bus.service import Service, ServiceEnv
 from place import Place
 
-from .beats import CheckContext, load_beats, verify_after
+from .beats import CheckContext, TourReport, load_beats, play_beats
 from .herdr_mem import MemoryHerdr, StepClock
+from .lifecycle import answer_action, initiative_args, stop_result
 from .manifest import write_json
 from .mcp_client import ToolReply
 from .model import Beat, CueFile, MachineContext, Manifest, TerminalPlace, name_token, seconds, string
@@ -43,6 +44,7 @@ class _Hub(Protocol):
     place: Place
     dispatch: Any
     channel: bool
+    durable_messages: bool
     cos: Callable[[Callable[[Any], int]], str]
     load: Callable[[str], Any]
     refresh_session: Callable[[], None]
@@ -68,9 +70,9 @@ def make_service(root: Path, home: Path, clock: StepClock, env: Mapping[str, str
 
 
 def _stamp_delivery(
-    put: Callable[[str, dict[str, object]], Path], clock: StepClock, to: str, msg: dict[str, object]
+    put: Callable[..., Path], clock: StepClock, to: str, msg: dict[str, object], *, name: str = ""
 ) -> Path:
-    path = put(to, msg)
+    path = put(to, msg, name=name)
     now = clock.now()
     utime(path, (now, now))
     return path
@@ -138,6 +140,8 @@ class _Tour:
             initiative=plan.initiative,
         )
         h.place, h.me = self.place, address
+        h.session_home = str(plan.home)
+        h.resume_user_home = self.directory / "os-home"
         h.cos = partial(_run_cos, h, self.root)
         h.dispatch.me = address
         h.bridge_session = h.review_tool_enabled = plan.spec.bridge == "pi"
@@ -160,9 +164,17 @@ class _Tour:
         frames = Frames()
         server = cast(_Server, import_module("hubtools.server").Server(self._hub(plan), out=frames))
         screen = Screen(partial(self.window.write, terminal.terminal))
-        deps = StandinEnv(self.clock.now, self.clock.advance, screen, self.run, lambda: None)
+        grant = import_module("hubtools.relay").grant_reply
+        deps = StandinEnv(
+            self.clock.now,
+            self.clock.advance,
+            screen,
+            self.run,
+            lambda: None,
+            permission=lambda payload: grant(payload, self.place, plan.env, herdr=self.window, now=self._now),
+        )
         play = attach_session(replace(plan, channels=False), (frames, Requests(server)), deps)
-        connector = make_connector(server.hub, server.channel)
+        connector = make_connector(server.hub, server.channel, durable=server.hub.durable_messages)
         self.sessions[terminal.terminal] = _Session(server, play, connector)
         play.step_first(plan.first)
 
@@ -230,19 +242,25 @@ class _Tour:
         token = attention.read_token(attention.make_token(self.token_path))
         if not attention.panel_ok(token, self.token_path):
             raise ValueError("invalid demo panel token")
-        attention.respond(
+        payload = {key: cue[key] for key in ("choice", "note") if key in cue}
+        save = partial(
+            attention.respond,
             self.place.home,
             self.queue,
             string(matches[0]["id"]),
-            {key: cue[key] for key in ("choice", "note") if key in cue},
+            payload,
             drop=False,
             via="panel",
             herdr=self.window,
             spool=self.spool,
-            now=datetime.fromtimestamp(self.clock.now(), tz=timezone.utc),
+            now=self._now(),
             panel_token=token,
             panel_token_path=self.token_path,
         )
+        answer_action(self.place, matches[0], save, token=token, now=self._now(), payload=payload)
+
+    def _now(self) -> datetime:
+        return datetime.fromtimestamp(self.clock.now(), tz=timezone.utc)
 
     def cue(self, beat: Beat) -> None:
         """Deliver each beat input and settle before the next input."""
@@ -260,7 +278,7 @@ class _Tour:
                 if reply.is_error:
                     raise ValueError(reply.text)
             elif cue["op"] == "cos_cmd":
-                self._initiative_cue(cast(list[str], cue["args"]))
+                self._initiative_cue(cast(list[str], cue["args"]), simulated_outage=beat.phase == "TB")
             else:
                 self.sequence += 1
                 name, role = name_token(cue["name"]), name_token(cue["agent"])
@@ -283,30 +301,36 @@ class _Tour:
             raise ValueError("this tour only runs bus inspections from plays")
         return run_bus(self.bus, argv[1:], directory)
 
-    def _initiative_cue(self, args: list[str]) -> None:
-        if args == ["run", "shop"]:
-            self._start_initiative(next(iter(self.sessions.values())).server.hub, "shop")
-        elif args == ["stop", "shop"]:
+    def _initiative_cue(self, args: list[str], *, simulated_outage: bool) -> None:
+        verb, name, immediate = initiative_args(args)
+        manager = next(iter(self.sessions.values()))
+        if verb == "run":
+            self._start_initiative(manager.server.hub, name)
+        elif args == ["stop", "shop"] and simulated_outage:
             space = self.window.snapshot().space("shop") or {}
             tab = next((tab for tab in space.get("tabs", []) if tab["name"] == "manager"), None)
             if tab is None:
                 raise ValueError("shop's initiative manager is not open")
             self.window.do("tab.close", {"id": tab["id"], "confirmed": True})
         else:
-            raise ValueError("initiative command not allowed in this tour")
+            output = self._stop(name, immediate=immediate)
+            manager.play.client.observe("result", tool="cos stop", text=output.text, is_error=output.is_error)
 
+    def _stop(self, name: str, *, immediate: bool) -> ToolReply:
+        cli = import_module("hubtools.base").load_cos_cli(self.root / "core/bin/cos.py")
+        winddown = import_module("winddown")
+        out = StringIO()
+        command = cli.Cos(self.place.home, herdr=self.window, out=out, clock=self.poll.now, sleep=self._stop_poll)
+        command.place = self.place
+        run = winddown.Run(
+            options=winddown.Options(now=immediate), force=False, spool=lambda: self.spool, now=self.clock.now
+        )
+        status = winddown.stop(command, name, [], run)
+        return stop_result(status, out.getvalue())
 
-@dataclass(frozen=True)
-class TourReport:
-    """The ordered beat results and failure details."""
-
-    passed: tuple[str, ...]
-    failed: tuple[str, ...]
-
-    @property
-    def ok(self) -> bool:
-        """Whether all selected beats passed."""
-        return not self.failed
+    def _stop_poll(self, elapsed: float) -> None:
+        self.poll.advance(elapsed)
+        self.settle()
 
 
 def _live_home(folder: Path) -> None:
@@ -346,25 +370,6 @@ def _prepare(resolved: ResolvedDemo, ctx: MachineContext) -> _Tour:
     return _Tour(selected, ctx.root, env)
 
 
-def _play_beats(tour: _Tour, beats: list[Beat], ctx: CheckContext, out: IO[str]) -> TourReport:
-    passed, failed = [], []
-    for beat in beats:
-        try:
-            tour.cue(beat)
-            problems = verify_after(beat, ctx)
-        except (OSError, RuntimeError, TypeError, ValueError, EOFError) as exc:
-            problems = [str(exc)]
-        if leaks := ctx.guard_leaks():
-            problems.append(f"guard called: {', '.join(leaks)}")
-        if problems:
-            failed.append(beat.id)
-            out.write(f"FAIL {beat.id}: {'; '.join(problems)}\n")
-        else:
-            passed.append(beat.id)
-            out.write(f"PASS {beat.id}: {beat.see}\n")
-    return TourReport(tuple(passed), tuple(failed))
-
-
 def run_headless(demo_dir: Path, ctx: MachineContext, out: IO[str], *, upto_beat: str = "") -> TourReport:
     """Build a fresh keyed demo, then play the tour or its requested prefix."""
     resolved = check_target(demo_dir, ctx)
@@ -388,4 +393,4 @@ def run_headless(demo_dir: Path, ctx: MachineContext, out: IO[str], *, upto_beat
             lambda: fingerprint_tree(live) == before,
             lambda: guard_leaks(guard),
         )
-        return _play_beats(tour, beats, checks, out)
+        return play_beats(tour.cue, beats, checks, out)

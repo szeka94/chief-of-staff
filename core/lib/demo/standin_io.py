@@ -19,14 +19,15 @@ from select import select
 from threading import Thread
 from typing import IO, Protocol, cast
 
-from bus.connector import Connector, ConnectorHooks
+from bus.connector import Connector
+from bus.proc import run as run_program
 from bus.service import Service, run_cli
-from hubtools.bus_tools import _raise_bus_attention, _Session, bus_listener, bus_settings
+from hubtools.bus_tools import _Session, make_bus_connector
 
 from .mcp_client import ToolReply
 from .model import TerminalPlace, object_data, string
 from .play import scoped_path
-from .standin import StandinEnv, parse_launch, prepare_bridge, run_session, window_env
+from .standin import LaunchPlan, StandinEnv, parse_launch, prepare_bridge, run_session, window_env
 
 _REPLAY_ARG_COUNT = 3
 
@@ -141,6 +142,10 @@ def launch_process(argv: Sequence[str], env: Mapping[str, str], root: Path, term
     found = _lookup(object_data(json.loads(window.stdout)), address, folder)
     plan = parse_launch(argv, env, demo_dir, root, place_info=found)
     prepare_bridge(plan)
+    return _run_session_process(plan, terminal, root, clean)
+
+
+def _run_session_process(plan: LaunchPlan, terminal: TerminalIO, root: Path, clean: Mapping[str, str]) -> int:
     with subprocess.Popen(
         plan.command,
         cwd=plan.place_info.folder,
@@ -164,7 +169,15 @@ def launch_process(argv: Sequence[str], env: Mapping[str, str], root: Path, term
                 return _run_play_command(args, directory, root, {**clean, "TZ": "UTC"})
             return _run_play_command(args, directory, root, clean)
 
-        deps = StandinEnv(terminal.clock, terminal.sleep, terminal.stdout, run, next_line, reader.poll)
+        deps = StandinEnv(
+            terminal.clock,
+            terminal.sleep,
+            terminal.stdout,
+            run,
+            next_line,
+            reader.poll,
+            partial(_permission, plan),
+        )
         try:
             return run_session(plan, (reader, child.stdin), deps)
         except Empty as exc:
@@ -175,6 +188,15 @@ def launch_process(argv: Sequence[str], env: Mapping[str, str], root: Path, term
                 child.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 child.kill()
+
+
+def _permission(plan: LaunchPlan, payload: dict[str, object]) -> dict[str, object]:
+    entry = Path(plan.command[1]).with_name("attention.py")
+    argv = [plan.command[0], str(entry), "action-grants-hook", str(plan.demo_dir / "home")]
+    reply = run_program(argv, payload, env=plan.env, timeout=5, cwd=plan.place_info.folder)
+    if reply.returncode or reply.timed_out:
+        raise ValueError("the demo PermissionRequest hook failed")
+    return object_data(json.loads(reply.stdout)) if reply.stdout.strip() else {}
 
 
 class FrameServer(Protocol):
@@ -233,15 +255,11 @@ class Screen(StringIO):
         return len(text)
 
 
-def make_connector(hub: object, push: Callable[[str, dict[str, str]], None]) -> Connector | None:
+def make_connector(
+    hub: object, push: Callable[[str, dict[str, str]], None], *, durable: bool = False
+) -> Connector | None:
     """Build the same listener and Attention hooks as the process-backed hub uses."""
-    session = cast(_Session, hub)
-    settings, listener = bus_settings(session), bus_listener(session)
-    home = session.manager_home
-    if settings is None or listener is None or not session.channel or home is None:
-        return None
-    hooks = ConnectorHooks(push, partial(_raise_bus_attention, session), session.pid, session.me, "channel")
-    return Connector(home / ".signals/bus", listener, clock=session.now, settings=settings, hooks=hooks)
+    return make_bus_connector(cast(_Session, hub), push, durable=durable)
 
 
 def bus_args(argv: list[str], directory: Path, clock: Callable[[], float]) -> list[str]:

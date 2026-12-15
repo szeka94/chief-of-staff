@@ -50,6 +50,14 @@ Other subcommands: `init`, `status`, `up`, `down`, `cue <beat|next>`, and `reset
 | `200-bus-fyi-listener` · Copy a listener without giving it work | Blog receives the stock notice as FYI and cannot resolve it. Shop is the owner. |
 | `210-bus-missed-schedule` · Wake after missed reviews | After two weeks away, the once schedule runs once and the skip schedule waits for its next slot. |
 | `220-bus-source-health` · Report a source down and back up | Three failed polls mark the shop source down. Its next successful poll reports recovery. |
+| `310-signals-wait-messages-now` · Messages arrive while signals wait | Shop receives the pricing note immediately. The signal stays in the queue. |
+| `320-durable-queue-down` · Catch up after blog comes back | With blog down, its draft queues and an urgent signal passes up. On return blog gets the draft before its waiting signal, then takes the quiet report with read_messages. |
+| `330-worker-reaches-manager` · A worker reaches the manager | The pricing worker reaches the manager and shop gets an FYI copy. |
+| `340-handoff-brief` · Hand work over as a brief | Shop receives a link to the pricing brief and sends back a quiet report that points to the same brief. There is no inbox file. |
+| `350-close-resume-by-id` · Resume the same worker by id | The manager closes the pricing worker and reopens its conversation by id. The worker uses a saved value without replaying its opening brief. |
+| `360-exact-action-grant` · Approve one exact command | Ann allows the displayed command once. A different command does not use the grant, and the exact command prompts again on its second try. |
+| `370-wind-down` · Wind down, wait, or stop now | Blog saves a pick-up note and stops cleanly. Shop ignores the checklist: the deadline closes nothing. Stop now skips the checklist and closes only the selected manager tab. |
+| `380-loop-waiting` · A waiting loop recovers | The loop probe reports that worker_loop is waiting, then reports recovery when it runs again. |
 | `990-nothing-leaked` · Nothing leaked | The second home, its Herdr state and its hub are untouched; no real agent or Herdr executable was called. |
 
 The isolation checks in `990-nothing-leaked` run only in the headless tour.

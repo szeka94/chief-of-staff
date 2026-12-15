@@ -51,7 +51,7 @@
         },
         {
           "expect": {
-            "contains": "sent to",
+            "contains": "queued for",
             "is_error": false
           }
         }
@@ -302,7 +302,7 @@
         },
         {
           "expect": {
-            "contains": "sent to",
+            "contains": "queued for",
             "is_error": false
           }
         },
@@ -395,6 +395,71 @@
         {
           "expect": {
             "contains": "closed",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "th-read-signal",
+      "when": {
+        "input": "cue",
+        "name": "th-read-signal"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "read_messages",
+            "arguments": {}
+          }
+        },
+        {
+          "expect": {
+            "contains": "orders:pricing-wait",
+            "is_error": false
+          }
+        },
+        {
+          "call": {
+            "name": "resolve",
+            "arguments": {
+              "event": "orders:pricing-wait",
+              "outcome": "handled",
+              "note": "Checked."
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "as handled",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "th-report",
+      "when": {
+        "input": "push",
+        "kind": "task",
+        "text": "^Check the shop pricing sheet"
+      },
+      "do": [
+        {
+          "call": {
+            "name": "send",
+            "arguments": {
+              "to": "manager",
+              "body": "The shop pricing sheet is checked.",
+              "kind": "report",
+              "file": "reports/shop-pricing.md",
+              "re": "briefs/shop-pricing.md"
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "queued for",
             "is_error": false
           }
         }

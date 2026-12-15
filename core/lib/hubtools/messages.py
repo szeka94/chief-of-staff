@@ -158,7 +158,7 @@ class Messages(BusTools, HubBase):
             self._stage(queue, d, (endpoint, *copy))
         except OSError:
             return result + ". The runtime spool will retry delivery."
-        return result
+        return result + (": its hub pushes it in" if target is not None and target.listens else "")
 
     def _stage(self, queue: MessageQueue, directory: Directory, endpoints: tuple[str, ...]) -> None:
         live = addresses(directory.agents.values())

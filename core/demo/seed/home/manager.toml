@@ -22,8 +22,9 @@ user_skills = false
 escalate_after = 1
 
 [attention]
+action_grants = true
 dispatcher = "passthrough"
-relay = ["Bash(gh pr merge *)"]
+relay = ["Bash(printf shop-*)", "Bash(gh pr merge *)"]
 
 [secrets]
 provider = "none"
@@ -41,3 +42,10 @@ wait_info = 4
 pass_urgent = 3
 pass_important = 6
 pass_info = 9
+
+[hub]
+messages = "log"
+
+[cos]
+stop = "wind-down"
+stop_timeout = 8

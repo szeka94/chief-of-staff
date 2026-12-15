@@ -77,7 +77,7 @@
         },
         {
           "expect": {
-            "contains": "sent to",
+            "contains": "queued for",
             "is_error": false
           }
         }
