@@ -13,10 +13,12 @@
 //             demo. Every reply is canned; nothing is sent anywhere.
 // blocks.js draws what both show: traces, charts, tables, files, decision cards, the team.
 //
-// Open it as a floating window (mod.json's overlay; the palette's "Chat"):
-// `herdr-app do mod.open --name chat` (again closes it). The scripted one opens with props, through
-// openOverlay({mod: "chat", props: {source: "demo"}, kind: "window", key: "chat"}). Its icons are
-// found under mods/chat, so link it by that name (core/bin/chat.py install-mod).
+// Docked: each thread's space has a tab whose only pane is this mod, with props {thread: <id>}
+// (`core/bin/chat.py dock`, run when the manager or an initiative manager starts). It shows that
+// thread only; Open terminal selects the agent's own tab beside it. Without a thread it lists every
+// thread. The scripted one opens with props, through openOverlay({mod: "chat", props: {source:
+// "demo"}, kind: "window", key: "chat"}). Its icons are found under mods/chat, so link it by that
+// name (core/bin/chat.py install-mod).
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
 import { props, theme, closeOverlay, checking, pickFolder, exec, window } from "herdr";
@@ -52,7 +54,8 @@ function ago(ms) {
 export default class Chat extends View {
   init(_props, cx) {
     const p = props() || {};
-    this.overlay = p.overlay || null;      // set when it is the floating window
+    this.overlay = p.overlay || null;      // set when it is a floating window (the demo's)
+    this.pinned = typeof p.thread === "string" && p.thread ? p.thread : null;   // docked: this thread only
     this.source = p.source === "demo" ? new Scripted(this) : new Live(this);
     this.panel = false;         // the side panel: the team (and, live, the inbox and the traffic)
     this.width = 0;
@@ -169,13 +172,14 @@ export default class Chat extends View {
           .text_color(s.problem ? t.foreground : t.dim).child(s.problem || "Connecting…")));
     }
     const wide = this.width >= WIDE;
-    const list = s.threads().length > 0 && this.width >= LIST && (!this.panel || wide);
+    const many = s.threads().length > 0 && !this.pinned;
+    const list = many && this.width >= LIST && (!this.panel || wide);
     const body = h_flex().flex_1().min_h(0).items_start()
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation());     // only the header drags the window
     if (list) body.child(this.threadList(t));
     if (!this.panel || wide) {
       body.child(v_flex().flex_1().min_w(0).h_full()
-        .when(s.threads().length > 0 && !list, (el) => el.child(this.threadChips(t)))
+        .when(many && !list, (el) => el.child(this.threadChips(t)))
         .child(this.banner(t)).child(this.log(t)).child(this.composer(t)));
     }
     if (this.panel) body.child(this.sidePanel(t, wide));
@@ -198,6 +202,8 @@ export default class Chat extends View {
       .child(v_flex().flex_1().min_w(0).pl(4)
         .child(div().text_size(14).font_semibold().truncate().child(s.title()))
         .child(div().text_size(11.5).text_color(t.dim).truncate().child(s.subtitle())))
+      .when(Boolean(!s.demo && s.terminal?.()), (el) => el.child(this.iconButton(t, "chat-terminal", "terminal",
+        "Open terminal: the agent's own tab, for its prompts and dialogs", (cx) => s.terminal()(cx))))
       .when(!s.problem, (el) => el.child(this.iconButton(t, "chat-team", "users",
         s.demo ? "The team on the hub (Alt T)" : "The team, the inbox and the hub's traffic (Alt T)",
         (cx) => this.togglePanel(cx), this.panel)))

@@ -100,9 +100,8 @@ file you choose to save, into a folder you pick.
 
 In the demo window, the tour tab's **Chat (demo)** button opens it with the scripted source (props
 `{"source": "demo"}`); its × closes it. It is not a beat of the tour, and nothing opens it for you.
-The demo links the mod as `chat` (its icons are found by that name). Without those props, as from
-the palette's entry **Chat with the manager and initiative managers**, the same window is the live one, and it says in one sentence why it
-can't show anything until chat is set up and switched on.
+The demo links the mod as `chat` (its icons are found by that name). Without those props the same view is the live one, and it says in one sentence why it can't
+show anything until chat is set up and switched on.
 
 To try the scripted window in another Herdr, link the mod under the name `chat`, then open it as a
 tab with the props (`mod.open` takes none):

@@ -1051,8 +1051,10 @@ it on; the design is `docs/design/chat.md`.
    window's, once, and a later run from another Herdr home is refused. It also makes the window's
    read token beside the panel's. `--check` does not look at your Claude Code settings: step 1 is
    yours to verify.
-4. **Open it** from the command palette ("Chat with the manager and initiative managers"; the same
-   entry closes it). Pick Manager or an initiative on the left.
+4. **Use it.** The next time the manager or an initiative manager starts, its space gets a `chat`
+   tab beside the agent's tab, and the manager's is shown. For agents already running, run
+   `python3 core/bin/chat.py dock manager --focus` (or `dock <initiative>`) once. **Open terminal**
+   in the chat's header goes to the agent's tab, for its prompts and dialogs.
 
 What you will see: a thread that is not running says so ("start it from its space"); a thread
 waiting on a prompt in its terminal says so and has an **Open terminal** button; if a message

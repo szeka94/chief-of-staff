@@ -16,7 +16,7 @@
 // It never falls back to made-up data: no home, a CLI of another release, or chat switched off is
 // one plain sentence in the window. Nothing is retried on its own: a refused message stays in the
 // box with the reason.
-import { exec, appHome, readTextFile, watchFolder, run, checking } from "herdr";
+import { exec, appHome, readTextFile, watchFolder, run, checking, spaces } from "herdr";
 
 export const VERSION = 1;          // what this window needs of chat.py `version`, raised together
 const POLL_MS = 5000;              // the shown thread is read this often while nothing watches it
@@ -27,7 +27,8 @@ const TRAFFIC_KEEP = 50;
 const BODY_MAX = 4000;             // a hub message's body shown, at most
 const WATCH_PAUSE_MS = 1000;       // after a watched folder changes, this long before reading again
 const READ_TOKEN = "cos-chat-read-token";   // chat/owner.py READ_FILE, made by chat.py install-mod
-const STDIN_FROM = 'exec "$@" < "$0"';       // sh -c STDIN_FROM <file> <program> <args…>: the file is its stdin
+const CHAT_TAB = "chat";                     // a thread's chat tab in its space (core/lib/chat/dock.py TAB)
+const STDIN_FROM = 'exec "$@" < "$0"';      // sh -c STDIN_FROM <file> <program> <args…>: the file is its stdin
 
 function plain(message) {
   return Object.assign(new Error(message), { plain: true });
@@ -268,7 +269,11 @@ export class Live {
     if (out.enabled === false) throw plain(`Chat is off in ${this.home}: set [chat] enabled = true in its manager.toml.`);
     this.list = Array.isArray(out.threads) ? out.threads : [];
     this.team = Array.isArray(out.team) ? out.team : [];
-    if (!this.list.some((th) => th.id === this.selected)) {
+    const pinned = this.view.pinned;
+    if (pinned) {
+      if (!this.list.some((th) => th.id === pinned)) throw plain(`${this.home} has no thread ${pinned}: close this tab.`);
+      this.selected = pinned;
+    } else if (!this.list.some((th) => th.id === this.selected)) {
       let last = null;
       try { last = localStorage.getItem("chat.thread"); } catch { /* not remembered */ }
       this.selected = (this.list.find((th) => th.id === last) || this.list[0])?.id ?? null;
@@ -387,7 +392,17 @@ export class Live {
   }
 
   select(id, cx) {
-    if (!this.list.some((th) => th.id === id)) return;
+    const th = this.list.find((x) => x.id === id);
+    if (!th) return;
+    if (this.view.pinned) {
+      // Docked, the tab shows its own thread: another one is shown in its own space's chat tab,
+      // else in its agent's tab.
+      if (id === this.selected) return;
+      const space = spaces().find((sp) => sp.name === th.space);
+      const tab = space?.tabs?.find((tb) => tb.name === CHAT_TAB)?.id || th.tab_id;
+      if (tab) run("tab.select", { id: tab });
+      return;
+    }
     this.selected = id;
     this.note = null;
     try { localStorage.setItem("chat.thread", id); } catch { /* not remembered */ }
@@ -453,6 +468,12 @@ export class Live {
       return { text: "The conversation is hidden: the window's read token is missing. Run core/bin/chat.py install-mod in your manager home." };
     }
     return null;
+  }
+
+  // Open terminal, docked: select the agent's own tab. Null while it has none.
+  terminal() {
+    const th = this.thread();
+    return this.view.pinned && th?.running && th.tab_id ? () => run("tab.select", { id: th.tab_id }) : null;
   }
 
   hint() {

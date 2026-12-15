@@ -43,10 +43,12 @@ def directory(home: Path, herdr: object) -> Directory:
         raise ValueError(f"Herdr: {exc}") from None
 
 
-def threads(home: Path, found: Directory) -> list[Thread]:
-    """The manager's thread, then one per initiative the hub knows, in name order."""
+def threads(home: Path, found: Directory | None) -> list[Thread]:
+    """The manager's thread, then one per initiative the hub knows, in name order. Without a
+    directory, where each thread lives and no agent."""
     inis = hub.initiatives(home)
-    out = [Thread(MANAGER, "Manager", hub.MANAGER, "", hub.MANAGER_SPACE, hub.MANAGER_TAB, found.manager())]
+    out = [Thread(MANAGER, "Manager", hub.MANAGER, "", hub.MANAGER_SPACE, hub.MANAGER_TAB,
+                  found.manager() if found is not None else None)]
     for name in hub.known(home):
         ini = inis.get(name)
         part = ini.parts.get(ini_lib.MANAGER) if ini is not None else None
@@ -58,13 +60,13 @@ def threads(home: Path, found: Directory) -> list[Thread]:
                 name,
                 ini.space if ini is not None else name,
                 part.tab if part is not None else "",
-                found.initiative_manager(name),
+                found.initiative_manager(name) if found is not None else None,
             )
         )
     return out
 
 
-def resolve(home: Path, found: Directory, name: str) -> Thread:
+def resolve(home: Path, found: Directory | None, name: str) -> Thread:
     """The thread `id` names; a ValueError for any other id."""
     for thread in threads(home, found):
         if thread.id == name:

@@ -213,6 +213,8 @@ const SCENARIOS = {
     await press(v, "b-2-8-o-0");               // the decision card's first option
     await tick(40);
   },
+  async docked(v) { await press(v, "chat-terminal"); },
+  async "docked-other"(v) { oneCall((cx) => v.source.select("manager", cx)); await idle(); },
   async real() {},
   async "real-shop"(v) { await press(v, "thread-shop"); },
   async "real-answer"(v) { await press(v, "card-manager.price-check-o-0"); },
@@ -262,6 +264,8 @@ const SETUP = {
   off: { replies: { version: { version: 1, enabled: false } } },
   "old-cli": { replies: { version: { version: 2, enabled: true } } },
   demo: { props: { source: "demo" } },
+  docked: { props: { thread: "shop" } },
+  "docked-other": { props: { thread: "shop" } },
   "say-no-token": { token: false, replies: { say: (args) => (args.some((a) => a.startsWith("--panel-token"))
     ? ok({ sent: true }) : refused({ sent: false, reason: "only the owner's window may type into a terminal: no panel token" })) } },
   "answer-no-token": { token: false },

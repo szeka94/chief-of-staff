@@ -61,13 +61,11 @@ def chat(*args: str) -> list[str]:
 
 
 class Shape(unittest.TestCase):
-    def test_opens_only_when_asked(self) -> None:
+    def test_it_is_docked_never_a_floating_window(self) -> None:
         mod = json.loads((MOD / "mod.json").read_text(encoding="utf-8"))
-        self.assertEqual(mod["place"], "none")
-        self.assertEqual(mod["overlay"]["kind"], "window")
-        self.assertEqual(mod["overlay"]["key"], "chat")
-        self.assertNotIn("keep", mod["overlay"])  # a kept window would reopen on its own
-        self.assertEqual([(p["command"], p["args"]) for p in mod["palette"]], [("mod.open", {"name": "chat"})])
+        self.assertEqual(mod["place"], "none")       # only where a tab puts it (core/lib/chat/dock.py)
+        self.assertNotIn("overlay", mod)
+        self.assertNotIn("palette", mod)
 
     def test_the_demo_opens_the_scripted_source_only_from_the_tours_button(self) -> None:
         self.assertNotIn('"chat"', (ROOT / "core/demo/herdr/layouts/main.json").read_text(encoding="utf-8"))
@@ -377,6 +375,18 @@ class Window(unittest.TestCase):
         self.assert_drawn(out, "Waiting on a prompt in its terminal.", "Open terminal")
         self.assertEqual(out["runs"], [["tab.select", {"id": "tab-shop"}]])
         self.assertEqual([c[3] for c in out["calls"]], ["read"])
+
+    def test_docked_it_shows_its_own_thread_and_opens_its_terminal(self) -> None:
+        out = self.scenario("docked")
+        self.assertEqual(out["selected"], "shop")
+        self.assertNotIn("thread-manager", out["ids"])          # no list of threads: the tab is shop's
+        self.assertEqual(out["runs"], [["tab.select", {"id": "tab-shop"}]])
+        self.assertIn(chat("read", "shop", "--json", "--limit", "200", "--read-token-stdin"), out["setup"])
+
+    def test_docked_another_thread_is_shown_in_its_own_tab_not_here(self) -> None:
+        out = self.scenario("docked-other")
+        self.assertEqual(out["selected"], "shop")
+        self.assertEqual(out["runs"], [["tab.select", {"id": "tab-manager"}]])
 
     def test_off_unlinked_or_another_release_is_one_sentence_and_no_data(self) -> None:
         cases = {
