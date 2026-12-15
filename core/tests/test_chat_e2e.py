@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT / "core/lib"))
 
 import attention
 import hub
+from chat import owner
 
 FIXTURES = ROOT / "core/tests/chat_read"
 HARNESS = ROOT / "core/tests/chat_mod/harness.mjs"
@@ -73,6 +74,8 @@ class EndToEnd(unittest.TestCase):
         self.make_records()
         self.make_herdr(root)
         self.token = attention.read_token(attention.make_token(self.herdr / attention.TOKEN))
+        owner.record(self.home, self.herdr)  # as install-mod leaves it: this Herdr home is the window's
+        self.read_token = attention.read_token(self.herdr / owner.READ_FILE)
         queue = attention.queue_dir(self.home)
         queue.mkdir()
         fields = {
@@ -198,10 +201,10 @@ class EndToEnd(unittest.TestCase):
         return [json.loads(line) for line in text.splitlines()]
 
     def test_the_window_draws_what_the_real_read_found(self) -> None:
-        read = self.cli("read", "manager", f"--panel-token={self.token}")
+        read = self.cli("read", "manager", f"--read-token={self.read_token}")
         self.assertEqual((read["state"], read["detail"], read["session"]), ("running", "full", MGR))
         out = self.window("real")
-        token = f"--panel-token={self.token}"
+        token = f"--read-token={self.read_token}"
         self.assertEqual(
             [c[:4] for c in out["setup"]],
             [
@@ -232,7 +235,12 @@ class EndToEnd(unittest.TestCase):
         self.assertIn("2 tool calls", texts)  # the trace, folded, from the steps
         self.assertIn(str(self.claude_folder), out["watched"])  # the record's folder, as read names it
         self.assertIn(str(attention.queue_dir(self.home)), out["watched"])
-        self.assertNotIn("Tool details and hub message bodies are hidden: the panel's token is missing.", texts)
+        self.assertFalse([t for t in texts if t.startswith("The conversation is hidden")])
+        self.assertFalse([c for c in out["setup"] if any(a.startswith("--panel-token") for a in c)])  # reading only
+        # The `send` the hub refused is drawn as not sent; the shown text lost its lone surrogate (the
+        # record holds one, which no read could print as UTF-8) and its bidi override.
+        self.assertEqual(texts.count("not sent: the hub refused it"), 1)
+        self.assertIn("Mugs  sold out again.", texts)
         self.assertFalse(
             [c for c in self.herdr_calls() if c[:2] not in (["herdr-app", "ls"], ["hc", "ls"], ["hc", "get"])]
         )
@@ -277,6 +285,28 @@ class EndToEnd(unittest.TestCase):
         self.assertIn("You answered “Raise”.", out["texts"])
         found, _ = attention.find(attention.queue_dir(self.home), "manager.price-check")
         self.assertEqual((found.get("status"), found.get("answered_via")), ("answered", "panel"))
+
+    def test_a_relayed_permission_prompt_is_never_answered_from_the_chat(self) -> None:
+        queue = attention.queue_dir(self.home)
+        request = {
+            "request_id": "abcde",
+            "tool_name": "Bash",
+            "description": "Tidy the build folder",
+            "input_preview": "git push origin --delete release && rm -rf build",
+        }
+        prompt, _ = attention.raise_relay(queue, request, {"raised_by": "t1", "role": "manager", "session": MGR}, 4242)
+        read = self.cli("read", "manager", f"--read-token={self.read_token}")
+        card = next(c for c in read["attention"] if c["id"] == prompt)
+        self.assertEqual((card["relay"], card["panel_only"]), (True, True))
+        out = self.window("real-relay")  # no button is drawn; a click on its card all the same
+        self.assertFalse([i for i in out["ids"] if i.startswith(f"card-{prompt}-o-")])
+        self.assertIn(
+            "It is a permission prompt: answer it in the Attention panel, where the call is shown.", out["texts"]
+        )
+        self.assertEqual(out["calls"], [["attention.py", "show", prompt, "--json"]])  # checked, never answered
+        found, _ = attention.find(queue, prompt)
+        self.assertEqual(found.get("status"), "open")
+        self.assertEqual(list((self.run_dir / "cos-hub").glob(f"{attention.VERDICTS}/*/abcde.json")), [])  # no verdict
 
 
 if __name__ == "__main__":

@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "core/lib"))
 
 import attention
+from chat import owner
 
 MOD = ROOT / "core/herdr/chat"
 HARNESS = ROOT / "core/tests/chat_mod/harness.mjs"
@@ -105,8 +106,11 @@ class Shape(unittest.TestCase):
         assert shown
         self.assertLessEqual(set(re.findall(r'"(\w+)":', shown.group(1))), hub_tools()["answer"])
 
-    def test_the_live_source_reads_the_token_attention_names(self) -> None:
-        self.assertIn(f"${{appHome()}}/{attention.TOKEN}", (MOD / "live.js").read_text(encoding="utf-8"))
+    def test_the_live_source_reads_the_tokens_attention_and_owner_name(self) -> None:
+        live = (MOD / "live.js").read_text(encoding="utf-8")
+        self.assertIn(f"${{appHome()}}/{attention.TOKEN}", live)
+        self.assertIn(f'const READ_TOKEN = "{owner.READ_FILE}";', live)
+        self.assertIn("${appHome()}/${READ_TOKEN}", live)
 
 
 @unittest.skipUnless(NODE, "node isn't on PATH: the scripted replies run demo.js under Node")
@@ -183,11 +187,13 @@ class Window(unittest.TestCase):
                 chat("version", "--json"),
                 chat("threads", "--json"),
                 ["attention.py", "list", "--json"],
-                chat("read", "manager", "--json", "--limit", "200", "--panel-token=tok"),
+                chat("read", "manager", "--json", "--limit", "200", "--read-token=rtok"),
             ],
         )
         self.assertEqual(out["selected"], "manager")
         self.assertIn("/srv/cos-home/attention", out["watched"])
+        # The panel's token is on a command line only for a click (say, answer), never for reading.
+        self.assertFalse([c for c in out["setup"] + self.scenario("panel")["calls"] if "--panel-token=tok" in c])
 
     def test_every_event_type_draws(self) -> None:
         out = self.scenario("live")
@@ -246,10 +252,37 @@ class Window(unittest.TestCase):
         )
         self.assertNotIn("card-blog-3-o-0", out["ids"])
 
-    def test_clean_detail_says_what_is_hidden(self) -> None:
-        out = self.scenario("clean")
-        self.assert_drawn(out, "Tool details and hub message bodies are hidden: the panel's token is missing.")
-        self.assertFalse([t for t in out["texts"] if "MARKER" in t])
+    def test_without_the_read_token_the_window_says_the_conversation_is_hidden(self) -> None:
+        out = self.scenario("hidden")
+        self.assert_drawn(
+            out,
+            "The conversation is hidden: the window's read token is missing. "
+            "Run core/bin/chat.py install-mod in your manager home.",
+        )
+        self.assertEqual(out["rows"], 0)
+
+    def test_a_permission_prompt_is_never_answered_here(self) -> None:
+        out = self.scenario("relay")
+        self.assertFalse([i for i in out["ids"] if re.search(r"-o-\d+$", i)])  # no Allow, Deny, Allow once
+        self.assertEqual(
+            out["texts"].count("It is a permission prompt: answer it in the Attention panel, where the call is shown."),
+            2,  # its card, and the same item placed in the reply with `show`
+        )
+        self.assert_drawn(out, "It approves a call: answer it in the Attention panel, where the call is shown.")  # pi
+        self.assertEqual(out["calls"], [])
+        for scenario in ("answer-relay", "answer-policy"):  # a card drawn before it became one: checked again
+            out = self.scenario(scenario)
+            self.assertEqual(out["calls"], [["attention.py", "show", "shop-12", "--json"]], scenario)
+            self.assert_drawn(
+                out, "It is a permission prompt: answer it in the Attention panel, where the call is shown."
+            )
+
+    def test_a_send_or_show_the_hub_refused_says_it_did_not_reach_anyone(self) -> None:
+        out = self.scenario("refused")
+        self.assert_drawn(out, "Draft the launch post", "not sent: the hub refused it", "Check the prices")
+        self.assertEqual(out["texts"].count("not sent: the hub refused it"), 1)  # the delivered one isn't marked
+        self.assertNotIn("MARKER-NOT-SHOWN", out["texts"])
+        self.assertIn("trace-e-3", out["ids"])  # the refused show, as a failed step of the reply
 
     def test_a_second_read_starts_at_the_cursor_and_adds_only_the_new_events(self) -> None:
         out = self.scenario("incremental")
@@ -264,7 +297,7 @@ class Window(unittest.TestCase):
                     "200",
                     "--after",
                     "6f1c2a3e-0000-4000-8000-000000000001:4096",
-                    "--panel-token=tok",
+                    "--read-token=rtok",
                 )
             ],
         )
@@ -320,7 +353,7 @@ class Window(unittest.TestCase):
     def test_a_thread_not_running_says_so_and_sends_nothing(self) -> None:
         out = self.scenario("not-running")
         self.assert_drawn(out, "Not running: start it from its space.")
-        self.assertEqual(out["calls"], [chat("read", "blog", "--json", "--limit", "200", "--panel-token=tok")])
+        self.assertEqual(out["calls"], [chat("read", "blog", "--json", "--limit", "200", "--read-token=rtok")])
         self.assertEqual(out["input"], "hello")
 
     def test_a_blocked_thread_offers_its_terminal_and_does_nothing_else(self) -> None:
@@ -346,7 +379,7 @@ class Window(unittest.TestCase):
 
     def test_the_side_panel_shows_the_team_the_inbox_and_the_traffic(self) -> None:
         out = self.scenario("panel")
-        self.assertEqual(out["calls"], [chat("traffic", "--json", "--panel-token=tok")])
+        self.assertEqual(out["calls"], [chat("traffic", "--json", "--read-token=rtok")])
         self.assertIn("team-t3a1", out["ids"])
         self.assertIn("inbox-blog-3", out["ids"])
         self.assertIn("traffic-1234", out["ids"])

@@ -6,11 +6,12 @@
 //   version --json                      {version, enabled}: the window speaks VERSION
 //   threads --json                      the thread list and the team on the hub
 //   read <thread> --json [--after C]    the thread's events since cursor C, and its open items
-//   traffic --json [--after S]          the hub's message log (the token's)
+//   traffic --json [--after S]          the hub's message log
 //   say <thread> --text=T --json        the owner's message, typed into that thread's terminal
-// and the Attention CLI (core/bin/attention.py) for the inbox and for answering a card. The panel's
-// token (attention.py TOKEN in Herdr's home) goes with read, traffic, say and answer: with it, the
-// CLI knows the owner clicked here.
+// and the Attention CLI (core/bin/attention.py) for the inbox and for answering a card. Two secrets
+// in Herdr's home show the CLI it is the owner's window (core/lib/chat/owner.py): the read token goes
+// with read and traffic, which run all the time; the panel's token (attention.py TOKEN) only with say
+// and answer, when the owner clicks, so what sits on a command line all day unlocks only reading.
 //
 // It never falls back to made-up data: no home, a CLI of another release, or chat switched off is
 // one plain sentence in the window. Nothing is retried on its own: a refused message stays in the
@@ -24,6 +25,8 @@ const LIMIT = 200;                 // events per read
 const MAX_ROWS = 400;              // rows kept per thread: older ones leave the top
 const TRAFFIC_KEEP = 50;
 const BODY_MAX = 4000;             // a hub message's body shown, at most
+const WATCH_PAUSE_MS = 1000;       // after a watched folder changes, this long before reading again
+const READ_TOKEN = "cos-chat-read-token";   // chat/owner.py READ_FILE, made by chat.py install-mod
 
 function plain(message) {
   return Object.assign(new Error(message), { plain: true });
@@ -54,7 +57,7 @@ class Timeline {
   constructor() {
     this.rows = [];
     this.turn = null;           // the reply being added to
-    this.calls = new Map();     // call id → its step, until its result comes
+    this.calls = new Map();     // call id → what it drew ({step}, {out}, or {turn, blocks}), until its result comes
   }
 
   add(events) {
@@ -91,27 +94,48 @@ class Timeline {
       const step = { kind: "tool", name: String(e.tool ?? ""), args: String(e.summary ?? ""), result: "", status: "", done: false };
       tr.steps.push(step);
       tr.shown = tr.steps.length;
-      this.calls.set(e.call, step);
+      this.calls.set(e.call, { step });
     } else if (e.type === "step_result") {
-      const step = this.calls.get(e.call);
-      if (!step) return;
-      this.calls.delete(e.call);
-      step.done = true;
-      step.status = e.status;
-      const reason = e.why ? `: ${e.why}` : "";
-      step.result = e.status === "ok" ? "done" : e.status === "denied" ? `denied${reason}` : `failed${reason}`;
+      this.result(e);
     } else if (e.type === "blocks") {
-      if (Array.isArray(e.blocks)) this.reply(e).blocks.push(...e.blocks);
+      if (!Array.isArray(e.blocks)) return;
+      const turn = this.reply(e);
+      turn.blocks.push(...e.blocks);
+      this.calls.set(e.call, { turn, blocks: e.blocks });
     } else if (e.type === "hub_in") {
       const body = typeof e.body === "string" ? e.body.slice(0, BODY_MAX) : "";
       this.push({ id, from: "agent", agent: String(e.from ?? ""), kind: String(e.kind ?? ""), title: String(e.title ?? ""),
         text: body ? `${e.title}\n\n${body}` : String(e.title ?? ""), at });
     } else if (e.type === "hub_out") {
-      this.push({ id, from: "out", to: String(e.to ?? ""), kind: String(e.kind ?? ""), title: String(e.title ?? ""), at });
+      const out = { id, from: "out", to: String(e.to ?? ""), kind: String(e.kind ?? ""), title: String(e.title ?? ""), at,
+        failed: "" };
+      this.push(out);
+      this.calls.set(e.call, { out });
     } else if (e.type === "notice") {
       this.push({ id, from: "notice", text: String(e.text ?? ""), at });
     }
     // Another type is from a newer CLI: the version check says so; it isn't drawn.
+  }
+
+  // How a call ended. A `send` or `show` the hub refused was never delivered: its row says "not
+  // sent", and the blocks it would have shown leave the reply for a failed step in its trace.
+  result(e) {
+    const drawn = this.calls.get(e.call);
+    if (!drawn) return;
+    this.calls.delete(e.call);
+    const reason = e.why ? `: ${e.why}` : "";
+    const ended = e.status === "ok" ? "done" : e.status === "denied" ? `denied${reason}` : `failed${reason}`;
+    if (drawn.step) {
+      Object.assign(drawn.step, { done: true, status: e.status, result: ended });
+    } else if (drawn.out && e.status !== "ok") {
+      drawn.out.failed = `not sent: ${e.status === "denied" ? "denied" : "the hub refused it"}${reason}`;
+    } else if (drawn.turn && e.status !== "ok") {
+      const turn = drawn.turn;
+      turn.blocks = turn.blocks.filter((b) => !drawn.blocks.includes(b));
+      turn.trace.steps.push({ kind: "tool", name: "show", args: "", result: `not shown, ${ended}`, status: e.status,
+        done: true });
+      turn.trace.shown = turn.trace.steps.length;
+    }
   }
 }
 
@@ -221,6 +245,13 @@ export class Live {
     return token ? [...args, `--panel-token=${token}`] : args;
   }
 
+  // The read token, for read and traffic; made by `chat.py install-mod`. "" without one: the CLI
+  // then gives the thread's state only, and the window says to run install-mod.
+  async withReadToken(args) {
+    const token = ((await readTextFile(`${appHome()}/${READ_TOKEN}`)) || "").trim();
+    return token ? [...args, `--read-token=${token}`] : args;
+  }
+
   // --- reading -------------------------------------------------------------------------------------
 
   async loadThreads() {
@@ -250,7 +281,7 @@ export class Live {
       try {
         const args = ["read", id, "--json", "--limit", String(LIMIT)];
         if (r.cursor) args.push("--after", r.cursor);
-        const out = await this.chat(await this.withToken(args));
+        const out = await this.chat(await this.withReadToken(args));
         if (out.reset) r.timeline = new Timeline();
         r.timeline.add(Array.isArray(out.events) ? out.events : []);
         r.cursor = typeof out.cursor === "string" ? out.cursor : "";
@@ -260,7 +291,8 @@ export class Live {
         r.error = null;
         r.loaded = true;
         if (typeof out.folder === "string" && out.folder.startsWith("/")) {
-          this.watch(r, out.folder, (cx) => this.read(id, cx), cx);   // the session record's folder
+          // The session record's folder: read again on a change while the thread is the one shown.
+          this.watch(r, out.folder, (cx) => { if (id === this.selected && this.view.visible()) this.read(id, cx); }, cx);
         }
         if (id === this.selected && out.events?.length) this.view.follow();
       } catch (e) {
@@ -273,13 +305,15 @@ export class Live {
     });
   }
 
-  // Read again whenever something under `folder` changes; the timer reads anyway if the watch fails.
+  // Read again when something under `folder` changes, after a pause that gathers a burst of writes
+  // into one read; the timer reads anyway if the watch fails.
   watch(holder, folder, reload, cx) {
     if (holder.watching === folder) return;
     holder.watching = folder;
     cx.spawn(async (cx) => {
       while (holder.watching === folder) {
         try { await watchFolder(folder); } catch { holder.watching = null; return; }
+        await new Promise((resolve) => cx.timer.after(WATCH_PAUSE_MS, resolve));
         if (holder.watching === folder) reload(cx);
       }
     });
@@ -306,7 +340,7 @@ export class Live {
       try {
         const args = ["traffic", "--json"];
         if (this.trafficCursor !== null) args.push("--after", String(this.trafficCursor));
-        const out = await this.chat(await this.withToken(args));
+        const out = await this.chat(await this.withReadToken(args));
         if (!out.available) {
           this.traffic = null;
           this.trafficReason = out.reason || "The hub's traffic isn't available.";
@@ -370,12 +404,18 @@ export class Live {
   }
 
   // The card for an Attention item, kept across reads so what was clicked on it stays.
+  // A permission prompt (relayed, or a pi request) or an item that runs a command is never answered
+  // here: the card doesn't show the call it would approve, the Attention panel does.
   cardOf(item) {
     const card = this.cardsById[item.id] ??= {};
     Object.assign(card, item);
     const questions = Array.isArray(item.questions) ? item.questions.length : 0;
-    card.elsewhere = questions ? `It asks ${questions} question${questions === 1 ? "" : "s"}: answer it in the Attention panel.`
-      : !item.options?.length ? "It needs a written answer: answer it in the Attention panel." : "";
+    card.elsewhere = item.relay || item.policy_request
+      ? "It is a permission prompt: answer it in the Attention panel, where the call is shown."
+      : item.action ? "It runs a command when approved: answer it in the Attention panel, where the command is shown."
+        : item.panel_only ? "It approves a call: answer it in the Attention panel, where the call is shown."
+        : questions ? `It asks ${questions} question${questions === 1 ? "" : "s"}: answer it in the Attention panel.`
+          : !item.options?.length ? "It needs a written answer: answer it in the Attention panel." : "";
     return card;
   }
 
@@ -400,7 +440,9 @@ export class Live {
         click: () => run("tab.select", { id: th.tab_id }) } : undefined };
     }
     if (r?.state === "no-transcript") return { text: "Running, but its conversation can't be read: no transcript was found." };
-    if (r?.detail === "clean") return { text: "Tool details and hub message bodies are hidden: the panel's token is missing." };
+    if (r?.detail === "none") {
+      return { text: "The conversation is hidden: the window's read token is missing. Run core/bin/chat.py install-mod in your manager home." };
+    }
     return null;
   }
 
@@ -449,8 +491,8 @@ export class Live {
   }
 
   // An option on a card: the answer goes through attention.py with the panel's token, as the
-  // Attention panel sends it. An item that runs a command when approved is answered there, where the
-  // command is shown.
+  // Attention panel sends it. A permission prompt, and an item that runs a command when approved, are
+  // answered there, where the call is shown: checked again here, from the item as it is now.
   answer(card, option, cx) {
     if (card.busy || card.answered) return;
     card.busy = true;
@@ -458,6 +500,9 @@ export class Live {
     cx.spawn(async (cx) => {
       try {
         const item = await this.attention(["show", card.id, "--json"]);
+        if (item.relay || item.policy_request) {
+          throw plain("It is a permission prompt: answer it in the Attention panel, where the call is shown.");
+        }
         if (item.action) throw plain("It runs a command when approved: answer it in the Attention panel, where the command is shown.");
         const token = await this.token();
         if (!token) throw plain("Not sent: the panel's token is missing, so the answer wouldn't be yours. Run core/bin/chat.py install-mod.");

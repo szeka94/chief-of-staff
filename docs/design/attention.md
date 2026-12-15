@@ -297,10 +297,19 @@ What it is and isn't:
   could overwrite the file with a value it knows. Claude Code's deny rules for files bind its own
   tools; for Bash they match the command's text. Only an OS boundary (a sandbox that denies the
   path, another user) would make it proof.
-- It never leaves the panel and the CLI: it is passed as an argument (visible in `ps` to the same
-  user for the moment the CLI runs), and the verdict carries an HMAC of it, not the token.
-- It guards relayed prompts only. Every other item is answered as before, from the panel, from
-  chat (`answer`), or by the decision dispatcher, without it.
+- It never leaves the panel, the chat window and the CLI: it is passed as an argument (visible in
+  `ps` to the same user for the moment the CLI runs, which is the moment of an owner's click), and
+  the verdict carries an HMAC of it, not the token.
+- It guards relayed prompts, and with chat on the chat window's `say` (`docs/design/chat.md`, "The
+  owner proof"). Every other item is answered as before, from the panel, from chat (`answer`), or
+  by the decision dispatcher, without it.
+- The chat window has a second secret beside it, the read token (`cos-chat-read-token`, made by
+  `chat.py install-mod`), for reading only: it goes with every read the window makes, so it is on
+  a command line every few seconds while the window is open, and it unlocks reading a thread and
+  the hub's traffic, never `say` or an answer. The panel's token stays off the command line
+  between clicks. The chat compares both only in the Herdr home `install-mod` recorded, never in
+  one the caller's `HERDR_APP_HOME` names. Denying agents the read token's file as above keeps
+  conversations from being read through the CLI; `ps` is the limit there.
 - A forged verdict file in the spool fails the HMAC; a verdict for a request the hub didn't issue,
   or another hub's, is never sent; Claude Code itself drops a verdict for an id it didn't issue or
   has seen.

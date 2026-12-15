@@ -92,6 +92,12 @@ class Accepted(unittest.TestCase):
         self.assertEqual(shown[1]["data"][0]["label"], "Mon")
         self.assertEqual(shown[2]["rows"][0]["name"], "shop")
 
+    def test_lone_surrogates_and_bidi_overrides_are_stripped(self) -> None:
+        # A lone surrogate can't be written as UTF-8: kept, it would make every read of the thread fail.
+        shown = check([{"type": "md", "text": "Mugs \ud83d sold \u202eout"}, chart(title="Or\udc00ders\u2066")])
+        self.assertEqual((shown[0]["text"], shown[1]["title"]), ("Mugs  sold out", "Orders"))
+        "".join(str(b) for b in shown).encode("utf-8")
+
     def test_the_limits_themselves_are_allowed(self) -> None:
         points = [{"label": "x" * 40, "value": n} for n in range(60)]
         columns = [{"key": f"c{n}", "label": f"C{n}"} for n in range(8)]
@@ -144,6 +150,8 @@ class Refused(unittest.TestCase):
             (chart(data=[{"label": "a", "value": float("nan")}]), "point 1 value must be a finite number"),
             (chart(data=[{"label": "a", "value": float("inf")}]), "point 1 value must be a finite number"),
             (chart(data=[{"label": "a", "value": True}]), "point 1 value must be a finite number"),
+            (chart(data=[{"label": "a", "value": 10**400}]), "point 1 value must be a finite number"),  # no float
+            (table(rows=[{"n": -(10**400)}]), "row 1 n must be a finite number"),
             (chart(data=[{"label": "a", "value": "3"}]), "point 1 value must be a finite number"),
             (chart(data=[5]), "point 1 must be an object"),
             (table(columns=[]), "columns has 0; it takes 1 to 8"),

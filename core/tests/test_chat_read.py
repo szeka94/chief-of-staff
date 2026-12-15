@@ -1,7 +1,8 @@
 """The chat's `read`: a thread's timeline from real session records (Claude Code and pi), by cursor.
 
-The records are fixtures in chat_read/ (made-up content). Each planted MARKER string is something
-the clean detail must never show; the full detail shows only the tool arguments and hub messages.
+The records are fixtures in chat_read/ (made-up content). Without the window's read token a read
+gives the thread's state and nothing of its conversation; with it, of the planted MARKER strings
+only the tool arguments and hub messages show.
 """
 
 from __future__ import annotations
@@ -23,7 +24,8 @@ sys.path.insert(0, str(CODE / "core" / "lib"))
 
 import attention
 import hub
-from chat import transcript
+import place
+from chat import owner, transcript
 from chat.commands import read as read_command
 from chat.commands import threads as threads_command
 from herdr import Snapshot
@@ -112,7 +114,7 @@ class Home(unittest.TestCase):
         )
         env.start()
         self.addCleanup(env.stop)
-        self.token = attention.read_token(attention.make_token(self.herdr_home / attention.TOKEN))
+        self.token = self.read_token(self.home)
         self.spool = self.run_dir / "cos-hub"
         (self.spool / "sessions").mkdir(parents=True)
         (self.spool / "sessions" / "t2").write_text(SHOP + "\n", encoding="utf-8")
@@ -193,6 +195,13 @@ class Home(unittest.TestCase):
             {"raised_by": "t2", "role": "initiative-manager", "initiative": "shop", "session": SHOP},
         )
 
+    def read_token(self, home: Path) -> str:
+        """What `install-mod` leaves for the window of `home`'s place: the record, and the read token."""
+        herdr = place.current(home).herdr_home
+        herdr.mkdir(parents=True, exist_ok=True)
+        owner.record(home, herdr)
+        return attention.read_token(herdr / owner.READ_FILE)
+
     def window_for(self, at) -> Window:
         return self.windows.get(at.hc_session, Window({}))
 
@@ -207,7 +216,7 @@ class Home(unittest.TestCase):
         return code, json.loads(out.getvalue())
 
     def read(self, thread: str, *more: str, full: bool = True) -> dict:
-        code, out = self.chat("read", thread, *more, *(("--panel-token", self.token) if full else ()))
+        code, out = self.chat("read", thread, *more, *(("--read-token", self.token) if full else ()))
         self.assertEqual(code, 0, out)
         return out
 
@@ -231,16 +240,13 @@ def said(role: str, text: str, n: int, session: str = MGR, cwd: str = HOME_CWD) 
 
 
 class Read(Home):
-    def test_claude_record_gives_the_expected_events_in_each_detail(self) -> None:
+    def test_claude_record_gives_the_expected_events(self) -> None:
         full = self.read("manager")
         self.assertEqual(
             (full["state"], full["detail"], full["session"], full["reset"]), ("running", "full", MGR, False)
         )
         self.assertEqual(full["folder"], str(self.claude_path.parent))
         self.assertEqual(full["events"], self.expected("claude.full.json"))
-        clean = self.read("manager", full=False)
-        self.assertEqual(clean["detail"], "clean")
-        self.assertEqual(clean["events"], self.expected("claude.clean.json"))
         self.assertEqual([i["id"] for i in full["attention"]], ["manager.price-check"])
         self.assertEqual(
             full["attention"][0],
@@ -255,27 +261,40 @@ class Read(Home):
                 "options": ["Raise", "Keep"],
                 "questions": [],
                 "relay": False,
+                "panel_only": False,
             },
         )
 
-    def test_pi_record_gives_the_expected_events_in_each_detail(self) -> None:
+    def test_pi_record_gives_the_expected_events(self) -> None:
         full = self.read("shop")
         self.assertEqual((full["state"], full["session"]), ("running", SHOP))
         self.assertEqual(full["events"], self.expected("pi.full.json"))
-        self.assertEqual(self.read("shop", full=False)["events"], self.expected("pi.clean.json"))
         self.assertEqual([i["id"] for i in full["attention"]], ["shop.discount"])
 
-    def test_without_the_token_no_tool_arguments_or_hub_messages_show(self) -> None:
+    def test_without_the_read_token_nothing_of_the_conversation_shows(self) -> None:
+        panel = attention.read_token(attention.make_token(self.herdr_home / attention.TOKEN))
+        hidden = {"detail": "none", "state": "running", "session": "", "cursor": "", "folder": "", "events": []}
         for thread in ("manager", "shop"):
-            clean = json.dumps(self.read(thread, full=False)["events"])
-            self.assertNotIn("MARKER", clean)
-            for wrong in ("--panel-token", "not-the-token"), ("--panel-token", ""):
-                self.assertEqual(self.read(thread, *wrong, full=False)["detail"], "clean")
+            for wrong in (), ("--read-token", "not-the-token"), ("--read-token", ""), ("--read-token", panel):
+                out = self.read(thread, *wrong, full=False)
+                self.assertEqual({k: out[k] for k in hidden}, hidden, wrong)
+                self.assertEqual(out["attention"], [])  # nor what it raised
+                self.assertNotIn("Mug", json.dumps(out))
             full = json.dumps(self.read(thread)["events"])
             self.assertIn("MARKER-ARGS", full)
             self.assertIn("MARKER-HUB", full)
             for marker in NEVER:
                 self.assertNotIn(marker, full)
+
+    def test_a_token_file_in_another_folder_never_counts(self) -> None:
+        made_up = self.home.parent / "made-up"
+        made_up.mkdir()
+        (made_up / owner.READ_FILE).write_text("made-up\n", encoding="utf-8")
+        with patch.dict(os.environ, {"HERDR_APP_HOME": str(made_up)}):
+            self.assertEqual(self.read("manager", "--read-token", "made-up", full=False)["detail"], "none")
+            self.assertEqual(self.read("manager", full=True)["detail"], "none")  # not even the real one, from there
+        (self.home / owner.RECORD).unlink()  # install-mod never ran: no Herdr home is the window's
+        self.assertEqual(self.read("manager")["detail"], "none")
 
     def test_a_later_read_gives_only_new_events(self) -> None:
         first = self.read("manager")

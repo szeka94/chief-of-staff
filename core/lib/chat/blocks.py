@@ -13,13 +13,14 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Union
 
+import agent_read
+
 MIN_BLOCKS, MAX_BLOCKS = 1, 8
 TEXT_MAX, TITLE_MAX, UNIT_MAX, LABEL_MAX, CELL_MAX, NOTE_MAX = 8000, 120, 12, 40, 200, 200
 MAX_POINTS, MAX_COLUMNS, MAX_ROWS = 60, 8, 50
 CHART_KINDS = ("bars", "line")
 TYPES = ("md", "chart", "table", "file", "attention")
 ITEM_ID = re.compile(r"[A-Za-z0-9_-]+\.[a-z0-9-]+")  # an Attention item's id, as attention.path_of takes it
-_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")  # every control character but tab and newline
 
 Block = dict[str, object]
 Cell = Union[str, int, float]
@@ -68,7 +69,7 @@ def _text(value: object, name: str, limit: int, *, required: bool = True, lines:
         return ""
     if not isinstance(value, str):
         raise BlockError(f"{name} must be text")
-    text = _CONTROL.sub("", value)
+    text = agent_read.CONTROL.sub("", value)  # control characters but tab and newline, lone surrogates, bidi overrides
     text = text.strip() if lines else " ".join(text.split())
     if required and not text:
         raise BlockError(f"{name} is empty")
@@ -78,7 +79,13 @@ def _text(value: object, name: str, limit: int, *, required: bool = True, lines:
 
 
 def _number(value: object, name: str) -> float | int:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise BlockError(f"{name} must be a finite number")
+    try:
+        finite = math.isfinite(value)
+    except OverflowError:  # an integer too large for a float
+        finite = False
+    if not finite:
         raise BlockError(f"{name} must be a finite number")
     return value
 

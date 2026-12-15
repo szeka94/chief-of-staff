@@ -7,18 +7,18 @@ from pathlib import Path
 
 import attention
 import instance
-from chat import reply, settings, threads, traffic
+from chat import owner, reply, settings, traffic
 
 NAME = "traffic"
-HELP = "hub messages in the bus log after a sequence number, without their bodies (needs the panel's token)"
+HELP = "hub messages in the bus log after a sequence number, without their bodies (needs the window's read token)"
 LIMIT_MAX = 1000
 
 
 def arguments(parser: ArgumentParser) -> None:
-    """The sequence to read after, how many, and the panel's token."""
+    """The sequence to read after, how many, and the window's read token."""
     parser.add_argument("--after", type=int, default=0, help="the cursor a read returned (default: the newest)")
     parser.add_argument("--limit", type=int, default=200, help=f"at most this many messages, 1 to {LIMIT_MAX}")
-    parser.add_argument("--panel-token", default="", help="the panel's token: without it nothing is read")
+    parser.add_argument("--read-token", default="", help="the window's read token: without it nothing is read")
     parser.add_argument("--json", action="store_true", help="print a JSON record")
 
 
@@ -26,8 +26,8 @@ def _unavailable(home: Path, token: str) -> str:
     """Why there is no traffic to show, in plain words; "" when there is."""
     if not settings.enabled(home):
         return "chat is off ([chat] enabled = true in manager.toml turns it on)"
-    if not threads.is_owner(instance.place_for(home), token):
-        return "only the owner's window sees the traffic: the panel's token is missing or wrong"
+    if not owner.may_read(home, instance.place_for(home).herdr_home, token):
+        return "only the owner's window sees the traffic: the window's read token is missing or wrong"
     if not traffic.folder(home).is_dir():
         return "this home has no bus log (.signals/bus/log), so there is no traffic to show"
     return ""
@@ -38,7 +38,7 @@ def run(args: Namespace, home: Path) -> int:
     if args.after < 0 or not 1 <= args.limit <= LIMIT_MAX:
         raise ValueError(f"--after is 0 or more and --limit 1 to {LIMIT_MAX}")
     attention.check_home(home)
-    reason = _unavailable(home, args.panel_token)
+    reason = _unavailable(home, args.read_token)
     found: list[traffic.Message] = []
     cursor: int = args.after
     if not reason:

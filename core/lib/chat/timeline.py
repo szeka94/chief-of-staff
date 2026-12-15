@@ -1,9 +1,8 @@
 """Turn one session's messages into the chat's events, oldest first.
 
 What the owner and the agent said, the agent's tool steps and their results, hub messages in and
-out, and the blocks it showed with `show`. The detail is the owner's to see: "full" only with the
-panel's token. In "clean" detail nothing is shown that `agent_read.render` withholds: no tool
-arguments (so `send` and `show` calls are plain steps), no hub messages, no tool output.
+out, and the blocks it showed with `show`. It is the owner's to see: `read` builds it only for the
+window's read token (chat/owner.py). No tool output is copied, as `agent_read.render` copies none.
 
 Claude Code's messages ({role: user | assistant}) and pi's ({role: user | assistant | toolResult})
 go through the same `message`; transcript.py gives pi's hub messages and compactions the two roles
@@ -94,8 +93,8 @@ def hub_message(text: str) -> dict[str, str] | None:
 class Timeline:
     """The events of one read. `begin` names the record entry the next events come from."""
 
-    def __init__(self, app: str, *, full: bool, check_item: Callable[[str], None]) -> None:
-        self.full, self.check_item = full, check_item
+    def __init__(self, app: str, *, check_item: Callable[[str], None]) -> None:
+        self.check_item = check_item
         self.hub_tools = HUB_TOOLS.get(app, {})
         self.events: list[Event] = []
         self._key, self._at, self._n = "", "", 0
@@ -127,8 +126,8 @@ class Timeline:
             self.hub(list(agent_read.text_blocks(blocks)))
 
     def hub(self, texts: list[str]) -> None:
-        """Hub messages that came into the session: only in full detail, as render never shows them."""
-        for text in texts if self.full else []:
+        """Hub messages that came into the session."""
+        for text in texts:
             found = hub_message(text)
             if found is not None:
                 self.add("hub_in", **found)
@@ -157,12 +156,12 @@ class Timeline:
                 self.call(block)
 
     def call(self, block: dict[str, object]) -> None:
-        """A tool call: a hub row for `send`, blocks for a valid `show` (full detail), else a step."""
+        """A tool call: a hub row for `send`, blocks for a valid `show`, else a step."""
         name = block.get("name")
         name = name if isinstance(name, str) and agent_read.TOOL_NAME.fullmatch(name) else "tool"
         call = one_line(block.get("id"), 200)
         args = block.get("input", block.get("arguments"))
-        hub = self.hub_tools.get(name) if self.full and isinstance(args, dict) else None
+        hub = self.hub_tools.get(name) if isinstance(args, dict) else None
         if hub == "send" and isinstance(args, dict):
             self.add(
                 "hub_out",
@@ -177,12 +176,12 @@ class Timeline:
                 shown = chat_blocks.validate(
                     args.get("blocks"), check_file=chat_blocks.existing_file, check_item=self.check_item
                 )
-            except ValueError:
-                pass  # an invalid call (refused by the hub then, or now): a step
+            except (ValueError, TypeError, OverflowError):
+                pass  # any call that doesn't check out (refused by the hub then, or now): a step
             else:
                 self.add("blocks", call=call, blocks=shown)
                 return
-        self.add("step", call=call, tool=name, summary=summary(args) if self.full else "")
+        self.add("step", call=call, tool=name, summary=summary(args))
 
     def result(self, call: object, *, error: bool, content: object) -> None:
         """How a call ended; a denial says why as agent_read.denial does, and no output is copied."""

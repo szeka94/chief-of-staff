@@ -7,7 +7,7 @@ from pathlib import Path
 
 import attention
 import place
-from chat import reply
+from chat import owner, reply
 from chat import say as chat_say
 from herdr import Herdr
 
@@ -27,8 +27,12 @@ def run(args: Namespace, home: Path) -> int:
     """{"sent": true}, or {"sent": false, "reason"} and exit 1 when it was refused."""
     try:
         at = place.current(home)
+        try:
+            herdr_home = owner.herdr_home(home, at.herdr_home)  # the window's, never the caller's environment's
+        except ValueError as exc:
+            raise ValueError(f"only the chat window may type into an agent's terminal: {exc}") from None
         to = chat_say.say(
-            home, args.thread, args.text, args.panel_token, herdr=Herdr(at), token_path=at.herdr_home / attention.TOKEN
+            home, args.thread, args.text, args.panel_token, herdr=Herdr(at), token_path=herdr_home / attention.TOKEN
         )
     except (OSError, ValueError) as exc:
         reply(args, {"sent": False, "reason": str(exc)}, f"not sent: {exc}")

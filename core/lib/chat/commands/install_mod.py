@@ -30,6 +30,8 @@ def _lines(found: dict[str, object]) -> str:
         lines.append("home:     not this home's chat mod: run install-mod in the manager's home")
     if found["pointer_problem"]:
         lines.append(f"pointer:  {found['pointer_problem']}")
+    if found["owner_problem"]:
+        lines.append(f"secrets:  {found['owner_problem']}")
     lines.append(
         "chat:     " + ("on" if found["enabled"] else "off ([chat] enabled = true in manager.toml turns it on)")
     )

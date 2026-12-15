@@ -1,7 +1,9 @@
 """Link the chat window into Herdr, by the Attention panel's rules, and say whether it is linked.
 
 `<herdr home>/mods/chat` becomes a link to `<home>/core/herdr/chat`. Like `attention.install_mod`,
-it never replaces a link or a folder that isn't a chat mod, and it makes the panel token. The
+it never replaces a link or a folder that isn't a chat mod, and it makes the panel token. It also
+records this Herdr home in the manager's home and makes the read token there (chat/owner.py): the
+window's secrets count only in the Herdr home it was linked into. The
 `cos-home` pointer is the Attention panel's too, so it is written only when there is none and the
 Attention panel runs from this home; one naming another home is left alone, and so is the link.
 Nothing runs this by itself: the owner asks for it (`chat.py install-mod`).
@@ -15,7 +17,7 @@ from pathlib import Path
 
 import attention
 import instance
-from chat import settings
+from chat import owner, settings
 
 MOD_FOLDER = Path("core/herdr/chat")
 MOD_NAME = "chat"
@@ -83,14 +85,16 @@ def install(home: Path, herdr: Path) -> dict[str, object]:
         link.symlink_to(mod)
     os.utime(link, follow_symlinks=False)  # Herdr reloads a mod whose link changed
     attention.make_token(attention.token_path(herdr))
+    owner.record(home, herdr)
     return {"link": str(link), "target": str(mod), "changed": current != mod}
 
 
 def check(home: Path, herdr: Path) -> dict[str, object]:
     """What is linked, changing nothing.
 
-    {"link", "target", "installed", "ours", "pointer_problem", "enabled", "ok"}; ok when the link is
-    this home's mod, the pointer is right and chat is on.
+    {"link", "target", "installed", "ours", "pointer_problem", "owner_problem", "enabled", "ok"}; ok
+    when the link is this home's mod, the pointer is right, this Herdr home is the one recorded for
+    the window with its read token made, and chat is on.
     """
     home = home.absolute()
     link = link_path(herdr)
@@ -98,12 +102,25 @@ def check(home: Path, herdr: Path) -> dict[str, object]:
     ours = link.is_symlink() and link.is_dir() and target == home / MOD_FOLDER
     problem = attention.mod_link(home, herdr)["pointer_problem"]
     on = settings.enabled(home)
+    secrets = _owner_problem(home, herdr)
     return {
         "link": str(link),
         "target": str(target),
         "installed": link.is_symlink() or link.exists(),
         "ours": ours,
         "pointer_problem": problem,
+        "owner_problem": secrets,
         "enabled": on,
-        "ok": ours and not problem and on,
+        "ok": ours and not problem and not secrets and on,
     }
+
+
+def _owner_problem(home: Path, herdr: Path) -> str:
+    """Why the window's secrets wouldn't count for this Herdr home, in plain words; "" when they would."""
+    try:
+        owner.herdr_home(home, herdr)
+    except ValueError as exc:
+        return str(exc)
+    if not (herdr / owner.READ_FILE).is_file():
+        return "the window's read token is missing: run core/bin/chat.py install-mod"
+    return ""

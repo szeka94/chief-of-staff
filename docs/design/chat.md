@@ -124,10 +124,25 @@ module has `NAME`, `HELP`, `arguments(parser)` and `run(args, home)`, so a new c
 file. Every command prints one JSON object on stdout with `--json`, and plain text without it. An
 error is exit code 1 and `{"error": "<plain words>"}`.
 
-**The owner proof.** `--panel-token <token>` is checked with `attention.panel_ok`. It is the same
-token the Attention panel uses, made by `install-mod`; an agent that cannot read it cannot be the
-owner (see `docs/design/attention.md`, "The token, and its limits"). The window reads it the way
-the Attention mod does. Commands marked *token* refuse, or return less, without it.
+**The owner proof.** The window shows the CLI that the owner is at it with one of two secrets
+from Herdr's home, each 32 random bytes in a mode-600 file that `install-mod` makes
+(`core/lib/chat/owner.py`):
+
+- The panel's token (`cos-panel-token`, the Attention panel's), as `--panel-token`: `say`, and the
+  window's answers through `attention.py`. It is on a command line only for the moment of an
+  owner's click.
+- The read token (`cos-chat-read-token`), as `--read-token`: `read` with the conversation, and
+  `traffic`. The window passes it on every read while it is open (every few seconds when the
+  manager is working), so anything listing processes as the owner's Unix user can see it. It
+  unlocks reading and nothing else: no `say`, no answer.
+
+Both are compared with files in one Herdr home: the one `install-mod` linked the window into, which
+it records in the manager's home (`.signals/chat-herdr-home`, per machine and never committed).
+Never with a folder the caller's environment names: a caller whose place has another Herdr home
+(another `HERDR_APP_HOME`, or `HOME`) is refused, so a token file made up in another folder never
+counts. An agent that cannot read the files cannot be the owner (see `docs/design/attention.md`,
+"The token, and its limits", for what that does and doesn't prove). Commands marked *token*
+refuse, or return less, without theirs.
 
 ### `version`
 
@@ -164,7 +179,7 @@ in the hub directory.
 
 ### `read`
 
-`read <thread> --json [--after <cursor>] [--limit N] [--panel-token T]`:
+`read <thread> --json [--after <cursor>] [--limit N] [--read-token T]`:
 
 ```json
 {"thread": "manager", "session": "<uuid or ''>", "state": "running",
@@ -173,8 +188,12 @@ in the hub directory.
 ```
 
 - `state` is `running`, `stopped` (no live agent) or `no-transcript` (live, but no readable record).
-- `detail` is `full` with a valid token, else `clean`. In `clean`, tool arguments and hub message
-  bodies are withheld exactly as `agent_read.render` withholds them.
+- `detail` is `full` with the window's read token. Without it, or with a wrong one, it is `none`:
+  the read gives the thread's `state` (`running` for a live agent, whose record isn't looked at)
+  and nothing of its conversation: no `session`, `cursor` or `folder`, no events and no Attention
+  items. The conversation is the owner's, and an agent may read another's only as far as the hub's
+  `read_agent` lets it (never a worker, nor an initiative manager outside its initiative), so the
+  CLI is no wider door.
 - `cursor` is opaque: pass back what the last read returned. A first read returns the newest
   `--limit` events (default 200, at most 1000). When the session changed or the file no longer
   continues the cursor, `reset` is true and the events start over; a new session also adds a
@@ -188,10 +207,10 @@ in the hub directory.
 |---|---|
 | `owner` | `text` |
 | `assistant` | `text` (Markdown) |
-| `step` | `call`, `tool`, `summary` (up to 200 characters; `""` in clean detail) |
+| `step` | `call`, `tool`, `summary` (up to 200 characters) |
 | `step_result` | `call`, `status` (`ok`, `error` or `denied`), `why` (for every call, `send` and `show` too) |
-| `hub_in` | `from`, `kind`, `title`, `body` (full detail only; not emitted in clean) |
-| `hub_out` | `call`, `to`, `kind`, `title` (from a `send` call; full detail only) |
+| `hub_in` | `from`, `kind`, `title`, `body` |
+| `hub_out` | `call`, `to`, `kind`, `title` (from a `send` call) |
 | `blocks` | `call`, `blocks` (checked again with the rules above; an invalid call is a `step` only) |
 | `notice` | `text` (a compaction, a session change) |
 
@@ -200,14 +219,18 @@ in the hub directory.
 
   The hub's own tools are told by name: `send` and `show` on the `cos` server (Claude Code calls
   them `mcp__cos__send` and `mcp__cos__show`, pi `cos_send` and `cos_show`) become `hub_out` and
-  `blocks`, not `step`. That needs their arguments, so in clean detail they stay plain steps. A
-  recorded `show` call is checked again as the tool checks it, with the thread's role: a file that
-  is gone since, or an item the thread may not see, turns it back into a step.
+  `blocks`, not `step`. A `send` or `show` the hub refused is followed by its `step_result` with
+  status `error`, which the window shows ("not sent"). A recorded `show` call is checked again as
+  the tool checks it, with the thread's role: a file that is gone since, an item the thread may not
+  see, or any block that doesn't check out turns it back into a step. Text in blocks loses control
+  characters, lone surrogates and bidirectional overrides, as everything else read does.
 - `attention` holds the open items this thread raised, each `{id, kind, initiative, title, about,
-  decide, recommendation, options, questions, relay}`, sent whole on every read. An item belongs to
-  a thread when it was raised in the thread's role (the manager; or an initiative manager of that
-  initiative), or in its live session; so items an earlier session raised still show, also when
-  the thread is stopped.
+  decide, recommendation, options, questions, relay, panel_only}`, sent whole on every read.
+  `panel_only` is true for a permission prompt (relayed from Claude Code, or a pi permission
+  request) and for an item that runs a command when approved: the window never answers those. An
+  item belongs to a thread when it was raised in the thread's role (the manager; or an initiative
+  manager of that initiative), or in its live session; so items an earlier session raised still
+  show, also when the thread is stopped.
 
 A thread id resolves only to the manager or an initiative manager of this home's directory, read
 from this home's place. A session or working folder that does not match the live agent's is
@@ -215,7 +238,7 @@ refused, as `agent_read` does. With chat off, `read` is an error.
 
 ### `traffic` (token)
 
-`traffic --json [--after <seq>] [--limit N] --panel-token T`:
+`traffic --json [--after <seq>] [--limit N] --read-token T`:
 
 ```json
 {"available": true, "reason": "", "cursor": 1234,
@@ -247,16 +270,19 @@ read as an option. It:
 ### `install-mod`
 
 `install-mod [--check] [--json]` links `<herdr home>/mods/chat` to `<home>/core/herdr/chat`, with
-`attention.py`'s rules: it never replaces a link or folder that is not a chat mod (a link to another
-checkout's chat mod is replaced), it sets the link's time so Herdr reloads the mod, and it makes the
-panel token. It writes the `cos-home` pointer only when there is none. The Attention panel reads
-that pointer too, so when it names another home, or the Attention panel runs from another home,
-`install-mod` refuses and changes nothing. It runs only in a manager's home, and only when asked:
-nothing installs the mod by itself except the demo window.
+`attention.py`'s rules: it never replaces a link or folder that is not a chat mod (a link to
+another checkout's chat mod is replaced), it sets the link's time so Herdr reloads the mod, and it
+makes the panel token and the read token. It records this Herdr home as the window's in the
+manager's home (see "The owner proof"). It writes the `cos-home` pointer only when there is none.
+The Attention panel reads that pointer too, so when it names another home, or the Attention panel
+runs from another home, `install-mod` refuses and changes nothing. It runs only in a manager's
+home, and only when asked: nothing installs the mod by itself except the demo window.
 
 It answers `{"link", "target", "changed"}`. With `--check` it changes nothing and answers
-`{"link", "target", "installed", "ours", "pointer_problem", "enabled", "ok"}`, exiting 1 unless
-everything is right, chat being on included.
+`{"link", "target", "installed", "ours", "pointer_problem", "owner_problem", "enabled", "ok"}`,
+exiting 1 unless everything is right, chat being on included. `owner_problem` says, in plain
+words, why the window's secrets wouldn't count (no Herdr home recorded, another one recorded, or
+the read token missing), `""` when they would.
 
 ## What the window shows
 
@@ -277,14 +303,21 @@ once and never retries), the team rail, the inbox rail (clicking an item opens i
 traffic rail (hidden with its reason when unavailable).
 
 - **Cards.** An option is answered through `attention.py show`, then `attention.py answer <id>
-  --data {"choice": ...} --panel-token=T`, as the Attention panel does. An item that runs a command
-  when approved, one that asks questions, and one that needs a written answer are answered in the
-  Attention panel, where the command and the questions are shown; so is any answer when the token
-  is missing.
+  --data {"choice": ...} --panel-token=T`, as the Attention panel does. A permission prompt
+  (relayed from Claude Code, or a pi permission request) and an item that runs a command when
+  approved get no buttons, here or where an agent placed the item with `show`: a card doesn't show
+  the call it would approve, and its title and text are the agent's own words. The window checks
+  `attention.py show` again before any answer and refuses those. An item that asks questions and
+  one that needs a written answer are answered in the Attention panel too; so is any answer when
+  the panel's token is missing.
+- **Hub rows.** A `send` the hub refused is drawn as "not sent: the hub refused it" (or "denied");
+  the blocks of a refused `show` leave the reply for a failed step in its trace.
 - **Files.** A file block offers **Copy path** and **Open folder** (its folder, never the file), so a
   click never runs a file an agent named.
-- **Refresh.** The window watches the read's `folder` and the Attention queue's folder. While it
-  is visible it reads the shown thread every 5 seconds when its folder isn't watched, and every 30
+- **Refresh.** The window watches the read's `folder` and the Attention queue's folder. A change
+  in the record's folder reads the thread again after a pause of one second (a burst of writes is
+  one read), and only while that thread is the one shown and the window is visible. While it is
+  visible it reads the shown thread every 5 seconds when its folder isn't watched, and every 30
   seconds it reads the shown thread and the thread list again, the inbox when its folder isn't
   watched, and the traffic while the side panel is open. It keeps each thread's cursor between
   reads.
@@ -297,7 +330,7 @@ traffic rail (hidden with its reason when unavailable).
 | `say` refused | The reason, and the draft stays in the composer |
 | No readable record | "Running, but its conversation can't be read: no transcript was found." |
 | Traffic unavailable | The traffic rail is hidden, with its reason |
-| Detail `clean` (no token) | "Tool details and hub message bodies are hidden: the panel's token is missing." |
+| Detail `none` (no read token) | "The conversation is hidden: the window's read token is missing. Run core/bin/chat.py install-mod in your manager home." |
 
 ## What is not built
 
@@ -322,41 +355,53 @@ without opening a window. Nothing here starts an agent or touches a live Herdr w
 
 - **Foundation** (switch, blocks, `show`, the CLI's entry):
   `T core/tests/test_chat_blocks.py core/tests/test_chat_show.py core/tests/test_contract.py`.
-  Every block type is accepted, every limit is refused with a message naming the block, the tool is
+  Every block type is accepted, every limit is refused with a message naming the block (an integer
+  too large for a float included), lone surrogates and bidi overrides are stripped, the tool is
   absent with chat off and present with it on (`core/tests/golden/chat.json`), and every command
   file is listed by `chat.py --help`. `git diff --stat 4bfef49 -- core/tests/golden/hub-tools.json`
   prints nothing. `python3 core/bin/chat.py --home <a home with [chat] enabled = true> version --json`
   prints `{"version": 1, "enabled": true}`.
-- **Read side** (`threads`, `read`, `traffic`):
-  `T core/tests/test_chat_read.py core/tests/test_chat_threads.py`. The reader runs over a Claude
-  Code record and a pi record in `core/tests/chat_read/` and the events match the expected JSON
-  there, in full and in clean detail; `--after` returns only the new events; a changed session gives
-  `reset`; without a token no planted marker (tool arguments, hub bodies) appears; `threads` against
-  a stand-in Herdr lists the manager and each initiative, running or not; `traffic` reads a fixture
-  bus log and is unavailable without one. A thread id never resolves to a worker, another
-  initiative's agent, or an agent outside this home's place, and a record of another session or
-  folder is refused.
+- **Read side** (`threads`, `read`, `traffic`): `T core/tests/test_chat_read.py
+  core/tests/test_chat_threads.py`. The reader runs over a Claude Code record and a pi record in
+  `core/tests/chat_read/` and the events match the expected JSON there (the Claude Code record
+  includes a `send` the hub refused, a `show` whose text holds a lone surrogate, and a `show` with a
+  value too large for a float, which reads as a step); `--after` returns only the new events; a
+  changed session gives `reset`; without the read token, or with a wrong one or the panel's, a read
+  gives the state only (no events, no items, no marker); a read token in a folder `HERDR_APP_HOME`
+  names never counts, nor does any without `install-mod`'s record; `threads` against a stand-in
+  Herdr lists the manager and each initiative, running or not; `traffic` reads a fixture bus log and
+  is unavailable without one or without the read token (a made-up one in another folder included). A
+  thread id never resolves to a worker, another initiative's agent, or an agent outside this home's
+  place, and a record of another session or folder is refused.
 - **Write side** (`say`, `install-mod`): `T core/tests/test_chat_say.py core/tests/test_chat_install.py`.
   `say` with a valid token sends exactly one `send` to the right terminal with the cleaned text.
   Each refusal (no token, wrong token, chat off, not running, empty, too long, more than one
-  terminal, blocked, Herdr refusal) sends nothing and names its reason. `install-mod` links, is
-  idempotent and leaves a foreign link or folder alone.
+  terminal, blocked, Herdr refusal) sends nothing and names its reason, and so does a panel token,
+  made up or real, offered from a place whose Herdr home isn't the recorded one, or with no record.
+  `install-mod` links, makes both tokens (mode 600, different), records the Herdr home, is
+  idempotent and leaves a foreign link or folder alone; `--check` names an `owner_problem`.
 - **Window**: `herdr-app check core/herdr/chat`, `herdr-app check core/demo/herdr/tour`, then
   `T core/tests/test_chat_mod.py core/tests/test_demo_window.py`. The window runs under Node
   (`core/tests/chat_mod/harness.mjs`) against CLI answers in `core/tests/chat_mod/fixtures/`: it
   draws every event type and every block type, the composer makes one `say` call, an Attention
-  option makes the `attention.py` calls, and the off, unlinked, other-release, not-running, blocked
-  and refused states each show their sentence. The scripted source and the tour's button still work.
+  option makes the `attention.py` calls, and the off, unlinked, other-release, not-running, blocked,
+  refused and hidden (no read token) states each show their sentence. Reads and traffic carry the
+  read token and never the panel's. A relayed prompt and a pi request get no buttons, as a card or
+  placed with `show`, and a click on a card that turns out to be one is refused after
+  `attention.py show`. A refused `send` is drawn "not sent" and a refused `show` draws no blocks.
+  The scripted source and the tour's button still work.
 - **Docs**: `python3 core/bin/chat.py --help` lists every command this file describes (`version`,
   `threads`, `read`, `traffic`, `say`, `install-mod`).
 - **Integration**: `T core/tests/test_chat_e2e.py` builds a fixture home (chat on, a manager on
-  Claude Code and shop's initiative manager on pi, with the records above, two Attention items and
-  a bus log) and a stand-in `hc` and `herdr-app` that only answer from a file and log every call.
-  The window's live source then runs the real `chat.py` and `attention.py` in it: it draws what
-  `chat.py read` returns, watches the record's folder, reads the other thread's own record, answers
-  a card through `attention.py` with the token, and its composer's message reaches the one terminal
-  as `hc send t2 <cleaned text>`. Then the whole suite (`T core/tests`), the quality check
-  (`python3 tools/quality/check.py --base 4bfef49`), and `herdr-app check core/herdr/attention`.
+  Claude Code and shop's initiative manager on pi, with the records above, two Attention items and a
+  bus log) and a stand-in `hc` and `herdr-app` that only answer from a file and log every call. The
+  window's live source then runs the real `chat.py` and `attention.py` in it: it draws what `chat.py
+  read` returns (the record's lone surrogate stripped, so the read prints; the refused `send` marked
+  "not sent"), watches the record's folder, reads the other thread's own record, answers a card
+  through `attention.py` with the token, never answers a relayed Claude Code prompt (no button, no
+  `attention.py answer`, no verdict file), and its composer's message reaches the one terminal as
+  `hc send t2 <cleaned text>`. Then the whole suite (`T core/tests`), the quality check (`python3
+  tools/quality/check.py --base 4bfef49`), and `herdr-app check core/herdr/attention`.
 
 A test that cannot fail is not a check: for at least one test per package, break the code it
 covers, see the test fail, and restore it.

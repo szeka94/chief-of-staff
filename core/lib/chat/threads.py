@@ -17,7 +17,6 @@ import hub
 import initiative as ini_lib
 from herdr import HerdrError
 from hub import Agent, Directory
-from place import Place
 
 MANAGER = "manager"
 ITEM_TEXT = ("id", "kind", "initiative", "title", "about", "decide", "recommendation")
@@ -80,11 +79,6 @@ def session_of(agent: Agent, spool: Path) -> str:
     return agent.session
 
 
-def is_owner(at: Place, token: str) -> bool:
-    """The caller showed the panel's token (attention.panel_ok, in this place's Herdr home)."""
-    return attention.panel_ok(token, at.herdr_home / attention.TOKEN)
-
-
 def raised_here(thread: Thread, item: dict[str, object]) -> bool:
     """An item this thread's agent raised: in its role and scope, or in its live session."""
     session = thread.agent.session if thread.agent is not None else ""
@@ -100,6 +94,9 @@ def card(item: dict[str, object]) -> dict[str, object]:
     out: dict[str, object] = {k: str(item.get(k) or "") for k in ITEM_TEXT}
     out.update({k: item[k] if isinstance(item.get(k), list) else [] for k in ITEM_LISTS})
     out["relay"] = bool(item.get("relay"))
+    # A permission prompt (relayed from Claude Code, or a pi request) or an item that runs a command
+    # when approved is answered only in the Attention panel, where the call is shown.
+    out["panel_only"] = bool(item.get("relay") or item.get("policy_request") or item.get("action"))
     return out
 
 

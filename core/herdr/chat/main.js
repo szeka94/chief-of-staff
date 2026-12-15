@@ -335,7 +335,7 @@ export default class Chat extends View {
             .child("Reply")))));
   }
 
-  // A hub message this agent sent (its `send` call): one compact row.
+  // A hub message this agent sent (its `send` call): one compact row, saying so when it wasn't sent.
   out(m, t) {
     const who = this.source.describe({ agent: m.to });
     return h_flex().id(`msg-${m.id}`).w_full().max_w(COLUMN).gap(7).items_center().pl(34).text_size(11.5)
@@ -344,6 +344,7 @@ export default class Chat extends View {
       .child(div().flex_none().child(`to ${who.name}`))
       .when(Boolean(m.kind), (el) => el.child(pill(t, m.kind, t.dim)))
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(m.title))
+      .when(Boolean(m.failed), (el) => el.child(div().flex_none().text_color(t.blocked).child(m.failed)))
       .child(div().flex_none().text_size(10.5).child(clock(m.at)));
   }
 

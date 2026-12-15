@@ -8,12 +8,15 @@ from __future__ import annotations
 
 import gzip
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from chat import owner
 from test_chat_read import FIXTURES, MGR, SHOP, WORKER, Home, Window, agent
 
 
@@ -74,7 +77,7 @@ class Threads(Home):
         shop = self.read("shop")
         self.assertEqual((shop["state"], shop["events"]), ("stopped", []))  # t3 runs in shop's space
         for name in ("t3", "t4", "worker", "../manager", WORKER):
-            code, out = self.chat("read", name, "--panel-token", self.token)
+            code, out = self.chat("read", name, "--read-token", self.token)
             self.assertEqual(code, 1)
             self.assertIn("no thread", out["error"])
 
@@ -131,17 +134,17 @@ class Threads(Home):
         self.assertEqual(self.read("manager")["state"], "running")
 
     def read_in(self, home: Path, thread: str) -> dict:
-        code, out = self.chat("read", thread, "--panel-token", self.token, home=home)
+        code, out = self.chat("read", thread, "--read-token", self.read_token(home), home=home)
         self.assertEqual(code, 0, out)
         return out
 
     def test_chat_off_reads_nothing(self) -> None:
         (self.home / "manager.toml").write_text("[chat]\nenabled = false\n", encoding="utf-8")
         self.assertEqual(self.chat("threads"), (0, {"enabled": False, "threads": [], "team": []}))
-        code, out = self.chat("read", "manager", "--panel-token", self.token)
+        code, out = self.chat("read", "manager", "--read-token", self.token)
         self.assertEqual(code, 1)
         self.assertIn("chat is off", out["error"])
-        _, out = self.chat("traffic", "--panel-token", self.token)
+        _, out = self.chat("traffic", "--read-token", self.token)
         self.assertEqual((out["available"], out["messages"]), (False, []))
         self.assertIn("chat is off", out["reason"])
 
@@ -163,7 +166,7 @@ class Traffic(Home):
             packed.write((FIXTURES / "bus-2026-10.jsonl").read_bytes())
 
     def traffic(self, *argv: str, token: bool = True) -> dict:
-        code, out = self.chat("traffic", *argv, *(("--panel-token", self.token) if token else ()))
+        code, out = self.chat("traffic", *argv, *(("--read-token", self.token) if token else ()))
         self.assertEqual(code, 0, out)
         return out
 
@@ -219,11 +222,19 @@ class Traffic(Home):
         self.assertEqual(self.traffic("--after", "6")["messages"], [])
 
     def test_unavailable_without_the_token_or_a_log(self) -> None:
-        for argv in ((), ("--panel-token", "wrong")):
-            out = self.traffic(*argv, token=False)
+        made_up = self.home.parent / "made-up"
+        made_up.mkdir()
+        (made_up / owner.READ_FILE).write_text("made-up\n", encoding="utf-8")
+        for argv, env in (
+            ((), {}),
+            (("--read-token", "wrong"), {}),
+            (("--read-token", "made-up"), {"HERDR_APP_HOME": str(made_up)}),
+        ):
+            with patch.dict(os.environ, env):
+                out = self.traffic(*argv, token=False)
             self.assertEqual((out["available"], out["messages"]), (False, []))
             self.assertIn("token", out["reason"])
-        shutil.rmtree(self.home / ".signals")
+        shutil.rmtree(self.log.parent)
         out = self.traffic()
         self.assertFalse(out["available"])
         self.assertIn("no bus log", out["reason"])

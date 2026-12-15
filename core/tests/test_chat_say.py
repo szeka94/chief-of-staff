@@ -20,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import attention
 import hub
+from chat import owner
 from chat import say as chat_say
 from test_cos import FakeHerdr
 
@@ -161,9 +162,14 @@ class Say(Home):
 
 
 class Command(Home):
-    """The command, in process: the stand-in Herdr is the one built for this home's place."""
+    """The command, in process: the stand-in Herdr is the one built for this home's place, whose
+    Herdr home install-mod recorded."""
 
-    def chat(self, *argv: str) -> tuple[int, dict[str, object]]:
+    def setUp(self) -> None:
+        super().setUp()
+        owner.record(self.home, self.herdr_home)
+
+    def chat(self, *argv: str, herdr_home: Path | None = None) -> tuple[int, dict[str, object]]:
         places = []
 
         def window(at: object) -> FakeHerdr:
@@ -172,7 +178,7 @@ class Command(Home):
 
         out = io.StringIO()
         with (
-            mock.patch.dict(os.environ, {"HERDR_APP_HOME": str(self.herdr_home)}),
+            mock.patch.dict(os.environ, {"HERDR_APP_HOME": str(herdr_home or self.herdr_home)}),
             mock.patch("chat.commands.say.Herdr", window),
             redirect_stdout(out),
         ):
@@ -198,6 +204,23 @@ class Command(Home):
         code, said = self.chat("say", "blog", "--text", "hi", "--panel-token", self.token, "--json")
         self.assertEqual((code, said["sent"]), (1, False))
         self.assertIn("not running", str(said["reason"]))
+        self.assertEqual(self.herdr.sent, [])
+
+    def test_a_token_file_in_another_folder_never_counts(self) -> None:
+        made_up = self.home.parent / "made-up"
+        made_up.mkdir()
+        (made_up / attention.TOKEN).write_text("made-up\n", encoding="utf-8")
+        for token in ("made-up", self.token):
+            code, said = self.chat("say", "shop", "--text=hi", "--panel-token", token, "--json", herdr_home=made_up)
+            self.assertEqual((code, said["sent"]), (1, False))
+            self.assertIn(
+                "only the chat window may type into an agent's terminal: this runs for the Herdr home",
+                str(said["reason"]),
+            )
+        (self.home / owner.RECORD).unlink()  # install-mod never ran
+        code, said = self.chat("say", "shop", "--text=hi", "--panel-token", self.token, "--json")
+        self.assertEqual(code, 1)
+        self.assertIn("no Herdr home recorded for the chat window", str(said["reason"]))
         self.assertEqual(self.herdr.sent, [])
 
     def test_the_caller_names_the_thread_and_nothing_else(self) -> None:

@@ -1,4 +1,9 @@
-"""One thread's timeline: its live session's events after a cursor, and its open Attention items."""
+"""One thread's timeline: its live session's events after a cursor, and its open Attention items.
+
+The conversation is the owner's: without the window's read token (chat/owner.py) a read gives the
+thread's state and nothing of what was said or raised in it, so no agent reads through it more than
+the hub's own `read_agent` lets it.
+"""
 
 from __future__ import annotations
 
@@ -10,21 +15,21 @@ import agent_read
 import attention
 import instance
 import paths
-from chat import reply, settings, threads, transcript
+from chat import owner, reply, settings, threads, transcript
 from chat.timeline import Timeline
 from herdr import Herdr
 
 NAME = "read"
-HELP = "a thread's events after a cursor (full detail only with the panel's token) and its open items"
+HELP = "a thread's events after a cursor and its open items (only with the window's read token)"
 LIMIT_MAX = 1000
 
 
 def arguments(parser: ArgumentParser) -> None:
-    """The thread, the cursor, how many events, and the panel's token."""
+    """The thread, the cursor, how many events, and the window's read token."""
     parser.add_argument("thread", help='"manager" or an initiative\'s name')
     parser.add_argument("--after", default="", help="the cursor a read returned (default: the newest events)")
     parser.add_argument("--limit", type=int, default=200, help=f"at most this many events, 1 to {LIMIT_MAX}")
-    parser.add_argument("--panel-token", default="", help="the panel's token: tool details and hub messages")
+    parser.add_argument("--read-token", default="", help="the window's read token: without it, the state only")
     parser.add_argument("--json", action="store_true", help="print a JSON record")
 
 
@@ -47,25 +52,28 @@ def run(args: Namespace, home: Path) -> int:
     if not settings.enabled(home):
         raise ValueError("chat is off ([chat] enabled = true in manager.toml turns it on)")
     at = instance.place_for(home)
-    full = threads.is_owner(at, args.panel_token)
+    full = owner.may_read(home, at.herdr_home, args.read_token)
     thread = threads.resolve(home, threads.directory(home, Herdr(at)), args.thread)
     queue = attention.queue_dir(home)
     out: dict[str, object] = {
         "thread": thread.id,
         "session": "",
-        "state": "stopped" if thread.agent is None else "no-transcript",
-        "detail": "full" if full else "clean",
+        # without the token the record isn't looked at: a live agent is only "running"
+        "state": "stopped" if thread.agent is None else "no-transcript" if full else "running",
+        "detail": "full" if full else "none",
         "cursor": args.after,
         "reset": False,
         "folder": "",
         "events": [],
         "attention": [
-            threads.card(i) for i in attention.items(queue) if "error" not in i and threads.raised_here(thread, i)
+            threads.card(i)
+            for i in (attention.items(queue) if full else [])
+            if "error" not in i and threads.raised_here(thread, i)
         ],
     }
-    record = _record(thread, at.hub_dir)
+    record = _record(thread, at.hub_dir) if full else None
     if record is not None:
-        make = partial(Timeline, record.app, full=full, check_item=threads.item_check(queue, thread))
+        make = partial(Timeline, record.app, check_item=threads.item_check(queue, thread))
         try:
             found = transcript.read(record, args.after, limit=args.limit, make=make)
         except (OSError, ValueError, TypeError, RuntimeError):

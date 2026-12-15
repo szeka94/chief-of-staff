@@ -17,7 +17,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 import attention
-from chat import install
+from chat import install, owner
 
 ROOT = Path(__file__).resolve().parents[2]
 _spec = spec_from_file_location("chat_cli_install", ROOT / "core" / "bin" / "chat.py")
@@ -39,12 +39,15 @@ class Home(unittest.TestCase):
         self.link = self.herdr / "mods" / "chat"
         self.pointer = self.herdr / attention.MOD_POINTER
         self.token = self.herdr / attention.TOKEN
+        self.read_token = self.herdr / owner.READ_FILE
+        self.record = self.home / owner.RECORD
 
     def state(self) -> tuple[object, ...]:
         """Everything install may touch, to show a refusal changed nothing."""
         link = os.readlink(self.link) if self.link.is_symlink() else self.link.is_dir()
         pointer = self.pointer.read_text(encoding="utf-8") if self.pointer.exists() else None
-        return link, pointer, self.token.exists()
+        recorded = self.record.read_text(encoding="utf-8") if self.record.exists() else None
+        return link, pointer, self.token.exists(), self.read_token.exists(), recorded
 
     def refused(self, why: str) -> None:
         before = self.state()
@@ -54,20 +57,23 @@ class Home(unittest.TestCase):
 
 
 class Install(Home):
-    def test_it_links_the_mod_writes_the_pointer_and_makes_the_token(self) -> None:
+    def test_it_links_the_mod_writes_the_pointer_and_makes_the_tokens(self) -> None:
         done = install.install(self.home, self.herdr)
         self.assertEqual(done, {"link": str(self.link), "target": str(self.mod), "changed": True})
         self.assertEqual(self.link.readlink(), self.mod)
         self.assertEqual(self.pointer.read_text(encoding="utf-8"), f"{self.home}\n")
         self.assertTrue(self.token.is_file())
         self.assertEqual(self.token.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.read_token.stat().st_mode & 0o777, 0o600)
+        self.assertNotEqual(self.read_token.read_text(encoding="utf-8"), self.token.read_text(encoding="utf-8"))
+        self.assertEqual(self.record.read_text(encoding="utf-8"), f"{self.herdr.resolve()}\n")  # the window's
 
     def test_it_is_idempotent(self) -> None:
         install.install(self.home, self.herdr)
-        before = self.state(), self.token.stat().st_mtime_ns
+        before = self.state(), self.token.stat().st_mtime_ns, self.read_token.stat().st_mtime_ns
         done = install.install(self.home, self.herdr)
         self.assertFalse(done["changed"])
-        self.assertEqual((self.state(), self.token.stat().st_mtime_ns), before)
+        self.assertEqual((self.state(), self.token.stat().st_mtime_ns, self.read_token.stat().st_mtime_ns), before)
 
     def test_another_checkouts_chat_mod_is_replaced(self) -> None:
         self.link.parent.mkdir()
@@ -119,7 +125,7 @@ class Install(Home):
     def test_check_changes_nothing_and_says_how_it_is(self) -> None:
         before = install.check(self.home, self.herdr)
         self.assertEqual((before["installed"], before["ours"], before["ok"]), (False, False, False))
-        self.assertEqual(self.state(), (False, None, False))
+        self.assertEqual(self.state(), (False, None, False, False, None))
         install.install(self.home, self.herdr)
         self.assertEqual(
             install.check(self.home, self.herdr),
@@ -129,10 +135,22 @@ class Install(Home):
                 "installed": True,
                 "ours": True,
                 "pointer_problem": "",
+                "owner_problem": "",
                 "enabled": True,
                 "ok": True,
             },
         )
+        self.read_token.unlink()
+        self.assertEqual(
+            install.check(self.home, self.herdr)["owner_problem"],
+            "the window's read token is missing: run core/bin/chat.py install-mod",
+        )
+        other = self.root / "other-herdr"
+        other.mkdir()
+        found = install.check(self.home, other)
+        self.assertIn(f"this runs for the Herdr home {other}, not the chat window's", found["owner_problem"])
+        self.assertFalse(found["ok"])
+        install.install(self.home, self.herdr)
         (self.home / "manager.toml").write_text("", encoding="utf-8")
         self.assertEqual(install.check(self.home, self.herdr)["ok"], False)
 

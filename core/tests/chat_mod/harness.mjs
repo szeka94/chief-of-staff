@@ -21,8 +21,10 @@ globalThis.window = { paint_path: () => element() };     // blocks.js paints its
 const ROOT = new URL("../../../", import.meta.url);
 const FIXTURES = new URL("fixtures/", import.meta.url);
 const HOME = "/srv/cos-home";
-// The panel token's file name in Herdr's home: attention.py's TOKEN, the one place it is defined.
+// The two secrets' file names in Herdr's home, from the one place each is defined: the panel's token
+// (attention.py TOKEN) and the window's read token (chat/owner.py READ_FILE).
 const TOKEN = /^TOKEN = "([^"]+)"/m.exec(readFileSync(new URL("core/lib/attention.py", ROOT), "utf8"))[1];
+const READ_TOKEN = /^READ_FILE = "([^"]+)"/m.exec(readFileSync(new URL("core/lib/chat/owner.py", ROOT), "utf8"))[1];
 
 const errors = [];
 process.on("unhandledRejection", (e) => errors.push(`unhandled: ${e?.message ?? e}`));
@@ -145,10 +147,11 @@ function fixtureCli(replies = {}) {
   };
 }
 
-async function start({ props = {}, replies = {}, linked = true, token = true }) {
+async function start({ props = {}, replies = {}, linked = true, token = true, readToken = true }) {
   world.props = props;
   if (linked) world.files["/herdr/cos-home"] = `${HOME}\n`;
   if (token) world.files[`/herdr/${TOKEN}`] = "tok\n";
+  if (readToken) world.files[`/herdr/${READ_TOKEN}`] = "rtok\n";
   world.cli = fixtureCli(replies);
   const { default: Chat } = await import(new URL("core/herdr/chat/main.js", ROOT).href);
   const view = new Chat();
@@ -176,7 +179,11 @@ function type(view, text) {
 
 const SCENARIOS = {
   async live(v) { await press(v, "trace-e-3"); },
-  async clean() {},
+  async hidden() {},
+  async relay() {},
+  async "answer-relay"(v) { await press(v, "card-shop-12-o-0"); },
+  async "answer-policy"(v) { await press(v, "card-shop-12-o-0"); },
+  async refused() {},
   async incremental(v) { v.source.read("manager", asyncCx()); await idle(); },
   async reset(v) {
     world.cli = fixtureCli({ read: (args) => ok(fixture(args.includes("--after") ? "read-manager-reset" : "read-manager")) });
@@ -209,11 +216,45 @@ const SCENARIOS = {
   async real() {},
   async "real-shop"(v) { await press(v, "thread-shop"); },
   async "real-answer"(v) { await press(v, "card-manager.price-check-o-0"); },
+  async "real-relay"(v) {      // a relayed prompt's card has no buttons; a stale click is refused all the same
+    const card = v.source.cards().find((c) => c.relay);
+    if (card) oneCall((cx) => v.source.answer(card, "Allow", cx));
+    await idle();
+  },
   async "real-say"(v) { await press(v, "thread-shop"); type(v, "Ship it\u0007 today"); await press(v, "chat-send"); },
 };
 
+// A relayed Claude Code prompt and a pi permission request, as `read` gives their cards and
+// attention.py list their items; the agent also placed the prompt in its reply with `show`.
+const PROMPT = { id: "manager.permission-abcde", kind: "approve", initiative: "", title: "Allow Bash: Tidy the build folder",
+  about: "Claude Code in the manager stopped at a permission prompt and asks you.",
+  decide: "Let it run exactly the call below, once?", recommendation: "", options: ["Allow", "Deny"], questions: [] };
+const PI_REQUEST = { id: "shop.policy-r1", kind: "approve", initiative: "shop", title: "shop: an agent wants to push",
+  about: "It needs this to continue.", decide: "Allow this action once?", recommendation: "",
+  options: ["Allow once", "Not yet"], questions: [] };
+const RELAY_READ = { ...fixture("read-shop"), thread: "manager",
+  events: [{ id: "1", at: "", type: "assistant", text: "Please allow it: it only tidies up." },
+    { id: "2", at: "", type: "blocks", call: "c1", blocks: [{ type: "attention", id: PROMPT.id }] }],
+  attention: [{ ...PROMPT, relay: true, panel_only: true }, { ...PI_REQUEST, relay: false, panel_only: true }] };
+const RELAY_LIST = { ...fixture("attention-list"), items: [{ ...PROMPT, role: "manager", relay: { request_id: "abcde", pid: 7 } },
+  { ...PI_REQUEST, role: "initiative-manager", policy_request: { id: "r1", call: "c" } }] };
+// A `send` and a `show` the hub refused: neither reached anyone.
+const REFUSED_READ = { ...fixture("read-shop"), thread: "manager",
+  events: [{ id: "1", at: "", type: "hub_out", call: "c1", to: "t9", kind: "task", title: "Draft the launch post" },
+    { id: "2", at: "", type: "step_result", call: "c1", status: "error", why: "" },
+    { id: "3", at: "", type: "assistant", text: "Here it is." },
+    { id: "4", at: "", type: "blocks", call: "c2", blocks: [{ type: "md", text: "MARKER-NOT-SHOWN" }] },
+    { id: "5", at: "", type: "step_result", call: "c2", status: "error", why: "" },
+    { id: "6", at: "", type: "hub_out", call: "c3", to: "t3a1", kind: "task", title: "Check the prices" },
+    { id: "7", at: "", type: "step_result", call: "c3", status: "ok", why: "" }] };
+
 const SETUP = {
-  clean: { replies: { read: () => ok(fixture("read-manager-clean")) } },
+  hidden: { replies: { read: () => ok({ ...fixture("read-shop"), thread: "manager", detail: "none", session: "", cursor: "",
+    folder: "", events: [], attention: [] }) } },
+  relay: { replies: { read: () => ok(RELAY_READ), "attention list": RELAY_LIST } },
+  refused: { replies: { read: () => ok(REFUSED_READ) } },
+  "answer-relay": { replies: { "attention show": { ...fixture("show-shop-12"), relay: { request_id: "abcde", pid: 7 } } } },
+  "answer-policy": { replies: { "attention show": { ...fixture("show-shop-12"), policy_request: { id: "r1", call: "c" } } } },
   "say-refused": { replies: { say: () => refused({ sent: false,
     reason: "the owner has an unfinished draft in that terminal: nothing was typed" }) } },
   "answer-action": { replies: { "attention show": { ...fixture("show-shop-12"), action: { command: "gh pr merge 7" } } } },

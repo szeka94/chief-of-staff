@@ -1019,7 +1019,9 @@ it on; the design is `docs/design/chat.md`.
 2. **Link the mod** into Herdr, from the manager's home: `python3 core/bin/chat.py install-mod`
    (with `--check` it changes nothing and says what is wrong). It never replaces a folder or link
    of Herdr's that is not ours, and it leaves things alone when Herdr's Attention panel runs from
-   another home.
+   another home. It also makes the window's read token beside the panel's: add it to the deny
+   rules of section "The token, and its limits" in `docs/design/attention.md`
+   (`cos-chat-read-token`), so agents can't read your conversations through the CLI.
 3. **Open it** from the command palette ("Chat with the manager and initiative managers"; the same
    entry closes it). Pick Manager or an initiative on the left.
 
@@ -1027,8 +1029,8 @@ What you will see: a thread that is not running says so ("start it from its spac
 waiting on a prompt in its terminal says so and has an **Open terminal** button; if a message
 cannot be sent (a dialog is open, or you have an unfinished draft in that terminal) the window
 says why and keeps your text. A decision an agent raised shows as a card in its thread: pick an
-option there, or, when it asks questions or runs a command once approved, answer it in the
-Attention panel. A file an agent shows offers its path and its folder, never to open the file.
+option there, or, when it asks questions, runs a command once approved, or is a permission
+prompt, answer it in the Attention panel, where the call is shown. A file an agent shows offers its path and its folder, never to open the file.
 Chat with it off, or with no home found, shows one sentence saying what is missing, never made-up
 data.
 
