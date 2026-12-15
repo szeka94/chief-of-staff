@@ -50,19 +50,23 @@ def _entries(path: Path) -> Iterator[tuple[int, dict[str, object]]]:
             yield seq, entry
 
 
+def _at(ts: object) -> str:
+    """The entry's time in UTC; "" when it has none, or one no clock can hold (the row still shows)."""
+    if not isinstance(ts, (int, float)) or isinstance(ts, bool):
+        return ""
+    try:
+        return datetime.fromtimestamp(ts, timezone.utc).isoformat(timespec="seconds")
+    except (OverflowError, OSError, ValueError):
+        return ""
+
+
 def _row(seq: int, entry: dict[str, object]) -> Message:
     sender = entry.get("from")
     if isinstance(sender, dict):  # message_log's: {id, role, initiative, session}
         sender = sender.get("id") or sender.get("role")
-    ts = entry.get("ts")
-    at = (
-        datetime.fromtimestamp(ts, timezone.utc).isoformat(timespec="seconds")
-        if isinstance(ts, (int, float)) and not isinstance(ts, bool)
-        else ""
-    )
     return {
         "seq": seq,
-        "at": at,
+        "at": _at(entry.get("ts")),
         "from": _short(sender, 80),
         "to": _short(entry.get("to"), 80),
         "kind": _short(entry.get("kind"), 40),

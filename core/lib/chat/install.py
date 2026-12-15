@@ -3,10 +3,12 @@
 `<herdr home>/mods/chat` becomes a link to `<home>/core/herdr/chat`. Like `attention.install_mod`,
 it never replaces a link or a folder that isn't a chat mod, and it makes the panel token. It also
 records this Herdr home in the manager's home and makes the read token there (chat/owner.py): the
-window's secrets count only in the Herdr home it was linked into. The
-`cos-home` pointer is the Attention panel's too, so it is written only when there is none and the
-Attention panel runs from this home; one naming another home is left alone, and so is the link.
-Nothing runs this by itself: the owner asks for it (`chat.py install-mod`).
+window's secrets count only in the Herdr home it was linked into. That record is written once: run
+from another Herdr home, install-mod refuses and changes nothing, and moving the window is the
+owner's (delete the record, then install again). The `cos-home` pointer is the Attention panel's
+too, so it is written only when there is none and the Attention panel runs from this home; one
+naming another home is left alone, and so is the link. Nothing runs this by itself: the owner asks
+for it (`chat.py install-mod`).
 """
 
 from __future__ import annotations
@@ -72,6 +74,7 @@ def install(home: Path, herdr: Path) -> dict[str, object]:
         raise ValueError(f"there is no Herdr home at {herdr}")
     if not mod.is_dir():
         raise ValueError(f"there is no chat mod at {mod}")
+    owner.recordable(home, herdr)  # before anything is written: a record for another Herdr home stops it
     current = link.readlink() if link.is_symlink() else None
     if current is not None and not current.as_posix().endswith(MOD_FOLDER.as_posix()):
         raise ValueError(f"{link} links to {current}, not a chat mod: left it alone")

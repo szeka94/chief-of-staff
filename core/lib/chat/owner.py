@@ -27,14 +27,47 @@ READ_FILE = "cos-chat-read-token"  # the read token, in Herdr's home beside atte
 RECORD = Path(".signals") / "chat-herdr-home"  # in the manager's home: per machine, never committed
 
 
+def _recorded(home: Path) -> Path | None:
+    """The Herdr home recorded for the window; None when there is no record; a ValueError when it is unreadable."""
+    path = home / RECORD
+    try:
+        text = path.read_text(encoding="utf-8").removesuffix("\n")
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError(f"{path} can't be read: {exc}") from None
+    if not text.startswith("/") or "\n" in text or "\r" in text or "\0" in text:
+        raise ValueError(f"{path} doesn't name one absolute folder")
+    return Path(text)
+
+
+def recordable(home: Path, herdr: Path) -> None:
+    """A ValueError unless `herdr` may be recorded: there is no record yet, or it names `herdr` already.
+
+    install-mod needs no token, so it never moves the record: a caller in another Herdr home would
+    make its own token files count. Moving the window is the owner's, by deleting the record.
+    """
+    path = home / RECORD
+    try:
+        recorded = _recorded(home)
+    except ValueError as exc:
+        raise ValueError(f"{exc}: delete it yourself, then run core/bin/chat.py install-mod again") from None
+    if recorded is not None and recorded != herdr.resolve():
+        raise ValueError(
+            f"the chat window is recorded for the Herdr home {recorded}, not {herdr.resolve()}: nothing was "
+            f"changed. To move it, delete {path} yourself, then run core/bin/chat.py install-mod again"
+        )
+
+
 def record(home: Path, herdr: Path) -> None:
-    """Remember `herdr` as the Herdr home the window runs in, and make its read token."""
+    """Remember `herdr` as the Herdr home the window runs in, and make its read token; never moves a record."""
+    recordable(home, herdr)
     text = str(herdr.resolve())
     if not text.startswith("/") or "\n" in text or "\r" in text or "\0" in text:
         raise ValueError("the chat window's Herdr home must be one absolute path")
     path = home / RECORD
     path.parent.mkdir(parents=True, exist_ok=True)
-    if not path.is_file() or path.read_text(encoding="utf-8") != f"{text}\n":
+    if not path.is_file():
         with tempfile.TemporaryDirectory(dir=path.parent) as folder:
             tmp = Path(folder) / path.name
             tmp.write_text(f"{text}\n", encoding="utf-8")
@@ -44,18 +77,12 @@ def record(home: Path, herdr: Path) -> None:
 
 def herdr_home(home: Path, caller: Path) -> Path:
     """The Herdr home install-mod recorded, when it is the caller's place's (`caller`) too; else a ValueError."""
-    path = home / RECORD
     try:
-        text = path.read_text(encoding="utf-8").removesuffix("\n")
-    except FileNotFoundError:
-        raise ValueError(
-            "this home has no Herdr home recorded for the chat window: run core/bin/chat.py install-mod"
-        ) from None
-    except (OSError, UnicodeDecodeError) as exc:
-        raise ValueError(f"{path} can't be read: {exc}") from None
-    if not text.startswith("/") or "\n" in text or "\r" in text or "\0" in text:
-        raise ValueError(f"{path} must name one absolute folder: run core/bin/chat.py install-mod")
-    recorded = Path(text)
+        recorded = _recorded(home)
+    except ValueError as exc:
+        raise ValueError(f"{exc}: run core/bin/chat.py install-mod") from None
+    if recorded is None:
+        raise ValueError("this home has no Herdr home recorded for the chat window: run core/bin/chat.py install-mod")
     if caller.resolve() != recorded:
         raise ValueError(f"this runs for the Herdr home {caller}, not the chat window's ({recorded})")
     return recorded

@@ -106,6 +106,42 @@ class Install(Home):
         self.assertTrue(install.install(self.home, self.herdr)["changed"])
         self.assertEqual(self.pointer.read_text(encoding="utf-8"), f"{self.home}\n")
 
+    def test_the_recorded_herdr_home_is_never_moved(self) -> None:
+        install.install(self.home, self.herdr)
+        mine = self.state(), self.token.read_text(encoding="utf-8"), self.read_token.read_text(encoding="utf-8")
+        other = self.root / "other-herdr"
+        other.mkdir()
+        (other / owner.READ_FILE).write_text("made-up\n", encoding="utf-8")  # a caller's own token file
+        with self.assertRaisesRegex(ValueError, "is recorded for the Herdr home .*herdr, not .*other-herdr: nothing"):
+            install.install(self.home, other)
+        # nothing of the owner's moved, and nothing was written in the other folder
+        self.assertEqual(
+            (self.state(), self.token.read_text(encoding="utf-8"), self.read_token.read_text(encoding="utf-8")), mine
+        )
+        self.assertEqual(sorted(p.name for p in other.iterdir()), [owner.READ_FILE])
+        self.assertFalse(owner.may_read(self.home, other, "made-up"))
+        self.assertTrue(owner.may_read(self.home, self.herdr, self.read_token.read_text(encoding="utf-8")))
+        self.assertEqual(install.check(self.home, other)["ok"], False)
+        self.assertEqual(install.check(self.home, self.herdr)["owner_problem"], "")
+
+    def test_the_owner_moves_the_window_by_deleting_the_record(self) -> None:
+        install.install(self.home, self.herdr)
+        other = self.root / "other-herdr"
+        other.mkdir()
+        self.record.unlink()
+        install.install(self.home, other)
+        self.assertEqual(self.record.read_text(encoding="utf-8"), f"{other.resolve()}\n")
+        self.assertTrue((other / owner.READ_FILE).is_file())
+        with self.assertRaisesRegex(ValueError, "nothing was changed"):  # and the old one no longer installs
+            install.install(self.home, self.herdr)
+
+    def test_a_record_that_cant_be_understood_stops_the_install(self) -> None:
+        self.record.parent.mkdir(parents=True)
+        for bad in ("", "relative/folder\n", "/one\n/two\n"):
+            self.record.write_text(bad, encoding="utf-8")
+            self.refused("doesn't name one absolute folder: delete it yourself")
+            self.assertEqual(self.record.read_text(encoding="utf-8"), bad)
+
     def test_only_a_managers_home_with_the_mod_and_herdr(self) -> None:
         (self.home / "manager.toml").write_text(
             f'[instance]\nkind = "initiative"\ninitiative = "shop"\nparent = "{self.root}"\n', encoding="utf-8"

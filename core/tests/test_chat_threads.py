@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from chat import owner
@@ -238,6 +239,17 @@ class Traffic(Home):
         out = self.traffic()
         self.assertFalse(out["available"])
         self.assertIn("no bus log", out["reason"])
+
+    def test_a_time_no_clock_can_hold_leaves_the_row_without_one(self) -> None:
+        with (self.log / "2026-12.jsonl").open("a", encoding="utf-8") as f:
+            for seq, ts in ((7, "1e30"), (8, "-1e30"), (9, "Infinity"), (10, "NaN"), (11, '"soon"')):
+                row = '"seq": {}, "ts": {}, "from": "t1", "to": "manager", "kind": "report", "title": "Odd time {}"'
+                f.write('{"type": "message", ' + row.format(seq, ts, seq) + "}\n")
+        out = self.traffic("--after", "6")
+        self.assertEqual((out["available"], out["reason"], out["cursor"]), (True, "", 11))
+        self.assertEqual(
+            [(m["seq"], m["at"], m["title"]) for m in out["messages"]], [(n, "", f"Odd time {n}") for n in range(7, 12)]
+        )
 
     def test_a_broken_log_says_so(self) -> None:
         with (self.log / "2026-12.jsonl").open("a", encoding="utf-8") as f:

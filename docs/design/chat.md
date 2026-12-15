@@ -275,7 +275,13 @@ read as an option. It:
 `attention.py`'s rules: it never replaces a link or folder that is not a chat mod (a link to
 another checkout's chat mod is replaced), it sets the link's time so Herdr reloads the mod, and it
 makes the panel token and the read token. It records this Herdr home as the window's in the
-manager's home (see "The owner proof"). It writes the `cos-home` pointer only when there is none.
+manager's home (see "The owner proof"). That record is written once. `install-mod` needs no token,
+so run for another Herdr home it refuses before it links or writes anything, there or here: else a
+caller could point the record at a folder holding token files of its own. Moving the window is the
+owner's: delete `<home>/.signals/chat-herdr-home`, then run `install-mod` again. A record that
+can't be read or doesn't name one folder stops it the same way. (The first `install-mod` in a home
+is the one that counts, so run it yourself after switching chat on; a later one from elsewhere
+tells you which folder is recorded.) It writes the `cos-home` pointer only when there is none.
 The Attention panel reads that pointer too, so when it names another home, or the Attention panel
 runs from another home, `install-mod` refuses and changes nothing. It runs only in a manager's
 home, and only when asked: nothing installs the mod by itself except the demo window.
@@ -372,7 +378,8 @@ without opening a window. Nothing here starts an agent or touches a live Herdr w
   gives the state only (no events, no items, no marker); a read token in a folder `HERDR_APP_HOME`
   names never counts, nor does any without `install-mod`'s record; `threads` against a stand-in
   Herdr lists the manager and each initiative, running or not; `traffic` reads a fixture bus log and
-  is unavailable without one or without the read token (a made-up one in another folder included). A
+  is unavailable without one or without the read token (a made-up one in another folder included),
+  and an entry whose time no clock can hold is shown without a time. A
   thread id never resolves to a worker, another initiative's agent, or an agent outside this home's
   place, and a record of another session or folder is refused.
 - **Write side** (`say`, `install-mod`): `T core/tests/test_chat_say.py core/tests/test_chat_install.py`.
@@ -381,7 +388,9 @@ without opening a window. Nothing here starts an agent or touches a live Herdr w
   terminal, blocked, Herdr refusal) sends nothing and names its reason, and so does a panel token,
   made up or real, offered from a place whose Herdr home isn't the recorded one, or with no record.
   `install-mod` links, makes both tokens (mode 600, different), records the Herdr home, is
-  idempotent and leaves a foreign link or folder alone; `--check` names an `owner_problem`.
+  idempotent and leaves a foreign link or folder alone; `--check` names an `owner_problem`. Run for
+  another Herdr home than the recorded one it refuses, and the record, both tokens, the link and
+  the other folder are as they were; after the owner deletes the record it installs there.
 - **Window**: `herdr-app check core/herdr/chat`, `herdr-app check core/demo/herdr/tour`, then
   `T core/tests/test_chat_mod.py core/tests/test_demo_window.py`. The window runs under Node
   (`core/tests/chat_mod/harness.mjs`) against CLI answers in `core/tests/chat_mod/fixtures/`: it
