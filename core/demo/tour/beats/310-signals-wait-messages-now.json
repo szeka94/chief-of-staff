@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "id": "310-signals-wait-messages-now",
+  "phase": "TH",
+  "title": "Messages arrive while signals wait",
+  "cue": [
+    {
+      "op": "release_feed",
+      "keys": [
+        "pricing-wait"
+      ]
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 1
+    },
+    {
+      "op": "agent_cue",
+      "agent": "manager",
+      "name": "th-ping"
+    }
+  ],
+  "after": [
+    {
+      "check": "log_entry",
+      "entry_type": "delivery",
+      "contains": "\"event_id\": \"orders:pricing-wait\""
+    },
+    {
+      "check": "push",
+      "agent": "im.shop",
+      "kind": "fyi",
+      "contains": "Pricing note arrives now.",
+      "count": 1
+    },
+    {
+      "check": "push",
+      "agent": "im.shop",
+      "kind": "signals",
+      "contains": "orders:pricing-wait",
+      "count": 0
+    }
+  ],
+  "see": "Shop receives the pricing note immediately. The signal stays in the queue."
+}

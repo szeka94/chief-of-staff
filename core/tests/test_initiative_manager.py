@@ -288,11 +288,12 @@ class InitiativeWatchdogTest(Base):
             {"address": "t1", "agent": "claude-code", "state": "live", "status": "working", "cwd": str(repo)},
             {"address": "t2", "agent": "claude-code", "state": "live", "status": "idle", "cwd": str(repo)},
             {"address": "t3", "agent": "zsh", "state": "live", "cwd": str(self.shop)},
-            {"address": "t4", "agent": "claude-code", "state": "live", "status": "idle", "cwd": str(repo)},
+            {"address": "t4", "agent": "pi", "state": "live", "status": "idle", "cwd": str(repo)},
+            {"address": "t5", "agent": "pi", "state": "dead", "cwd": str(self.shop)},
         ]
         argv = {"t1": ["claude", "Read .manager/briefs/x.md and follow it."],
                 "t2": ["claude", "--add-dir", str(self.shop), "--settings", str(self.shop / "s.json")],
-                "t4": ["claude", f"--add-dir={blog}"]}
+                "t4": ["pi", f"--skill={blog}"]}
         fake.write_text("#!%s\nimport json, sys\n"
                         "if sys.argv[1] == 'ls':\n    print(json.dumps({'terminals': %r}))\n"
                         "else:\n    print(json.dumps({'foreground': {'argv': %r[sys.argv[2]]}}))\n"

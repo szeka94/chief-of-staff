@@ -1,0 +1,6 @@
+id = "loop-watch"
+question = "Have an initiative manager watch its recurring processes for stalls and unexpected stops?"
+why = "It can notice that a loop is waiting, stopped unexpectedly, or recovered without interrupting you for an intended stop."
+recommended = 'Yes: pick an initiative with its own manager. In initiatives/<i>/initiative.toml add a [loops.<process>] table per loop using core/templates/initiative.toml. Run cos check <i> from the manager home. Copy the loop section from core/templates/PLAYBOOK.md into the initiative manager’s sources/PLAYBOOK.md and let its watch reload. Leave the table out where you do not want the watch.'
+record_to = "initiatives/<i>/initiative.toml"
+done_when = "PYTHONPATH=core/lib python3 -c 'from pathlib import Path; from loops import configured; raise SystemExit(not any(configured(p.parent)[1] for p in Path(\"initiatives\").glob(\"*/initiative.toml\")))'"

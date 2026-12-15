@@ -22,10 +22,15 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import sys
 import tempfile
 import time
 from datetime import date
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+
+import paths
 
 TICKED = re.compile(r"^\s*- \[[xX]\] ")
 DONE_DATE = re.compile(r"✅ (\d{4}-\d{2}-\d{2})")
@@ -122,7 +127,7 @@ def main() -> None:
     ap.add_argument("--settle", type=float, default=0.0,
                     help="seconds to wait first, so an editor finishes saving (the file watchers use 2)")
     args = ap.parse_args()
-    home = Path(args.home or os.environ.get("MANAGER_HOME") or Path(os.path.abspath(__file__)).parents[2])
+    home = paths.home(explicit=args.home, called=__file__)
     if args.settle:
         time.sleep(args.settle)
     today = date.today().isoformat()

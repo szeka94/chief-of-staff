@@ -11,17 +11,22 @@ The first poll is a baseline: what is in the outboxes then was there before this
 be settled long since, so it is remembered, not made. It makes no lines of its own:
 initiative_report already brings the decision in. An entry it can't
 read is initiative_report's to report. It never changes the outbox.
+
+In log mode the source reads decision messages instead, with its own sequence position so a
+recipient reading the message cannot prevent the Attention item from being made.
 """
 
 from __future__ import annotations
 
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Optional
 
 import attention
 import dispatch
 import instance
+from hubtools.message_decisions import raise_decisions
 from watch import Signal, Source
 
 
@@ -34,12 +39,22 @@ class AttentionDecisions(Source):
         inst = instance.load(self.home)
         if inst.kind != "manager":
             return []
-        queue = attention.queue_dir(inst.home)
+        if instance.message_mode(inst.home) == "log":
+            memory["log_seq"] = raise_decisions(
+                inst.home, memory.get("log_seq", 0), datetime.now(timezone.utc).astimezone(),
+                herdr=self.herdr, spool=self.spool,
+            )
+            return []
+        self._poll_mailboxes(inst.home, memory)
+        return []
+
+    def _poll_mailboxes(self, home: Path, memory: dict) -> None:
+        queue = attention.queue_dir(home)
         now = time.time()
         first = "made" not in memory
         made = set(memory.get("made", []))
         names = set()
-        for name, folder in instance.initiative_managers(inst.home).items():
+        for name, folder in instance.initiative_managers(home).items():
             box = folder / "outbox"
             if not box.is_dir():
                 continue
@@ -56,13 +71,15 @@ class AttentionDecisions(Source):
                 made.add(key)
                 if first:
                     continue                    # baseline: from before this source, not news
-                try:
-                    meta = instance.read_entry(path, "outbox")
-                except (ValueError, UnicodeDecodeError):
-                    continue
-                if meta["kind"] == "decision":
-                    id = attention.from_decision(queue, path, name, meta)
-                    if id:
-                        dispatch.run(inst.home, queue, id, self.herdr, self.spool)
+                self._raise_mailbox_decision(home, queue, name, path)
         memory["made"] = sorted(made & names)
-        return []
+
+    def _raise_mailbox_decision(self, home: Path, queue: Path, name: str, path: Path) -> None:
+        try:
+            meta = instance.read_entry(path, "outbox")
+        except (ValueError, UnicodeDecodeError):
+            return
+        if meta["kind"] == "decision":
+            ident = attention.from_decision(queue, path, name, meta)
+            if ident:
+                dispatch.run(home, queue, ident, self.herdr, self.spool)

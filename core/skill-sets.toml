@@ -1,0 +1,9 @@
+# Core skills by role. The install may add named store skills in store/skills.toml.
+manager = ["*"]
+initiative-manager = [
+    "initiative-manager", "signals", "records", "open-agent",
+    "command-for-owner", "ask-owner", "attention-answer",
+]
+agent = []
+ticket-agent = []
+specialist = []

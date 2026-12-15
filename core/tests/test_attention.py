@@ -1274,6 +1274,10 @@ class Cli(unittest.TestCase):
         shown = json.loads(out)
         self.assertEqual((shown["body"], shown["preview"]), ("## Details\n\nThe numbers.", {}))
 
+    def test_an_ordinary_approval_accepts_a_pi_permission_key(self) -> None:
+        rc, out = self.run_cli("raise", stdin=json.dumps(item(key="pi-permission-review", initiative="manager")))
+        self.assertEqual((rc, json.loads(out)), (0, {"id": "manager.pi-permission-review", "new": True}))
+
     def test_list_is_in_the_sidebars_order(self) -> None:
         # The group with the newest item first, newest first within it: the order the panel goes
         # through, and moves on in when the item it shows is answered.

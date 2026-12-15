@@ -1,0 +1,63 @@
+# Development tools only. Nothing here is needed to run chief-of-staff: the code is standard library only.
+# The bar: a new file passes all of it; an old file may not get worse, and a line a change adds must be clean.
+# One command checks a change against the commit it started from: python3 tools/quality/check.py --base <commit>
+[tool.ruff]
+target-version = "py39"
+line-length = 120
+src = ["core/lib", "core/tests"]
+include = ["core/**/*.py", "bin/**/*.py", "tools/**/*.py", "chief_of_staff/**/*.py", "core/harness/pi/bin/claude", "core/demo/bin/claude"]
+extend-exclude = ["core/templates"]          # templates hold placeholders, not Python that parses
+
+[tool.ruff.lint]
+select = [
+  "E", "W", "F", "I", "B", "UP", "SIM", "C90", "N", "PL", "RUF", "ANN", "D", "S", "BLE", "T20", "ARG", "ERA",
+  "A", "C4", "DTZ", "ISC", "PIE", "RET", "TRY", "PERF", "FURB", "PTH", "FBT", "SLF", "TID", "INP", "G", "RSE",
+]
+ignore = [
+  "D203", "D213",      # the two docstring layouts the other pair replaces
+  "D401",              # docstrings say why, in plain words; not always an imperative
+  "D105", "D107",      # __init__ and magic methods are covered by the class docstring
+  "TRY003",            # a short message at the raise is the house style
+  "S603", "S607",      # subprocess with a list argv is how this code talks to git, Herdr and its own scripts
+  "INP001",            # core/lib is on sys.path as a folder of modules: no __init__.py at its root
+  "COM812", "ISC001",  # the formatter owns these
+]
+
+[tool.ruff.lint.per-file-ignores]
+"core/tests/**" = ["D", "ANN", "S101", "S105", "S106", "S108", "PLR2004", "PLR0913", "PLR0917", "SLF001", "ARG", "FBT", "INP001", "PLC0415", "E402", "PT", "PTH"]
+"core/bin/**" = ["T201", "E402"]             # a command prints; it puts core/lib on sys.path before importing
+"core/sources/**" = ["E402"]
+"core/bus-sources/**" = ["T201", "E402"]     # a source is a program that prints its events
+"core/demo/bin/**" = ["T201", "E402"]
+"core/harness/pi/bin/**" = ["T201", "E402"]
+"tools/**" = ["T201"]
+"chief_of_staff/**" = ["T201"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-args = 6
+max-positional-args = 4
+max-branches = 12
+max-returns = 6
+max-statements = 40
+max-nested-blocks = 4
+
+[tool.ruff.lint.pydocstyle]
+convention = "pep257"
+
+[tool.ruff.lint.flake8-tidy-imports]
+ban-relative-imports = "parents"
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.mypy]
+python_version = "3.9"
+mypy_path = "core/lib"
+explicit_package_bases = true
+namespace_packages = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+pretty = false

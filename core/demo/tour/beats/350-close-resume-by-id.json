@@ -1,0 +1,64 @@
+{
+  "version": 1,
+  "id": "350-close-resume-by-id",
+  "phase": "TH",
+  "title": "Resume the same worker by id",
+  "cue": [
+    {
+      "op": "agent_cue",
+      "agent": "manager",
+      "name": "th-close-pricing"
+    },
+    {
+      "op": "agent_cue",
+      "agent": "manager",
+      "name": "th-resume-pricing"
+    },
+    {
+      "op": "agent_cue",
+      "agent": "agent.shop.pricing",
+      "name": "th-after-resume"
+    }
+  ],
+  "after": [
+    {
+      "check": "result",
+      "agent": "manager",
+      "tool": "close_agent",
+      "contains": "session id:",
+      "is_error": false
+    },
+    {
+      "check": "result",
+      "agent": "manager",
+      "tool": "open_agent",
+      "contains": "Resumed session:",
+      "is_error": false
+    },
+    {
+      "check": "result",
+      "agent": "agent.shop.pricing",
+      "tool": "list_agents",
+      "contains": "shop",
+      "is_error": false,
+      "count": 1
+    },
+    {
+      "check": "tabs",
+      "space": "shop",
+      "names": [
+        "manager",
+        "gate",
+        "pricing"
+      ]
+    },
+    {
+      "check": "push",
+      "agent": "im.shop",
+      "kind": "fyi",
+      "contains": "Back at the saved pricing step.",
+      "count": 1
+    }
+  ],
+  "see": "The manager closes the pricing worker and reopens its conversation by id. The worker uses a saved value without replaying its opening brief."
+}

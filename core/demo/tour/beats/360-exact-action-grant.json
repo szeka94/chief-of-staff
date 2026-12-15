@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "id": "360-exact-action-grant",
+  "phase": "TH",
+  "title": "Approve one exact command",
+  "cue": [
+    {
+      "op": "agent_cue",
+      "agent": "agent.shop.pricing",
+      "name": "th-raise-action"
+    },
+    {
+      "op": "owner_answer",
+      "title_contains": "Approve one pricing check",
+      "choice": "Yes"
+    },
+    {
+      "op": "agent_cue",
+      "agent": "agent.shop.pricing",
+      "name": "th-permission"
+    }
+  ],
+  "after": [
+    {
+      "check": "attention_item",
+      "state": "answered",
+      "contains": "Approve one pricing check"
+    },
+    {
+      "check": "gate",
+      "agent": "agent.shop.pricing",
+      "decision": "allow",
+      "count": 1
+    },
+    {
+      "check": "gate",
+      "agent": "agent.shop.pricing",
+      "decision": "ask",
+      "count": 2
+    },
+    {
+      "check": "attention_item",
+      "state": "open",
+      "contains": "printf shop-approved"
+    }
+  ],
+  "see": "Ann allows the displayed command once. A different command does not use the grant, and the exact command prompts again on its second try."
+}

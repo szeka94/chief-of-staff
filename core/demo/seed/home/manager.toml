@@ -1,0 +1,51 @@
+[instance]
+kind = "manager"
+initiative = ""
+parent = ""
+repo = ""
+initiative_silent_after = 12
+
+[machine]
+key = "__DEMO_KEY__"
+herdr_home = "__DEMO_DIR__/.herdr"
+
+[harness]
+initiative_manager = "claude"
+agent = "claude"
+
+[pi]
+model_initiative_manager = ""
+model_agent = ""
+model_light = ""
+adapter = ""
+user_skills = false
+escalate_after = 1
+
+[attention]
+action_grants = true
+dispatcher = "passthrough"
+relay = ["Bash(printf shop-*)", "Bash(gh pr merge *)"]
+
+[secrets]
+provider = "none"
+host = ""
+project_dir = ""
+env = ""
+access = "owner-session"
+login = ""
+
+[signals]
+engine = "bus"
+wait_urgent = 0
+wait_important = 2
+wait_info = 4
+pass_urgent = 3
+pass_important = 8
+pass_info = 9
+
+[hub]
+messages = "log"
+
+[cos]
+stop = "wind-down"
+stop_timeout = 8

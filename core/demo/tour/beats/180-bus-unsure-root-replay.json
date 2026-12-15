@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "id": "180-bus-unsure-root-replay",
+  "phase": "TB",
+  "title": "Test and replay a new rule",
+  "cue": [
+    {
+      "op": "release_feed",
+      "count": 1
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 1
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 3
+    },
+    {
+      "op": "agent_cue",
+      "agent": "manager",
+      "name": "bus-tree-replay"
+    },
+    {
+      "op": "release_feed",
+      "count": 1
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 1
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 3
+    }
+  ],
+  "after": [
+    {
+      "check": "push",
+      "agent": "manager",
+      "kind": "signals",
+      "contains": "feed_events:root · owner · unsure"
+    },
+    {
+      "check": "result",
+      "agent": "manager",
+      "tool": "cos-bus replay",
+      "contains": "\"old_leaf\": \"Unsure()\"",
+      "is_error": false
+    },
+    {
+      "check": "result",
+      "agent": "manager",
+      "tool": "cos-bus fixtures",
+      "contains": "9 fixtures",
+      "is_error": false
+    },
+    {
+      "check": "push",
+      "agent": "manager",
+      "kind": "signals",
+      "contains": "feed_events:replayed · owner] [tray_count]"
+    }
+  ],
+  "see": "The manager receives an unclassified tray count, replays a new rule, checks the fixtures and classifies the next count."
+}

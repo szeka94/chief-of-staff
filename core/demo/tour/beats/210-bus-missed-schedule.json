@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "id": "210-bus-missed-schedule",
+  "phase": "TB",
+  "title": "Wake after missed reviews",
+  "cue": [
+    {
+      "op": "advance_clock",
+      "seconds": 1209600
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 5
+    }
+  ],
+  "after": [
+    {
+      "check": "log_entry",
+      "entry_type": "event",
+      "contains": "\"source\": \"weekly_review\"",
+      "count": 1
+    },
+    {
+      "check": "log_entry",
+      "entry_type": "event",
+      "contains": "\"source\": \"skip_review\"",
+      "count": 0
+    },
+    {
+      "check": "push",
+      "agent": "manager",
+      "kind": "signals",
+      "contains": "Review from weekly_review"
+    }
+  ],
+  "see": "After two weeks away, the once schedule runs once and the skip schedule waits for its next slot."
+}

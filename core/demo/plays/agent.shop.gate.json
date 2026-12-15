@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "role": "agent.shop.gate",
+  "bridge": "pi",
+  "rules": [
+    {
+      "id": "ask",
+      "when": {
+        "input": "cue",
+        "name": "ask"
+      },
+      "do": [
+        {
+          "gate_check": {
+            "tool": "bash",
+            "input": {
+              "command": "printf shop"
+            },
+            "capture_denial": "denial"
+          }
+        },
+        {
+          "expect": {
+            "contains": "deny",
+            "is_error": true
+          }
+        },
+        {
+          "call": {
+            "name": "request_permission",
+            "arguments": {
+              "denial": {
+                "$ref": "denial"
+              },
+              "why": "Show the shop note.",
+              "scope": "once"
+            }
+          }
+        },
+        {
+          "expect": {
+            "contains": "waits with initiative-manager",
+            "is_error": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "decision",
+      "when": {
+        "input": "push",
+        "kind": "permission",
+        "text": "^No: Use the written shop note instead."
+      },
+      "do": [
+        {
+          "say": "Using the written shop note."
+        }
+      ]
+    }
+  ]
+}

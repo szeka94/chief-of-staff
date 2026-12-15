@@ -1,0 +1,155 @@
+[
+  {
+    "name": "shop order",
+    "event": {
+      "source": "orders",
+      "key": "checkout",
+      "kind": "order",
+      "text": "Checkout order arrived",
+      "level": "important",
+      "facts": {
+        "initiative": "shop"
+      }
+    },
+    "expect_leaf": "route",
+    "expect_to": [
+      "im.shop"
+    ],
+    "expect_path": "shop/order"
+  },
+  {
+    "name": "quiet note",
+    "event": {
+      "source": "orders",
+      "key": "note",
+      "kind": "note",
+      "text": "A note",
+      "level": "important",
+      "facts": {
+        "initiative": "shop"
+      }
+    },
+    "expect_leaf": "keep",
+    "expect_to": [
+      "manager"
+    ],
+    "expect_path": "shop/note"
+  },
+  {
+    "name": "ask Ann",
+    "event": {
+      "source": "orders",
+      "key": "ask",
+      "kind": "approval",
+      "text": "A choice",
+      "level": "important",
+      "facts": {
+        "initiative": "shop"
+      }
+    },
+    "expect_leaf": "raise",
+    "expect_to": [
+      "owner"
+    ],
+    "expect_path": "shop/approval"
+  },
+  {
+    "name": "known mail",
+    "event": {
+      "source": "orders",
+      "key": "mail",
+      "kind": "shop_mail",
+      "text": "Stock mail",
+      "level": "important",
+      "facts": {
+        "initiative": "shop",
+        "topic": "stock"
+      }
+    },
+    "expect_leaf": "route",
+    "expect_to": [
+      "im.shop"
+    ],
+    "expect_path": "shop/shop_mail/stock"
+  },
+  {
+    "name": "uncertain mail",
+    "event": {
+      "source": "inbox_mail",
+      "key": "branch",
+      "kind": "shop_mail",
+      "text": "An unfamiliar stock message",
+      "level": "important",
+      "facts": {
+        "initiative": "shop",
+        "topic": "unknown"
+      }
+    },
+    "expect_leaf": "unsure",
+    "expect_to": [
+      "im.shop"
+    ],
+    "expect_path": "shop/shop_mail"
+  },
+  {
+    "name": "filed statement",
+    "event": {
+      "source": "inbox_mail",
+      "key": "filed",
+      "kind": "statement",
+      "text": "Monthly statement already filed",
+      "level": "important",
+      "facts": {
+        "initiative": "shop",
+        "statement": "stmt-2030-03"
+      }
+    },
+    "expect_leaf": "drop",
+    "expect_to": [],
+    "expect_path": "shop/statement",
+    "lookups": {
+      "in_books": "yes"
+    }
+  },
+  {
+    "name": "urgent statement",
+    "event": {
+      "source": "inbox_mail",
+      "key": "urgent-filed",
+      "kind": "statement",
+      "text": "Urgent statement already filed",
+      "level": "urgent",
+      "facts": {
+        "initiative": "shop",
+        "statement": "stmt-2030-03"
+      }
+    },
+    "expect_leaf": "route",
+    "expect_to": [
+      "im.shop"
+    ],
+    "expect_path": "shop/statement",
+    "lookups": {
+      "in_books": "yes"
+    }
+  },
+  {
+    "name": "stock FYI",
+    "event": {
+      "source": "feed_events",
+      "key": "stock",
+      "kind": "stock_notice",
+      "text": "Stock notice for both initiatives",
+      "level": "important",
+      "facts": {
+        "initiative": "shop"
+      }
+    },
+    "expect_leaf": "route",
+    "expect_to": [
+      "im.shop",
+      "im.blog"
+    ],
+    "expect_path": "shop/stock_notice"
+  }
+]

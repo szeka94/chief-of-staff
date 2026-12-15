@@ -56,3 +56,17 @@ python3 -m unittest discover -s core/tests
 ```
 
 Tick an item in `TODO.md`; within a few seconds it sits under `## Done today` with today's date.
+
+## Signals bus (opt-in)
+
+`systemd/chief-of-staff-bus.service` and `launchd/com.chief-of-staff.bus.plist` are templates
+for one long-running user service per manager home. They are not installed or enabled by
+`/install` or `cos run`. They do not start a session. Use distinct unit names (and launchd
+labels) for separate homes.
+
+Both templates take `{{home}}` (the manager's absolute home path) and `{{python3}}` (the
+absolute interpreter path). The service refuses to poll unless the manager's `manager.toml`
+sets `[signals] engine = "bus"`. End any classic watch for this home and its initiatives
+before starting the service: it holds their same watch locks. On the first tick it imports
+classic source memory and pending signals. To inspect the last tick without polling, use
+`core/bin/cos-bus.py --home <home> status`.

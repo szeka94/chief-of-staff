@@ -1,0 +1,29 @@
+name = "card"
+schema = 1
+summary = "Makes a plain-text greeting card from a brief."
+mode = "session"
+lifetime = "on-demand"
+mission = "mission.md"
+skills = ["write-card"]
+policy = "policy.json"
+path = ["bin"]
+outward = ["mcp__*__send_*"]
+
+[inputs.to]
+kind = "text"
+about = "Who the card is for."
+
+[inputs.message]
+kind = "file"
+about = "The text to put in the card."
+
+[mcp.notes]
+required = false
+access = "read"
+tools = ["list"]
+
+[interface]
+required = ["brand/brand.toml"]
+optional = ["docs/voice.md"]
+check = "python3 check.py"
+check_timeout = 60

@@ -1,0 +1,18 @@
+[
+  {
+    "name": "statement_in_books",
+    "event": {"source": "orders", "kind": "statement", "text": "Shop statement", "level": "info", "facts": {"initiative": "shop"}},
+    "lookups": {"in_books": "yes"},
+    "expect_leaf": "drop",
+    "expect_to": [],
+    "expect_path": "shop"
+  },
+  {
+    "name": "urgent_statement_in_books",
+    "event": {"source": "orders", "kind": "statement", "text": "Shop statement", "level": "urgent", "facts": {"initiative": "shop"}},
+    "lookups": {"in_books": "yes"},
+    "expect_leaf": "route",
+    "expect_to": ["im.shop"],
+    "expect_path": "shop"
+  }
+]

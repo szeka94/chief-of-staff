@@ -1,0 +1,6 @@
+# inputs.toml: job inputs under jobs/YYYY-MM-DD-<slug>/inputs.toml.
+# Relative file and folder paths start at this job folder.
+
+[inputs]
+# title = "Example title"
+# source = "input.md"

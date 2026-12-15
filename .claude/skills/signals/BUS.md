@@ -1,0 +1,1 @@
+If the hub's instructions say it delivers or queues signals from the bus, use `read_messages` for waiting signals instead of `--flush`, call `resolve` for events you own, and never arm or re-arm `signals.py --wait`.

@@ -1,0 +1,85 @@
+{
+ "manager": [
+  {
+   "name": "stop",
+   "description": "Stop the selected parts, last first. If their initiative manager is running, send the wind-down checklist and wait for readiness and quiet. Returns at once; the hub sends the result here. A timeout stops nothing. Use now to skip the checklist and cleanup.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "initiative": {
+      "type": "string"
+     },
+     "words": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "parts or profiles from its initiative.toml; none: its default profile"
+     },
+     "force": {
+      "type": "boolean",
+      "default": false
+     },
+     "now": {
+      "type": "boolean",
+      "default": false
+     },
+     "timeout": {
+      "type": "integer",
+      "minimum": 1
+     }
+    },
+    "required": [
+     "initiative"
+    ],
+    "additionalProperties": false
+   }
+  }
+ ],
+ "initiative_manager": [
+  {
+   "name": "stop",
+   "description": "Stop an initiative's parts (cos stop), last first; a working agent only with force (yours: shop).",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "initiative": {
+      "type": "string"
+     },
+     "words": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "parts or profiles from its initiative.toml; none: its default profile"
+     },
+     "force": {
+      "type": "boolean",
+      "default": false
+     }
+    },
+    "required": [
+     "initiative"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "ready_to_stop",
+   "description": "Acknowledge the active wind-down checklist sent to this terminal. Call it last, after committing your records, then end your turn.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "note": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "note"
+    ],
+    "additionalProperties": false
+   }
+  }
+ ],
+ "worker": []
+}

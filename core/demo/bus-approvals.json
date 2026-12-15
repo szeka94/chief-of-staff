@@ -1,0 +1,34 @@
+{
+  "signals/lookups/in_books.py": {
+    "sha256": "9b7cc03a36983870fc6ed7a0ce38dce23d6bd2f0e1876370b728ae07072a718f",
+    "approved_at": 0
+  },
+  "sources/feed_events.py": {
+    "sha256": "1c5a94afa449f3e42b69bdd19d9e55a16149ed9fc00ea7267ab0a6ce31bc7956",
+    "approved_at": 0
+  },
+  "sources/inbox_mail.py": {
+    "sha256": "1c5a94afa449f3e42b69bdd19d9e55a16149ed9fc00ea7267ab0a6ce31bc7956",
+    "approved_at": 0
+  },
+  "sources/orders.py": {
+    "sha256": "1c5a94afa449f3e42b69bdd19d9e55a16149ed9fc00ea7267ab0a6ce31bc7956",
+    "approved_at": 0
+  },
+  "sources/shop_health.py": {
+    "sha256": "bfa8802a37af8f93785d9d5179e2667417992b5e6b428305488c9da65617ccc4",
+    "approved_at": 0
+  },
+  "sources/skip_review.py": {
+    "sha256": "d6a9f9ffc08be9b8f7a139a3745a320960359e4e30316dfcfc90688c4087376f",
+    "approved_at": 0
+  },
+  "sources/weekly_review.py": {
+    "sha256": "a49b90dd5a5f927104e26fb0af69b03005b5c8cdc79424f62ba18761b21fd049",
+    "approved_at": 0
+  },
+  "initiatives/shop/sources/worker_loop.py": {
+    "sha256": "6b28bb94be9aab8267c064f0f845fef96f7754c8289b25eb853f5894533981b9",
+    "approved_at": 0
+  }
+}

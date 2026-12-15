@@ -22,10 +22,10 @@ The checks, in order:
     initiative-start-<i>     <i>'s initiative manager has worked on START_DAYS days or more and
                              has no start-up rules of its own (overrides/initiative-manager.md).
                              By then its journal holds what it keeps looking up by hand
-    <id>                     each file in core/recommendations/ (in file-name order): something a
-                             release added that the owner can start using. A pull that brings a new
-                             file is all it takes; its done_when skips it for anyone who has it
-                             already. The format is in core/recommendations/README.md
+    <id>                     each shipped ask migration: something a release added that the owner
+                             can start using. Its done_when skips it for anyone who has it already.
+                             Legacy recommendations come first, then asks in release order.
+                             The format is in core/migrations/README.md.
 
 It sends no line itself (the ask_owner line is the one the owner sees) and writes only new ask
 files, never under `signals.py --try`.
@@ -39,9 +39,10 @@ from pathlib import Path
 from typing import Iterator, List, Optional
 
 import asks
-from flat_toml import loads
 import initiative
 import instance
+import paths
+from release import migrations
 from watch import Signal, Source
 
 ORIGIN = "recommend"
@@ -105,16 +106,14 @@ def wants_start_rules(name: str, folder: Path) -> Optional[dict]:
         done_when=f"test -f {rel}", origin=ORIGIN, ask_id=f"initiative-start-{name}")
 
 
-def shipped(folder: Path) -> Iterator[dict]:
-    """The release recommendations in folder (core/recommendations/*.toml), in file-name order. A
-    broken file raises: it shipped with core, so it fails loudly rather than going unasked."""
-    for path in sorted(folder.glob("*.toml")):
-        data = loads(path.read_text(encoding="utf-8"))
-        if not str(data.get("done_when", "")).strip():
-            raise ValueError(f"{path}: done_when is missing (it must pass once the improvement is in use)")
-        yield asks.new(data.get("question", ""), data.get("recommended", ""),
-                       data.get("record_to", ""), why=data.get("why", ""),
-                       done_when=data["done_when"], origin=ORIGIN, ask_id=data.get("id") or path.stem)
+def shipped(folder: Path, root: Path = paths.ROOT) -> Iterator[dict]:
+    """Make asks from shipped migrations, keeping their ids and checks."""
+    for step in migrations.load(root, recommendations=folder):
+        if step.kind == "ask":
+            yield asks.new(
+                step.question, step.recommended, step.record_to, why=step.why,
+                done_when=step.done_when, origin=ORIGIN, ask_id=step.id,
+            )
 
 
 class Recommend(Source):
@@ -143,7 +142,7 @@ class Recommend(Source):
         if any(a.get("origin") == ORIGIN for a in asks.open_asks(home)):
             return []                                 # one at a time
         for ask in self.candidates(home):
-            if asks.exists(home, ask["id"]) or asks.done_passes(home, ask):
+            if ask["id"] == "signals-bus" or asks.exists(home, ask["id"]) or asks.done_passes(home, ask):
                 continue
             if not self.dry_run:
                 asks.save(home, ask)

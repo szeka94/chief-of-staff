@@ -1,0 +1,1 @@
+If the hub's instructions say it delivers or queues signals from the bus, never arm or re-arm `signals.py --wait`, call `resolve` for events you own, and use `send` to ask the manager for tree or listener changes.

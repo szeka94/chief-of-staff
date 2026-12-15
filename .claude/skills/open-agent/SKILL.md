@@ -29,8 +29,22 @@ same steps by hand, for a session without it. `open_agent` (initiative, tab = th
 the initiative's launcher in `initiative.toml`, with the hub, and returns the agent's id: it can
 message you and its initiative manager. `list_agents` lists the agents by id; `send` to an id
 answers or nudges one, `read_agent` and `close_agent` take the id (section 4 and "Following it");
-`start` starts an initiative's parts, its initiative manager included. No `initiative.toml`
-(`open_agent` refuses): open the agent by hand with the commands below, and propose making one.
+`start` starts an initiative's parts, its initiative manager included. Use `open_agent` for the
+initiative's chosen harness. An agent that needs the browser or a Claude Code connector can be
+opened with `harness: "claude"`. A bare launcher started by hand doesn't pick up the harness setting.
+No `initiative.toml` (`open_agent` refuses): open the agent by hand with the commands below, and
+propose making one.
+
+When the home's specialist store is in use, open packaged work with `open_agent` instead of the
+manual commands. Check `status` for the initiative's interfaces. Prepare `brief.md` and
+`inputs.toml` (`[inputs]`, using the class manifest) in its specialist's `jobs/YYYY-MM-DD-<slug>/`.
+Relative file and folder inputs start at the job folder. Give `specialist` (the class name),
+`job` (the folder name), and `initiative`. Only the manager may omit `initiative`, for a job
+under `owner/specialists/` in the manager's space. The job name is the default tab, and the
+brief is the default first message. Do not use `resume`, `folder` or `harness` for a job.
+Fix missing inputs yourself; if the interface or approval is missing, follow the refusal or
+ask the manager. Never work around it with a manual launch. pi gets the selected skills only;
+Claude Code adds them to its usual skills.
 
 Where the agent starts:
 - **an initiative with its own folder:** that folder. The brief is at `.manager/briefs/<topic>.md`.
@@ -49,9 +63,17 @@ the initiative's launcher when it starts one: `folder` the initiative's own fold
 and the hub's two arguments), `task` "Load the initiative-manager skill and follow its Starting
 part."; then pass the hub's startup warning: `python3 core/lib/hub.py confirm <its terminal>`.
 Other tabs come after it. Work for an initiative with an initiative manager goes to it
-with the hub's `send` (kind `task` or `ticket`), which writes the file in its `inbox/` and wakes
-it (docs/GUIDE.md sections 12 and 14), not to an agent of your own. Never type into an initiative
-manager's tab yourself.
+with the hub's `send` (kind `task` or `ticket`), not to an agent of your own. In mailbox and both
+modes, this writes an `inbox/` file and wakes it. In log mode, work for an initiative manager that
+is down waits in its queue; check `status` and start it if the work can't wait. Never type into an
+initiative manager's tab yourself.
+
+If the hub's `send` offers `file`, use the brief from step 2 for that hand-off: `kind: "task"`,
+`file: "initiatives/<i>/briefs/<topic>.md"` (relative to the manager home), a short title and a
+one-line summary in `body`. Ask the recipient to report back with `kind: "report"`, its report
+in `file`, and the same brief path in `re`. `status` lists the task until that report is sent.
+In `both` the mailbox is still written; in `log` it is not. Without `file` in the tool, send the
+task as before.
 
 Its space is named after the initiative. Look for it, then make a tab in it, or a new space:
 
@@ -71,7 +93,7 @@ herdr-app do space.new '{"name": "<initiative>", "folder": "<where>", "tab": "<t
 
 ## 4. Confirm, journal, tell
 
-- `hc ls --json`: a `claude-code` terminal whose `cwd` is where you started it, and whose `where` is
+- `hc ls --json`: a `claude-code` or `pi` terminal whose `cwd` is where you started it, and whose `where` is
   `<initiative> / <topic>`. Note its address (`t7`).
 - **Read its screen** after a few seconds (`hc read <t>`), and check its status in `hc ls`. Say it's
   working only when it is. `blocked` means it waits on a person: Claude Code's "do you trust this

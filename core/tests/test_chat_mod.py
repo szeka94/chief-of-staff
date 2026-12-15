@@ -1,0 +1,454 @@
+"""The chat window (core/herdr/chat/): one view with two sources. The live source shows only what the
+chat CLI (core/bin/chat.py) reads, writes only through it and through attention.py, and says in plain
+words when it can't; the scripted source (props {source: "demo"}, the demo tour's button) stays a
+demo. The window runs under Node with stand-ins for Herdr's modules (chat_mod/, on top of
+attention_mod/), against CLI answers in chat_mod/fixtures/ written to the spec's JSON shapes.
+Skipped without node. Run: python3 -m pytest -q core/tests/test_chat_mod.py"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "core/lib"))
+
+import attention
+from chat import owner
+
+MOD = ROOT / "core/herdr/chat"
+HARNESS = ROOT / "core/tests/chat_mod/harness.mjs"
+GOLDEN = ROOT / "core/tests/golden/hub-tools.json"
+NODE = shutil.which("node")
+HOME = "/srv/cos-home"
+ALLOWED_IMPORTS = {"gpui-kit", "gpui-base", "herdr", "fs/promises", "os", "./demo.js", "./blocks.js", "./live.js"}
+
+# Every reply the scripted source can give: each command, each suggestion, a plain message and a reply to an agent.
+REPLIES = """
+const demo = await import(process.argv[1]);
+const asks = [...demo.COMMANDS.map((c) => c.cmd), ...demo.SUGGESTIONS.map((s) => s.text), "hello", "@shop ok"];
+console.log(JSON.stringify(asks.map((ask, n) => ({ ask, reply: demo.replyFor(ask, n) }))));
+"""
+
+
+def hub_tools() -> dict[str, set[str]]:
+    """Each hub tool's name and argument names, from the contract snapshot."""
+    found: dict[str, set[str]] = {}
+
+    def walk(node: object) -> None:
+        if isinstance(node, dict):
+            schema = node.get("inputSchema")
+            if isinstance(node.get("name"), str) and isinstance(schema, dict):
+                found.setdefault(node["name"], set(schema.get("properties") or {}))
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(json.loads(GOLDEN.read_text(encoding="utf-8")))
+    return found
+
+
+def chat(*args: str) -> list[str]:
+    """A call of the chat CLI as the window makes it."""
+    return ["chat.py", "--home", HOME, *args]
+
+
+class Shape(unittest.TestCase):
+    def test_opens_only_when_asked(self) -> None:
+        mod = json.loads((MOD / "mod.json").read_text(encoding="utf-8"))
+        self.assertEqual(mod["place"], "none")
+        self.assertEqual(mod["overlay"]["kind"], "window")
+        self.assertEqual(mod["overlay"]["key"], "chat")
+        self.assertNotIn("keep", mod["overlay"])  # a kept window would reopen on its own
+        self.assertEqual([(p["command"], p["args"]) for p in mod["palette"]], [("mod.open", {"name": "chat"})])
+
+    def test_the_demo_opens_the_scripted_source_only_from_the_tours_button(self) -> None:
+        self.assertNotIn('"chat"', (ROOT / "core/demo/herdr/layouts/main.json").read_text(encoding="utf-8"))
+        tour = (ROOT / "core/demo/herdr/tour/main.js").read_text(encoding="utf-8")
+        self.assertEqual(tour.count('mod: "chat"'), 1)
+        self.assertIn('props: { source: "demo" }', tour)
+        self.assertIn("Chat (demo)", tour)
+        window = (ROOT / "core/lib/demo/window.py").read_text(encoding="utf-8")
+        self.assertIn('"chat": window.deps.ctx.root / "core/herdr/chat"', window)
+
+    def test_imports_and_programs(self) -> None:
+        texts = {
+            name: (MOD / name).read_text(encoding="utf-8") for name in ("main.js", "blocks.js", "demo.js", "live.js")
+        }
+        for name, text in texts.items():
+            imports = set(re.findall(r'^import .* from "([^"]+)";', text, re.MULTILINE))
+            self.assertLessEqual(imports, ALLOWED_IMPORTS, name)
+        programs = {name: re.findall(r"(?<![.\w])exec\(([^,]+),", text) for name, text in texts.items()}
+        # The view opens a saved file or a file's folder; the live source runs the two CLIs; nothing else runs.
+        # Its one `sh` is a fixed script that gives the CLI the read token's file as stdin: no text of
+        # ours or an agent's is ever part of the script.
+        self.assertEqual(
+            programs,
+            {
+                "main.js": ["this.opener()", "this.opener()"],
+                "blocks.js": [],
+                "demo.js": [],
+                "live.js": ['"python3"', '"sh"'],
+            },
+        )
+        self.assertIn("""const STDIN_FROM = 'exec "$@" < "$0"';""", texts["live.js"])
+        self.assertEqual(re.findall(r'exec\("sh", \[([^\]]*)\]', texts["live.js"]), ['"-c", STDIN_FROM, file, ...cli'])
+        self.assertNotIn("herdr", set(re.findall(r'^import .* from "([^"]+)";', texts["demo.js"], re.MULTILINE)))
+
+    def test_icons_drawn_are_shipped_and_shipped_are_drawn(self) -> None:
+        text = "".join((MOD / n).read_text(encoding="utf-8") for n in ("main.js", "blocks.js"))
+        self.assertIn('const ICONS = "mods/chat/icons";', text)
+        shipped = {p.stem for p in (MOD / "icons").glob("*.svg")}
+        self.assertLessEqual(set(re.findall(r'icon\("([a-z-]+)"', text)), shipped)
+        self.assertEqual({n for n in shipped if f'"{n}"' not in text}, set())
+
+    def test_the_scripted_answer_trace_uses_the_answer_tools_arguments(self) -> None:
+        demo = (MOD / "demo.js").read_text(encoding="utf-8")
+        shown = re.search(r'name: "cos\.answer", args: `(\{[^`]*\})`', demo)
+        assert shown
+        self.assertLessEqual(set(re.findall(r'"(\w+)":', shown.group(1))), hub_tools()["answer"])
+
+    def test_the_live_source_reads_the_tokens_attention_and_owner_name(self) -> None:
+        live = (MOD / "live.js").read_text(encoding="utf-8")
+        self.assertIn(f"${{appHome()}}/{attention.TOKEN}", live)
+        self.assertIn(f'const READ_TOKEN = "{owner.READ_FILE}";', live)
+        self.assertIn("${appHome()}/${READ_TOKEN}", live)
+
+
+@unittest.skipUnless(NODE, "node isn't on PATH: the scripted replies run demo.js under Node")
+class Replies(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        r = subprocess.run(
+            [str(NODE), "--input-type=module", "-e", REPLIES, (MOD / "demo.js").as_uri()],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        if r.returncode:
+            raise AssertionError(r.stderr)
+        cls.replies = json.loads(r.stdout)
+        blocks = (MOD / "blocks.js").read_text(encoding="utf-8")
+        listed = re.search(r"export const BLOCKS = \{([^}]*)\}", blocks)
+        assert listed
+        cls.kinds = {"md"} | {p.split(":")[0].strip() for p in listed.group(1).split(",")}
+
+    def test_every_reply_draws(self) -> None:
+        for r in self.replies:
+            self.assertTrue(r["reply"]["blocks"], r["ask"])
+            for b in r["reply"]["blocks"]:
+                self.assertIn(b["type"], self.kinds, r["ask"])
+
+    def test_charts_take_the_show_tools_data_list(self) -> None:
+        charts = [b for r in self.replies for b in r["reply"]["blocks"] if b["type"] == "chart"]
+        self.assertEqual({c["kind"] for c in charts}, {"bars", "line"})
+        for c in charts:
+            self.assertTrue(all(set(d) == {"label", "value"} for d in c["data"]), c["title"])
+
+    def test_traces_show_real_hub_tools_with_real_arguments(self) -> None:
+        tools = hub_tools()
+        for r in self.replies:
+            for step in r["reply"]["steps"]:
+                if step["kind"] != "tool":
+                    continue
+                name = step["name"].removeprefix("cos.")
+                self.assertIn(name, tools, r["ask"])
+                self.assertLessEqual(set(json.loads(step["args"])), tools[name], f"{r['ask']}: {step['name']}")
+
+    def test_a_send_says_nothing_was_sent(self) -> None:
+        sends = [s for r in self.replies for s in r["reply"]["steps"] if s.get("name") == "cos.send"]
+        self.assertTrue(sends)
+        for s in sends:
+            self.assertIn("demo: nothing was sent", s["result"])
+
+
+@unittest.skipUnless(NODE, "node isn't on PATH: the window's tests run main.js under Node")
+class Window(unittest.TestCase):
+    """The window opened on the fixtures' home: three threads (Manager working, shop blocked on a
+    prompt, blog not running), the Manager's thread shown. Each scenario clicks, then reports what was
+    drawn (texts, ids), what the CLIs were asked (setup: while opening; calls: after) and what Herdr
+    was asked to run."""
+
+    def scenario(self, name: str) -> dict:
+        r = subprocess.run([str(NODE), str(HARNESS), name], capture_output=True, text=True, timeout=60, check=False)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        out = json.loads(r.stdout)
+        self.assertEqual(out["errors"], [])
+        return out
+
+    def assert_drawn(self, out: dict, *texts: str) -> None:
+        for text in texts:
+            self.assertIn(text, out["texts"])
+
+    def test_opening_reads_the_version_the_threads_the_inbox_and_the_shown_thread(self) -> None:
+        out = self.scenario("live")
+        self.assertEqual(
+            out["setup"],
+            [
+                chat("version", "--json"),
+                chat("threads", "--json"),
+                ["attention.py", "list", "--json"],
+                chat("read", "manager", "--json", "--limit", "200", "--read-token-stdin"),
+            ],
+        )
+        self.assertEqual(out["selected"], "manager")
+        self.assertIn("/srv/cos-home/attention", out["watched"])
+        # The panel's token is on a command line only for a click (say, answer), never for reading.
+        panel = self.scenario("panel")
+        self.assertFalse([c for c in out["setup"] + panel["calls"] if "--panel-token=tok" in c])
+        # The read token is on no command line at all: its file is the stdin of each read and traffic.
+        for seen in (out, panel):
+            self.assertEqual(set(seen["piped"]), {"/herdr/cos-chat-read-token"})
+            self.assertFalse([c for c in seen["setup"] + seen["calls"] if any("rtok" in a for a in c)])
+
+    def test_every_event_type_draws(self) -> None:
+        out = self.scenario("live")
+        self.assert_drawn(
+            out,
+            "The conversation was compacted.",  # notice
+            "How is shop doing this week?",  # owner
+            "**shop** shipped the checkout fix.",  # assistant (Markdown)
+            "3 tool calls",
+            "mcp__cos__list_agents",
+            "{} MARKER-ARGS",
+            "→ done",  # step, step_result ok
+            "Bash",
+            "→ denied: a rule asks first",  # denied, with its why
+            "Read",
+            "→ failed: no such file",  # error
+            "to t3a1",
+            "task",
+            "Draft the launch post",  # hub_out
+            "Checkout fix merged\n\nTests pass. MARKER-BODY",
+            "agent in shop",  # hub_in, full detail
+        )
+        self.assertEqual(out["rows"], 5)  # notice, owner, one reply (text, trace, blocks), hub_out, hub_in
+        self.assertEqual(out["texts"].count("How is shop doing this week?"), 1)
+
+    def test_every_block_type_draws(self) -> None:
+        out = self.scenario("live")
+        self.assert_drawn(
+            out,
+            "Here is the week in numbers.",  # md
+            "Hours this week",
+            "18.5 h in all",
+            "12.5 h",  # chart: bars
+            "Orders per day",
+            "Wed: 4",  # chart: line
+            "Initiatives",
+            "2 rows",
+            "Initiative",
+            "working",  # table, with a pill column
+            "weekly.md",
+            "The weekly report",
+            "/srv/reports/weekly.md",  # file
+        )
+        self.assertIn("b-e-3-6-o-0", out["ids"])  # attention: the item's card, with its buttons
+        self.assertIn("b-e-3-5-folder", out["ids"])
+
+    def test_the_threads_open_items_are_cards_and_one_that_asks_questions_points_to_the_panel(self) -> None:
+        out = self.scenario("live")
+        self.assertIn("card-shop-12-o-1", out["ids"])
+        self.assert_drawn(
+            out,
+            "Merge it now, or wait for the call?",
+            "Recommended: Merge it",
+            "When does the post go out?",
+            "It asks 1 question: answer it in the Attention panel.",
+        )
+        self.assertNotIn("card-blog-3-o-0", out["ids"])
+
+    def test_without_the_read_token_the_window_says_the_conversation_is_hidden(self) -> None:
+        out = self.scenario("hidden")
+        self.assert_drawn(
+            out,
+            "The conversation is hidden: the window's read token is missing. "
+            "Run core/bin/chat.py install-mod in your manager home.",
+        )
+        self.assertEqual(out["rows"], 0)
+        self.assertEqual(out["piped"], [])  # no token file: the CLI is asked plainly, and gives the state only
+        self.assertFalse([c for c in out["setup"] if "--read-token-stdin" in c])
+
+    def test_a_permission_prompt_is_never_answered_here(self) -> None:
+        out = self.scenario("relay")
+        self.assertFalse([i for i in out["ids"] if re.search(r"-o-\d+$", i)])  # no Allow, Deny, Allow once
+        self.assertEqual(
+            out["texts"].count("It is a permission prompt: answer it in the Attention panel, where the call is shown."),
+            2,  # its card, and the same item placed in the reply with `show`
+        )
+        self.assert_drawn(out, "It approves a call: answer it in the Attention panel, where the call is shown.")  # pi
+        self.assertEqual(out["calls"], [])
+        for scenario in ("answer-relay", "answer-policy"):  # a card drawn before it became one: checked again
+            out = self.scenario(scenario)
+            self.assertEqual(out["calls"], [["attention.py", "show", "shop-12", "--json"]], scenario)
+            self.assert_drawn(
+                out, "It is a permission prompt: answer it in the Attention panel, where the call is shown."
+            )
+
+    def test_a_send_or_show_the_hub_refused_says_it_did_not_reach_anyone(self) -> None:
+        out = self.scenario("refused")
+        self.assert_drawn(out, "Draft the launch post", "not sent: the hub refused it", "Check the prices")
+        self.assertEqual(out["texts"].count("not sent: the hub refused it"), 1)  # the delivered one isn't marked
+        self.assertNotIn("MARKER-NOT-SHOWN", out["texts"])
+        self.assertIn("trace-e-3", out["ids"])  # the refused show, as a failed step of the reply
+
+    def test_a_second_read_starts_at_the_cursor_and_adds_only_the_new_events(self) -> None:
+        out = self.scenario("incremental")
+        self.assertEqual(
+            out["calls"],
+            [
+                chat(
+                    "read",
+                    "manager",
+                    "--json",
+                    "--limit",
+                    "200",
+                    "--after",
+                    "6f1c2a3e-0000-4000-8000-000000000001:4096",
+                    "--read-token-stdin",
+                )
+            ],
+        )
+        self.assert_drawn(out, "One more thing: blog is waiting on you.", "How is shop doing this week?")
+        self.assertEqual(out["texts"].count("How is shop doing this week?"), 1)
+
+    def test_a_reset_starts_the_thread_over(self) -> None:
+        out = self.scenario("reset")
+        self.assert_drawn(out, "A new session started.", "Fresh start")
+        self.assertNotIn("How is shop doing this week?", out["texts"])
+        self.assertEqual(out["rows"], 2)
+
+    def test_send_types_the_message_into_the_thread_once(self) -> None:
+        for scenario in ("say", "say-enter", "say-twice"):
+            out = self.scenario(scenario)
+            text = "Merge it\tplease" if scenario == "say" else "Merge it"
+            self.assertEqual(
+                out["calls"], [chat("say", "manager", f"--text={text}", "--json", "--panel-token=tok")], scenario
+            )
+            self.assertEqual(out["input"], "", scenario)
+            self.assertIsNone(out["note"], scenario)
+
+    def test_a_refused_message_keeps_the_draft_and_says_why(self) -> None:
+        out = self.scenario("say-refused")
+        self.assertEqual(len(out["calls"]), 1)
+        self.assertEqual(out["input"], "Merge it")
+        self.assert_drawn(out, "Not sent: the owner has an unfinished draft in that terminal: nothing was typed")
+        out = self.scenario("say-no-token")
+        self.assertEqual(out["calls"][-1], chat("say", "manager", "--text=Merge it", "--json"))
+        self.assertEqual(out["input"], "Merge it")
+        self.assertTrue(out["note"]["error"])
+
+    def test_an_option_answers_through_attention_with_the_token(self) -> None:
+        out = self.scenario("answer")
+        self.assertEqual(
+            out["calls"][:2],
+            [
+                ["attention.py", "show", "shop-12", "--json"],
+                ["attention.py", "answer", "shop-12", "--data", '{"choice":"Merge it"}', "--panel-token=tok"],
+            ],
+        )
+        self.assert_drawn(out, "You answered “Merge it”.", "Sent to shop.")
+
+    def test_an_item_that_runs_a_command_or_has_no_token_is_not_answered_here(self) -> None:
+        out = self.scenario("answer-action")
+        self.assertEqual(out["calls"], [["attention.py", "show", "shop-12", "--json"]])
+        self.assert_drawn(
+            out, "It runs a command when approved: answer it in the Attention panel, where the command is shown."
+        )
+        out = self.scenario("answer-no-token")
+        self.assertNotIn("answer", [c[1] for c in out["calls"]])
+
+    def test_a_thread_not_running_says_so_and_sends_nothing(self) -> None:
+        out = self.scenario("not-running")
+        self.assert_drawn(out, "Not running: start it from its space.")
+        self.assertEqual(out["calls"], [chat("read", "blog", "--json", "--limit", "200", "--read-token-stdin")])
+        self.assertEqual(out["input"], "hello")
+
+    def test_a_blocked_thread_offers_its_terminal_and_does_nothing_else(self) -> None:
+        out = self.scenario("blocked")
+        self.assert_drawn(out, "Waiting on a prompt in its terminal.", "Open terminal")
+        self.assertEqual(out["runs"], [["tab.select", {"id": "tab-shop"}]])
+        self.assertEqual([c[3] for c in out["calls"]], ["read"])
+
+    def test_off_unlinked_or_another_release_is_one_sentence_and_no_data(self) -> None:
+        cases = {
+            "off": "Chat is off in /srv/cos-home: set [chat] enabled = true in its manager.toml.",
+            "no-home": "No chief-of-staff home is linked to this Herdr: "
+            "run core/bin/chat.py install-mod in your manager home.",
+            "old-cli": "This window and /srv/cos-home are different releases (window v1, CLI v2): pull /srv/cos-home, "
+            "then reload the mod.",
+        }
+        for scenario, sentence in cases.items():
+            out = self.scenario(scenario)
+            self.assertEqual(out["problem"], sentence, scenario)
+            self.assertIn(sentence, out["texts"], scenario)
+            self.assertEqual(out["rows"], 0, scenario)
+            self.assertLessEqual(len(out["setup"]), 1, scenario)  # at most `version`: nothing read past it
+
+    def test_the_side_panel_shows_the_team_the_inbox_and_the_traffic(self) -> None:
+        out = self.scenario("panel")
+        self.assertEqual(out["calls"], [chat("traffic", "--json", "--read-token-stdin")])
+        self.assertIn("team-t3a1", out["ids"])
+        self.assertIn("inbox-blog-3", out["ids"])
+        self.assertIn("traffic-1234", out["ids"])
+        out = self.scenario("traffic-off")
+        self.assert_drawn(out, "this home has no bus log")
+        self.assertFalse([i for i in out["ids"] if i.startswith("traffic-")])
+
+    def test_an_inbox_item_shows_its_thread(self) -> None:
+        self.assertEqual(self.scenario("inbox")["selected"], "blog")
+
+    def test_a_file_offers_its_path_and_folder_never_the_file(self) -> None:
+        out = self.scenario("file-folder")
+        self.assertIn(out["calls"], ([["xdg-open", "/srv/reports"]], [["open", "/srv/reports"]]))
+        self.assertEqual(out["clipboard"], "/srv/reports/weekly.md")
+
+    def test_the_records_folder_is_watched_when_the_cli_names_it(self) -> None:
+        self.assertIn("/srv/sessions/manager", self.scenario("live")["watched"])  # read's `folder`
+        self.assertNotIn("", self.scenario("not-running")["watched"])  # a stopped thread names none
+
+    def test_the_scripted_source_draws_in_the_same_view_and_runs_nothing(self) -> None:
+        out = self.scenario("demo")
+        self.assertEqual(out["setup"] + out["calls"], [])
+        self.assertEqual(out["runs"], [])
+        self.assert_drawn(
+            out,
+            "Preview · demo replies, not connected",
+            "Hours this week",
+            "Hub messages per day",
+            "Demo: nothing was sent.",
+        )
+
+    def test_the_tours_chat_button_opens_the_scripted_window_and_nothing_else(self) -> None:
+        r = subprocess.run([str(NODE), str(HARNESS), "tour"], capture_output=True, text=True, timeout=60, check=False)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(
+            json.loads(r.stdout),
+            {
+                "overlays": [
+                    {
+                        "mod": "chat",
+                        "props": {"source": "demo"},
+                        "kind": "window",
+                        "key": "chat",
+                        "width": 960,
+                        "height": 720,
+                    }
+                ],
+                "runs": [],
+                "calls": [],
+                "errors": [],
+            },
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

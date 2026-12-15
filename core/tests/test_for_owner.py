@@ -221,7 +221,7 @@ class InitiativePaneTest(unittest.TestCase):
         root = Path(self.tmp.name).resolve()
         self.manager, self.repo = root / "manager", root / "shop"
         self.home = self.manager / "initiatives" / "shop"
-        for rel in ("core/lib/watch.py", "core/bin/for-owner.py"):
+        for rel in ("core/lib/watch.py", "core/bin/for-owner.py", "core/lib/paths.py"):
             (self.manager / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / rel, self.manager / rel)
         self.home.mkdir(parents=True)

@@ -1,6 +1,6 @@
 ---
 name: initiative-manager
-description: An initiative manager's procedures - starting a session and picking up after a compaction, each wake of the signal watch, its records, work from the manager (inbox/), reporting up (outbox/ and its file format), workers, git in its home, proposing improvements, and its environment, paths and secrets. Use at the start of every initiative manager session, whenever the context was compacted, and before writing an outbox entry, committing in the home, or starting a worker. Only for the initiative-manager agent; never for the manager.
+description: An initiative manager's procedures - starting a session and picking up after a compaction, each wake of the signal watch, its records, work from the manager, reporting up (through the hub or mailboxes), workers, git in its home, proposing improvements, and its environment, paths and secrets. Use at the start of every initiative manager session, whenever the context was compacted, and before reporting up, committing in the home, or starting a worker. Only for the initiative-manager agent; never for the manager.
 ---
 
 # Initiative manager: procedures
@@ -28,11 +28,14 @@ Your mission says who you are, what you own and your limits. This skill is how y
   rules for one of them go in `$MANAGER_HOME/overrides/<skill>.md`. The repo's own skills
   (`/design`, `/pm`, its ticket and release skills) are the initiative's: use them as they say.
 
+If the hub's instructions say it is watching signals, handle messages from `signals` (kind `signals`) as wakes without arming or re-arming the watch, even after a restart.
+
 ## Starting (a new session, or after a compaction)
 1. `python3 "$MANAGER_HOME/core/bin/archive.py"` (moves earlier days out of the journal).
 2. Read the repo's `CLAUDE.md` if it isn't in your context, then in the home: `charter.md`,
-   `state.md`, today's `journal.md`, the end of the newest `archive/journal/` file, and every file
-   in `inbox/` the journal doesn't show as handled.
+   `state.md`, today's `journal.md`, and the end of the newest `archive/journal/` file. If the hub
+   says this home uses the message log, call `read_messages`; otherwise read every file in
+   `inbox/` the journal doesn't show as handled.
 3. Arm the signal watch (the `signals` skill), in the background.
 4. Carry on with what is open in the state's `## Now`. You brief no one.
 
@@ -51,6 +54,21 @@ mid-flight), journal first, then `cos restart <your initiative> manager` from yo
 hub's `restart`) as the last thing in your turn, and end the turn. You come back on this
 conversation a few seconds later; arm the watch again then.
 
+When a wind-down `task` from `cos stop` arrives and you have `ready_to_stop`, close your workers,
+stop your loops, journal progress, and put the pick-up point under `## Now` in `state.md`. Commit
+the records. Call `ready_to_stop` with a short handoff note as the last action of your turn, then
+end the turn. The task is transient; there is no inbox file to look for.
+
+## Reviewing pi permission requests
+
+A `permission` review from the hub gives the request id, exact blocked call and reason. Check that the
+work needs it. Answer with `decide_permission` (`request`, `verdict`, `note`, `scope`). Grant only
+within this initiative's `im_may_grant`, using the smallest useful scope: `once` for the exact call,
+`task` until the worker's session ends, or `always` for this role. Never edit the policy by hand.
+If your own rules let you do it, use `done` and give the result. If it is not needed, use `deny`
+and say what to do instead. Otherwise use `escalate` to pass it to the manager. A request you
+cannot get to in time moves up itself. Never raise a separate Attention item for it.
+
 ## Records
 A restart or a compaction must lose nothing: what you did, decided or learned goes in the journal
 and the state (the `records` skill), not only in chat. There is no second TODO: the manager's
@@ -61,7 +79,16 @@ and the state (the `records` skill), not only in chat. There is no second TODO: 
 Read the board, the repo, the logs and the clock fresh before you state a fact. Long reads go to
 subagents; keep only the answer.
 
-## Work from the manager: `inbox/`
+## Work and reports in log mode
+When the portfolio manager's `[hub] messages = "log"`, use hub messages, not `inbox/` or
+`outbox/`. Handle pushed work as it arrives; use `read_messages` for what is waiting. Follow the
+brief a `task` points to, or file a `ticket` in the board's own format. Journal what became of it.
+Report with `send` to `manager`, a short title and a one-line summary in `body`. Put the details
+in `reports/`, point `file` at the report and use `re` for the original brief path when answering
+a task. Paths are absolute or relative to the portfolio manager's home. A `report` stays quiet;
+an `escalation` or `decision` wakes the manager. A `decision` still becomes an Attention item.
+
+## Work from the manager: `inbox/` (mailbox and both modes)
 An `initiative_inbox` line, or a `<channel source="cos" sender="manager">` message (the hub
 pushes it the moment the manager sends it), means a new file in `$MANAGER_HOME/inbox/`, a `task`
 or a `ticket`, in the format below. It comes one way: the signal skips an entry the hub has
@@ -69,7 +96,7 @@ delivered (the journal says whether you handled it). File the ticket on the boar
 where it lives), do the task, or say in an outbox entry why not. Never edit or delete an inbox
 file; journal what became of each one.
 
-## Reporting up: `outbox/`
+## Reporting up: `outbox/` (mailbox and both modes)
 One file per thing in `$MANAGER_HOME/outbox/`, never edited once written. Write it with the hub's
 `send` tool (`to: "manager"`, `kind`, `title`, `body`): it names the file and checks the format.
 **The kind is the priority**: a `report` is queued and never wakes the manager (its signal watch
@@ -128,7 +155,7 @@ waits at the prompt meanwhile, so do it when nothing else is pending. Never work
 merge: raise it again, as above.
 
 **Every answer to an item of your initiative comes to you**, whoever raised it: you, a worker, a
-ticket agent, an assistant's item, your outbox decision. The owner's (from the panel or recorded
+ticket agent, an assistant's item, your decision message or outbox entry. The owner's (from the panel or recorded
 from chat) and the decision dispatcher's alike, as a hub message from `owner`, kind `answer` or
 `dropped`, saying who raised it, whether it runs, and its session. Load the `attention-answer`
 skill and follow it: act on your own; relay a worker's with `send` while it runs; resume it

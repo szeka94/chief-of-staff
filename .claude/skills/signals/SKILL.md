@@ -1,6 +1,6 @@
 ---
 name: signals
-description: The manager's signal watch - how to arm it in the background, what to do with each line when it wakes (act, keep for the briefing, journal, re-arm), how the levels and waits decide when it wakes, how to flush what's waiting at a briefing, and how to add a new source when the owner wants something watched. Use every time the watch exits, before re-arming it, when a line reads `URGENT|IMPORTANT|INFO [tag] kind: … → …`, at every briefing, and when the owner asks to be told about something new.
+description: "The manager's signal watch - how to arm it in the background, what to do with each line when it wakes (act, keep for the briefing, journal, re-arm), how the levels and waits decide when it wakes, how to flush what's waiting at a briefing, and how to add a new source when the owner wants something watched. Use every time the watch exits, before re-arming it, when a line reads `URGENT|IMPORTANT|INFO [tag] kind: … → …`, at every briefing, and when the owner asks to be told about something new."
 ---
 
 # Signals
@@ -12,6 +12,8 @@ The watch wakes you when the first one is due, and flushes **everything** waitin
 it's quiet it costs nothing.
 
 ## Arm it
+
+If the hub's instructions say it is watching signals, treat messages from `signals` (kind `signals`) as wakes and skip arming and re-arming below.
 
 At session start, and again after every wake, run it **in the background** (the harness wakes you
 when it exits):
@@ -67,6 +69,9 @@ owner's command this way (`owner_command`), and `core/bin/secret.py` a missing l
 (`secrets_no_session`).
 
 ## At a briefing
+
+In log mode, call `read_messages` at the briefing to take waiting messages, including quiet
+reports. Follow the report pointers and journal the work that matters.
 
 Before briefing, flush what's waiting so it's in the picture:
 

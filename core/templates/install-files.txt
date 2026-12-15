@@ -1,0 +1,6 @@
+mission.md
+state.md
+journal.md
+TODO.md
+IDEAS.md
+sources/PLAYBOOK.md

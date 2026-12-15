@@ -36,9 +36,8 @@
 // While Discuss is open the agent may raise the item again with the same key: the queue is watched,
 // and the item shown is read again, keeping what was picked and typed.
 //
-// The mod draws only: every read and write is core/bin/attention.py, found from where this mod's
-// folder links to (bin/manager links ~/.config/herdr-app/mods/attention to the home's
-// core/herdr/attention). If the queue can't be read it says "unknown", never "all clear".
+// The mod uses the CLI in the home named by Herdr's cos-home file, or by the mod link if there
+// is no pointer. If the queue can't be read it says "unknown", never "all clear".
 //
 // Failures are loud. Herdr runs this file from memory, so after a pull or a moved link without a
 // reload it can be another release than the CLI: PROTOCOL below is checked against the CLI's
@@ -52,7 +51,7 @@ import { exec, appHome, props, theme, settings, spaces, panes, run, watchFolder,
   closeOverlay, window, checking, nextCommand, shared, setShared, layout, readTextFile,
   writeTextFile, focused } from "herdr";
 
-const PROTOCOL = 5;             // what this mod needs of the CLI: core/lib/attention.py PROTOCOL, raised together
+const PROTOCOL = 6;             // what this mod needs of the CLI: core/lib/attention.py PROTOCOL, raised together
 const NAME = "attention";       // this mod's folder in mods/ (a trial copy under another name says its own)
 const SHOWN = `${NAME}.shown`;  // shared: the id of the item the pane shows
 const SECTION = "attention-section";   // the sidebar block's id in the layout (install-layout)
@@ -145,6 +144,23 @@ function store(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* fine: not remembered */ }
 }
 
+async function panelHome() {
+  const pointer = await readTextFile(`${appHome()}/cos-home`);
+  if (pointer !== null) {
+    const home = pointer.replace(/\r?\n$/, "");
+    if (!home.startsWith("/") || /[\r\n\0]/.test(home)) throw new Error("cos-home must name one absolute home path");
+    return home;
+  }
+  const mods = `${appHome()}/mods`;
+  const r = await exec("readlink", [`${mods}/${NAME}`]);
+  const dir = r.stdout.replace(/\n$/, "").replace(/\/+$/, "");
+  const target = dir.startsWith("/") ? dir : `${mods}/${dir}`;
+  if (r.code !== 0 || !target.endsWith("/core/herdr/attention")) {
+    throw new Error("this mod isn't linked from a chief-of-staff home (run core/bin/attention.py install-mod there)");
+  }
+  return target.slice(0, -"/core/herdr/attention".length) || "/";
+}
+
 export default class Attention extends View {
   init(_props, cx) {
     const p = props() || {};
@@ -172,19 +188,13 @@ export default class Attention extends View {
     this.fresh = Date.now() - (Number(p.opened) || 0) < FRESH_MS;     // just opened, not restarted
     this.reset();
     let found;
-    // Every CLI call waits for this: the CLI is found (or why not) only after a readlink, and a pane
-    // opened from the section asks for its item at once.
+    // Every CLI call waits for the home lookup: a pane opened from the section asks for its item at once.
     this.ready = new Promise((resolve) => { found = resolve; });
     if (checking()) { found(); return; }
     this.mine = null;           // the pane: {space, tab, pane} it is, learnt while it is drawn (render)
     cx.spawn(async (cx) => {
       try {
-        const r = await exec("readlink", ["-f", `${appHome()}/mods/${NAME}`]);
-        const dir = r.stdout.trim();
-        if (!/\/core\/herdr\/attention$/.test(dir)) {
-          throw new Error("this mod isn't linked from a chief-of-staff home (run core/bin/attention.py install-mod there)");
-        }
-        this.home = dir.replace(/\/core\/herdr\/attention$/, "");
+        this.home = await panelHome();
         this.cli = `${this.home}/core/bin/attention.py`;
       } catch (e) {
         this.unknown = String(e?.message ?? e);
@@ -367,6 +377,7 @@ export default class Attention extends View {
           this.note = null;
           this.free = {};
         }
+        const previousRevision = this.detail?.action_revision;
         this.reset();
         this.detail = item;
         const choices = item.options?.length || item.questions?.length;
@@ -375,7 +386,9 @@ export default class Attention extends View {
           if (q.free) this.free[q.id] = was?.free[q.id] || InputState.new({ placeholder: q.options.length ? "…or type an answer" : "Your answer" });
           if (was && q.options.includes(was.answers[q.id])) this.answers[q.id] = was.answers[q.id];
         }
-        if (was && (item.options || []).includes(was.choice)) this.choice = was.choice;
+        if (was && item.action_revision === previousRevision && (item.options || []).includes(was.choice)) {
+          this.choice = was.choice;
+        }
         const pv = item.preview || {};
         if (pv.type === "code" || pv.type === "html") {
           const t = theme();
@@ -706,6 +719,7 @@ export default class Attention extends View {
     if (!id || this.busy || this.gone?.id === id) return;
     const args = drop ? ["drop", id, "--note", this.note ? this.note.value().trim() : ""]     // as shown at the click
       : ["answer", id, "--data", JSON.stringify(this.payload())];
+    if (!drop && this.detail?.action_revision) args.push("--action-revision", this.detail.action_revision);
     this.act(drop ? "Dropping" : "Sending", async () => {
       let token = "";
       try { token = await this.token(); } catch { /* without it, an ordinary item is answered all the same */ }
@@ -906,6 +920,7 @@ export default class Attention extends View {
         .child(this.section("About", d.about, t, false, v))
         .child(this.section("To decide", d.decide, t, false, v))
         .when(Boolean(d.recommendation), (el) => el.child(this.section("Recommendation", d.recommendation, t, true, v)))
+        .when(Boolean(d.action), (el) => el.child(this.actionCommand(d, t)))
         .child(this.controls(d, t))
         .when(Boolean(d.body), (el) => el.child(v_flex().gap(6).pt(6).border_t(1).border_color(t.border)
           .child(this.markdown(`body-${d.id}-${v}`, d.body))))
@@ -922,6 +937,14 @@ export default class Attention extends View {
       if (!/^https?:\/\/[^/\s]/i.test(url)) return;
       try { cx.open_url(url); } catch { /* refused: nothing to do */ }
     });
+  }
+
+  actionCommand(d, t) {
+    return v_flex().id("attention-action").gap(4)
+      .child(div().font_medium().text_color(t.accent).child("Exact Bash command"))
+      .child(div().text_color(t.dim).child(`“${d.approves}” allows this command once for ${d.grant_minutes} minutes.`))
+      .child(v_flex().p(8).rounded(8).bg(t.surface).font_family(settings()?.font_family)
+        .children(d.action.command.split("\n").map((line) => div().child(line || " "))));
   }
 
   section(title, text, t, accent, version) {

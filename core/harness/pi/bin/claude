@@ -1,0 +1,266 @@
+#!/usr/bin/env python3
+"""Translate the initiative launcher's Claude Code arguments, then exec pi."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import tempfile
+import uuid
+from pathlib import Path
+
+CORE = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(CORE / "lib"))
+
+import harness  # noqa: E402
+import instance  # noqa: E402
+import place
+from launch_args import WARN, arguments
+from owner.clock import local_offset
+from owner.prompt import instructions as owner_instructions
+
+IMPORT = re.compile(r"`+[^`]*`+|(?<![\w@])@([^\s`<>()]+)")
+COMPACT_IM = ('The context was just compacted: load the initiative-manager skill and follow its '
+              '"Starting" part.')
+COMPACT_AGENT = 'The context was just compacted: read your brief and records, then carry on where you left off.'
+
+
+def absolute(text: str, folder: Path, home: Path) -> Path:
+    path = home / text[2:] if text.startswith("~/") else Path(text)
+    return path if path.is_absolute() else folder / path
+
+
+def json_object(text: str, what: str) -> dict:
+    data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError(f"{what} must contain a JSON object")
+    return data
+
+
+def put(path: Path, text: str) -> Path:
+    """Publish a complete file, readable only by the owner."""
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as out:
+        temporary = Path(out.name)
+        out.write(text)
+    try:
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return path
+
+
+def agent_prompt(name: str, settings: list, dirs: list, folder: Path) -> str:
+    if Path(name).name != name or name in ("", ".", ".."):
+        raise ValueError(f"not an agent name: {name!r}")
+    roots = [p.parent if p.parent.name == ".claude" else p.parent / ".claude" for p in reversed(settings)]
+    roots += [p / ".claude" for p in [*dirs, folder]]
+    for root in roots:
+        path = root / "agents" / f"{name}.md"
+        if path.is_file():
+            text = path.read_text(encoding="utf-8")
+            return re.sub(r"\A\ufeff?---[ \t]*\n.*?^---[ \t]*(?:\n|$)", "", text, count=1, flags=re.S | re.M)
+    raise ValueError(f"no .claude/agents/{name}.md beside the settings, in an --add-dir or in the folder")
+
+
+def instructions(path: Path, home: Path, seen: set) -> str:
+    key = path.resolve()
+    if key in seen:
+        return ""
+    seen.add(key)
+    def expand(match) -> str:
+        if match[1] is None:  # a Markdown code span
+            return match[0]
+        word = match[1]
+        target = absolute(word, path.parent, home)
+        if target.is_file():
+            return instructions(target, home, seen).rstrip("\n")
+        bare = word.rstrip(".,;:!?")
+        target = absolute(bare, path.parent, home)
+        if bare != word and target.is_file():
+            return instructions(target, home, seen).rstrip("\n") + word[len(bare):]
+        return match[0]  # not an import of a file
+
+    out, fence = [], ""
+    for line in path.read_text(encoding="utf-8").splitlines(keepends=True):
+        marker = re.match(r"\s*(`{3,}|~{3,})", line)
+        if marker and (not fence or marker[1].startswith(fence)):
+            fence = "" if fence else marker[1]
+            out.append(line)
+        else:
+            out.append(line if fence else IMPORT.sub(expand, line))
+    return "".join(out)
+
+
+def _export_settings(env: dict[str, str], exported: dict[str, str]) -> None:
+    if "COS_HUB_DIR" in env:
+        exported.pop("COS_HUB_DIR", None)
+    if place.keyed_env(env):
+        for key in ("HC_SESSION", "HERDR_APP_HOME", "MANAGER_HOME"):
+            exported.pop(key, None)
+    env.update(exported)
+
+
+def _skill_args(dirs: list[Path], folder: Path, home: Path, options: dict[str, object]) -> list[str]:
+    roots = list(dirs)
+    args = []
+    if options.get("exact_skills") is True:
+        args.append("--no-skills")
+    else:
+        roots.append(folder)
+        if options.get("user_skills", True):
+            roots.append(home)
+    for root in dict.fromkeys(roots):
+        skills = root / ".claude" / "skills"
+        if skills.is_dir():
+            args += ["--skill", str(skills)]
+    return args
+
+
+def _include_global_prompt(options: dict[str, object]) -> bool:
+    return options.get("exact_skills") is not True or options.get("include_global_prompt") is True
+
+
+def _session_args(flag: str, value: str, role: str) -> list[str]:
+    if flag == "--resume" and role == "specialist":
+        return ["--session", value]
+    return ["--session-id", value]
+
+
+def _session_dir(env: dict[str, str], role: str) -> list[str]:
+    folder = env.get("COS_SPECIALIST_SESSION_DIR", "")
+    return ["--session-dir", folder] if role == "specialist" and folder else []
+
+
+def _owner_prompt(server: object, env: dict[str, str]) -> str:
+    if not isinstance(server, dict):
+        return ""
+    args = server.get("args", [])
+    prefix = [str(CORE / "bin" / "cos-mcp.py"), "--home"]
+    if not isinstance(args, list) or args[:len(prefix)] != prefix or len(args) <= len(prefix):
+        return ""
+    if not isinstance(args[2], str) or not Path(args[2]).is_absolute():
+        return ""
+    try:
+        inst = instance.load(Path(args[2]))
+    except (OSError, ValueError):
+        return ""  # Let the hub report configuration errors as before.
+    role = "agent" if "--agent" in args[3:] else "initiative-manager" if inst.parent else "manager"
+    return owner_instructions(
+        inst.parent or inst.home, role, env, root=Path("/"), offset=local_offset
+    )
+
+
+def _owner_args(servers: dict, env: dict[str, str], run: Path, terminal: str) -> list[str]:
+    if text := _owner_prompt(servers.get("cos"), env):
+        return ["--append-system-prompt", str(put(run / f"{terminal}.owner.md", text))]
+    return []
+
+
+def translate(argv, env: dict, folder: Path, home: Path, run: Path, terminal: str, log: dict) -> list:
+    options = json_object(env.get("COS_HARNESS_OPTIONS", "{}"), "wrapper options")
+    if env.get("COS_HARNESS") != "pi" or not options.get("model"):
+        raise ValueError("start this stand-in through cos with a pi model set")
+    servers, settings, dirs, prompts, tail = {}, [], [], [], []
+    has_mcp = False
+    agent = settings_agent = ""
+    session = []
+    exported = {}
+    for flag, values in arguments(argv, pi=True):
+        value = values[0] if values else ""
+        if flag == "--mcp-config":
+            has_mcp = True
+            for config in values:
+                text = (config if config.lstrip().startswith("{") else
+                        absolute(config, folder, home).read_text(encoding="utf-8"))
+                found = json_object(text, flag).get("mcpServers")
+                if not isinstance(found, dict) or not all(isinstance(server, dict) for server in found.values()):
+                    raise ValueError("--mcp-config needs a mcpServers object with one object per server")
+                servers.update(found)
+        elif flag == "--settings":
+            path = absolute(value, folder, home)
+            settings.append(path)
+            data = json_object(path.read_text(encoding="utf-8"), flag)
+            extra = data.get("env", {})
+            if not isinstance(extra, dict) or not all(isinstance(v, str) for v in extra.values()):
+                raise ValueError("--settings env must be an object of strings")
+            exported.update(extra)
+            settings_agent = data.get("agent", settings_agent)
+            if not isinstance(settings_agent, str):
+                raise ValueError("--settings agent must be a name")
+        elif flag == "--add-dir":
+            dirs.append(absolute(value, folder, home))
+        elif flag == "--agent":
+            agent = value
+        elif flag in ("--resume", "--session-id"):
+            session = _session_args(flag, value, env["COS_ROLE"])
+        elif flag == "--continue":
+            session = [flag]
+        elif flag == "--append-system-prompt":
+            prompts += [flag, value]
+        elif flag in ("-p", "--print"):
+            tail.append(flag)
+        elif not flag:
+            tail.extend(values)
+        else:
+            log["dropped"].append(flag)
+            if flag in WARN:
+                print(f"cos-harness: pi dropped {flag}", file=sys.stderr)
+
+    role = env["COS_ROLE"]
+    _export_settings(env, exported)
+    env["COS_COMPACT_MESSAGE"] = COMPACT_IM if role == "initiative-manager" else COMPACT_AGENT
+    if role == "initiative-manager":
+        env["COS_HUB_SIGNALS"] = "1"
+    adapter = harness.adapter_path(options.get("adapter", ""), home, env)
+    cmd = ["pi", "--no-extensions", "-e", str(adapter), "-e", str(CORE / "pi" / "cos-bridge.ts"),
+           "-e", str(CORE / "pi" / "cos-gate.ts"), "--model", options["model"], "--approve"]
+    if has_mcp:
+        if "cos" in servers:
+            servers["cos"].update(lifecycle="keep-alive", directTools=True)
+        path = put(run / f"{terminal}.mcp.json", json.dumps({"mcpServers": servers}) + "\n")
+        cmd += ["--mcp-config", str(path)]
+    cmd += _owner_args(servers, env, run, terminal) + _session_dir(env, role) + _skill_args(dirs, folder, home, options)
+    agent = agent or settings_agent
+    if agent:
+        path = put(run / f"{terminal}.agent.md", agent_prompt(agent, settings, dirs, folder))
+        cmd += ["--append-system-prompt", str(path)]
+    global_prompt = home / ".claude" / "CLAUDE.md"
+    if _include_global_prompt(options) and global_prompt.is_file():
+        path = put(run / f"{terminal}.global.md", instructions(global_prompt, home, set()))
+        cmd += ["--append-system-prompt", str(path)]
+    return cmd + (session or ["--session-id", str(uuid.uuid4())]) + prompts + tail
+
+
+def main() -> int:
+    env, argv = dict(os.environ), sys.argv[1:]
+    probe = env.get("COS_HARNESS_PROBE") == "1"
+    terminal = env.get("HC_TERMINAL_ID", "")
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", terminal):
+        print("cos-harness: pi needs a Herdr terminal id (HC_TERMINAL_ID)", file=sys.stderr)
+        return 2
+    log = {"received": argv, "ran": [], "dropped": []}
+    try:
+        run = instance.hub_dir() / "harness"
+        run.mkdir(parents=True, exist_ok=True)
+        try:
+            log["ran"] = translate(argv, env, Path.cwd(), Path.home(), run, terminal, log)
+        except (OSError, ValueError) as exc:
+            log["error"] = str(exc)
+            raise
+        finally:
+            text = json.dumps(log, ensure_ascii=False, indent=2) + "\n"
+            put(run / f"{terminal}.json", text)
+            if probe:
+                print(text, end="")
+        if probe:
+            return 0
+        os.execvpe("pi", log["ran"], env)
+    except (OSError, ValueError) as exc:
+        print(f"cos-harness: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

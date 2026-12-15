@@ -1,0 +1,8 @@
+# Copy beside sources/<name>.py. Changing either file requires a new approval.
+# every Ns|Nm|Nh, daily HH:MM, weekly mon HH:MM, monthly 1..31 HH:MM,
+# or monthly last-workday HH:MM. Calendar slots use the owner's time zone.
+schedule = "every 5m"
+secrets = []
+timeout = 30
+on_missed = "once"  # once or skip (calendar schedules)
+access = "read"

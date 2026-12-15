@@ -1,0 +1,290 @@
+"""Read a live agent's session record into the chat's timeline, from where the last read stopped.
+
+The record is found and checked by agent_read, as the hub's read_agent does: only the live agent's
+own session id and working folder, no link out of the harness's store, and `claude_messages` /
+`pi_messages` refuse a row of another session or an unclear pi tree.
+
+A Claude Code record only grows and can be tens of MB, so it is read by byte offset: a first read
+takes the newest rows from the end, a later one the rows after the cursor, at most CHUNK bytes at a
+time. The row that binds the conversation to its folder (claude_messages' rule) is found near the
+start once per read and leads every pass, so a pass over a few new rows is checked the same way.
+A pi record is a tree whose current branch can move, so it is read whole (agent_read's size limit)
+and its cursor names the last event sent.
+
+A cursor is opaque to the window: `cc.<session>.<offset>` or `pi.<session>.<event id>`. One that
+names another session, or that the record no longer continues, starts the read over (`reset`).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import stat
+import sys
+from collections.abc import Callable, Generator, Iterator
+from pathlib import Path
+from typing import BinaryIO, NamedTuple, cast
+
+import agent_read
+from chat.timeline import COMPACTED, COMPACTION, HUB_ROLE, Event, Timeline, is_hub
+
+LINE_MAX = 8 * 1024 * 1024  # a longer row (a pasted image) is skipped, not read
+HEAD_MAX = 16 * 1024 * 1024  # how far from the start a Claude Code conversation must bind to its folder
+CHUNK = 8 * 1024 * 1024  # the most bytes one later read takes; the next read goes on from there
+TAIL_START, TAIL_MAX = 1024 * 1024, 32 * 1024 * 1024  # a first read looks this far back, growing x4
+KINDS = {"claude-code": "cc", "pi": "pi"}
+CURSOR = re.compile(r"(cc|pi)\.([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})\.([A-Za-z0-9_:-]{1,120})")
+KEY = re.compile(r"[A-Za-z0-9_-]{1,64}")
+STAMP = re.compile(r"\d{4}-\d\d-\d\dT[0-9:.]+(?:Z|[+-]\d\d:?\d\d)?")
+ENTRY, WHEN = "_chat_entry", "_chat_at"  # what _pi_rows adds to a pi message: its entry's id and time
+NEW_SESSION = "A new session started: what follows is the new conversation."
+
+Make = Callable[[], Timeline]
+
+
+class Record(NamedTuple):
+    """A live agent's session record, as agent_read.record_path found it for that agent."""
+
+    path: Path
+    app: str
+    cwd: str
+    session: str
+
+
+class Cursor(NamedTuple):
+    """Where a read stopped: the harness's kind, the session, and an offset or the last event id."""
+
+    kind: str
+    session: str
+    mark: str
+
+
+class Read(NamedTuple):
+    """What one read gives the window."""
+
+    events: list[Event]
+    cursor: str
+    reset: bool
+
+
+class _Spot:
+    """The row a pass is at, and the offset just after it."""
+
+    def __init__(self, row: dict[str, object], end: int) -> None:
+        self.row, self.end = row, end
+
+
+def parse(text: str) -> Cursor | None:
+    """The cursor a read returned; None for none, or for anything else."""
+    match = CURSOR.fullmatch(text or "")
+    return Cursor(match[1], match[2], match[3]) if match else None
+
+
+def read(record: Record, after: str, *, limit: int, make: Make) -> Read:
+    """The record's events after the cursor `after`.
+
+    The newest `limit` on a first read or a reset, else at most `limit` new ones; the cursor it
+    returns says where the next read goes on.
+    """
+    given = parse(after)
+    cursor = (
+        given if given is not None and (given.kind, given.session) == (KINDS.get(record.app), record.session) else None
+    )
+    found = (
+        _pi(record, cursor, limit=limit, make=make)
+        if record.app == "pi"
+        else _claude(record, cursor, limit=limit, make=make)
+    )
+    if given is not None and given.session != record.session:
+        notice: Event = {"id": f"{record.session}:start", "at": "", "type": "notice", "text": NEW_SESSION}
+        found = found._replace(events=[notice, *found.events])
+    return found._replace(reset=found.reset or (bool(after) and cursor is None))
+
+
+# --- Claude Code -------------------------------------------------------------------------------------
+
+
+def _open(path: Path) -> BinaryIO:
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    src = os.fdopen(fd, "rb")
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        src.close()
+        raise ValueError("not a regular session record")
+    return src
+
+
+def _lines(src: BinaryIO, start: int) -> Iterator[tuple[int, bytes]]:
+    """Each complete line from `start` and the offset after it; a line over LINE_MAX comes as b""."""
+    src.seek(start)
+    pos = start
+    while True:
+        line = src.readline(LINE_MAX)
+        if line.endswith(b"\n"):
+            pos += len(line)
+            yield pos, line
+            continue
+        if len(line) < LINE_MAX:
+            return  # the end, or a row the harness is still writing
+        skipped = len(line)
+        while not line.endswith(b"\n"):  # too long to show: skip to its end
+            line = src.readline(LINE_MAX)
+            skipped += len(line)
+            if not line.endswith(b"\n") and len(line) < LINE_MAX:
+                return
+        pos += skipped
+        yield pos, b""
+
+
+def _rows(src: BinaryIO, start: int) -> Iterator[tuple[int, dict[str, object]]]:
+    for end, line in _lines(src, start):
+        row = json.loads(line) if line else {}
+        if not isinstance(row, dict):
+            raise TypeError("not a session entry")
+        yield end, row
+
+
+def _line_start(src: BinaryIO, pos: int) -> int:
+    """The first line start at or after `pos`."""
+    if pos <= 0:
+        return 0
+    src.seek(pos - 1)
+    if src.read(1) == b"\n":
+        return pos
+    while True:
+        line = src.readline(LINE_MAX)
+        if not line or line.endswith(b"\n"):
+            return src.tell()
+
+
+def _binding(src: BinaryIO, record: Record) -> dict[str, object]:
+    """The first row that ties the conversation to its folder, by claude_messages' own checks."""
+    spot = _Spot({}, 0)
+
+    def feed() -> Iterator[dict[str, object]]:
+        for end, row in _rows(src, 0):
+            if end > HEAD_MAX:
+                return
+            spot.row = row
+            yield row
+
+    for _ in agent_read.claude_messages(feed(), record.cwd, record.session):
+        if spot.row.get("cwd") == record.cwd:
+            return spot.row
+    raise ValueError("no matching working folder in the Claude Code conversation")
+
+
+def _aside(row: dict[str, object], session: str, timeline: Timeline, end: int) -> None:
+    """Rows claude_messages passes over that the chat shows: a compaction, a hub message pushed in."""
+    if row.get("isSidechain") or row.get("sessionId") != session:
+        return
+    message = row.get("message")
+    if row.get("type") == "system" and row.get("subtype") == "compact_boundary":
+        timeline.begin(_key(row, end), _at(row))
+        timeline.add("notice", text=COMPACTION)
+    elif row.get("type") == "user" and row.get("isMeta") and isinstance(message, dict):
+        timeline.begin(_key(row, end), _at(row))
+        timeline.hub([t for t in agent_read.text_blocks(message.get("content")) if is_hub(t)])
+
+
+def _key(row: dict[str, object], end: int) -> str:
+    key = row.get("uuid")
+    return key if isinstance(key, str) and KEY.fullmatch(key) else f"at{end}"
+
+
+def _at(row: dict[str, object]) -> str:
+    stamp = row.get("timestamp")
+    return stamp if isinstance(stamp, str) and STAMP.fullmatch(stamp) else ""
+
+
+def _pass(
+    src: BinaryIO, start: int, bound: tuple[Record, dict[str, object]], timeline: Timeline, *, limit: int, budget: int
+) -> int:
+    """Read rows from `start` into the timeline until it has `limit` events or `budget` bytes are read.
+
+    `bound` is the record and its binding row. Returns the offset after the last row it took.
+    """
+    record, lead = bound
+    spot = _Spot(lead, start)
+
+    def feed() -> Iterator[dict[str, object]]:
+        yield lead
+        for end, row in _rows(src, start):
+            if len(timeline.events) >= limit or spot.end - start >= budget:
+                return
+            spot.row, spot.end = row, end
+            _aside(row, record.session, timeline, end)
+            yield row
+
+    messages = agent_read.claude_messages(feed(), record.cwd, record.session)
+    next(messages)  # the binding row's own message: not this pass's
+    for message in messages:
+        timeline.begin(_key(spot.row, spot.end), _at(spot.row))
+        timeline.message(message)
+    return spot.end
+
+
+def _claude(record: Record, cursor: Cursor | None, *, limit: int, make: Make) -> Read:
+    with _open(record.path) as src:
+        size = os.fstat(src.fileno()).st_size
+        bound = (record, _binding(src, record))
+        offset = int(cursor.mark) if cursor is not None and cursor.mark.isdigit() else -1
+        if 0 <= offset <= size and _line_start(src, offset) == offset:
+            timeline = make()
+            end = _pass(src, offset, bound, timeline, limit=limit, budget=CHUNK)
+            return Read(timeline.events, f"cc.{record.session}.{end}", reset=False)
+        window = TAIL_START
+        while True:
+            start = _line_start(src, size - window)
+            timeline = make()
+            end = _pass(src, start, bound, timeline, limit=sys.maxsize, budget=size - start)
+            if len(timeline.events) >= limit or start == 0 or window >= TAIL_MAX:
+                return Read(timeline.events[-limit:], f"cc.{record.session}.{end}", reset=cursor is not None)
+            window = min(window * 4, TAIL_MAX)
+
+
+# --- pi --------------------------------------------------------------------------------------------
+
+
+def _pi_rows(rows: Iterator[dict[str, object]]) -> Iterator[dict[str, object]]:
+    """The entries the chat shows, as messages pi_messages keeps.
+
+    A hub message the bridge pushed in (core/pi/cos-bridge.ts) and a compaction become messages too;
+    each message carries its entry's id and time.
+    """
+    for row in rows:
+        kind, message = row.get("type"), row.get("message")
+        if kind == "custom_message" and row.get("customType") == "cos-channel" and row.get("display") is True:
+            message = {"role": HUB_ROLE, "content": row.get("content")}
+        elif kind == "compaction":
+            message = {"role": COMPACTED}
+        elif kind != "message" or not isinstance(message, dict):
+            yield row
+            continue
+        yield {**row, "type": "message", "message": {**message, ENTRY: row.get("id"), WHEN: row.get("timestamp")}}
+
+
+def _pi_events(record: Record, make: Make) -> list[Event]:
+    timeline = make()
+    rows = cast("Generator[dict[str, object], None, None]", agent_read.records(record.path))
+    try:
+        for message in agent_read.pi_messages(_pi_rows(rows), record.cwd, record.session):
+            key, when = message.get(ENTRY), message.get(WHEN)
+            if not isinstance(key, str) or not KEY.fullmatch(key):
+                raise ValueError("unclear pi entry id")
+            timeline.begin(key, when if isinstance(when, str) and STAMP.fullmatch(when) else "")
+            timeline.message(message)
+    finally:
+        rows.close()
+    return timeline.events
+
+
+def _pi(record: Record, cursor: Cursor | None, *, limit: int, make: Make) -> Read:
+    events = _pi_events(record, make)
+    ids = [str(e["id"]) for e in events]
+    if cursor is not None and (cursor.mark == "-" or cursor.mark in ids):
+        new = events[ids.index(cursor.mark) + 1 :] if cursor.mark in ids else events
+        new = new[:limit]
+        return Read(new, f"pi.{record.session}.{new[-1]['id'] if new else cursor.mark}", reset=False)
+    newest = events[-limit:]
+    return Read(newest, f"pi.{record.session}.{newest[-1]['id'] if newest else '-'}", reset=cursor is not None)

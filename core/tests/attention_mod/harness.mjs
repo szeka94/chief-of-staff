@@ -2,6 +2,7 @@
 // buttons, and prints what happened as JSON (test_attention_mod.py asserts on it).
 //
 //   node harness.mjs <scenario>
+//   node harness.mjs home <temp Herdr home>
 //
 // The point is Herdr's two contexts (gpui-kit.d.ts, Context and AsyncContext): the cx a click
 // handler gets is good only until the handler returns, then every use throws a stale-context
@@ -139,6 +140,22 @@ async function press(view, id, times = 1) {
 
 const SCENARIOS = {
   async submit(v) { await press(v, "attention-submit"); },
+  async "exact-action"(v) {
+    const command = "  echo 'Ann  shop'\necho '<blog>'  ";
+    Object.assign(items[0], { action: { command }, action_revision: "version-one", approves: "Yes", grant_minutes: 30 });
+    await v.refresh(asyncCx(), true);
+    await idle();
+    const shown = find(draw(v), "attention-action");
+    const lines = shown?.kids[2].node.kids.map((line) => line.node.kids[0]);
+    if (lines?.join("\n") !== command) throw new Error("the panel altered the command");
+    await press(v, "opt-0");
+    Object.assign(items[0], { action: { command: "echo blog" }, action_revision: "version-two" });
+    await v.refresh(asyncCx(), true);
+    await idle();
+    if (v.choice) throw new Error("the panel retained a choice from a different action");
+    await press(v, "opt-0");
+    await press(v, "attention-submit");
+  },
   async "submit-twice"(v) { await press(v, "attention-submit", 2); },
   async drop(v) { await press(v, "attention-drop"); },
   async end(v) {
@@ -174,6 +191,7 @@ const SCENARIOS = {
   },
   async close(v) { await press(v, "attention-close"); },
   async refresh(v) { await press(v, "attention-refresh"); },
+  async home() {},  // only the initial lookup and list
 };
 
 const name = process.argv[2];
@@ -181,7 +199,8 @@ if (!SCENARIOS[name]) {
   console.error(`scenarios: ${Object.keys(SCENARIOS).join(", ")}`);
   process.exit(2);
 }
-const view = await start(name === "refresh" ? { part: "sidebar" } : {});
+if (name === "home") world.fixture = process.argv[3];
+const view = await start(["refresh", "home"].includes(name) ? { part: "sidebar" } : {});
 const setup = world.calls.length;
 await SCENARIOS[name](view);
 console.log(JSON.stringify({
@@ -193,4 +212,5 @@ console.log(JSON.stringify({
   selected: view.selected,
   discussing: view.discussing,
   errors,
+  ...(name === "home" ? { commands: world.commands, unknown: view.unknown } : {}),
 }));

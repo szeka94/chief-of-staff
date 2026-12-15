@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "allow": [
+    "Read(./**)",
+    "Write(./**)"
+  ],
+  "ask": [
+    "mcp__*__send_*"
+  ],
+  "deny": [],
+  "may_grant": []
+}

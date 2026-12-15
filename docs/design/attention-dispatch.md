@@ -4,6 +4,11 @@ A design record: why every Attention item now passes a decision dispatcher befor
 owner, what a dispatcher is, how one is chosen and added, and where this is going. Attention itself
 is [attention.md](attention.md); the guide is section 15.
 
+## Status
+
+The hub's `attention` tool and the default `passthrough` dispatcher are built. The decision
+model is not built. A live demo of the Attention flow still waits for the owner on a display.
+
 ## Why
 
 Attention gathers everything that needs the owner in one list. That is the first step. The next is

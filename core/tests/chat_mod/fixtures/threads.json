@@ -1,0 +1,18 @@
+{
+  "enabled": true,
+  "threads": [
+    {"id": "manager", "title": "Manager", "role": "manager", "initiative": "", "agent": "t1x2", "running": true,
+     "status": "working", "space": "manager", "tab": "manager", "tab_id": "tab-manager", "app": "claude-code",
+     "session": "6f1c2a3e-0000-4000-8000-000000000001", "open": 1},
+    {"id": "shop", "title": "shop", "role": "initiative-manager", "initiative": "shop", "agent": "t2b4", "running": true,
+     "status": "blocked", "space": "shop", "tab": "im", "tab_id": "tab-shop", "app": "claude-code",
+     "session": "6f1c2a3e-0000-4000-8000-000000000002", "open": 0},
+    {"id": "blog", "title": "blog", "role": "initiative-manager", "initiative": "blog", "agent": "", "running": false,
+     "status": "", "space": "blog", "tab": "", "tab_id": "", "app": "", "session": "", "open": 2}
+  ],
+  "team": [
+    {"id": "t1x2", "role": "manager", "initiative": "", "tab": "manager", "status": "working"},
+    {"id": "t2b4", "role": "initiative-manager", "initiative": "shop", "tab": "im", "status": "blocked"},
+    {"id": "t3a1", "role": "agent", "initiative": "shop", "tab": "checkout", "status": "idle"}
+  ]
+}

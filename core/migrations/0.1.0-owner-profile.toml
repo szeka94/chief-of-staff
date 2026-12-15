@@ -1,0 +1,5 @@
+id = "owner-profile"
+version = "0.1.0"
+kind = "auto"
+apply = "python3 core/bin/cos.py profile --home . init"
+done_when = "test -f owner.toml"

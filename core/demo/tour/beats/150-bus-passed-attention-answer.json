@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "id": "150-bus-passed-attention-answer",
+  "phase": "TB",
+  "title": "Pass twice and ask Ann",
+  "cue": [
+    {
+      "op": "release_feed",
+      "count": 1
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 1
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 3
+    },
+    {
+      "op": "owner_answer",
+      "title_contains": "Choose the display tray",
+      "choice": "",
+      "note": "Use the blue tray."
+    }
+  ],
+  "after": [
+    {
+      "check": "result",
+      "agent": "im.shop",
+      "tool": "resolve",
+      "contains": "passed orders:decision to manager",
+      "is_error": false
+    },
+    {
+      "check": "result",
+      "agent": "manager",
+      "tool": "resolve",
+      "contains": "raised Attention item",
+      "is_error": false
+    },
+    {
+      "check": "log_entry",
+      "entry_type": "delivery",
+      "contains": "\"notes\": [\"im.shop: Shop needs a display decision.\", \"manager: Ann chooses the display tray.\"]"
+    },
+    {
+      "check": "attention_item",
+      "state": "answered",
+      "contains": "Choose the display tray"
+    },
+    {
+      "check": "push",
+      "agent": "im.shop",
+      "kind": "answer",
+      "contains": "Note: Use the blue tray."
+    }
+  ],
+  "see": "Both pass notes follow the order into Attention. Ann answers and shop receives her decision to use the blue tray."
+}

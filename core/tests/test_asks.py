@@ -57,6 +57,15 @@ host = "https://secrets.example.com"
         if tomllib:
             self.assertEqual(data, tomllib.loads(self.TEXT))
 
+    def test_reads_manager_mcp_servers(self) -> None:
+        text = '[mcp.notes-owner] # bound slot\ncommand = "notes"\nargs = ["list"]\n[mcp.other]\ncommand = "other"\n'
+        data = flat_toml.loads(text)
+        self.assertEqual(data, {"mcp.notes-owner": {"command": "notes", "args": ["list"]},
+                                "mcp.other": {"command": "other"}})
+        for invalid in (text + "[mcp.other]\n", text + "[mcp.other.env]\n", "[mcp]\n" + text):
+            with self.assertRaises(ValueError):
+                flat_toml.loads(invalid)
+
     def test_round_trip(self) -> None:
         data = {"a": 'quotes " and \\ and\nnewline and \x01 and é', "n": 0, "b": True, "l": ['a "b"', ""],
                 "s": {"k": "v", "m": 7}}
@@ -143,7 +152,7 @@ class AsksTest(unittest.TestCase):
 
     def test_the_core_default_ask_is_valid(self) -> None:
         created = asks.seed(self.home, ROOT / "core" / "asks", on=DAY)
-        self.assertEqual(created, ["secrets-manager"])                     # no manager.toml here
+        self.assertEqual(created, ["backup", "secrets-manager"])                     # no manager.toml here
         ask = asks.find(self.home, "secrets-manager")
         self.assertIn("manager.toml [secrets]", ask["record_to"])
         self.assertIn("secret.py provider", ask["done_when"])
@@ -154,7 +163,8 @@ class AskCliTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.home = Path(self.tmp.name)
         for rel in ("core/bin/ask.py", "core/bin/secret.py", "core/lib/asks.py", "core/lib/flat_toml.py",
-                    "core/lib/secret.py", "core/lib/watch.py", "core/asks/secrets-manager.toml"):
+                    "core/lib/secret.py", "core/lib/watch.py", "core/asks/secrets-manager.toml",
+                    "core/lib/instance.py", "core/lib/paths.py"):
             (self.home / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / rel, self.home / rel)
 

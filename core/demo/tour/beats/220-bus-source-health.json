@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "id": "220-bus-source-health",
+  "phase": "TB",
+  "title": "Report a source down and back up",
+  "cue": [
+    {
+      "op": "set_json",
+      "path": "feed/health.json",
+      "data": {
+        "fail": true
+      }
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 2
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 2
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 4
+    },
+    {
+      "op": "set_json",
+      "path": "feed/health.json",
+      "data": {
+        "fail": false
+      }
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 2
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 5
+    }
+  ],
+  "after": [
+    {
+      "check": "log_entry",
+      "entry_type": "source",
+      "contains": "\"event\": \"down\", \"failures\": 3",
+      "count": 1
+    },
+    {
+      "check": "log_entry",
+      "entry_type": "source",
+      "contains": "\"event\": \"up\", \"failures\": 0",
+      "count": 1
+    },
+    {
+      "check": "push",
+      "agent": "manager",
+      "kind": "signals",
+      "contains": "source_down: signal source shop_health: down"
+    },
+    {
+      "check": "push",
+      "agent": "manager",
+      "kind": "signals",
+      "contains": "source_up: signal source shop_health: up"
+    }
+  ],
+  "see": "Three failed polls mark the shop source down. Its next successful poll reports recovery."
+}

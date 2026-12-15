@@ -1,0 +1,6 @@
+id = "hub-signals"
+question = "Let the hub watch your manager's signals so the manager doesn't have to re-arm the watch?"
+why = "Today the watch exits on each wake and the manager must start it again. The hub can keep watching and deliver the same lines in one message."
+recommended = 'Yes: add "COS_HUB_SIGNALS": "1" to the env object in the manager home’s .claude/settings.json, keeping the other entries. If you added a Stop hook that requires signals.py --wait, remove that check for this home. Then restart the manager (cos restart --manager, only with your go) with the hub channel enabled. To go back, remove the env entry and restart again.'
+record_to = ".claude/settings.json"
+done_when = "test -f .claude/settings.json && python3 -c 'import json, sys; sys.exit(json.load(open(\".claude/settings.json\")).get(\"env\", {}).get(\"COS_HUB_SIGNALS\") != \"1\")'"

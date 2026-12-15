@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "id": "120-bus-dedupe",
+  "phase": "TB",
+  "title": "See a keyed repeat collapse",
+  "cue": [
+    {
+      "op": "release_feed",
+      "count": 1
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 3
+    },
+    {
+      "op": "agent_cue",
+      "agent": "manager",
+      "name": "bus-dedupe"
+    }
+  ],
+  "after": [
+    {
+      "check": "log_entry",
+      "entry_type": "event",
+      "contains": "\"id\": \"orders:checkout\"",
+      "count": 1
+    },
+    {
+      "check": "push",
+      "agent": "im.shop",
+      "kind": "signals",
+      "contains": "orders:checkout · owner",
+      "count": 1
+    },
+    {
+      "check": "result",
+      "agent": "manager",
+      "tool": "cos-bus digest",
+      "contains": "Duplicates: 1",
+      "is_error": false
+    }
+  ],
+  "see": "The source sends the same key again. No second event or push appears."
+}

@@ -21,15 +21,16 @@ The repo is found from this file's place (or $MANAGER_HOME), like core/bin/signa
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import sys
 from pathlib import Path
 
-HOME = Path(os.environ.get("MANAGER_HOME") or Path(os.path.abspath(__file__)).parents[2])
-sys.path.insert(0, str(HOME / "core" / "lib"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 import asks  # noqa: E402
+import paths
+
+HOME = paths.home(called=__file__)
 
 
 def main(argv=None) -> int:

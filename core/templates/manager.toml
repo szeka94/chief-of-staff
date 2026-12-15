@@ -17,6 +17,24 @@ repo = ""
 # before initiative_silent (core/sources/initiative_watchdog.py)
 initiative_silent_after = 7200
 
+[harness]
+# The manager always runs on Claude Code. Choose "claude" or "pi" for each other role.
+initiative_manager = "claude"
+agent = "claude"
+
+[pi]
+# Models are provider/model, optionally followed by :thinking. Set the relevant models before
+# choosing pi. An agent also needs model_light for small jobs.
+model_initiative_manager = ""    # e.g. "acme/strong:medium"
+model_agent = ""                 # e.g. "acme/coder:medium"
+model_light = ""                 # e.g. "acme/light:low"
+# "" finds pi-mcp-adapter in pi's agent directory; otherwise give its path.
+adapter = ""
+# Load the owner's Claude Code skills too.
+user_skills = true
+# Minutes before a permission request moves up when its reviewer has not answered.
+escalate_after = 10
+
 [attention]
 # The decision dispatcher every Attention item passes before it reaches you (core/lib/dispatch.py):
 # passthrough (every item to you), or the name of a file of your own, dispatchers/<name>.py.
@@ -39,3 +57,43 @@ env = "{{env}}"
 access = "owner-session"
 # What the owner runs when there is no session (the manager hands it over in a command-for-owner pane)
 login = "{{login}}"
+
+# Leave this commented for the primary home. Initiatives use their portfolio manager's place.
+# Choose a distinct key and Herdr home for each other install.
+# [machine]
+# key = "shop"         # 1 to 16 letters, digits or hyphens
+# herdr_home = ".herdr" # optional: relative to this home or absolute
+
+[updates]
+# Hold notices through this version, except security releases. "" holds nothing.
+hold = ""
+# "" uses the install URL, or the clone's upstream then origin.
+source = ""
+
+[signals]
+# How signals are polled and delivered: "watch" (classic) or "bus" (the signals bus service).
+engine = "watch"
+# Optional overrides (durations in seconds):
+# wait_urgent = 0
+# wait_important = 600
+# wait_info = 3600
+# pass_urgent = 900
+# pass_important = 7200
+# pass_info = 0  # 0 means pass at day_ends in the owner's time zone
+# day_ends = "18:00"
+# long_absence = 14400
+
+[hub]
+# "mailbox" keeps today's delivery. "both" also queues messages while a session is down.
+# "log" queues messages instead of writing mailboxes. Set it in the portfolio manager's home.
+messages = "mailbox"
+
+[cos]
+# In the portfolio home, "wind-down" asks a running initiative manager to prepare before stopping.
+# "now" keeps immediate stop. The deadline includes waiting for the manager's turn to end.
+stop = "now"
+stop_timeout = 600
+
+[backup]
+# Set to "declined" to stop the backup reminder without configuring a Git remote.
+choice = ""

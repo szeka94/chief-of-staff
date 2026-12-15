@@ -8,6 +8,8 @@ description: How the manager starts a session, and how it picks up again after a
 A restart or a compaction must lose nothing: everything you need is in the records. Read them
 before you say anything about the state of things.
 
+If the hub's instructions say it is watching signals, skip the steps below that arm or check the watch.
+
 ## A new session
 
 1. **Read the records:** `state.md`, today's `journal.md`, and the end of the newest file in

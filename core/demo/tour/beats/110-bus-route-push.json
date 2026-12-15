@@ -1,0 +1,52 @@
+{
+  "version": 1,
+  "id": "110-bus-route-push",
+  "phase": "TB",
+  "title": "Route an order to shop",
+  "cue": [
+    {
+      "op": "bus_cmd",
+      "args": [
+        "tree"
+      ]
+    },
+    {
+      "op": "release_feed",
+      "count": 1
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 1
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 3
+    }
+  ],
+  "after": [
+    {
+      "check": "log_entry",
+      "entry_type": "event",
+      "contains": "\"id\": \"orders:checkout\"",
+      "count": 1
+    },
+    {
+      "check": "log_entry",
+      "entry_type": "event",
+      "contains": "\"labels\": [\"shop/order\"]"
+    },
+    {
+      "check": "log_entry",
+      "entry_type": "delivery",
+      "contains": "\"chain\": [\"im.shop\", \"manager\"]"
+    },
+    {
+      "check": "push",
+      "agent": "im.shop",
+      "kind": "signals",
+      "contains": "orders:checkout · owner",
+      "count": 1
+    }
+  ],
+  "see": "The order source feeds the tree. Shop’s bookmarked queue pushes the order after its delivery wait."
+}

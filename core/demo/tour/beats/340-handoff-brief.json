@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "id": "340-handoff-brief",
+  "phase": "TH",
+  "title": "Hand work over as a brief",
+  "cue": [
+    {
+      "op": "agent_cue",
+      "agent": "manager",
+      "name": "th-brief"
+    },
+    {
+      "op": "advance_clock",
+      "seconds": 2
+    },
+    {
+      "op": "agent_cue",
+      "agent": "manager",
+      "name": "th-read-report"
+    }
+  ],
+  "after": [
+    {
+      "check": "push",
+      "agent": "im.shop",
+      "kind": "task",
+      "contains": "briefs/shop-pricing.md",
+      "count": 1
+    },
+    {
+      "check": "push",
+      "agent": "manager",
+      "kind": "report",
+      "contains": "The shop pricing sheet is checked.",
+      "count": 0
+    },
+    {
+      "check": "result",
+      "agent": "manager",
+      "tool": "read_messages",
+      "contains": "in reply to:",
+      "is_error": false
+    },
+    {
+      "check": "log_entry",
+      "entry_type": "message",
+      "contains": "\"kind\": \"report\", \"mailbox\": \"\""
+    },
+    {
+      "check": "file_exists",
+      "path": "home/initiatives/shop/inbox",
+      "exists": false
+    }
+  ],
+  "see": "Shop receives a link to the pricing brief and sends back a quiet report that points to the same brief. There is no inbox file."
+}

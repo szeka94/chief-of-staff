@@ -12,7 +12,7 @@ A default source, on the manager's side, for every initiative that has an initia
 How it tells:
 - **Written** is the newest modification time of its outbox/ entries and its journal.md. It
   journals every wake (the `signals` skill), so a working initiative manager touches the journal.
-- **Its session** comes from Herdr: a live claude-code terminal (`hc ls --json`) that names the
+- **Its session** comes from Herdr: a live claude-code or pi terminal (`hc ls --json`) that names the
   initiative's folder in the manager's home. An initiative manager runs in the initiative's own
   folder, beside its workers, so the terminal's folder doesn't tell them apart: what does is the
   home among its program's arguments (`--add-dir <home>` or `--add-dir=<home>`; `hc get <t> --json`,
@@ -41,32 +41,55 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional
 
+import harness
 import instance
+import place
+from herdr import Herdr, HerdrError, Snapshot
+from hubtools.message_activity import latest_writes, report_times
+from specialists import standing
 from watch import IMPORTANT, INFO, Signal, Source
 
 HC_TIMEOUT = 10
+_STANDING = "specialist.parts"
 ENTRY = re.compile(r"(?m)^\s*(?:[-*]\s*)?\d{1,2}:\d{2}\s")   # a journal line: `HH:MM [tag] …`
 
 
-def written(folder: Path) -> float:
-    """When it last wrote: the newest outbox entry or its journal.md (0 if never)."""
-    box = folder / "outbox"
-    if not box.is_dir():
-        raise FileNotFoundError(f"{box} does not exist")
-    times = [p.stat().st_mtime for p in box.iterdir() if p.is_file() and not p.name.startswith(".")]
+def written(folder: Path, *, log_times: list[float] | None = None) -> float:
+    """When it last wrote: the latest message or mailbox entry, report in log mode, or journal."""
+    times = _outbox_times(folder) if log_times is None else list(log_times)
     journal = folder / "journal.md"
     if journal.exists():
         times.append(journal.stat().st_mtime)
     return max(times, default=0.0)
 
 
-def wrote(folder: Path) -> bool:
+def _outbox_times(folder: Path) -> list[float]:
+    box = folder / "outbox"
+    if not box.is_dir():
+        raise FileNotFoundError(f"{box} does not exist")
+    return [p.stat().st_mtime for p in box.iterdir() if p.is_file() and not p.name.startswith(".")]
+
+
+def wrote(folder: Path, *, log_times: list[float] | None = None) -> bool:
     """Whether the initiative manager itself has written anything: an outbox entry, or a journal
     line. What the creation script puts there (the journal's header, .gitkeep) is not its writing."""
-    if any(p.is_file() and not p.name.startswith(".") for p in (folder / "outbox").iterdir()):
+    if _has_output(folder, log_times):
         return True
     journals = [folder / "journal.md", *sorted((folder / "archive" / "journal").glob("*.md"))]
     return any(ENTRY.search(j.read_text(encoding="utf-8", errors="replace")) for j in journals if j.is_file())
+
+
+def _has_output(folder: Path, log_times: list[float] | None) -> bool:
+    if log_times is not None:
+        return bool(log_times)
+    return any(p.is_file() and not p.name.startswith(".") for p in (folder / "outbox").iterdir())
+
+
+def _log_times(folder: Path, messages: dict[str, float] | None) -> list[float] | None:
+    if messages is None:
+        return None
+    recent = [messages[folder.name]] if folder.name in messages else []
+    return recent + report_times(folder)
 
 
 def hc(*args: str) -> dict:
@@ -76,12 +99,12 @@ def hc(*args: str) -> dict:
 
 
 def hc_sessions() -> Optional[Dict[str, dict]]:
-    """Live claude-code terminals by every real folder they name (their own, and each folder among
+    """Live agent terminals by every real folder they name (their own, and each folder among
     their program's arguments), or None when Herdr can't be asked."""
     found: Dict[str, dict] = {}
     try:
         for t in hc("ls").get("terminals", []):
-            if t.get("state") != "live" or t.get("agent") != "claude-code":
+            if t.get("state") != "live" or not harness.is_agent(t.get("agent")):
                 continue
             argv = (hc("get", t["address"]).get("foreground") or {}).get("argv") or []
             # `--add-dir=<path>` names a folder too: take what follows the `=`.
@@ -112,16 +135,18 @@ class InitiativeWatchdog(Source):
             return []
         managers = instance.initiative_managers(inst.home)
         if not managers:
-            return []
+            return self._specialists(inst.home, memory)
         now = time.time()
         sessions = self.sessions()
+        messages = latest_writes(inst.home, time.time) if instance.message_mode(inst.home) == "log" else None
         signals: List[Signal] = []
         for name, folder in managers.items():
             mem = memory.setdefault(name, {})
-            last = written(folder)                       # raises when its outbox/ is gone
+            log_times = _log_times(folder, messages)
+            last = written(folder, log_times=log_times)
             terminal = None if sessions is None else sessions.get(os.path.realpath(folder))
             if not mem.get("started"):
-                if not (terminal or wrote(folder)):
+                if not (terminal or wrote(folder, log_times=log_times)):
                     continue                             # made, never started: not a silent agent
                 mem["started"] = True
             if mem.get("silent"):
@@ -148,6 +173,40 @@ class InitiativeWatchdog(Source):
             signals.append(Signal(
                 "initiative_silent", f"{name}'s initiative manager: {never}; {state} · {folder}",
                 f"{look}; until it is back, {name}'s signals are yours", tag=name, level=IMPORTANT))
-        for gone in set(memory) - set(managers):
+        for gone in set(memory) - set(managers) - {_STANDING}:
             del memory[gone]
-        return signals
+        return signals + self._specialists(inst.home, memory)
+
+    def _specialists(self, home: Path, memory: dict) -> list[Signal]:
+        tracked = standing.tracked(home)
+        if not tracked:
+            memory.pop(_STANDING, None)
+            return []
+        herdr = Herdr(place.current(home))
+        if not herdr.available():
+            return []
+        try:
+            snap = herdr.snapshot()
+        except HerdrError:
+            return []
+        return _standing_changes(tracked, snap, memory.setdefault(_STANDING, {}))
+
+
+def _standing_changes(tracked: dict[tuple[str, str], str], snap: Snapshot, memory: dict) -> list[Signal]:
+    signals = []
+    current = {}
+    for (scope, name), terminal in tracked.items():
+        label = f"{scope or 'owner'} {name}"
+        key = f"{scope}/{name}"
+        live = harness.is_agent(snap.live.get(terminal, {}).get("agent"))
+        current[key] = live
+        if live == memory.get(key, True):
+            continue
+        if live:
+            signals.append(Signal("specialist_up", f"{label}: running again", tag=scope, level=INFO))
+        else:
+            signals.append(Signal("specialist_down", f"{label}: its standing session ended",
+                                  f"Check the specialist and start it with cos run {label}", tag=scope))
+    memory.clear()
+    memory.update(current)
+    return signals

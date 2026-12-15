@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""Check and manage an initiative's pi policy (a guard, not an OS sandbox)."""
+
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import os
+import sys
+from collections.abc import Callable, Mapping
+from functools import partial
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+
+import attention  # noqa: E402
+import hub  # noqa: E402
+import instance  # noqa: E402
+import policy  # noqa: E402
+from specialists import class_policy
+
+
+def restart_after_grant(manager, args):
+    """Use the hub's restart operations, not a second way of starting workers."""
+    spec = importlib.util.spec_from_file_location("cos_mcp", Path(__file__).with_name("cos-mcp.py"))
+    mcp = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mcp)
+    h = mcp.Hub(manager, me=os.environ.get("HC_TERMINAL_ID", ""), role=hub.MANAGER,
+                spool=hub.Spool(args.hub or hub.default_spool()))
+    try:
+        if args.role == hub.INITIATIVE_MANAGER:
+            reviewer = h.directory().initiative_manager(args.initiative)
+            if reviewer is None or (args.agent and args.agent != reviewer.id):
+                raise ValueError("the initiative manager is not running at the requested terminal")
+            session = hub.read_session(h.spool.root, reviewer.id)
+            if (not session or h.herdr.snapshot().live.get(reviewer.id, {}).get("agent") !=
+                    mcp.harness_lib.AGENT_NAMES["pi"]):
+                raise ValueError("the initiative manager is not running pi with a conversation to resume")
+            if h.me == reviewer.id:
+                raise ValueError("run the grant and restart from the manager, not the initiative manager")
+            return h.cos(lambda c: c.restart(args.initiative, [], session=session))
+        worker = h.agent(args.agent)
+        if worker.initiative != args.initiative or worker.role != args.role:
+            raise ValueError("--agent does not match this initiative and role")
+        return h.restart_agent(args.agent)
+    except (mcp.Refused, mcp.HerdrError) as exc:
+        raise ValueError(str(exc)) from None
+
+
+def _session_source(manager: Path, role: str, name: str, env: Mapping[str, str]) -> tuple[
+    str, Callable[[], class_policy.Effective] | None
+]:
+    if role != policy.SPECIALIST:
+        return name, None
+    ref = env.get("COS_SPECIALIST_HOME", "")
+    if name and ref != name:
+        raise ValueError("the specialist home does not match this initiative")
+    source = partial(class_policy.load, manager, env.get("COS_SPECIALIST", ""), ref, user_home=Path.home())
+    return ref, source
+
+
+def _grant_source(manager: Path, args: argparse.Namespace) -> Callable[[], class_policy.Effective] | None:
+    if args.role != policy.SPECIALIST:
+        if args.specialist:
+            raise ValueError("--specialist needs --role specialist")
+        return None
+    if args.restart or not args.specialist:
+        raise ValueError("a specialist grant needs --specialist and does not support --restart")
+    return partial(class_policy.load, manager, args.specialist, args.initiative, user_home=Path.home())
+
+
+def _check_or_explain(manager: Path, home: instance.Instance | None, args: argparse.Namespace) -> dict:
+    terminal = os.environ.get("HC_TERMINAL_ID", "")
+    run = args.hub or instance.hub_dir()
+    servers = ()
+    if terminal:
+        if not policy.NAME.fullmatch(terminal):
+            raise ValueError("invalid Herdr terminal id")
+        servers = policy.mcp_servers(run / "harness" / f"{terminal}.mcp.json")
+    if args.command == "check":
+        name, role = os.environ.get("COS_INITIATIVE", ""), os.environ.get("COS_ROLE", "")
+        name, source = _session_source(manager, role, name, os.environ)
+        call, cwd, user_home = json.load(sys.stdin), Path.cwd(), Path.home()
+        session = hub.read_session(run, terminal)
+        result = policy.check(manager, name, role, call, cwd=cwd, user_home=user_home, servers=servers,
+                              agent=terminal, session=session, panel_token_path=attention.token_path(),
+                              rule_source=source)
+        result = {**result, "call": policy.shown(call, servers)}
+        if result["decision"] == "deny":
+            policy.record_denial(run, manager, name, role, call, result, cwd=cwd, user_home=user_home,
+                                 servers=servers, agent=terminal, session=session)
+        return result
+    call = json.loads(args.call) if args.call.lstrip().startswith("{") else {
+        "tool": "bash", "input": {"command": args.call}}
+    role = args.role or ("initiative-manager" if home and home.kind == "initiative" else "agent")
+    name, source = _session_source(manager, role, args.initiative or (home.initiative if home else ""), os.environ)
+    return policy.explain(manager, name, role, call, cwd=Path.cwd(), user_home=Path.home(),
+                          servers=servers, agent=terminal, rule_source=source)
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--home", type=Path, help="manager home (defaults to MANAGER_HOME)")
+    parser.add_argument("--hub", type=Path, help="hub runtime folder (MCP config and denials)")
+    commands = parser.add_subparsers(dest="command", required=True)
+    check = commands.add_parser("check", help="read a call ({tool, input}) from stdin")
+    check.add_argument("--json", action="store_true", required=True)
+    for action in ("grant", "revoke"):
+        change = commands.add_parser(action)
+        change.add_argument("initiative")
+        change.add_argument("--role", choices=policy.ROLES, required=True)
+        change.add_argument("--allow", required=True, metavar="RULE")
+        change.add_argument("--why", required=True)
+        change.add_argument("--agent", default="")
+        if action == "grant":
+            change.add_argument("--specialist", help="class for a specialist grant")
+            change.add_argument("--until", default="", help="expiry as an ISO 8601 time")
+            change.add_argument("--restart", action="store_true", help="resume the agent after a change to its start")
+            change.add_argument("--im-may-grant", action="store_true", help="delegate this rule instead of allowing it")
+    commands.add_parser("show").add_argument("initiative")
+    commands.add_parser("expire").add_argument("initiative", nargs="?", default="")
+    explain = commands.add_parser("explain", help="say what a call does and which rule decides it")
+    explain.add_argument("call", help="a shell command or JSON {tool, input}")
+    explain.add_argument("--initiative", default=os.environ.get("COS_INITIATIVE", ""))
+    explain.add_argument("--role", choices=policy.ROLES, default=os.environ.get("COS_ROLE"))
+    seed = commands.add_parser("seed", help="propose rules from Claude Code history; write only with --write")
+    seed.add_argument("initiative")
+    seed.add_argument("--days", type=int, default=14)
+    seed.add_argument("--write", action="store_true")
+    return parser
+
+
+def _policy_home(args: argparse.Namespace, env: Mapping[str, str]) -> tuple[Path, instance.Instance | None]:
+    selected = args.home or instance.default_home()
+    role = env.get("COS_ROLE") if args.command == "check" else getattr(args, "role", None)
+    if role == policy.SPECIALIST:
+        # Specialist launches select the manager home; its MCP tables are read by the interface loader.
+        return selected, None
+    home = instance.load(selected)
+    return (home.parent if home.kind == "initiative" else home.home), home
+
+
+def _grant(manager: Path, args: argparse.Namespace) -> dict:
+    if args.im_may_grant:
+        if args.role != hub.INITIATIVE_MANAGER or args.until or args.agent or args.restart:
+            raise ValueError("--im-may-grant needs --role initiative-manager, without --until, --agent or --restart")
+        return policy.delegate(manager, args.initiative, args.allow, why=args.why, user_home=Path.home())
+    if args.restart and args.role != hub.INITIATIVE_MANAGER and not args.agent:
+        raise ValueError("--restart for a worker needs its terminal id in --agent")
+    source = _grant_source(manager, args)
+    result = policy.grant(manager, args.initiative, args.role, args.allow, why=args.why, until=args.until,
+                          agent=args.agent, user_home=Path.home(), root=args.hub or hub.default_spool(),
+                          rule_source=source)
+    if args.restart:
+        try:
+            return {**result, "restart": restart_after_grant(manager, args)}
+        except (OSError, ValueError, RuntimeError) as exc:
+            raise ValueError(f"the grant was written, but the restart failed: {exc}") from None
+    return result
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run one policy command."""
+    args = _parser().parse_args(argv)
+
+    try:
+        manager, home = _policy_home(args, os.environ)
+        if args.command in ("check", "explain"):
+            result = _check_or_explain(manager, home, args)
+        elif args.command == "grant":
+            result = _grant(manager, args)
+        elif args.command == "revoke":
+            result = {"revoked": policy.revoke(manager, args.initiative, args.role, args.allow,
+                                               why=args.why, agent=args.agent)}
+        elif args.command == "show":
+            result = policy.show(manager, args.initiative)
+        elif args.command == "expire":
+            result = {"expired": policy.expire(manager, args.initiative)}
+        else:
+            result = policy.seed(manager, args.initiative, user_home=Path.home(), days=args.days, write=args.write)
+        print(json.dumps(result, ensure_ascii=False, indent=None if args.command == "check" else 2))
+        return 0
+    except (OSError, ValueError, RuntimeError) as exc:
+        print(f"policy.py: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

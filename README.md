@@ -69,3 +69,15 @@ git remote add origin <your-private-repo> && git push -u origin main
 
 It asks three questions and sets itself up. Everything else, including what it keeps track of and
 how it changes itself when you tell it how you work: [docs/GUIDE.md](docs/GUIDE.md).
+
+## Try the demo
+To see it run on a made-up portfolio (Ann's Bakehouse) with scripted agents, without touching your
+home directory or calling a model:
+
+```bash
+./bin/demo          # open the demo in its own Herdr window
+./bin/demo tour     # play the tour beat by beat
+./bin/demo rm       # stop the demo and remove every trace
+```
+
+Without Herdr, run `./bin/demo --headless`. See [docs/DEMO.md](docs/DEMO.md).

@@ -52,10 +52,17 @@ import datetime
 import hashlib
 import os
 import re
+import typing
+from importlib import import_module
 from pathlib import Path
 from typing import Dict, List, Optional
 
-from flat_toml import loads
+import paths
+from flat_toml import Table, loads
+
+if typing.TYPE_CHECKING:
+    import place
+    from bus.levels import BusSettings
 
 KINDS = ("manager", "initiative")
 ENTRY_KINDS = {"outbox": ("report", "escalation", "decision"), "inbox": ("task", "ticket")}
@@ -69,8 +76,9 @@ SETTLE = 5               # seconds a new mailbox file is left alone, in case it 
 STALE = 7 * 86400        # on a mailbox's first read, entries older than this count as already read
 
 
-def default_home() -> Path:
-    return Path(os.environ.get("MANAGER_HOME") or Path(os.path.abspath(__file__)).parents[2])
+def default_home(called: str | Path | None = None) -> Path:
+    """Return the default home, preserving an entry script's call path when given."""
+    return paths.home(called=called)
 
 
 def _path(value: str) -> Optional[Path]:
@@ -82,9 +90,12 @@ class Instance:
 
     def __init__(self, home: Path, kind: str = "manager", initiative: str = "",
                  parent: Optional[Path] = None, repo: Optional[Path] = None,
-                 silent_after: int = SILENT_AFTER) -> None:
+                 silent_after: int = SILENT_AFTER, *, harness=None, pi=None) -> None:
         self.home, self.kind, self.initiative = home, kind, initiative
         self.parent, self.repo, self.silent_after = parent, repo, silent_after
+        self.harness = {} if harness is None else harness
+        self.pi = {} if pi is None else pi
+        self.signals: BusSettings | None = None
 
     @property
     def scope(self) -> str:
@@ -95,11 +106,31 @@ class Instance:
         return not self.scope or tag in ("", self.scope)
 
 
+def _signals(raw: Table, path: Path, parent: Path | None) -> BusSettings | None:
+    if parent is not None:
+        path = parent / "manager.toml"
+        raw = loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    section = raw.get("signals")
+    try:
+        settings = import_module("bus.levels")
+    except ModuleNotFoundError as exc:
+        if exc.name != "bus" or section is not None:
+            raise
+        return None  # Classic watch also supports a standalone copy without the bus package.
+    if section is not None and not isinstance(section, dict):
+        raise ValueError(f"{path}: [signals] must be a section")
+    try:
+        return typing.cast("BusSettings", settings.load_settings(section))
+    except ValueError as exc:
+        raise ValueError(f"{path}: [signals] {exc}") from None
+
+
 def load(home: Optional[Path] = None) -> Instance:
     """The instance `<home>/manager.toml` describes; raises ValueError on a bad [instance]."""
     home = home or default_home()
     path = home / "manager.toml"
-    inst = (loads(path.read_text(encoding="utf-8")) if path.exists() else {}).get("instance", {})
+    raw = loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    inst = raw.get("instance", {})
     if not isinstance(inst, dict):
         raise ValueError(f"{path}: [instance] must be a section")
     kind = str(inst.get("kind", "manager") or "manager")
@@ -112,8 +143,27 @@ def load(home: Optional[Path] = None) -> Instance:
     silent_after = inst.get("initiative_silent_after", SILENT_AFTER)
     if isinstance(silent_after, bool) or not isinstance(silent_after, int) or silent_after <= 0:
         raise ValueError(f"{path}: [instance] initiative_silent_after must be a positive number of seconds")
-    return Instance(home, kind, initiative, parent, _path(str(inst.get("repo", "") or "").strip()),
-                    silent_after)
+    loaded = Instance(home, kind, initiative, parent, _path(str(inst.get("repo", "") or "").strip()),
+                      silent_after, harness=raw.get("harness"), pi=raw.get("pi"))
+    loaded.signals = _signals(raw, path, parent if kind == "initiative" else None)
+    return loaded
+
+
+def message_mode(home: Path) -> str:
+    """Read the portfolio manager's message setting; mailbox is the default."""
+    path = home / "manager.toml"
+    raw = loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    section = raw.get("hub", {})
+    mode = _message_setting(section, path)
+    if mode not in ("mailbox", "both", "log") or not isinstance(mode, str):
+        raise ValueError(f'{path}: [hub] messages must be "mailbox", "both", or "log"')
+    return mode
+
+
+def _message_setting(section: object, path: Path) -> object:
+    if isinstance(section, dict):
+        return section.get("messages", "mailbox")
+    raise ValueError(f"{path}: [hub] must be a section")
 
 
 def initiative_managers(home: Path) -> Dict[str, Path]:
@@ -194,14 +244,23 @@ def write_entry(folder: Path, kind: str, initiative: str, title: str, body: str,
     return path
 
 
-def hub_dir() -> Path:
-    """The hub's queue and ledger (core/lib/hub.py), per user. Not in $TMPDIR: macOS deletes files
-    there after three days, and a hub that loses its ledger sends old mailbox entries again."""
+def hub_dir(at: place.Place | None = None) -> Path:
+    """The place's spool, or the one exported to this helper by its caller."""
+    if at is not None:
+        return at.hub_dir
+    if os.environ.get("COS_HUB_DIR"):
+        return import_module("place").ambient_hub()
     run = os.environ.get("XDG_RUNTIME_DIR")
     if run:
         return Path(run) / "cos-hub"
     state = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
     return Path(state) / "cos-hub"
+
+
+def place_for(home: Path) -> place.Place:
+    """An initiative manager uses its portfolio manager's machine resources."""
+    inst = load(home)
+    return import_module("place").current(inst.parent if inst.kind == "initiative" and inst.parent else home)
 
 
 def ledger_name(key: str) -> str:

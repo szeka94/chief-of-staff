@@ -24,3 +24,8 @@ sed "s#{{home}}#$PWD#g" core/launchers/linux/chief-of-staff.desktop > "$d/chief-
 ```
 
 It shows in the app menu as "Manager". Remove: `rm "$d/chief-of-staff.desktop"`.
+
+## Demo launcher
+
+`bin/demo up` renders `chief-of-staff-demo.desktop` inside the demo folder. It opens only
+that demo. The entry is not installed in the app menu; `bin/demo rm` removes it with the demo.

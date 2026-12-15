@@ -11,7 +11,8 @@ This source turns that into lines:
     attention_up        (info) it works again, after an attention_down
     attention_mod_link  (info) Herdr's mods/attention links outside this home (a checkout someone
                         is working on: its list is not the owner's) or to a folder that is gone
-                        (Herdr runs the panel from memory until it reloads). Once per target
+                        (Herdr runs the panel from memory until it reloads), or its home pointer
+                        is wrong. Once per problem
 
 The first poll reports what is wrong already: a new install should hear of a broken panel. A
 healthy home, or one with no Herdr, says nothing.
@@ -26,6 +27,7 @@ from typing import List, Optional
 
 import attention
 import instance
+import place
 from watch import IMPORTANT, INFO, Signal, Source
 
 GRACE = 120          # s: a panel that is "unknown" this long is down (a restart, a slow first read are not)
@@ -39,7 +41,7 @@ def clock(stamp: float) -> str:
 class AttentionHealth(Source):
     every = 60
     home: Optional[Path] = None      # the manager's home; default: $MANAGER_HOME or this repo
-    herdr: Optional[Path] = None     # Herdr's home; default: $HERDR_APP_HOME or ~/.config/herdr-app
+    herdr: Path | None = None       # override the place's Herdr home
     now = staticmethod(time.time)
 
     def poll(self, memory: dict) -> List[Signal]:
@@ -74,17 +76,20 @@ class AttentionHealth(Source):
         return [Signal("attention_down", f"The Attention panel has shown \"unknown\" since {clock(since)}: {reason}",
                        action, level=IMPORTANT)]
 
-    def link(self, home: Path, memory: dict) -> List[Signal]:
-        link = attention.mod_link(home, self.herdr)
+    def link(self, home: Path, memory: dict) -> list[Signal]:
+        """Report a bad link or pointer once, until it is fixed or changes."""
+        link = attention.mod_link(home.absolute(), self.herdr or place.current(home).herdr_home)
         if not link["installed"] or link["ours"]:
             memory.pop("link", None)
             return []
-        if memory.get("link") == link["target"]:
+        problem = link["pointer_problem"] or link["target"]
+        if memory.get("link") == problem:
             return []
-        memory["link"] = link["target"]
+        memory["link"] = problem
         what = ("a folder that doesn't exist: Herdr runs the panel from memory until it reloads, then it fails"
                 if not link["exists"] else "outside this home (a checkout someone is working on?): "
                 "its list is not the owner's")
-        return [Signal("attention_mod_link", f"Herdr's Attention mod links to {link['target']}, {what}",
+        text = link["pointer_problem"] or f"Herdr's Attention mod links to {link['target']}, {what}"
+        return [Signal("attention_mod_link", text,
                        f"unless someone is trying the panel right now, `{CLI} install-mod` (links it to this home "
                        f"and reloads), then `{CLI} install-mod --check`", level=INFO)]

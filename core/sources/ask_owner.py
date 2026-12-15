@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import List, Optional
 
 import asks
+from backup_ask import is_seeded_backup_ask
 from watch import INFO, Signal, Source
 
 PER_DAY = 2
@@ -41,7 +42,12 @@ class AskOwner(Source):
 
         signals: List[Signal] = []
         for ask in open_asks:
-            how = f"`python3 core/bin/ask.py done|snooze|drop {ask['id']}` (the ask-owner skill)"
+            guidance = (
+                "ask-owner/BACKUP.md and the ask-owner skill"
+                if is_seeded_backup_ask(ask)
+                else "the ask-owner skill"
+            )
+            how = f"`python3 core/bin/ask.py done|snooze|drop {ask['id']}` ({guidance})"
             if asks.done_passes(home, ask):
                 if not self.dry_run:
                     asks.close(home, ask, "done", on=on)

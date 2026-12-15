@@ -188,23 +188,28 @@ class Rules(Base):
         with self.assertRaisesRegex(cos_mcp.Refused, "the manager and shop's agents only"):
             im.send("blog", "hi")
 
-    def test_a_ticket_agent_reaches_its_initiative_manager_only(self) -> None:
+    def test_a_ticket_agent_reaches_both_managers_but_not_other_workers(self) -> None:
         sh = self.shell("t3")
         out = sh.list_agents()
         self.assertIn("t2  initiative manager of shop", out)
-        self.assertNotIn("t1", out)
-        with self.assertRaisesRegex(cos_mcp.Refused, "ticket agent messages its initiative manager only"):
-            sh.send("manager", "hi")
+        self.assertIn("t1  manager", out)
+        self.assertNotIn("t5", out)
+        self.assertIn("sent to t1", sh.send("manager", "hi"))
         self.assertIn("its hub pushes it in", sh.send("shop", "PR #4 is up."))
+        with self.assertRaisesRegex(cos_mcp.Refused, "messages the manager and its initiative manager only"):
+            sh.send("t5", "hi")
 
-    def test_an_opened_agent_reaches_its_initiative_manager_and_its_opener(self) -> None:
-        hub.register(self.herdr, "t5", hub.AGENT, channel=False, opened_by="t1")
-        a = self.hub(self.home, "t5", agent=True, channel=False, opened_by="t1")
+    def test_an_opened_agent_reaches_both_managers_and_its_opener(self) -> None:
+        hub.register(self.herdr, "t3", hub.AGENT, channel=False, opened_by="t6")
+        a = self.hub(self.shop, "t3", agent=True, channel=False, opened_by="t6")
         self.assertEqual([t["name"] for t in a.tools()], ["send", "list_agents", "raise", "answer", "attention"])
-        self.assertIn("t1  manager", a.list_agents())
-        a.send("t1", "Done: the draft is in /x.")
+        out = a.list_agents()
+        self.assertIn("t1  manager", out)
+        self.assertIn("t2  initiative manager of shop", out)
+        self.assertIn("t6  agent outside the initiatives", out)
+        self.assertIn("sent to t1", a.send("t1", "Done: the draft is in /x."))
         with self.assertRaisesRegex(cos_mcp.Refused, "its initiative manager and whoever opened it"):
-            a.send("t6", "hi")
+            a.send("t5", "hi")
 
     def test_an_agent_outside_the_initiatives_reaches_the_manager(self) -> None:
         sh = self.shell("t6")
@@ -288,7 +293,7 @@ class Delivery(Base):
         to, text = self.herdr.sent[-1]
         self.assertEqual(to, "t3")
         self.assertTrue(text.startswith("[cos hub] message from t1 (manager)\n\nRebase on main."))
-        self.assertNotIn("Answer", text)                         # a ticket agent can't answer the manager
+        self.assertIn("cos-mcp.py send t1", text)                # a ticket agent can answer the manager
         self.assertEqual(self.queued("t3"), [])
         self.hub(self.shop, "t2").send("t3", "And then tell me.")
         self.assertIn("cos-mcp.py send t2", self.herdr.sent[-1][1])   # its initiative manager: how, without tools
@@ -412,7 +417,8 @@ class Agents(Base):
         with self.assertRaisesRegex(cos_mcp.Refused, "doesn't stop itself"):
             im.stop("shop", ["manager"])
         self.herdr.screens["t3"] = "the screen\n\n"
-        self.assertEqual(im.read_agent("t3"), "the screen")
+        self.assertEqual(im.read_agent("t3", mode="raw"), "the screen")
+        self.assertIn("cleaned screen; session record unavailable\n\nthe screen", im.read_agent("t3"))
 
     def test_open_an_agent_with_the_hub_and_close_it(self) -> None:
         manager = self.hub(self.home, "t1")
@@ -584,7 +590,7 @@ class RunSpaces(Base):
         theirs = self.run_space("conflict-pr-12", repo(self.root / "other-pr"))
         im = self.hub(self.shop, "t2")
         self.herdr.screens[mine] = "rebasing"
-        self.assertEqual(im.read_agent(mine), "rebasing")
+        self.assertEqual(im.read_agent(mine, mode="raw"), "rebasing")
         self.assertIn(f"{mine}  ticket agent of shop · conflict-pr-12 / web", im.list_agents())
         self.assertIn("sent to t2", self.shell(mine).send("shop", "Merged.", "fyi"))
         with self.assertRaisesRegex(cos_mcp.Refused, "outside shop"):

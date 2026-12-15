@@ -1,0 +1,12 @@
+folder = "__DEMO_DIR__/work/acme"
+launcher = "claude"
+
+[env]
+COS_DEMO_DIR = "__DEMO_DIR__"
+PATH = "__DEMO_DIR__/bin:/usr/local/bin:/usr/bin:/bin"
+
+[parts]
+notes = "cat README.md"
+
+[profiles]
+default = ["notes"]

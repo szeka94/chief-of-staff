@@ -51,13 +51,15 @@ import subprocess
 import sys
 from pathlib import Path
 
-HOME = Path(os.environ.get("MANAGER_HOME") or Path(__file__).resolve().parents[2]).resolve()
-sys.path.insert(0, str(HOME / "core" / "lib"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 import flat_toml  # noqa: E402
 import hub  # noqa: E402
 import instance  # noqa: E402
+import paths
 import toml_lite  # noqa: E402
+
+HOME = paths.home(called=__file__).resolve()
 
 AGENT = "initiative-manager"
 SKILLS = ("initiative-manager", "signals", "records", "open-agent", "command-for-owner", "ask-owner",
@@ -183,7 +185,7 @@ def make(initiative: str, repo: Path, owner: str):
         links[f".claude/skills/{skill}"] = Path(os.path.relpath(HOME / ".claude" / "skills" / skill,
                                                                 home / ".claude" / "skills"))
     added, kept = [], []
-    for box in MAILBOXES:
+    for box in (() if instance.message_mode(HOME) == "log" else MAILBOXES):
         folder = home / box
         if folder.is_dir() and any(folder.iterdir()):
             kept.append(box + "/")

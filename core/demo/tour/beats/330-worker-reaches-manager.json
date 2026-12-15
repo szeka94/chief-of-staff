@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "id": "330-worker-reaches-manager",
+  "phase": "TH",
+  "title": "A worker reaches the manager",
+  "cue": [
+    {
+      "op": "agent_cue",
+      "agent": "manager",
+      "name": "th-open-pricing"
+    },
+    {
+      "op": "agent_cue",
+      "agent": "agent.shop.pricing",
+      "name": "th-worker-message"
+    }
+  ],
+  "after": [
+    {
+      "check": "push",
+      "agent": "manager",
+      "kind": "fyi",
+      "contains": "Pricing worker has checked the sheet.",
+      "count": 1
+    },
+    {
+      "check": "push",
+      "agent": "im.shop",
+      "kind": "fyi",
+      "contains": "Pricing worker has checked the sheet.",
+      "count": 1
+    },
+    {
+      "check": "log_entry",
+      "entry_type": "message",
+      "contains": "\"cc\": [\"im.shop\"]"
+    }
+  ],
+  "see": "The pricing worker reaches the manager and shop gets an FYI copy."
+}

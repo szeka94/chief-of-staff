@@ -1,0 +1,197 @@
+"""Share the session state and the tool schema helpers."""
+
+from __future__ import annotations
+
+import importlib.util
+import os
+import sys
+import threading
+import time
+from collections.abc import Iterable
+from functools import lru_cache
+from importlib import import_module
+from pathlib import Path
+from types import ModuleType
+from typing import Any, Callable, Dict, List, Optional, TypeVar
+
+import attention
+import hub
+import instance
+import paths
+import place
+from herdr import Herdr, HerdrError
+from hub import AGENT, INITIATIVE_MANAGER, MANAGER, Agent, Directory
+
+from . import catalog, specialist_role
+from .catalog import ToolSpec
+
+CODE = paths.ROOT
+COS_PATH = CODE / "core" / "bin" / "cos.py"
+_Hub = TypeVar("_Hub", bound="HubBase")
+
+
+@lru_cache(maxsize=1)
+def load_cos_cli(path: Path) -> ModuleType:
+    """Load the command module once, without starting the command."""
+    spec = importlib.util.spec_from_file_location("cos", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load the cos command from {path}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class _CosCommand:
+    """Give the moved methods their old module without loading it on package import."""
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(load_cos_cli(COS_PATH), name)
+
+
+cos_cli = _CosCommand()
+
+
+class Refused(Exception):
+    """A tool call that can't be done as asked; the message says why, for the agent."""
+
+def _schema(props: Dict[str, dict], required: List[str]) -> dict[str, object]:
+    return {"type": "object", "properties": props, "required": required, "additionalProperties": False}
+
+
+S = {"type": "string"}
+ID = {"type": "string", "description": "the agent's id, from list_agents (e.g. t1x2)"}
+WORDS = {"type": "array", "items": S, "description": "parts or profiles from its initiative.toml; none: its default profile"}
+
+
+_ToolEntry = tuple[str, str, dict[str, object], Callable[..., str]]
+
+
+def _specs(entries: Iterable[_ToolEntry]) -> dict[str, ToolSpec]:
+    return {n: {"name": n, "description": d, "inputSchema": s, "handler": h} for n, d, s, h in entries}
+
+
+class HubBase:
+    """Identity and shared state for one hub session."""
+
+    tool_folder = CODE / "core" / "lib" / "hubtools"
+    load_tool_module = staticmethod(import_module)
+
+    def __init__(self, home: Path, herdr=None, notify: Optional[Callable[[str, Dict[str, str]], None]] = None,
+                 sleep=time.sleep, clock=time.monotonic, poll: float = 1.0, me: str = "",
+                 role: Optional[str] = None, channel: bool = False, opened_by: str = "", initiative: str = "",
+                 spool: Optional["hub.Spool"] = None, now: Callable[[], float] = time.time,
+                 *, Herdr: Callable[[place.Place], Herdr] = Herdr) -> None:
+        self.inst = instance.load(home)
+        self.manager_home = home if self.inst.kind == "manager" else self.inst.parent
+        self.place = place.current(self.manager_home)
+        self.herdr = herdr if herdr is not None else Herdr(self.place)
+        env = os.environ
+        me = self.place.terminal(me, env)
+        self.notify = notify or (lambda content, meta: None)
+        self.sleep, self.clock, self.poll, self.now = sleep, clock, poll, now
+        self.me, self.channel, self.opened_by = me, channel, opened_by
+        self.initiative = initiative  # an agent's, given at its start (an Attention assistant's)
+        self.role = role
+        self.specialist: specialist_role.Identity | None = None
+        hub.ROLE_MESSAGE_RULES.setdefault(hub.SPECIALIST, specialist_role.may_message)
+        self.spool = spool or hub.Spool(hub.default_spool(self.place))
+        self.session_home = env.get("MANAGER_HOME")
+        self.claude_session = env.get("CLAUDE_CODE_SESSION_ID")
+        self.bridge_session = self.claude_session is None and env.get("COS_HARNESS") == "pi"
+        self.review_tool_enabled = self.bridge_session
+        self.finished_reviews: set = set()       # immutable request ids that no longer need a timer
+        self.registered_session: Optional[str] = None
+        self.session_lock = threading.Lock()  # a last refresh must not race unregistering
+        self.dispatch = hub.Dispatcher(self.herdr, self.manager_home, self.spool, me,
+                                       push=(lambda c, m: self.notify(c, m)) if channel else None, now=now)
+        self.lock = threading.Lock()
+        self.spawn = None             # cos's detach (tests pass a stand-in)
+        self.pid = os.getpid()        # whose verdicts this hub sends (attention.verdict_dir)
+        self.prompts: Dict[str, dict] = {}       # request id -> {id: the item, blocked, clear}
+        self.verdict: Callable[[str, str], None] = lambda request_id, behavior: None
+        self.swept = False
+        self.left: set = set()        # pending answers for an initiative manager that runs: its own
+        try:                          # which prompts are relayed: none unless the session is on the channel
+            self.relay = attention.relay_rules(self.manager_home) if channel else []
+        except (OSError, ValueError) as exc:
+            print(f"cos-mcp: no permission prompts relayed: {exc}", file=sys.stderr)
+            self.relay = []
+
+    @classmethod
+    def session(cls: type[_Hub], home: Path, agent: bool, **kw: Any) -> _Hub:
+        """The hub of a session Claude Code started: its role from --home and --agent."""
+        h = cls(home, **kw)
+        h.role = AGENT if agent else (MANAGER if h.inst.kind == "manager" else INITIATIVE_MANAGER)
+        if agent and (identity := specialist_role.identity(os.environ, h.initiative)) is not None:
+            h.specialist, h.role = identity, hub.SPECIALIST
+        return h
+
+    def register(self) -> None:
+        session = self.claude_session
+        if session is None:
+            session = hub.read_session(self.spool.root, self.me)
+        hub.register(self.herdr, self.me, self.role, self.channel, self.opened_by,
+                     self.inst.initiative if self.role == INITIATIVE_MANAGER else self.initiative,
+                     session)
+        if self.specialist is not None:
+            self.herdr.label(self.me, self.specialist.labels())
+        self.registered_session = session
+
+    def refresh_session(self) -> None:
+        if self.claude_session is not None or self.registered_session is None:
+            return
+        session = hub.read_session(self.spool.root, self.me)
+        with self.session_lock:
+            if session and self.registered_session is not None and session != self.registered_session:
+                self.herdr.label(self.me, {"cos.session": session})
+                self.registered_session = session
+
+    def unregister(self) -> None:
+        with self.session_lock:
+            self.registered_session = None
+            extra = specialist_role.LABELS if self.specialist is not None else ()
+            hub.unregister(self.herdr, self.me, extra_labels=extra)
+
+    # --- who is asking ------------------------------------------------------------------------
+
+    def directory(self) -> Directory:
+        if not self.herdr.available():
+            raise Refused("herdr-app and hc aren't on PATH: agents live in the Herdr GUI")
+        try:
+            return hub.discover(self.herdr, self.manager_home)
+        except HerdrError as exc:
+            raise Refused(f"Herdr: {exc}") from None
+
+    def whoami(self, d: Directory) -> Agent:
+        found = d.get(self.me) if self.me else None
+        role = self.role or (found.role if found else None)
+        if role is None:
+            raise Refused("this isn't a Herdr terminal (no HC_TERMINAL_ID): the hub can't tell who you are")
+        initiative = (self.inst.initiative if self.inst.kind == "initiative"
+                      else "" if role == MANAGER else self.initiative or (found.initiative if found else ""))
+        return Agent(self.me, role, initiative, found.space if found else "", found.tab if found else "",
+                     found.status if found else "", "channel" if self.channel else "",
+                     os.getpid(), self.opened_by or (found.opened_by if found else ""))
+
+    @property
+    def durable_messages(self) -> bool:
+        """Whether this install hands off messages from the durable queue."""
+        return self.dispatch.queue is not None
+
+    @property
+    def manages(self) -> bool:
+        return self.role in (MANAGER, INITIATIVE_MANAGER)
+
+
+    def tools(self) -> List[ToolSpec]:
+        """List tools available to this session in wire order."""
+        return catalog.tools(self)
+
+    def call(self, name: str, args: dict) -> str:
+        if name == "request_permission" and not self.bridge_session:
+            raise Refused("request_permission is for pi. Claude Code has permission prompts.")
+        tool = next((t for t in self.tools() if t["name"] == name), None)
+        if tool is None:
+            raise Refused(f"no tool {name!r} here")
+        with self.lock:
+            return tool["handler"](**args)

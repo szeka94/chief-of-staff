@@ -44,6 +44,8 @@ import uuid
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+import action_grants
+import harness
 import initiative as ini_lib
 import instance
 
@@ -64,7 +66,8 @@ FIELDS = ("key", "title", "kind", "status", "initiative", "raised_by", "raised_b
           "folder", "session", "hub_home", "opened_by", "created", "updated", "about", "decide",
           "recommendation", "options", "questions", "file", "source", "answered", "answer",
           "answered_via", "decided_by", "recorded_by", "sent_to", "delivered", "assistant", "assistant_session",
-          "assistant_brief", "relay", "replaces")
+          "assistant_brief", "relay", "replaces", "policy_request", "action", "approves", "grant_minutes",
+          "action_revision", "grant_result")
 RAISER = ("initiative", "raised_by", "raised_by_desc", "role", "folder", "session", "hub_home", "opened_by",
           "source")
 ASSISTANT = ("assistant", "assistant_session", "assistant_brief")    # Discuss's, when nobody else could talk
@@ -91,9 +94,11 @@ def queue_dir(home: Optional[Path] = None) -> Path:
 # Raise both together whenever one side needs something new of the other. 1 was the first release,
 # which had no `version` command; 4 added the panel's token (`--panel-token`).
 
-PROTOCOL = 5
+PROTOCOL = 6
 HEALTH = ".health.json"                  # in the queue: what the panel last saw (written by the mod)
 MOD_PROTOCOL = re.compile(r"^const PROTOCOL = (\d+);", re.M)
+MOD_FOLDER = Path("core/herdr/attention")
+MOD_POINTER = "cos-home"
 
 
 def check_home(home: Path) -> None:
@@ -138,19 +143,57 @@ def mod_protocol(folder: Path) -> Optional[int]:
     return int(m.group(1)) if m else None
 
 
-def mod_link(home: Path, herdr: Optional[Path] = None) -> dict:
-    """Where Herdr's attention mod comes from: {link, installed, target, exists, ours}. `ours` is
-    true when it is `home`'s own core/herdr/attention."""
-    link = (herdr or herdr_home()) / "mods" / "attention"
-    out = {"link": str(link), "installed": link.is_symlink() or link.exists(), "target": "",
-           "exists": False, "ours": False}
-    if not out["installed"]:
-        return out
-    out["target"] = os.path.normpath(os.path.join(link.parent, os.readlink(link))) if link.is_symlink() else str(link)
-    out["exists"] = link.is_dir()
-    mine = home / "core" / "herdr" / "attention"
-    out["ours"] = out["exists"] and link.resolve() == mine.resolve()
-    return out
+def _mod_pointer_problem(path: Path, home: Path) -> str:
+    try:
+        value = path.read_text(encoding="utf-8").removesuffix("\n")
+    except FileNotFoundError:
+        return ""  # the panel reads the link instead
+    except (OSError, ValueError) as exc:
+        return f"{path} can't be read: {exc}"
+    if not value.startswith("/") or "\n" in value or "\0" in value:
+        return f"{path} must name one absolute home path"
+    return "" if Path(value) == home else f"{path} points to {value}, not this home ({home})"
+
+
+def mod_link(home: Path, herdr: Path) -> dict:
+    """Inspect the one-hop mod link and optional home pointer without following core links."""
+    link = herdr / "mods" / "attention"
+    target = Path(os.path.normpath(link.parent / link.readlink())) if link.is_symlink() else link
+    exists = link.is_dir()
+    link_ours = exists and target == home / MOD_FOLDER
+    problem = _mod_pointer_problem(herdr / MOD_POINTER, home)
+    return {"link": str(link), "installed": link.is_symlink() or link.exists(), "target": str(target),
+            "exists": exists, "ours": link_ours and not problem, "link_ours": link_ours, "pointer_problem": problem}
+
+
+def _write_mod_pointer(path: Path, home: Path) -> None:
+    if not re.fullmatch(r"/[^\r\n\0]*", str(home)):
+        raise ValueError("the Attention mod's home must be one absolute path")
+    with tempfile.TemporaryDirectory(dir=path.parent) as folder:
+        tmp = Path(folder) / path.name
+        tmp.write_text(f"{home}\n", encoding="utf-8")
+        tmp.replace(path)
+
+
+def install_mod(home: Path, target: Path) -> str:
+    """Write the panel's home and link its mod without replacing unrelated entries."""
+    herdr = target.parent.parent
+    mod = home / MOD_FOLDER
+    if not herdr.is_dir():
+        return f"no Herdr home at {herdr}: nothing to do"
+    current = target.readlink() if target.is_symlink() else None
+    if current is not None and not current.as_posix().endswith(str(MOD_FOLDER)):
+        raise SystemExit(f"attention: {target} links to {current}, not an attention mod; left it alone")
+    if current is None and target.exists():
+        raise SystemExit(f"attention: {target} is a folder of its own; left it alone")
+    _write_mod_pointer(herdr / MOD_POINTER, home)
+    if current != mod:
+        target.unlink(missing_ok=True)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.symlink_to(mod)
+    os.utime(target, follow_symlinks=False)  # reload after the pointer is ready
+    make_token(token_path(herdr))
+    return f"{target} -> {mod} already; reloaded" if current == mod else f"linked {target} -> {mod}; reloaded"
 
 
 def now_iso(now: Optional[datetime.datetime] = None) -> str:
@@ -415,11 +458,22 @@ def scope_of(raiser: dict) -> str:
 
 
 def raise_item(queue: Path, fields: dict, raiser: dict,
-               now: Optional[datetime.datetime] = None) -> Tuple[str, bool]:
+               now: datetime.datetime | None = None, *, grant_folder: Path | None = None,
+               action_fields: dict | None = None) -> tuple[str, bool]:
     """Write an item (raiser: raised_by, raised_by_desc, role, initiative, folder, session, hub_home,
     opened_by). The same scope and key updates the open item. Returns (its id, whether it is new).
     The assistant Discuss started for an item updates it without becoming its raiser: the answer
     still names the raiser to its initiative manager, and Discuss finds both."""
+    if grant_folder is not None and (action_fields or grant_folder.is_dir()):
+        clean = check(fields)
+        with action_grants.locked(grant_folder):
+            action_grants.revoke(grant_folder, item_id(scope_of(raiser), clean["key"]))
+            return _write_raised(queue, fields, raiser, now, action_fields=action_fields)
+    return _write_raised(queue, fields, raiser, now)
+
+
+def _write_raised(queue: Path, fields: dict, raiser: dict, now: datetime.datetime | None, *,
+                  action_fields: dict | None = None) -> tuple[str, bool]:
     clean = check(fields)
     body = clean.pop("body")
     id = item_id(scope_of(raiser), clean["key"])
@@ -432,11 +486,15 @@ def raise_item(queue: Path, fields: dict, raiser: dict,
             created, new = old.get("created") or stamp, False
         except (ValueError, UnicodeDecodeError):
             new = False                         # a broken file of the same id: replaced
-    if is_assistant(old, raiser):
+    if old.get("policy_request"):
+        raise ValueError(f"{id}: already an open pi permission request; pick another key")
+    if not action_fields and is_assistant(old, raiser):
         raiser = old
     item = {**clean, "status": OPEN, "created": created, "updated": stamp,
             **{k: raiser.get(k, "") for k in RAISER if raiser.get(k)},
             **{k: old[k] for k in ASSISTANT if old.get(k)}}
+    if action_fields:
+        item.update(action_fields, action_revision=uuid.uuid4().hex)
     write(path, item, body)
     return id, new
 
@@ -573,6 +631,8 @@ def answer_text(item: dict, answer: dict, status: str, by: str = "") -> str:
             lines.append(f"{q['text']} {answer['answers'][q['id']]}")
     if answer["note"]:
         lines.append(f"Note: {answer['note']}")
+    if item.get("action"):
+        lines.append(item.get("grant_result") or action_grants.NO_GRANT)
     return "\n".join(lines)
 
 
@@ -761,16 +821,19 @@ def answer_message(record: dict, to: str, role: str, initiative: str, d=None, ab
 
 def respond(home: Path, queue: Path, id: str, payload: dict, drop: bool, via: str, herdr, spool,
             recorder: str = "", now: Optional[datetime.datetime] = None, decided_by: str = OWNER,
-            panel_token: str = "") -> str:
+            panel_token: str = "", panel_token_path: Path | None = None, *, grant_result: str = "") -> str:
     """The one way an answer comes back, from the panel, from chat, or from the decision dispatcher.
-    It goes to the item's manager (manager_for), never straight to the raiser. `recorder` is the
-    agent that records an answer given in chat ("" from the panel): it isn't sent its own answer.
+    It goes to the item's manager, never directly to the raiser. The `recorder` in chat is not sent its own answer.
     `decided_by` is who decided: the owner, or what a dispatcher names. A permission prompt the
     hub relayed (an item with `relay`) is answered only with the panel's token, and its answer
-    goes back to Claude Code as the prompt's verdict (answer_relay)."""
+    goes back to Claude Code as the prompt's verdict (answer_relay). A pi permission request also
+    needs the panel's token, but its answer can grant exactly one retry instead (answer_policy)."""
     item, body = load(queue, id)
     if item.get("relay"):
         return answer_relay(queue, item, body, payload, drop, via, spool, panel_token, now)
+    if item.get("policy_request"):
+        return answer_policy(home, queue, id, payload, drop, via, spool, panel_token, now, panel_token_path)
+    item.update({"grant_result": grant_result} if grant_result else {})
     answer = check_answer(item, payload, drop)
     status = DROPPED if drop else ANSWERED
     role, ini = manager_for(home, item)
@@ -845,6 +908,7 @@ def deliver(home: Path, herdr, spool, agent, msg: dict) -> None:
 # for an agent, it isn't proof (docs/design/attention.md, "Permission prompts").
 
 RELAY_PREFIX = "permission-"
+POLICY_PREFIX = "pi-permission-"
 REQUEST_ID = re.compile(r"[a-km-z]{5}")          # Claude Code's: five lowercase letters, never l
 ALLOW, DENY = "Allow", "Deny"
 TOKEN = "cos-panel-token"                        # in Herdr's home: what the panel shows it is the panel
@@ -1053,6 +1117,70 @@ def answer_relay(queue: Path, item: dict, body: str, payload: dict, drop: bool, 
     return f"{behavior}: {closed}. Its hub sends it to {who}'s Claude Code as the prompt's answer"
 
 
+def raise_policy(queue: Path, request: dict, denial: dict, action: str, effect: str, note: str,
+                 now: datetime.datetime) -> str:
+    """A pi request needs the owner's click, not the decision dispatcher."""
+    name = denial["initiative"]
+    who = "its initiative manager" if denial["role"] == IM_ROLE else "an agent"
+    call = json.dumps(denial["call"], ensure_ascii=False)
+    command = denial["call"]["input"].get("command")
+    note = " ".join(note.split())
+    if ("`" in note or call in note or isinstance(command, str) and command and
+            " ".join(command.split()) in note):
+        raise ValueError("describe the purpose and effect in plain words; the call is already in Details")
+    title = f"{name}: {who} wants to {action or 'run a blocked action'}"
+    about = f"{who.capitalize()} needs this action to continue work on {name}."
+    about = (note or about) + (f" {effect}" if effect else " Approval covers this action only.")
+    key = POLICY_PREFIX + request["id"]
+    id = item_id(name, key)
+    path = path_of(queue, id)
+    if not path.exists():
+        fence = "`" * max([3, *(len(run) + 1 for run in re.findall(r"`{3,}", call))])
+        write(path, dict(key=key, title=title[:TITLE_MAX], kind="approve", status=OPEN, initiative=name,
+                         role=denial["role"], raised_by=denial["agent"], raised_by_desc=who,
+                         created=now_iso(now), updated=now_iso(now), about=about,
+                         decide="Allow this action once?", options=["Allow once", "Not yet"],
+                         policy_request={"id": request["id"], "call": request["identity"][-1]}),
+              f"## Details\n\n{fence}\n{call}\n{fence}")
+    return id
+
+
+def answer_policy(home, queue, id, payload, drop, via, spool, token, now, panel_token_path) -> str:
+    import hub
+    import policy
+
+    if via != "panel" or not panel_ok(token, panel_token_path):
+        raise ValueError(f"{id}: only the owner's click in the Attention panel answers a pi permission request")
+    now = now or datetime.datetime.now().astimezone()
+    with policy.request_lock(spool.root):
+        item, body = load(queue, id)
+        ref = item["policy_request"]
+        request = policy.record(spool.root, "requests", ref["id"])
+        if not request or request["state"] != "pending" or request["reviewer_role"] != OWNER:
+            raise ValueError("this request is no longer waiting for the owner")
+        denial = policy.record(spool.root, "denials", request["denial"])
+        if (not denial or denial["home"] != str(home.resolve()) or item["initiative"] != denial["initiative"] or
+                policy.request_identity(denial) != request["identity"] or request["identity"][-1] != ref["call"] or
+                id != item_id(denial["initiative"], POLICY_PREFIX + request["id"])):
+            raise ValueError("this item does not match the blocked call")
+        answer = check_answer(item, payload, drop)
+        allowed = not drop and answer["choice"] == "Allow once"
+        if allowed:
+            until = policy.grant_owner(home, denial, request["id"], token.strip(), now)
+            text = f"Granted by the owner for this exact call once, until {until}: run it again."
+        else:
+            text = "No: the owner did not allow this call."
+        if answer["note"]:
+            text += f"\n\n{answer['note']}"
+        who = denial["agent"]
+        closed = close(queue, item, body, DROPPED if drop else ANSWERED, answer, via, who, now)
+        request.update(state="grant" if allowed else "deny", decided_by=OWNER, decided=now.timestamp(),
+                       note=answer["note"], scope="once")
+        policy.save_record(spool.root, "requests", request)
+        spool.put(who, hub.message(hub.Agent("hub", "hub"), who, text, "permission", request["id"]))
+    return f"{closed}: {text}"
+
+
 def withdraw(queue: Path, id: str, why: str, now: Optional[datetime.datetime] = None) -> Optional[Path]:
     """Take a relayed prompt off the list without a verdict (answered in the terminal, its session
     ended): dropped, sent to nobody. None when it isn't open any more."""
@@ -1217,7 +1345,7 @@ def discuss(home: Path, queue: Path, id: str, herdr, spool, into: Optional[Tuple
     except NoResume as exc:
         gone = f"{item.get('raised_by') or 'its agent'} has ended, and {exc}"
         return assistant(home, queue, item, d, herdr, spool, into, below, sleep, clock, gone=gone)
-    except ValueError as exc:
+    except (OSError, ValueError) as exc:
         return {"error": str(exc)}
     try:
         address = open_below(herdr, argv, folder, f"discuss: {item['title']}", into, below, sleep, clock)
@@ -1240,7 +1368,7 @@ def refuses_resume(ini, launcher: str):
                  if p.kind == "agent" and not p.resume and p.launcher == launcher), None)
 
 
-def resume_argv(home: Path, item: dict) -> Tuple[List[str], Path]:
+def resume_argv(home: Path, item: dict, *, harness_override: Optional[str] = None) -> Tuple[List[str], Path]:
     """How to resume the conversation that raised an item, where it ran: (argv, folder). Its
     initiative's launcher and env, `--resume <session>`, and the hub it had. ValueError when it
     can't be resumed; NoResume when its launcher refuses --resume (refuses_resume)."""
@@ -1249,11 +1377,15 @@ def resume_argv(home: Path, item: dict) -> Tuple[List[str], Path]:
         raise ValueError(f"{item.get('raised_by') or 'its agent'} left no session id: it can't be resumed")
     launcher, env = "claude", {}
     ini_name = item.get("initiative") or ""
+    ini = None
+    role = item.get("role") or hub.AGENT
+    target = role
     if ini_name and (ini_lib.notes_folder(home, ini_name) / ini_lib.FILE).is_file():
         ini = ini_lib.load(home, ini_name)
         launcher, env = ini.launcher or "claude", dict(ini.env)
-        if item.get("role") == hub.INITIATIVE_MANAGER and ini_lib.MANAGER in ini.parts:
-            launcher = ini.parts[ini_lib.MANAGER].launcher or launcher
+        if role == hub.INITIATIVE_MANAGER and ini_lib.MANAGER in ini.parts:
+            target = ini.parts[ini_lib.MANAGER]
+            launcher = target.launcher or launcher
         part = refuses_resume(ini, launcher)
         if part is not None:
             raise NoResume(f"its launcher, {launcher}, refuses --resume (resume = false on parts.{part.name} "
@@ -1268,7 +1400,8 @@ def resume_argv(home: Path, item: dict) -> Tuple[List[str], Path]:
                                 if item.get("role") == hub.AGENT else None)
     if env:
         argv = ["env"] + [f"{k}={v}" for k, v in env.items()] + argv
-    return argv, folder
+    inst = instance.load(home)
+    return harness.wrap(argv, harness.resolve(inst, ini, target, override=harness_override), ini_name), folder
 
 
 def resume(home: Path, queue: Path, id: str, herdr, sleep=time.sleep, clock=time.monotonic) -> dict:
@@ -1296,7 +1429,7 @@ def resume(home: Path, queue: Path, id: str, herdr, sleep=time.sleep, clock=time
     except NoResume as exc:
         return {"error": f"{item.get('raised_by') or 'its agent'} can't be resumed: {exc}. Start it with "
                          f"`cos run {name} manager`, or brief a worker"}
-    except ValueError as exc:
+    except (OSError, ValueError) as exc:
         return {"error": str(exc)}
     space = (ini_lib.load(home, name).space or name) if name and (ini_lib.notes_folder(home, name) /
                                                                    ini_lib.FILE).is_file() else name
@@ -1332,7 +1465,7 @@ def resume(home: Path, queue: Path, id: str, herdr, sleep=time.sleep, clock=time
         return {"error": f"Herdr: {exc}"}
     if why:
         return {"error": f"the tab {tab!r} opened in {space}, but its conversation didn't start: {why}"}
-    if hub.CHANNELS in argv:                     # pass the channels warning, in the background
+    if not harness.wrapped(argv) and hub.CHANNELS in argv:   # pass Claude Code's warning in the background
         subprocess.Popen([sys.executable, str(Path(hub.__file__)), "confirm", address],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     return {"opened": address, "space": space, "tab": tab, "argv": argv, "folder": str(folder)}
@@ -1408,7 +1541,7 @@ def open_below(herdr, argv: List[str], folder: Path, name: str, into: Optional[T
             except HerdrError:
                 pass
         raise Ended(why)
-    if address and hub.CHANNELS in argv:         # pass the channels warning, without holding the panel
+    if address and not harness.wrapped(argv) and hub.CHANNELS in argv:  # don't hold the panel
         subprocess.Popen([sys.executable, str(Path(hub.__file__)), "confirm", address],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     return address
@@ -1605,9 +1738,13 @@ def assistant(home: Path, queue: Path, item: dict, d, herdr, spool, into: Option
         launcher = shlex.split(ini.launcher)
     except ValueError as exc:
         return {"error": f"{gone}. {name}'s launcher in {toml} can't be read ({exc}): fix it (cos check {name})"}
+    try:
+        choice = harness.resolve(instance.load(home), ini, hub.AGENT, light=True)
+    except (OSError, ValueError) as exc:
+        return {"error": f"{gone}. Its assistant can't start: {exc} (cos check {name})"}
     search = os.pathsep.join([os.path.expanduser("~/.local/bin"),            # as herdr.clean_env
                               ini.env.get("PATH") or os.environ.get("PATH", "")])
-    if not shutil.which(launcher[0], path=search):
+    if not (launcher[0] == "claude" and choice.name == "pi") and not shutil.which(launcher[0], path=search):
         return {"error": f"{gone}. {name}'s launcher, {launcher[0]}, is not on PATH: fix `launcher` in {toml}"}
     if not ini.folder.is_dir():
         return {"error": f"{gone}. {name}'s folder, {ini.folder}, isn't a folder: fix `folder` in {toml}"}
@@ -1626,6 +1763,7 @@ def assistant(home: Path, queue: Path, item: dict, d, herdr, spool, into: Option
         argv.append(f"Read {brief} and follow it.")
     if ini.env:
         argv = ["env"] + [f"{k}={v}" for k, v in ini.env.items()] + argv
+    argv = harness.wrap(argv, choice, name)
     try:
         address = open_below(herdr, argv, ini.folder, f"assistant: {item['title']}", into, below, sleep,
                              clock, labels={ASSISTANT_LABEL: item["id"]})

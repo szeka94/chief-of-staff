@@ -1,0 +1,34 @@
+---
+name: grant-permission
+description: "Review a pi agent's permission request, write an owner decision in plain words, or act on the daily policy_requests line. Only for the manager."
+---
+
+# Keep pi agents working
+
+A `permission` message from the hub gives the request id, exact blocked call and reason.
+Check what the call will actually do and whether the work needs it. Answer with
+`decide_permission` (`request`, `verdict`, `note`, `scope`):
+
+- **Grant** the smallest useful scope: `once` for the exact call, `task` until the session ends,
+  `always` only for routine work appropriate for that role in this initiative. A rule takes effect
+  on the next call. Do not edit policy files by hand.
+- **Done** if you did the work within your own authority; put the result in `note`.
+- **Deny** if it is not needed or safe; say why and give another way to proceed.
+- **Escalate** when only the owner can decide. Never grant a never-list or owner-only ask call.
+  Use `note` for one or two plain sentences: what the agent needs this for and what changes.
+  No command, arguments or code in the note. The hub puts the exact call under Details and the
+  owner chooses Allow once or Not yet. Only the panel's click makes an expiring one-call grant.
+  An answer in chat is not a click; you can still do the work yourself under your own rules.
+
+At each `policy_requests` line, look over the requests for that initiative. If the same safe call
+was asked for three times, make it a standing rule or delegate the narrow rule to its initiative
+manager. Leave denials that nobody asked about alone. Don't turn an owner-only decision into a
+standing rule. The source expires old grants and logs what it removed.
+
+- Standing rule: `python3 core/bin/policy.py grant shop --role agent --allow 'Bash(pnpm test *)' --why 'Routine checks'`.
+- Delegate: `python3 core/bin/policy.py grant shop --role initiative-manager --im-may-grant --allow 'Bash(pnpm test *)' --why 'Routine checks'`.
+- Restart only when what the session starts with changed (a model, an MCP server or an extension).
+  Add `--restart` to the grant command; for a worker also pass `--agent <id>` to name it. Use
+  `restart_agent` directly for an idle worker if there is no grant to make.
+
+The gate prevents mistakes and keeps a record. It is not an OS sandbox.

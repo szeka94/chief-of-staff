@@ -1,0 +1,4 @@
+{
+  "agent": "manager",
+  "permissions": {"ask": ["Edit(mission.md)"]}
+}

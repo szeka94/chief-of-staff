@@ -29,19 +29,28 @@ import os
 import re
 import shlex
 import shutil
+import typing
+from collections.abc import Callable
+from importlib import import_module
 from pathlib import Path
 from typing import Dict, List, Optional
 
+import harness
+import instance
 import toml_lite
+
+if typing.TYPE_CHECKING:
+    from loops import Loop
 
 FILE = "initiative.toml"
 MANAGER = "manager"            # the one fixed part name: the initiative manager, always tab 1
 DEFAULT = "default"            # the profile `run` and `stop` use with no words
 WAIT = 60                      # default seconds `up` may take after `run`
 NAME = re.compile(r"[A-Za-z0-9_-]+")
-TOP_KEYS = ("folder", "repos", "space", "space_by", "launcher", "env", "parts", "profiles", "mcp")
+TOP_KEYS = ("folder", "repos", "space", "space_by", "launcher", "env", "parts", "profiles", "mcp",
+            "harness", "model", "loops")
 COMMAND_KEYS = ("run", "up", "stop", "wait", "tab", "folder", "env", "needs")
-AGENT_KEYS = ("launcher", "prompt", "task", "mcp", "tab", "folder", "env", "needs", "resume")
+AGENT_KEYS = ("launcher", "prompt", "task", "mcp", "tab", "folder", "env", "needs", "resume", "harness", "model")
 
 
 def _path(value: str, base: Path) -> Path:
@@ -56,6 +65,7 @@ class Part:
         self.run = self.up = self.stop = ""
         self.wait = WAIT
         self.launcher = ""
+        self.harness = self.model = None
         self.prompt: Optional[Path] = None
         self.task = ""
         self.mcp: List[str] = []
@@ -85,10 +95,12 @@ class Initiative:
         self.space = name
         self.space_by = ""                  # a part whose command builds the space; cos never makes it
         self.launcher = ""
+        self.harness = self.model = None
         self.env: Dict[str, str] = {}
         self.parts: Dict[str, Part] = {}
         self.profiles: Dict[str, List[str]] = {}
         self.mcp: Dict[str, dict] = {}
+        self.loops: dict[str, Loop] = {}
         self.problems: List[str] = []
 
     def problem(self, text: str) -> None:
@@ -217,6 +229,7 @@ def _part(name: str, raw, ini: Initiative) -> Part:
         else:
             part.wait = wait
         return part
+    part.harness, part.model = raw.get("harness"), raw.get("model")
     part.launcher = _string(raw, "launcher", what, ini) or ini.launcher
     if not part.launcher:
         ini.problem(f"{what} has no launcher (and there is no top-level launcher): "
@@ -229,7 +242,7 @@ def _part(name: str, raw, ini: Initiative) -> Part:
             argv = []
         search = part.env.get("PATH") or os.environ.get("PATH", "")
         search = os.pathsep.join([os.path.expanduser("~/.local/bin"), search])   # as herdr.clean_env
-        if argv and not shutil.which(argv[0], path=search):
+        if argv and not shutil.which(argv[0], path=search) and not _stand_in(argv[0], ini, part):
             ini.problem(f"{what}.launcher: {argv[0]} is not on PATH")
     if raw.get("prompt") and raw.get("task"):
         ini.problem(f"{what}: prompt and task are both set; keep one")
@@ -248,6 +261,15 @@ def _part(name: str, raw, ini: Initiative) -> Part:
     return part
 
 
+def _stand_in(launcher: str, ini: Initiative, part: Part) -> bool:
+    if launcher != "claude":
+        return False
+    try:
+        return harness.resolve(instance.load(ini.notes.parents[1]), ini, part).name == "pi"
+    except (OSError, ValueError):
+        return False  # cos check reports the setting itself
+
+
 def _dot_mcp(folder: Path) -> Dict[str, dict]:
     try:
         servers = json.loads((folder / ".mcp.json").read_text(encoding="utf-8")).get("mcpServers", {})
@@ -256,7 +278,7 @@ def _dot_mcp(folder: Path) -> Dict[str, dict]:
     return servers if isinstance(servers, dict) else {}
 
 
-def load(home: Path, name: str) -> Initiative:
+def load(home: Path, name: str, *, add_parts: Callable[[Initiative], None] | None = None) -> Initiative:
     """The initiative as its file says; every mistake in `problems`. A missing file is a problem."""
     ini = Initiative(name, notes_folder(home, name))
     if not NAME.fullmatch(name):
@@ -270,9 +292,7 @@ def load(home: Path, name: str) -> Initiative:
     except ValueError as exc:
         ini.problem(f"{ini.path}: {exc}")
         return ini
-    for key in raw:
-        if key not in TOP_KEYS:
-            ini.problem(f"{key}: unknown key (known: {', '.join(TOP_KEYS)})")
+    _check_top(raw, ini)
     if raw.get("folder"):
         ini.folder = _path(_string(raw, "folder", "", ini), ini.notes)
     if not ini.folder.is_dir():
@@ -286,6 +306,7 @@ def load(home: Path, name: str) -> Initiative:
     ini.space = _string(raw, "space", "", ini) or name
     ini.space_by = _string(raw, "space_by", "", ini)
     ini.launcher = _string(raw, "launcher", "", ini)
+    ini.harness, ini.model = raw.get("harness"), raw.get("model")
     ini.env = _env(raw.get("env", {}), "env", ini)
 
     mcp = raw.get("mcp", {})
@@ -294,17 +315,17 @@ def load(home: Path, name: str) -> Initiative:
     else:
         ini.mcp = dict(mcp)
 
+    _read_layout(raw, ini, add_parts)
+    _check_parts(ini)
+    return ini
+
+
+def _read_layout(raw: dict[str, object], ini: Initiative, add_parts: Callable[[Initiative], None] | None) -> None:
     parts = raw.get("parts", {})
     if not isinstance(parts, dict):
         ini.problem("parts must be a table")
         parts = {}
-    if not parts:
-        ini.problem("no parts yet: add one under [parts]")
-    for pname, praw in parts.items():
-        if not NAME.fullmatch(pname):
-            ini.problem(f"parts.{pname}: use letters, digits, - and _")
-            continue
-        ini.parts[pname] = _part(pname, praw, ini)
+    _load_parts(parts, ini, add_parts)
 
     profiles = raw.get("profiles", {})
     if not isinstance(profiles, dict):
@@ -321,8 +342,28 @@ def load(home: Path, name: str) -> Initiative:
                 ini.problem(f"profiles.{prof}: no part {m!r}")
         ini.profiles[prof] = [m for m in members if m in ini.parts]
 
-    _check_parts(ini)
-    return ini
+
+def _load_parts(parts: dict[str, object], ini: Initiative, add_parts: Callable[[Initiative], None] | None) -> None:
+    for pname, praw in parts.items():
+        if not NAME.fullmatch(pname):
+            ini.problem(f"parts.{pname}: use letters, digits, - and _")
+            continue
+        ini.parts[pname] = _part(pname, praw, ini)
+
+    if add_parts is not None:
+        add_parts(ini)
+    if not parts and not ini.parts:
+        ini.problem("no parts yet: add one under [parts]")
+
+
+def _check_top(raw: dict[str, object], ini: Initiative) -> None:
+    for key in raw:
+        if key not in TOP_KEYS:
+            known = TOP_KEYS if "loops" in raw else TOP_KEYS[:-1]
+            ini.problem(f"{key}: unknown key (known: {', '.join(known)})")
+    if "loops" in raw:
+        ini.loops, problems = import_module("loops").parse(raw["loops"])
+        ini.problems.extend(problems)
 
 
 def _check_parts(ini: Initiative) -> None:
@@ -377,7 +418,6 @@ def _check_parts(ini: Initiative) -> None:
 
 
 def _has_initiative_manager(notes: Path, name: str) -> bool:
-    import instance
     try:
         inst = instance.load(notes)
     except (ValueError, OSError):

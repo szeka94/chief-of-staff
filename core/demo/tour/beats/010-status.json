@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "id": "010-status",
+  "phase": "D3",
+  "title": "See the portfolio",
+  "cue": [
+    {
+      "op": "agent_cue",
+      "agent": "manager",
+      "name": "status"
+    },
+    {
+      "op": "agent_cue",
+      "agent": "im.shop",
+      "name": "read-status"
+    }
+  ],
+  "after": [
+    {
+      "check": "result",
+      "agent": "manager",
+      "tool": "status",
+      "contains": "acme · 0/1 running · ok",
+      "is_error": false
+    },
+    {
+      "check": "result",
+      "agent": "manager",
+      "tool": "status",
+      "contains": "blog · 1/2 running · ok",
+      "is_error": false
+    },
+    {
+      "check": "result",
+      "agent": "manager",
+      "tool": "status",
+      "contains": "shop · 1/2 running · ok",
+      "is_error": false
+    },
+    {
+      "check": "result",
+      "agent": "im.shop",
+      "tool": "status",
+      "contains": "shop · 1/2 running · ok\n  notes: stopped (command, no tab notes)\n  manager: running (agent, tab manager",
+      "is_error": false
+    }
+  ],
+  "see": "Shop and blog have initiative managers running; acme does not."
+}

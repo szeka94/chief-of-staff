@@ -1,0 +1,41 @@
+# specialist.toml: manifest for a specialist class under store/specialists/<name>/.
+# Schema and worked examples: core/examples/specialists/card/ and stamp/.
+
+name = "{{name}}"              # must match the folder name; [A-Za-z0-9_-]+
+schema = 1
+summary = "One-line summary of what this specialist does."
+mode = "session"               # session (runs in its own tab) | skills (adds skills to home sessions)
+lifetime = "on-demand"         # on-demand | standing (session mode only)
+mission = "mission.md"         # system prompt (session mode only)
+skills = []                    # folders under skills/ in this class
+policy = "policy.json"         # class permission policy (session mode only)
+harness = ""                   # "" = home default | "claude" | "pi"
+model = ""                     # optional pi model override (provider/model[:thinking])
+folder = ""                    # "" = home folder; relative path = third-party repo it never modifies
+path = ["bin"]                 # class folders added to the instance's PATH
+owner_fields = []              # extra owner.toml fields it may see (e.g. ["company"])
+outward = ["mcp__*__send_*"]  # outward patterns; each must be ask or deny in policy.json
+
+# Declared job inputs (session mode):
+# [inputs.title]
+# kind = "text"                # text | file | folder | url
+# about = "Short title for the deliverable."
+# [inputs.source]
+# kind = "file"
+# required = true              # default true
+# about = "Input file for the job."
+
+# Declared MCP server slots; each home binds them in interface/interface.toml:
+# [mcp.notes]
+# required = false
+# access = "read"              # read | all
+# tools = ["list"]             # exact tool names required when access = "read"
+
+[secrets]
+names = []                     # secret names the instance may be handed
+
+[interface]
+required = []                  # paths under interface/ that must exist
+optional = []                  # paths under interface/ that may be added later
+check = "python3 check.py"     # run with cwd = class folder, COS_INTERFACE = interface dir; exit 0 = pass
+check_timeout = 60             # seconds

@@ -11,8 +11,8 @@ that has one is someone's installed manager). How the system works: [GUIDE.md](G
 - **A fork's own files** are never shipped, so pulls stay clean: the list is `FORK_LOCAL` in
   `bin/manager` (`mission.md`, `state.md`, `journal.md`, `TODO.md`, `IDEAS.md`, `manager.toml`,
   `.claude/settings.json`, and `initiatives/`, `reports/`, `archive/`, `briefings/`, `sources/`,
-  `dispatchers/`, `asks/`, `attention/`, `inbox/`, `overrides/`, `.signals/`). Don't add files
-  under those names.
+  `dispatchers/`, `asks/`, `attention/`, `inbox/`, `overrides/`, `store/`, `owner/`, `.signals/`,
+  `.cos/`). Don't add files under those names.
 - A change to what an installed manager is made from goes in `core/templates/`; an existing fork
   doesn't get it by pulling (GUIDE section 11).
 
@@ -26,6 +26,18 @@ that has one is someone's installed manager). How the system works: [GUIDE.md](G
 - `core/tests/e2e.py` is the end-to-end test: it runs the setup and talks to the manager in real
   Claude sessions. It costs a few dollars and takes minutes: run it only when asked.
 - `DEBUG=1 ./bin/manager` rehearses the setup in a throwaway sandbox outside your HOME.
+
+## The quality bar
+
+With Ruff and mypy (`<2`, for Python 3.9) on `PATH`, run from the clone:
+
+```sh
+python3 tools/quality/check.py --base <commit>
+```
+
+Use the commit your change started from. New files must pass the full lint and format checks;
+new library files also pass strict typing. Old files may not get worse, and added lines must be
+clean. The check includes untracked files and needs no network.
 
 ## Trying a Herdr mod live
 

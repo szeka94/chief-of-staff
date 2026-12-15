@@ -1,0 +1,4 @@
+{
+  "agent": "initiative-manager",
+  "env": {"MANAGER_HOME": "__DEMO_HOME__/initiatives/blog"}
+}

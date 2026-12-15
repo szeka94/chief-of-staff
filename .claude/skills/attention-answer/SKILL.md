@@ -21,7 +21,7 @@ Its body has:
   from a shell without the panel's click) and the answer itself (`Choice:`, each question's
   answer, `Note:`);
 - `Raised by:` the agent that raised it: its id and what it is, whether it is running now, and its
-  session id, or `you.`, or no agent (an outbox decision, an item raised without the hub);
+  session id, or `you.`, or no agent (a decision message or outbox entry, an item raised without the hub);
 - `The item:` its id, its key, and its file in `attention/closed/`, which has the whole item.
 
 Paths below are the manager's (`core/…`); an initiative manager reads `$MANAGER_HOME/core/…`.
@@ -50,7 +50,7 @@ Paths below are the manager's (`core/…`); an initiative manager reads `$MANAGE
    - Journal which you did (step 4). The same answer is never delivered to both of you: you have
      it, so it isn't kept for the initiative manager.
 3. **Which case is it?**
-   - **You raised it** (`Raised by: you.`, or your own outbox decision): it is your answer. Act on
+   - **You raised it** (`Raised by: you.`, or your own decision message or outbox entry): it is your answer. Act on
      it, within what the item asked.
    - **The raiser runs** (`running now`): relay it with the hub's `send`, to its id, kind `answer`
      (`dropped` for a drop), the item's title as the title. Say it is the owner's answer, relayed,
@@ -74,7 +74,7 @@ Paths below are the manager's (`core/…`); an initiative manager reads `$MANAGE
      - Otherwise: brief a new worker (the `open-agent` skill: a brief in `briefs/` that quotes the
        answer and names the item's file), or do it yourself when it is small.
      - The answer is a drop, or it ends the work: nothing to start. Close what was waiting on it.
-   - **No agent raised it** (made from a file, raised without the hub): treat it as yours: act on
+   - **No agent raised it** (made from a decision message or file, raised without the hub): treat it as yours: act on
      it, or brief a worker.
 4. **Journal it, in one line:** `HH:MM [<initiative>] attention: <title>: <answer, short> → relayed
    to <id> / resumed <id> / briefed <topic> / started <i>'s manager with it / done`.

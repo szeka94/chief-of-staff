@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "id": "050-pi-permission",
+  "phase": "D3",
+  "title": "Review a pi permission request",
+  "cue": [
+    {
+      "op": "agent_cue",
+      "agent": "manager",
+      "name": "open-gate"
+    },
+    {
+      "op": "agent_cue",
+      "agent": "agent.shop.gate",
+      "name": "ask"
+    }
+  ],
+  "after": [
+    {
+      "check": "gate",
+      "agent": "agent.shop.gate",
+      "decision": "deny"
+    },
+    {
+      "check": "result",
+      "agent": "agent.shop.gate",
+      "tool": "request_permission",
+      "contains": "waits with initiative-manager",
+      "is_error": false
+    },
+    {
+      "check": "result",
+      "agent": "im.shop",
+      "tool": "decide_permission",
+      "contains": "No: Use the written shop note instead.",
+      "is_error": false
+    },
+    {
+      "check": "push",
+      "agent": "agent.shop.gate",
+      "kind": "permission",
+      "contains": "Use the written shop note instead."
+    }
+  ],
+  "see": "The pi worker asks for permission, and shop’s scripted reviewer sends back a decision."
+}

@@ -33,7 +33,7 @@ class InitiativeInbox(Source):
 
     def poll(self, memory: dict) -> List[Signal]:
         inst = instance.load(self.home)
-        if inst.kind != "initiative":
+        if inst.kind != "initiative" or instance.message_mode(inst.parent or inst.home) == "log":
             return []
         signals: List[Signal] = []
         for path in instance.unseen(inst.home / "inbox", memory, time.time()):

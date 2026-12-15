@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+"""Run a scripted Claude stand-in in an initialized demo."""
+
+from __future__ import annotations
+
+import os
+import sys
+import time
+from collections.abc import Sequence
+from pathlib import Path
+from subprocess import SubprocessError
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "core" / "lib"))
+
+from demo.standin_io import TerminalIO, launch_process
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Launch the stand-in using the terminal's isolated demo environment."""
+    terminal = TerminalIO(Path.cwd(), sys.stdin, sys.stdout, time.time, time.sleep)
+    try:
+        return launch_process(sys.argv[1:] if argv is None else argv, os.environ, ROOT, terminal)
+    except (EOFError, OSError, RuntimeError, SubprocessError, TypeError, ValueError) as exc:
+        sys.stderr.write(f"demo stand-in: {exc}\n")
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

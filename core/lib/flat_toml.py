@@ -4,8 +4,9 @@ Python 3.9 has no `tomllib`, so this reads the small subset those files use, the
 version: `[section]` headers, `key = value` lines and `#` comments, where a value is a string
 ("basic", with the usual escapes, or 'literal'), an integer, true/false, or an array of strings on
 one line (`["a", 'b']`). Anything else (other arrays, inline tables, dotted keys, multi-line
-strings, dates) is refused with the line number, rather than read wrongly. `dumps` writes the same
-subset, so a file it wrote always reads back the same.
+strings, dates) is refused with the line number, rather than read wrongly. `dumps` writes flat
+files only. The reader also accepts `[mcp.<name>]` for the manager's specialist server definitions,
+keeping each one under its full section name.
 """
 
 from __future__ import annotations
@@ -23,19 +24,14 @@ _ESCAPES = {"b": "\b", "t": "\t", "n": "\n", "f": "\f", "r": "\r", '"': '"', "\\
 def loads(text: str) -> Table:
     """The file as a dict: top-level keys, and one dict per `[section]`."""
     data: Table = {}
-    table = data
+    table: Table | dict[str, Value] = data
     for number, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
         try:
             if line.startswith("["):
-                m = re.fullmatch(r"\[\s*([A-Za-z0-9_-]+)\s*\]\s*(#.*)?", line)
-                if not m:
-                    raise ValueError("only plain [section] headers are supported")
-                if m.group(1) in data:
-                    raise ValueError(f"[{m.group(1)}] appears twice")
-                table = data[m.group(1)] = {}
+                table = _header(line, data)
                 continue
             m = _KEY.match(line)
             rest = line[m.end():].lstrip() if m else ""
@@ -50,7 +46,25 @@ def loads(text: str) -> Table:
             table[key] = value
         except ValueError as exc:
             raise ValueError(f"line {number}: {exc}") from None
+    _check_mcp_root(data)
     return data
+
+
+def _header(line: str, data: Table) -> dict[str, Value]:
+    match = re.fullmatch(r"\[\s*((?:mcp\.)?[A-Za-z0-9_-]+)\s*\]\s*(?:#.*)?", line)
+    if not match:
+        raise ValueError("only plain [section] headers are supported")
+    name = match[1]
+    if name in data:
+        raise ValueError(f"[{name}] appears twice")
+    section: dict[str, Value] = {}
+    data[name] = section
+    return section
+
+
+def _check_mcp_root(data: Table) -> None:
+    if "mcp" in data and any(key.startswith("mcp.") for key in data):
+        raise ValueError("use [mcp.<name>] without a separate mcp key or [mcp] section")
 
 
 def _value(text: str):

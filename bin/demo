@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Run the demo command from the code tree, even through a symlink.
+set -eu
+script=${BASH_SOURCE[0]}
+while [[ -L "$script" ]]; do
+    folder=$(cd -P -- "$(dirname -- "$script")" && pwd)
+    script=$(readlink -- "$script")
+    [[ "$script" = /* ]] || script="$folder/$script"
+done
+root=$(cd -P -- "$(dirname -- "$script")/.." && pwd)
+exec python3 "$root/core/bin/demo.py" "$@"
