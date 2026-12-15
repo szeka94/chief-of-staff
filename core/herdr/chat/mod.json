@@ -1,13 +1,4 @@
 {
   "place": "none",
-  "title": "Chat",
-  "overlay": { "kind": "window", "key": "chat", "width": 960, "height": 720 },
-  "palette": [
-    {
-      "title": "Chat with the manager and initiative managers",
-      "command": "mod.open",
-      "args": { "name": "chat" },
-      "words": "chat talk message manager initiative thread"
-    }
-  ]
+  "title": "Chat"
 }

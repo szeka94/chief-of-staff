@@ -18,6 +18,7 @@ import attention
 import flat_toml
 import hub
 import instance
+from chat import dock as chat_dock
 from herdr import AT_REST, Herdr, HerdrError, Snapshot
 from initiative import MANAGER, Initiative
 
@@ -339,6 +340,8 @@ def _stop_and_sweep(cos: Command, sel: Selection, spaces: Spaces, *, configured_
         raise ValueError("the selected tabs are protected; stopped nothing")
     result = cos.stop_parts(sel.ini, sel.names, force=sel.force)
     keep = {p.tab for name, p in sel.ini.parts.items() if p.in_tab and name not in sel.names}
+    if MANAGER in sel.ini.parts and MANAGER not in sel.names:
+        keep.add(chat_dock.TAB)                   # the initiative manager's chat stays with it
     _sweep(cos, spaces, keep, configured_only=configured_only, force=sel.force)
     return result
 

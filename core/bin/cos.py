@@ -51,6 +51,7 @@ import paths
 import place
 import watch  # noqa: E402
 import winddown
+from chat import dock as chat_dock
 from checks import _discovery
 from commands import _discovery as command_discovery
 from herdr import Herdr, HerdrError, Snapshot, clean_env, pass_channels_warning  # noqa: E402
@@ -384,7 +385,18 @@ class Cos:
         if part.name == ini_lib.MANAGER and space is not None:
             self.keep_first(ini, tab["id"], label)
         self.say(f"{label}: running (tab {part.tab})")
+        if part.name == ini_lib.MANAGER:
+            self.dock_chat(ini, label)
         return True
+
+    def dock_chat(self, ini: Initiative, label: str) -> None:
+        """Its chat as a tab beside its own, when chat is on (docs/design/chat.md). A failure is
+        said and changes nothing else: the agent runs either way."""
+        try:
+            if chat_dock.dock(self.home, self.herdr, chat_dock.thread_of(ini.name)):
+                self.say(f"{label}: its chat is in tab {chat_dock.TAB}")
+        except (OSError, ValueError, HerdrError) as exc:
+            self.say(f"{label}: its chat tab was not made: {exc}")
 
     def twin_space(self, ini: Initiative, snap: Snapshot) -> Optional[dict]:
         """A space open on the initiative's folder under another name: most likely a stack CLI

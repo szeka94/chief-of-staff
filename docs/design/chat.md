@@ -5,7 +5,7 @@ decisions behind them. The guide (section 18) says how an owner switches it on.
 
 ## Status
 
-Built, off by default. The switch, the `show` tool, the chat CLI (`version`, `threads`, `read`,
+Built, off by default. The switch, the `show` tool, the chat CLI (`version`, `threads`, `dock`, `read`,
 `traffic`, `say`, `install-mod`) and the window are in the code, and this file says what they do.
 The window is tested under Node stand-ins for Herdr, including one end-to-end test that runs the
 real CLI over real session records (see "Verifying it"). In a real Herdr it has been opened only in
@@ -305,9 +305,35 @@ two sources. `live.js` is the CLI above. `demo.js` is the scripted source the de
 to send says "Demo: nothing was sent."
 
 The home is the one Herdr's `cos-home` file names; with none, the live source says so and stops.
-The command palette's entry "Chat with the manager and initiative managers" (`mod.open`) opens and
-closes the live window. The demo tour's **Chat (demo)** button opens the scripted one through
-`openOverlay`, since `mod.open` takes no props.
+## Where it shows: docked, a tab per thread
+
+The live chat is the main surface, not a floating window. Each thread's space has a tab named
+`chat` whose only pane is the mod, with props `{"thread": "<id>"}` (Herdr's `tab.new {mod, props}`).
+It sits right after the agent's own tab, and the agent's terminal stays in that tab, one click
+away for prompts and dialogs. `core/lib/chat/dock.py` makes it, and `chat.py dock <thread>
+[--focus]` runs it:
+
+- `bin/manager` docks the manager's chat and shows it (`--focus`), both when it starts the manager
+  and when it finds the manager already running.
+- `cos` docks an initiative manager's chat each time it starts or restarts one (`start_tab`), so
+  a thread started after the window opened gets its tab too. The tab does not take the screen.
+- Docking again finds the tab by its name, so it is made once per space. With chat off it does
+  nothing. A failure is said, and the agent runs either way.
+- `cos stop` of some parts keeps the chat tab while the initiative manager stays. Stopping the
+  initiative manager sweeps the tab with the space's other leftovers.
+
+Docked, the view shows its own thread only: no thread list. **Open terminal** in its header runs
+`tab.select` on the thread's `tab_id`. Picking another thread (an inbox item) selects that
+thread's own chat tab, or its agent's tab when it has none, and leaves this one as it is. Without
+a `thread` prop the view lists every thread, as before.
+
+Why a tab and not a pane in the agent's tab: Attention opens discussion panes beside an agent's
+terminal and moves terminals between tabs. A chat pane zoomed over the terminal would hide those,
+and a restart closes and reopens the agent's tab. A tab of its own stays out of both.
+
+There is no palette entry and no `mod.open` window: `mod.json` declares neither. The demo tour's
+**Chat (demo)** button still opens the scripted one as a window through `openOverlay`, with its
+props.
 
 The live view has the thread list (Manager and the initiative managers, each with status and open
 count), the timeline, the tool trace built from `step` and `step_result`, `hub_in` and `hub_out` as
@@ -340,6 +366,7 @@ traffic rail (hidden with its reason when unavailable).
 | Chat off, or no home pointer | One plain sentence saying what is missing. Nothing else, and never scripted data |
 | Thread not running | "not running: start it from its space" |
 | Thread `blocked` | "waiting on a prompt in its terminal", with an **Open terminal** button that runs `tab.select` on its `tab_id` and does nothing else |
+| Docked | its thread only, and **Open terminal** in the header whenever the thread runs |
 | `say` refused | The reason, and the draft stays in the composer |
 | No readable record | "Running, but its conversation can't be read: no transcript was found." |
 | Traffic unavailable | The traffic rail is hidden, with its reason |
