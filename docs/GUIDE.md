@@ -924,3 +924,77 @@ manager can open an agent with `open_agent` and `harness: "claude"`.
 A pi initiative manager's hub watches signals automatically. On Claude Code the hub watch is off
 unless you opt in with `COS_HUB_SIGNALS=1`; otherwise the classic watch stays in use.
 
+## 17. Specialists and the skill store
+
+A **specialist** is a packaged kind of agent onboarded into cos once and customized per home:
+**class + home interface -> instance**, where a home is an initiative or the owner.
+For opt-in onboarding instructions, see:
+- manager skill template: [`core/templates/onboard-specialist/SKILL.md`](../core/templates/onboard-specialist/SKILL.md)
+- initiative manager guide: [`.claude/skills/initiative-manager/SPECIALISTS.md`](../.claude/skills/initiative-manager/SPECIALISTS.md)
+- opt-in news note: [`core/news/opt-in/2026-12-15-specialists.md`](../core/news/opt-in/2026-12-15-specialists.md)
+
+```
+store/specialists/<class>/               class (onboarded into cos once)
+  specialist.toml, mission.md, policy.json, skills/, interface/README.md, check.py
+
+initiatives/<i>/specialists/<class>/     instance in an initiative (or owner/specialists/<class>/)
+  onboarding.json, interface/, memory/, jobs/<job>/, transcripts/<job>/
+```
+
+**No interface, no specialist.** Class skills live in `store/specialists/<class>/skills/`, never
+in `.claude/skills/`. Until the class is approved, the home's interface is approved, and its
+check passes for the current class and interface hashes:
+- no session in that home receives the specialist's skills;
+- `open_agent` refuses to launch an instance there, naming what is missing and the onboarding
+  task;
+- a `mode = "skills"` class (which adds its skills to a home's own sessions rather than running
+  its own tab) stays inactive.
+
+If a later change breaks the interface (such as a deleted brand file), the `specialist_health`
+source suspends the instance and notifies the manager (`specialist_suspended`) until `check`
+passes again (`specialist_back`).
+
+**Onboarding in two steps (`core/bin/specialist.py`):**
+1. **Into cos:** the manager writes the class (see `core/templates/specialist.toml` and
+   `core/examples/specialists/`), runs `python3 core/bin/specialist.py dry-run <class>` against
+   `interface/sample/`, and raises an `approve` Attention item listing the policy, `[mcp.*]`
+   slots, and `[secrets]`. After your `Approve` click, `approve <class> --attention <id>` records
+   it.
+2. **To a home:** the manager records `onboard <class> <i|owner> --task <path>` and tasks the
+   initiative manager (or builds `owner/specialists/<class>/interface/` itself). Once
+   `specialist.py check <class> <i|owner>` passes, you approve it in Attention and
+   `approve <class> <i|owner> --attention <id>` records it.
+
+Editing a class file changes `class_sha` and requires your approval again; editing a home's
+interface only re-runs `check`.
+
+**Policy narrowing and MCP scoping.** A session class defines `policy.json` (`allow`, `ask`,
+`deny`, `may_grant`) and `[mcp.<slot>]` declarations (read access lists exact tool names, never
+guessed). A home's `interface/interface.toml` binds `[mcp]` slots to servers from its
+`initiative.toml` or `.mcp.json` and may only narrow via `[narrow]` (`deny`, `ask`, `only`); it
+can never add `allow`. On pi, the gate enforces this; on Claude Code, the launch assembly passes
+`--strict-mcp-config`, `--settings`, and `--add-dir`.
+
+**Draft-then-approve for outward messages.** Every outward pattern in `outward` (such as
+`mcp__*__send_*`) must be covered by an `ask` or `deny` rule in `policy.json`. On pi, an `ask`
+rule stops the call with "needs the owner each time" and raises an Attention item; your panel click
+creates a one-use grant for that exact call. So the specialist drafts the message, asks, and sends
+only the exact draft you approved. Standing `allow` rules are proposed only after you have seen
+enough approved drafts (counted in `policies/log.md`), and moving a rule from `ask` to `allow`
+re-triggers your class approval.
+
+**Jobs, transcripts, and standing instances.** Before calling `open_agent(specialist=..., job=...,
+initiative=...)`, the opener prepares `jobs/YYYY-MM-DD-<slug>/` with `brief.md` and
+`inputs.toml` (`[inputs]`); missing declared inputs refuse the launch. `close_agent` archives the
+transcript and launch `manifest.json` under `transcripts/<job>/` for the manager only;
+`open_agent` with `resume` reopens the closed job. Owner-homed instances (`owner/specialists/`)
+run in the manager's space. A `lifetime = "standing"` class appears as a part in `cos status`,
+`cos run`, `cos stop`, and `cos restart`, and can be a route leaf (`specialist.<i>.<name>`) in
+`signals/tree.py` within its own initiative's branch only.
+
+**The skill store and assembly.** `core/skill-sets.toml` and `store/skills.toml` define which
+skills each role receives, and `core/lib/skillstore/` assembles each launch's skills into the
+hub's runtime `assembly/` folder. Today this is exact on pi (`--no-skills` plus explicit
+`--skill` paths) and additive on Claude Code (`--add-dir` alongside the working folder's own
+`.claude/skills/`).
+

@@ -1,0 +1,12 @@
+# interface.toml: how a home (initiatives/<i>/specialists/<name>/interface/ or
+# owner/specialists/<name>/interface/) binds MCP slots and narrows class policy.
+
+[mcp]
+# Bind each declared slot to a server defined in initiative.toml [mcp.*] or .mcp.json:
+# notes = "notes-shop"
+
+[narrow]
+# A home may only narrow its class policy (deny, ask, only). Never add allow here.
+deny = []
+ask = []
+only = []
