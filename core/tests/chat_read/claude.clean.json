@@ -1,0 +1,112 @@
+[
+ {
+  "id": "row-01:0",
+  "at": "2026-11-30T09:01:00.000Z",
+  "type": "owner",
+  "text": "Morning. How are orders this week?"
+ },
+ {
+  "id": "row-02:0",
+  "at": "2026-11-30T09:02:00.000Z",
+  "type": "assistant",
+  "text": "Checking the shop's numbers."
+ },
+ {
+  "id": "row-03:0",
+  "at": "2026-11-30T09:03:00.000Z",
+  "type": "step",
+  "call": "toolu_01",
+  "tool": "Bash",
+  "summary": ""
+ },
+ {
+  "id": "row-04:0",
+  "at": "2026-11-30T09:04:00.000Z",
+  "type": "step_result",
+  "call": "toolu_01",
+  "status": "ok",
+  "why": ""
+ },
+ {
+  "id": "row-05:0",
+  "at": "2026-11-30T09:05:00.000Z",
+  "type": "step",
+  "call": "toolu_02",
+  "tool": "mcp__cos__show",
+  "summary": ""
+ },
+ {
+  "id": "row-06:0",
+  "at": "2026-11-30T09:06:00.000Z",
+  "type": "step_result",
+  "call": "toolu_02",
+  "status": "ok",
+  "why": ""
+ },
+ {
+  "id": "row-07:0",
+  "at": "2026-11-30T09:07:00.000Z",
+  "type": "step",
+  "call": "toolu_03",
+  "tool": "mcp__cos__show",
+  "summary": ""
+ },
+ {
+  "id": "row-08:0",
+  "at": "2026-11-30T09:08:00.000Z",
+  "type": "step_result",
+  "call": "toolu_03",
+  "status": "error",
+  "why": ""
+ },
+ {
+  "id": "row-09:0",
+  "at": "2026-11-30T09:09:00.000Z",
+  "type": "step",
+  "call": "toolu_04",
+  "tool": "mcp__cos__send",
+  "summary": ""
+ },
+ {
+  "id": "row-10:0",
+  "at": "2026-11-30T09:10:00.000Z",
+  "type": "step_result",
+  "call": "toolu_04",
+  "status": "ok",
+  "why": ""
+ },
+ {
+  "id": "row-12:0",
+  "at": "2026-11-30T09:12:00.000Z",
+  "type": "step",
+  "call": "toolu_05",
+  "tool": "Bash",
+  "summary": ""
+ },
+ {
+  "id": "row-13:0",
+  "at": "2026-11-30T09:13:00.000Z",
+  "type": "step_result",
+  "call": "toolu_05",
+  "status": "denied",
+  "why": "permission"
+ },
+ {
+  "id": "row-14:0",
+  "at": "2026-11-30T09:14:00.000Z",
+  "type": "notice",
+  "text": "The conversation was compacted: what came before is summarised for the agent."
+ },
+ {
+  "id": "row-18:0",
+  "at": "2026-11-30T09:18:00.000Z",
+  "type": "assistant",
+  "text": "Orders are up 40% this week."
+ },
+ {
+  "id": "row-21:0",
+  "at": "2026-11-30T09:21:00.000Z",
+  "type": "owner",
+  "text": "Thanks!"
+ }
+]
