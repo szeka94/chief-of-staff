@@ -1,0 +1,5 @@
+{"type": "event", "seq": 2, "ts": 1796122800.0, "id": "ev-1", "source": "mail"}
+{"type": "message", "seq": 3, "ts": 1796122860.0, "id": "msg-1", "from": {"id": "t1", "role": "manager", "initiative": "", "session": ""}, "to": "im.shop", "cc": [], "kind": "request", "title": "Price check", "body": "MARKER-BODY please check", "file": "", "re": ""}
+{"type": "delivery", "seq": 4, "ts": 1796122861.0, "event_id": "ev-1", "to": "manager", "role": "owner", "level": "info", "due": 1796122861.0, "chain": [], "notes": []}
+{"type": "message", "seq": 5, "ts": 1796122920.0, "id": "msg-2", "from": {"id": "t2", "role": "initiative-manager", "initiative": "shop", "session": ""}, "to": "manager", "cc": [], "kind": "report", "title": "Prices done", "body": "MARKER-BODY all checked", "file": "", "re": ""}
+{"type": "message", "seq": 6, "ts": 1796122980.0, "id": "msg-3", "from": "t3", "to": null, "cc": [], "kind": "message", "title": "Build\u0007 done", "body": "MARKER-BODY green", "file": "", "re": ""}

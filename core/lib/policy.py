@@ -37,6 +37,7 @@ NAME = re.compile(r"[A-Za-z0-9_-]+")
 SCOPES = ("once", "task", "always")
 ASK_OWNER = decision.ASK_OWNER
 PANEL_SECRET = "the Attention panel's token is not available to agents"
+OWNER_SECRETS = (attention.TOKEN, "cos-chat-read-token")  # the panel's token; the chat's (chat/owner.py READ_FILE)
 OWNER_GRANT_MINUTES = 10
 RECORD_ID = re.compile(r"[dr]-[0-9a-f]{32}")
 MCP_RULE = re.compile(r"mcp__[A-Za-z0-9_*-]+__[A-Za-z0-9_*-]+")
@@ -590,8 +591,8 @@ def check(home: Path, name: str, role: str, call: dict, *, cwd: Path, user_home:
         parts = _call_parts(tool, args, cwd, user_home, ini.notes if role == "initiative-manager" else None)
     except ValueError as exc:
         return _result("deny", "", str(exc))
-    # The signing token itself is not a permission agents can request.
-    if any(attention.TOKEN in path.parts for part in parts for path in part.paths):
+    # The owner's secrets (the signing token, the chat's read token) are not permissions agents can request.
+    if any(name in path.parts for name in OWNER_SECRETS for part in parts for path in part.paths):
         return _result("deny", "", PANEL_SECRET)
     now = _now(now)
     owner = (home, name, role, agent, session, cwd, user_home, servers, call, now, panel_token_path)

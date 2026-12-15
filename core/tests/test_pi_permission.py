@@ -562,6 +562,32 @@ class Permissions(Base):
         self.assertIn(policy.PANEL_SECRET, self.rpc(self.agent, "request_permission", False,
                       denial=denial["denial"], why="Check the panel.", scope="once"))
 
+    def test_the_chat_windows_read_token_cannot_be_requested_either(self):
+        from chat import owner
+
+        self.assertEqual(policy.OWNER_SECRETS, (attention.TOKEN, owner.READ_FILE))
+        self.ceiling("Read")
+        herdr = "~/.config/herdr-app"
+        for call in (
+            {"tool": "read", "input": {"path": str(self.user / owner.READ_FILE)}},
+            {"tool": "read", "input": {"path": str(self.user / ".config" / "herdr-app" / owner.READ_FILE)}},
+            {"tool": "grep", "input": {"pattern": ".", "path": str(self.user / owner.READ_FILE)}},
+            {"tool": "bash", "input": {"command": f"cat {herdr}/{owner.READ_FILE}"}},
+            # the window's own way of handing it to the CLI, tried by an agent through a pipe
+            {"tool": "bash", "input": {"command": f"cat {herdr}/{owner.READ_FILE} | "
+                                                  "python3 core/bin/chat.py read manager --read-token-stdin"}},
+        ):
+            denial = self.check(call)
+            self.assertEqual((denial["decision"], denial["reason"]), ("deny", policy.PANEL_SECRET), call)
+            self.assertIn(policy.PANEL_SECRET, self.rpc(self.agent, "request_permission", False,
+                          denial=denial["denial"], why="Read the chat.", scope="once"))
+        # ... and with a redirect, which the gate refuses for any file
+        redirect = f"python3 core/bin/chat.py read manager --read-token-stdin < {herdr}/{owner.READ_FILE}"
+        self.assertEqual(self.check({"tool": "bash", "input": {"command": redirect}})["decision"], "deny")
+        # a file beside it is still an ordinary read
+        self.assertNotEqual(self.check({"tool": "read", "input": {"path": str(self.user / "notes.txt")}})["reason"],
+                            policy.PANEL_SECRET)
+
     def test_tampered_and_expired_owner_grants_do_not_work_and_expiry_is_logged(self):
         self.herdr.dead.update((self.tab_id("im"), self.tab_id("manager")))
         self.request(reviewer="the owner")

@@ -297,10 +297,26 @@ What it is and isn't:
   could overwrite the file with a value it knows. Claude Code's deny rules for files bind its own
   tools; for Bash they match the command's text. Only an OS boundary (a sandbox that denies the
   path, another user) would make it proof.
-- It never leaves the panel and the CLI: it is passed as an argument (visible in `ps` to the same
-  user for the moment the CLI runs), and the verdict carries an HMAC of it, not the token.
-- It guards relayed prompts only. Every other item is answered as before, from the panel, from
-  chat (`answer`), or by the decision dispatcher, without it.
+- It never leaves the panel, the chat window and the CLI: it is passed as an argument (visible in
+  `ps` to the same user for the moment the CLI runs, which is the moment of an owner's click), and
+  the verdict carries an HMAC of it, not the token.
+- It guards relayed prompts, and with chat on the chat window's `say` (`docs/design/chat.md`, "The
+  owner proof"). Every other item is answered as before, from the panel, from chat (`answer`), or
+  by the decision dispatcher, without it.
+- The chat window has a second secret beside it, the read token (`cos-chat-read-token`, made by
+  `chat.py install-mod`), for reading only: it unlocks reading a thread and the hub's traffic,
+  never `say` or an answer. The window uses it every few seconds while it is open, so it is never
+  an argument: the window opens the file as the CLI's stdin, and no process list shows it. The
+  panel's token stays off the command line between clicks. The chat compares both only in the
+  Herdr home `install-mod` recorded, never in one the caller's `HERDR_APP_HOME` names, and
+  `install-mod` never moves that record. Agents must be denied the read token's file too, or they
+  can read conversations through the CLI. The pi gate denies both files by name
+  (`policy.OWNER_SECRETS`), and neither can be requested. For Claude Code it is the same three
+  rules as above with the read token's name, written by the owner in their own settings before
+  chat is switched on (`docs/GUIDE.md`, section 18, has the steps, the path form for a Herdr home
+  that isn't the default, and which settings file counts). Nothing in the repo sets those rules,
+  checks them, or asks for them. The limit is the same as the panel token's: the same Unix user,
+  so a command that reaches the file without naming it gets past a text rule.
 - A forged verdict file in the spool fails the HMAC; a verdict for a request the hub didn't issue,
   or another hub's, is never sent; Claude Code itself drops a verdict for an id it didn't issue or
   has seen.

@@ -1,0 +1,208 @@
+[
+ {
+  "id": "row-01:0",
+  "at": "2026-11-30T09:01:00.000Z",
+  "type": "owner",
+  "text": "Morning. How are orders this week?"
+ },
+ {
+  "id": "row-02:0",
+  "at": "2026-11-30T09:02:00.000Z",
+  "type": "assistant",
+  "text": "Checking the shop's numbers."
+ },
+ {
+  "id": "row-03:0",
+  "at": "2026-11-30T09:03:00.000Z",
+  "type": "step",
+  "call": "toolu_01",
+  "tool": "Bash",
+  "summary": "sqlite3 orders.db 'select count(*) from orders' # MARKER-ARGS"
+ },
+ {
+  "id": "row-04:0",
+  "at": "2026-11-30T09:04:00.000Z",
+  "type": "step_result",
+  "call": "toolu_01",
+  "status": "ok",
+  "why": ""
+ },
+ {
+  "id": "row-05:0",
+  "at": "2026-11-30T09:05:00.000Z",
+  "type": "blocks",
+  "call": "toolu_02",
+  "blocks": [
+   {
+    "type": "md",
+    "text": "Orders are **up** this week."
+   },
+   {
+    "type": "chart",
+    "kind": "bars",
+    "title": "Orders this week",
+    "unit": "",
+    "data": [
+     {
+      "label": "Mon",
+      "value": 3
+     },
+     {
+      "label": "Tue",
+      "value": 5
+     }
+    ]
+   },
+   {
+    "type": "attention",
+    "id": "manager.price-check"
+   }
+  ]
+ },
+ {
+  "id": "row-06:0",
+  "at": "2026-11-30T09:06:00.000Z",
+  "type": "step_result",
+  "call": "toolu_02",
+  "status": "ok",
+  "why": ""
+ },
+ {
+  "id": "row-07:0",
+  "at": "2026-11-30T09:07:00.000Z",
+  "type": "step",
+  "call": "toolu_03",
+  "tool": "mcp__cos__show",
+  "summary": "{\"blocks\": [{\"type\": \"file\", \"path\": \"/work/ann/missing-report-MARKER-ARGS.md\"}]}"
+ },
+ {
+  "id": "row-08:0",
+  "at": "2026-11-30T09:08:00.000Z",
+  "type": "step_result",
+  "call": "toolu_03",
+  "status": "error",
+  "why": ""
+ },
+ {
+  "id": "row-09:0",
+  "at": "2026-11-30T09:09:00.000Z",
+  "type": "hub_out",
+  "call": "toolu_04",
+  "to": "shop",
+  "kind": "request",
+  "title": "Price check"
+ },
+ {
+  "id": "row-10:0",
+  "at": "2026-11-30T09:10:00.000Z",
+  "type": "step_result",
+  "call": "toolu_04",
+  "status": "ok",
+  "why": ""
+ },
+ {
+  "id": "row-11:0",
+  "at": "2026-11-30T09:11:00.000Z",
+  "type": "hub_in",
+  "from": "t2",
+  "kind": "message",
+  "title": "Prices done",
+  "body": "MARKER-HUB all mug prices are checked."
+ },
+ {
+  "id": "row-12:0",
+  "at": "2026-11-30T09:12:00.000Z",
+  "type": "step",
+  "call": "toolu_05",
+  "tool": "Bash",
+  "summary": "rm -rf build MARKER-ARGS"
+ },
+ {
+  "id": "row-13:0",
+  "at": "2026-11-30T09:13:00.000Z",
+  "type": "step_result",
+  "call": "toolu_05",
+  "status": "denied",
+  "why": "permission"
+ },
+ {
+  "id": "row-14:0",
+  "at": "2026-11-30T09:14:00.000Z",
+  "type": "notice",
+  "text": "The conversation was compacted: what came before is summarised for the agent."
+ },
+ {
+  "id": "row-18:0",
+  "at": "2026-11-30T09:18:00.000Z",
+  "type": "assistant",
+  "text": "Orders are up 40% this week."
+ },
+ {
+  "id": "row-20:0",
+  "at": "2026-11-30T09:20:00.000Z",
+  "type": "hub_in",
+  "from": "t3",
+  "kind": "message",
+  "title": "Build done",
+  "body": "MARKER-HUB the build is green."
+ },
+ {
+  "id": "row-21:0",
+  "at": "2026-11-30T09:21:00.000Z",
+  "type": "owner",
+  "text": "Thanks!"
+ },
+ {
+  "id": "row-22:0",
+  "at": "2026-11-30T09:22:00.000Z",
+  "type": "hub_out",
+  "call": "toolu_06",
+  "to": "t9",
+  "kind": "task",
+  "title": "Draft the launch post"
+ },
+ {
+  "id": "row-23:0",
+  "at": "2026-11-30T09:23:00.000Z",
+  "type": "step_result",
+  "call": "toolu_06",
+  "status": "error",
+  "why": ""
+ },
+ {
+  "id": "row-24:0",
+  "at": "2026-11-30T09:24:00.000Z",
+  "type": "blocks",
+  "call": "toolu_07",
+  "blocks": [
+   {
+    "type": "md",
+    "text": "Mugs  sold out again."
+   }
+  ]
+ },
+ {
+  "id": "row-25:0",
+  "at": "2026-11-30T09:25:00.000Z",
+  "type": "step_result",
+  "call": "toolu_07",
+  "status": "ok",
+  "why": ""
+ },
+ {
+  "id": "row-26:0",
+  "at": "2026-11-30T09:26:00.000Z",
+  "type": "step",
+  "call": "toolu_08",
+  "tool": "mcp__cos__show",
+  "summary": "{\"blocks\": [{\"type\": \"chart\", \"kind\": \"bars\", \"title\": \"Too big\", \"data\": [{\"label\": \"a\", \"value\": 1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000…"
+ },
+ {
+  "id": "row-27:0",
+  "at": "2026-11-30T09:27:00.000Z",
+  "type": "step_result",
+  "call": "toolu_08",
+  "status": "ok",
+  "why": ""
+ }
+]

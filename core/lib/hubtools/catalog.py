@@ -13,6 +13,7 @@ ORDER = (
     "raise",
     "answer",
     "attention",
+    "show",
     "read_messages",
     "resolve",
     "status",

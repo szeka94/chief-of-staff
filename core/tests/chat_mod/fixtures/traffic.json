@@ -1,0 +1,5 @@
+{"available": true, "reason": "", "cursor": 1234,
+ "messages": [
+   {"seq": 1233, "at": "2026-12-15T09:00:14Z", "from": "t1x2", "to": "t3a1", "kind": "task", "title": "Draft the launch post"},
+   {"seq": 1234, "at": "2026-12-15T09:00:15Z", "from": "t3a1", "to": "t1x2", "kind": "report", "title": "Checkout fix merged"}
+ ]}
