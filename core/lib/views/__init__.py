@@ -29,7 +29,21 @@ declare.py reads it, layout.py puts every view in Herdr's layout, overlay.py kee
 from __future__ import annotations
 
 from views.declare import Owner, Pane, View, collect, read
-from views.layout import AREA, CONFIG, LAYOUT, MOD, OVERLAY, STACK, TERMINAL, VIEWER, apply, build, find, shown_spaces
+from views.layout import (
+    AREA,
+    CONFIG,
+    LAYOUT,
+    MOD,
+    OVERLAY,
+    PAINT,
+    STACK,
+    TERMINAL,
+    VIEWER,
+    apply,
+    build,
+    find,
+    shown_spaces,
+)
 from views.overlay import OVERLAYS, close, overlays, show
 from views.report import build_said, summary
 
@@ -40,6 +54,7 @@ __all__ = [
     "MOD",
     "OVERLAY",
     "OVERLAYS",
+    "PAINT",
     "STACK",
     "TERMINAL",
     "VIEWER",

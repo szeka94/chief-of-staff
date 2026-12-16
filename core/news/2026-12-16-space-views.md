@@ -14,7 +14,9 @@ the views when a manager starts; `cos views` says what each space's view shows, 
 run `chat.py dock` for it. `herdr_open` with `viewer` (its default) puts a file in your viewer,
 beside your chat in both faces; `herdr_close` with nothing named closes it. A terminal split into
 your agent's tab (the split key, or a pane's split button) keeps the face you are on: in the chat
-face it shows beside the chat, under the same header, until you close it.
+face it shows beside the chat, with its own header, until you close it. Both faces frame and space
+each pane the same way (your Pane gaps setting), with the Chat | Terminal switch on the agent's own
+header.
 
 **How to start:** nothing to do. To give your space side panes, add a `[view]` to your
 `initiative.toml` (docs/design/views.md), run `cos check`, then `cos views --build`.

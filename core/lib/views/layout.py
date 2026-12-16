@@ -6,9 +6,12 @@ the agent's tab) and each view's chat under its header; then each view's side pa
 the shown space's; then the viewer (a file an agent showed, under its header), hidden until there is
 one. Every header is the `space-view` mod (core/herdr/space-view), the tab block's pane headers too,
 so the agent's row looks the same over Claude Code, over the chat and over the viewer. The mod reads
-the views from `cos-views.json` in Herdr's home, which build() writes. The chat sits in a row
-(`<child>-body`) where the header mod adds the terminal panes split into the agent's tab, so the chat
-face shows them too; a build keeps those.
+the views from `cos-views.json` in Herdr's home, which build() writes. The chat face is a row
+(`<child>-body`) of framed columns: the chat under its header (`<child>-main`), then the terminal
+panes split into the agent's tab, each under its own header, which the header mod adds so the chat
+face shows them too; a build keeps those. Every column there, the viewer and the side panes are
+framed and spaced the way Herdr frames the tab block's panes (look()), so both faces read as one
+window.
 """
 
 from __future__ import annotations
@@ -34,6 +37,70 @@ BEFORE = ".before-views"  # beside the layout: what it was before the first buil
 RETIRED_HEADERS = ("chat-pane-header", "sheet-pane")  # pane headers the views' header replaces
 
 Node = dict[str, Any]
+PAINT = ("background", "border", "radius", "focus")  # what a frame sets on a node (the mod copies these)
+
+
+class Look:
+    """How Herdr draws the tab block's panes, as layout nodes can draw it.
+
+    Each pane's frame, the space between panes, and the desk that shows through that space.
+    """
+
+    def __init__(self, frame: Node, gap: int, desk: str | Node | None) -> None:
+        self.frame, self.gap, self.desk = frame, gap, desk
+
+    def spaced(self, node: Node) -> Node:
+        """A row or column that lays panes out: Herdr's gap between them, on its desk."""
+        node["gap"] = self.gap
+        if self.desk is not None:
+            node["background"] = self.desk
+        return node
+
+    def framed(self, node: Node) -> Node:
+        """A node drawn as one pane: its frame, as the tab block's panes have it."""
+        for key in PAINT:
+            node.pop(key, None)
+        node.update(json.loads(json.dumps(self.frame)))
+        return node
+
+
+def _merge(base: Node, patch: Node) -> None:
+    for key, value in patch.items():
+        if isinstance(value, dict) and isinstance(base.get(key), dict):
+            _merge(base[key], value)
+        else:
+            base[key] = value
+
+
+def look(tree: Node, chosen: Node | None = None) -> Look:
+    """How the layout's tab block draws its panes, with the layout's options as `chosen` sets them.
+
+    `chosen` is settings.json's `layouts.<layout>`; an option not there is at its default. Pane gaps
+    "8", say, sets an 8 px gap on a "chrome" desk and a 1 px "border" frame with round corners.
+    """
+    main, _ = find(tree, TERMINAL)
+    main = json.loads(json.dumps(main or {}))
+    for name, option in (tree.get("options") or {}).items():
+        if not isinstance(option, dict):
+            continue
+        value = (chosen or {}).get(name, option.get("default"))
+        patch = (option.get("set") or {}).get(str(value)) if isinstance(option.get("set"), dict) else None
+        if isinstance(patch, dict) and isinstance(patch.get(TERMINAL), dict):
+            _merge(main, patch[TERMINAL])
+    pane = (main.get("content") or {}).get("pane") or {}
+    frame: Node = {"background": pane.get("background", "background")}
+    if isinstance(pane.get("border"), dict):
+        frame["border"] = pane["border"]
+    radii = (pane.get("corners") or {}).get("radii") if isinstance(pane.get("corners"), dict) else None
+    radius = max(radii) if isinstance(radii, list) and radii else pane.get("radius")
+    if isinstance(radius, (int, float)) and radius:
+        frame["radius"] = radius
+    if isinstance(pane.get("focus"), dict):
+        frame["focus"] = {"border": pane["focus"]}
+    gap = pane.get("gap", 0)
+    desk = main.get("background")
+    spacing = int(gap) if isinstance(gap, (int, float)) else 0
+    return Look(frame, spacing, desk if isinstance(desk, (str, dict)) else None)
 
 
 def find(node: Node, key: str, parent: Node | None = None) -> tuple[Any, Any]:
@@ -58,18 +125,19 @@ def adopted(view: View, old: Node | None) -> list[Node]:
     return [c for c in (body or {}).get("children", []) if str(c.get("id", "")).startswith(prefix)]
 
 
-def chat_child(view: View, kept: list[Node] | None = None) -> Node:
-    """The slot's chat face for a view: the header over a row of the chat and the panes kept beside it."""
+def chat_child(view: View, kept: list[Node] | None = None, how: Look | None = None) -> Node:
+    """The slot's chat face for a view: a row of panes framed as Herdr frames the tab's.
+
+    The chat under its header first (the switch is on that header), then the panes kept beside it.
+    """
+    how = how or Look({}, 0, None)
     chat = {"mod": "chat", "props": {"thread": view.thread, "face": True}}
-    chat_block = {"id": f"{view.child}-chat", "type": "block", "size": {"weight": 2}, "content": chat}
-    return {
-        "id": view.child,
-        "type": "column",
-        "children": [
-            _header(f"{view.child}-head", {"role": "chat", "space": view.space}),
-            {"id": f"{view.child}-body", "type": "row", "size": {"weight": 1}, "children": [chat_block, *(kept or [])]},
-        ],
-    }
+    chat_block = {"id": f"{view.child}-chat", "type": "block", "size": {"weight": 1}, "content": chat}
+    main = how.framed({"id": f"{view.child}-main", "type": "column", "size": {"weight": 2},
+                       "children": [_header(f"{view.child}-head", {"role": "chat", "space": view.space}), chat_block]})
+    body = how.spaced({"id": f"{view.child}-body", "type": "row", "size": {"weight": 1},
+                       "children": [main, *(how.framed(k) for k in kept or [])]})
+    return {"id": view.child, "type": "column", "children": [body]}
 
 
 def side_id(view: View) -> str:
@@ -77,31 +145,32 @@ def side_id(view: View) -> str:
     return f"{view.child}-side"
 
 
-def side(view: View) -> Node:
+def side(view: View, how: Look | None = None) -> Node:
     """A view's side panes, left to right, hidden until its agent's tab is shown."""
+    how = how or Look({}, 0, None)
     blocks = [
-        {
+        how.framed({
             "id": f"{view.child}-{pane.name}",
             "type": "block",
             "content": {"mod": pane.mod, "props": pane.props},
             "size": {"px": pane.px},
-        }
+        })
         for pane in view.side
     ]
-    width = sum(p.px for p in view.side)
-    return {"id": side_id(view), "type": "row", "hidden": True, "size": {"px": width}, "children": blocks}
+    width = sum(p.px for p in view.side) + how.gap * max(len(blocks) - 1, 0)
+    return how.spaced({"id": side_id(view), "type": "row", "hidden": True, "size": {"px": width}, "children": blocks})
 
 
-def viewer() -> Node:
+def viewer(how: Look | None = None) -> Node:
     """The viewer: what an agent showed, under a header, hidden until there is something."""
     doc = {"id": OVERLAY, "type": "block", "size": {"weight": 1}, "content": {"mod": "doc", "props": {"follow": MOD}}}
-    return {
+    return (how or Look({}, 0, None)).framed({
         "id": VIEWER,
         "type": "column",
         "hidden": True,
         "size": {"px": VIEWER_PX},
         "children": [_header(f"{VIEWER}-head", {"role": "viewer"}), doc],
-    }
+    })
 
 
 def config(views: list[View], overlays: str) -> Node:
@@ -133,16 +202,18 @@ def _pane_header(main: Node) -> None:
     pane["header"] = header
 
 
-def apply(tree: Node, views: list[View]) -> bool:
+def apply(tree: Node, views: list[View], chosen: Node | None = None) -> bool:
     """Put the slot, the side panes and the viewer where the layout's tab block is, or bring them up to date.
 
-    Whether the tree changed. ValueError when the layout has no tab block `main`.
+    Whether the tree changed. ValueError when the layout has no tab block `main`. `chosen`: the
+    layout's options as the owner set them (look()).
     """
     before = json.dumps(tree, sort_keys=True)
     main, parent = find(tree, TERMINAL)
     if main is None or parent is None or (main.get("content") or {}).get("tab") != "active":
         raise ValueError(f"the layout has no tab block {TERMINAL!r} (a newer Herdr?): no views; nothing was changed")
     _pane_header(main)
+    how = look(tree, chosen)  # before `main` moves into the slot
     area, holder = find(tree, AREA)
     if area is None:
         area = {"id": AREA, "type": "row", "children": []}
@@ -153,10 +224,11 @@ def apply(tree: Node, views: list[View]) -> bool:
         raise ValueError(f"{AREA!r} is the layout's root: nothing was changed")
     stack, _ = find(area, STACK)
     active = (stack or {}).get("active")
-    children = [main, *(chat_child(v, adopted(v, stack)) for v in views if v.chat)]
+    children = [main, *(chat_child(v, adopted(v, stack), how) for v in views if v.chat)]
     slot: Node = {"id": STACK, "type": "stack", "size": {"weight": 1}, "children": children}
     slot["active"] = active if active in [c["id"] for c in children] else TERMINAL
-    area["children"] = [slot, *(side(v) for v in views if v.side), viewer()]
+    area["children"] = [slot, *(side(v, how) for v in views if v.side), viewer(how)]
+    how.spaced(area)
     return json.dumps(tree, sort_keys=True) != before
 
 
@@ -200,6 +272,16 @@ def shown_spaces(herdr_home: Path) -> list[str]:
     return [str(v.get("space")) for v in told.get("views", []) if isinstance(v, dict)]
 
 
+def picked(herdr_home: Path) -> Node:
+    """The options the owner set on the layout cos owns (Settings > Look), from Herdr's settings."""
+    try:
+        told = json.loads((herdr_home / "settings.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    mine = (told.get("layouts") or {}).get(LAYOUT) if isinstance(told, dict) else None
+    return mine if isinstance(mine, dict) else {}
+
+
 def build(home: Path, herdr_home: Path) -> list[str]:
     """Bring the layout cos owns up to date with every view, and link the initiatives' own mods.
 
@@ -215,7 +297,7 @@ def build(home: Path, herdr_home: Path) -> list[str]:
     try:
         text = target.read_text(encoding="utf-8")
         tree = json.loads(text)
-        changed = apply(tree, views)
+        changed = apply(tree, views, picked(herdr_home))
     except ValueError as exc:
         return [*said, f"{target}: {exc}"]
     said += link_mods(herdr_home / "mods", views)
