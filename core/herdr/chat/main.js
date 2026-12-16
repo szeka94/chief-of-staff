@@ -414,10 +414,25 @@ export default class Chat extends View {
     if (m.from === "you") return this.mine(m, t);
     if (m.from === "agent") return this.agent(m, t);
     if (m.from === "out") return this.out(m, t);
-    if (m.from === "notice") {
+    if (m.from === "notice") return this.notice(m, t);
+    return this.theirs(m, t);
+  }
+
+  // A notice: the session's own events (a compaction) centred; one the harness wrote into the
+  // conversation (a task ended, a terminal exited) a quiet line with its time, opened for details.
+  notice(m, t) {
+    if (!m.kind) {
       return div().id(`msg-${m.id}`).w_full().max_w(COLUMN).text_center().text_size(11.5).text_color(t.dim).child(m.text);
     }
-    return this.theirs(m, t);
+    return v_flex().id(`msg-${m.id}`).w_full().max_w(COLUMN).gap(3).pl(34).text_size(11.5).text_color(t.dim)
+      .child(h_flex().id(`notice-${m.id}`).gap(7).items_center()
+        .when(Boolean(m.detail), (el) => el.cursor_pointer().hover((s) => s.text_color(t.muted))
+          .on_click((_e, cx) => { m.open = !m.open; cx.notify(); }))
+        .child(icon(m.detail ? (m.open ? "chevron-down" : "chevron-right") : "tool", 11))
+        .child(div().flex_1().min_w(0).truncate().child(m.text))
+        .child(div().flex_none().text_size(10.5).child(clock(m.at))))
+      .when(Boolean(m.detail && m.open), (el) => el.child(div().pl(18).text_size(11).line_height("17px")
+        .text_color(t.muted).child(m.detail)));
   }
 
   welcome(t) {
