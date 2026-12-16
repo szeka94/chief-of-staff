@@ -29,6 +29,8 @@ Your mission says who you are, what you own and your limits. This skill is how y
   (`/design`, `/pm`, its ticket and release skills) are the initiative's: use them as they say.
 
 If the hub's instructions say it is watching signals, handle messages from `signals` (kind `signals`) as wakes without arming or re-arming the watch, even after a restart.
+When they say it delivers or queues signals from the bus, `BUS.md` beside this file says what
+replaces the watch.
 
 ## Starting (a new session, or after a compaction)
 1. `python3 "$MANAGER_HOME/core/bin/archive.py"` (moves earlier days out of the journal).

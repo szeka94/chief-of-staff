@@ -56,13 +56,18 @@ class BusDocsTests(unittest.TestCase):
             self.assertTrue(asks.done_passes(home, offer))
 
     def test_signals_bus_news_waits_for_opt_in_and_inherits_to_initiatives(self) -> None:
-        """News skips signals-bus until the home's effective engine is bus."""
+        """News skips the bus-only notes until the home's effective engine is bus."""
+        for name in ("2026-12-13-signals-bus.md", "2026-12-16-bus-signals-tool.md"):
+            with self.subTest(note=name):
+                self.bus_only_note_waits(name, name[11:-3])
+
+    def bus_only_note_waits(self, name: str, ident: str) -> None:
         news_src = next(s for s in load_sources(CORE / "sources") if s.name == "news")
         with TemporaryDirectory() as directory:
             root = Path(directory)
             news_src.folder = root / "news"
             news_src.folder.mkdir()
-            note = CORE / "news/2026-12-13-signals-bus.md"
+            note = CORE / "news" / name
             (news_src.folder / note.name).symlink_to(note)
             manager = root / "manager"
             initiative = manager / "initiatives" / "shop"
@@ -76,12 +81,12 @@ class BusDocsTests(unittest.TestCase):
                 news_src.home = home
                 memory: dict = {}
                 self.assertEqual(news_src.poll(memory), [])
-                self.assertNotIn("signals-bus", memory["had"])
+                self.assertNotIn(ident, memory["had"])
                 (manager / "manager.toml").write_text('[signals]\nengine = "bus"\n', encoding="utf-8")
                 signals = news_src.poll(memory)
                 self.assertEqual(len(signals), 1)
-                self.assertIn("2026-12-13-signals-bus.md", signals[0].action)
-                self.assertIn("signals-bus", memory["had"])
+                self.assertIn(name, signals[0].action)
+                self.assertIn(ident, memory["had"])
                 self.assertEqual(news_src.poll(memory), [])
                 (manager / "manager.toml").write_text('[signals]\nengine = "watch"\n', encoding="utf-8")
 

@@ -16,6 +16,7 @@ ORDER = (
     "show",
     "read_messages",
     "resolve",
+    "signals",
     "status",
     "start",
     "stop",

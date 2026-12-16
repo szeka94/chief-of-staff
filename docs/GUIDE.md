@@ -352,7 +352,10 @@ from the manager home (for example, `sources/orders.py` or `lookup:in_books`). T
 that exact hash; changing the program or sidecar requires another approval.
 
 When the hub says it uses the bus, don't arm `signals.py --wait`. `read_messages` takes
-waiting work and briefing signals. For an event you own, call `resolve` with its event id
+waiting work and briefing signals. The hub's `signals` lists, from the service's last tick, the
+session's sources with their health (an initiative manager's own, the manager's all), the
+listeners that are up and what waits, without taking it; `signals` with `flush` takes it, as
+`signals.py --flush` did. For an event you own, call `resolve` with its event id
 and `handled` when done, `delegated` while a worker handles it and you stay its owner, or
 `passed` when the next owner should take it. Add a short note on `handled` and `passed`.
 An event passed by its last owner goes to Attention. Don't resolve FYI or briefing copies.
