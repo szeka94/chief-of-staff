@@ -26,7 +26,9 @@ HARNESS = ROOT / "core/tests/chat_mod/harness.mjs"
 GOLDEN = ROOT / "core/tests/golden/hub-tools.json"
 NODE = shutil.which("node")
 HOME = "/srv/cos-home"
-ALLOWED_IMPORTS = {"gpui-kit", "gpui-base", "herdr", "fs/promises", "os", "./demo.js", "./blocks.js", "./live.js"}
+ALLOWED_IMPORTS = {
+    "gpui-kit", "gpui-base", "herdr", "fs/promises", "os", "./demo.js", "./blocks.js", "./live.js", "./voice.js",
+}
 
 # Every reply the scripted source can give: each command, each suggestion, a plain message and a reply to an agent.
 REPLIES = """
@@ -78,7 +80,8 @@ class Shape(unittest.TestCase):
 
     def test_imports_and_programs(self) -> None:
         texts = {
-            name: (MOD / name).read_text(encoding="utf-8") for name in ("main.js", "blocks.js", "demo.js", "live.js")
+            name: (MOD / name).read_text(encoding="utf-8")
+            for name in ("main.js", "blocks.js", "demo.js", "live.js", "voice.js")
         }
         for name, text in texts.items():
             imports = set(re.findall(r'^import .* from "([^"]+)";', text, re.MULTILINE))
@@ -94,6 +97,7 @@ class Shape(unittest.TestCase):
                 "blocks.js": [],
                 "demo.js": [],
                 "live.js": ['"python3"', '"sh"'],
+                "voice.js": [],         # it asks the chat CLI, through the live source
             },
         )
         self.assertIn("""const STDIN_FROM = 'exec "$@" < "$0"';""", texts["live.js"])
@@ -483,6 +487,51 @@ class Window(unittest.TestCase):
         )
         out = self.scenario("answer-no-token")
         self.assertNotIn("answer", [c[1] for c in out["calls"]])
+
+    def test_no_microphone_unless_the_cli_says_voice_is_on(self) -> None:
+        out = self.scenario("live")
+        self.assertNotIn("chat-mic", out["ids"])
+        self.assertNotIn("chat-read-aloud", out["ids"])
+        self.assertFalse([c for c in out["setup"] + out["calls"] if "voice" in c])
+
+    def test_the_microphone_records_until_the_check_and_the_words_land_in_the_box(self) -> None:
+        out = self.scenario("voice")
+        self.assertEqual(out["calls"], [chat("voice", "start", "--json"), chat("voice", "stop", "--json")])
+        self.assertEqual(out["mid"], {"recording": ["Recording 0:00"]})
+        self.assertEqual(out["input"], "About the invoice: send it on Friday")   # after the draft, not sent
+        self.assertEqual(out["note"], {"text": "Heard 2.5 s, transcribed in 1.2 s: Enter sends it.", "error": False})
+        self.assertNotIn("chat-recording", out["ids"])
+        self.assertIn("chat-read-aloud", out["ids"])
+
+    def test_with_voice_send_the_words_are_sent_at_once(self) -> None:
+        out = self.scenario("voice-send")
+        said = chat("say", "manager", "--text=send it on Friday", "--json", "--panel-token=tok")
+        self.assertEqual(out["calls"][-1], said)
+        self.assertEqual(out["input"], "")
+
+    def test_alt_v_starts_and_ends_it_and_escape_discards_it(self) -> None:
+        out = self.scenario("voice-keys")
+        self.assertEqual(out["calls"], [chat("voice", a, "--json") for a in ("start", "stop", "start", "cancel")])
+        self.assertEqual(out["input"], "send it on Friday")
+        out = self.scenario("voice-early")      # ended while the microphone was opening
+        self.assertEqual(out["calls"], [chat("voice", "start", "--json"), chat("voice", "stop", "--json")])
+
+    def test_voice_errors_are_said_in_the_composer(self) -> None:
+        out = self.scenario("voice-refused")
+        self.assertEqual(out["note"]["text"], "No recording: no voice key: create COS_VOICE_OPENAI_API_KEY (an OpenAI "
+                         "API key) in your secrets manager, folder /")
+        self.assertTrue(out["note"]["error"])
+        self.assertNotIn("chat-recording", out["ids"])
+        out = self.scenario("voice-failed")
+        down = "Not transcribed: OpenAI's API is down (HTTP 503): try again in a moment"
+        self.assertEqual(out["note"], {"text": down, "error": True})
+        self.assertEqual(out["input"], "")
+
+    def test_read_aloud_is_a_kept_toggle_and_reads_only_new_replies(self) -> None:
+        out = self.scenario("read-aloud")
+        self.assertEqual(out["mid"], {"stored": "on", "on": True})
+        spoken = [c for c in out["calls"] if c[3:5] == ["voice", "speak"]]
+        self.assertEqual(spoken, [chat("voice", "speak", "--text=One more thing: blog is waiting on you.", "--json")])
 
     def test_a_thread_not_running_says_so_and_sends_nothing(self) -> None:
         out = self.scenario("not-running")

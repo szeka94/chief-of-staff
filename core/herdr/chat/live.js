@@ -17,6 +17,7 @@
 // one plain sentence in the window. Nothing is retried on its own: a refused message stays in the
 // box with the reason.
 import { exec, appHome, readTextFile, watchFolder, run, checking, spaces, panes } from "herdr";
+import { Voice } from "./voice.js";
 
 export const VERSION = 1;          // what this window needs of chat.py `version`, raised together
 const POLL_MS = 5000;              // the shown thread is read this often while nothing watches it
@@ -259,6 +260,7 @@ export class Live {
     this.trafficReason = "";
     this.note = null;           // the composer's {text, error}: a refused message's reason
     this.sending = false;
+    this.mic = new Voice(this);  // the microphone and read-aloud, when [chat] voice is on
     this.ticks = 0;
   }
 
@@ -280,6 +282,7 @@ export class Live {
           + `pull ${this.home}, then reload the mod.`);
       }
       if (v.enabled !== true) throw plain(`Chat is off in ${this.home}: set [chat] enabled = true in its manager.toml.`);
+      this.mic.configure(v.voice);
       await this.loadThreads();
       this.loadInbox(cx);
       if (this.selected) this.read(this.selected, cx);
@@ -393,7 +396,9 @@ export class Live {
           r.timeline = new Timeline();
           r.timeline.pending = waiting;
         }
+        const first = !r.loaded;
         r.timeline.add(Array.isArray(out.events) ? out.events : []);
+        this.mic.heard(id, first, cx);
         r.cursor = typeof out.cursor === "string" ? out.cursor : "";
         r.state = out.state;
         r.detail = out.detail;
@@ -577,8 +582,17 @@ export class Live {
 
   hint() {
     const th = this.thread();
-    return th ? `Enter sends to ${th.title}: typed into its terminal as your message · Shift+Enter: new line` : null;
+    return th ? `Enter sends to ${th.title}: typed into its terminal as your message · Shift+Enter: new line`
+      + (this.mic.on ? " · Alt+V: talk" : "") : null;
   }
+
+  // Voice (voice.js): the same calls the scripted source answers, so the view drives both alike.
+  get voice() { return this.mic.state; }
+  voiceOn() { return this.mic.on; }
+  startVoice(cx) { this.mic.start(cx); }
+  endVoice(send, cx) { this.mic.stop(send, cx); }
+  readAloud() { return this.mic.aloud; }
+  toggleReadAloud(cx) { this.mic.toggleAloud(cx); }
 
   canSend() {
     return Boolean(this.thread()?.running) && !this.sending;

@@ -120,6 +120,7 @@ class Recommend(Source):
     every = 3600
     home: Optional[Path] = None   # the manager's home; default: $MANAGER_HOME or this repo
     releases: Path = Path(__file__).resolve().parents[1] / "recommendations"   # core/recommendations
+    root: Path = paths.ROOT   # the repo whose core/migrations ship ask steps
 
     def candidates(self, home: Path) -> Iterator[dict]:
         managers = instance.initiative_managers(home)
@@ -132,7 +133,7 @@ class Recommend(Source):
             ask = wants_start_rules(name, folder)
             if ask:
                 yield ask
-        yield from shipped(self.releases)
+        yield from shipped(self.releases, self.root)
 
     def poll(self, memory: dict) -> List[Signal]:
         inst = instance.load(self.home)

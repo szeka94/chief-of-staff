@@ -321,6 +321,40 @@ const SCENARIOS = {
     await press(v, "chat-terminal");
   },
   async "docked-other"(v) { oneCall((cx) => v.source.select("manager", cx)); await idle(); },
+  // Voice ([chat] voice on): the microphone records until the check, and the words land in the box.
+  async voice(v) {
+    type(v, "About the invoice:");
+    await press(v, "chat-mic");
+    world.mid = { recording: drawn(draw(v)).texts.filter((x) => x.startsWith("Recording")) };
+    await press(v, "voice-done");
+  },
+  async "voice-send"(v) { await press(v, "chat-mic"); await press(v, "voice-done"); },
+  // Alt+V starts and ends it; Esc discards one.
+  async "voice-keys"(v) {
+    const key = async (name) => { oneCall((cx) => v.action(name, cx)); await idle(); };
+    await key("voice");
+    await key("voice");
+    await key("voice");
+    await key("escape");
+  },
+  // Ended while the microphone was still opening: it is transcribed once it records.
+  async "voice-early"(v) {
+    adopt(oneCall((cx) => v.action("voice", cx)), "voice");
+    oneCall((cx) => v.action("voice", cx));
+    await idle();
+  },
+  async "voice-refused"(v) { await press(v, "chat-mic"); },
+  async "voice-failed"(v) { await press(v, "chat-mic"); await press(v, "voice-done"); },
+  // Read-aloud on: what was there is not read; a new reply is, once it has settled.
+  async "read-aloud"(v) {
+    globalThis.localStorage = { store: {}, getItem(k) { return this.store[k] ?? null; }, setItem(k, x) { this.store[k] = x; } };
+    await press(v, "chat-read-aloud");
+    world.mid = { stored: localStorage.getItem("chat.readAloud"), on: v.source.readAloud() };
+    await tick();
+    v.source.read("manager", asyncCx());
+    await idle();
+    await tick();
+  },
   async real() {},
   async "real-shop"(v) { await press(v, "thread-shop"); },
   // The Manager shows its item in a reply: its card is drawn there, so the first option is that one's.
@@ -410,7 +444,23 @@ const TEAM_READ = { ...fixture("read-shop"), thread: "manager",
   { id: "4", at: "", type: "hub_out", via: "team", call: "c2", to: "pdf-viewer", kind: "started", title: "Build a viewer" },
   { id: "5", at: "", type: "step_result", call: "c2", status: "error", why: "" }] };
 
+const VOICE_ON = { ...fixture("version"), voice: { enabled: true, send: false } };
+const VOICE_CLI = (stop = { text: "send it on Friday", seconds: 2.5, latency_ms: 1240, send: false }) => ({
+  version: VOICE_ON,
+  voice: (args) => args[1] === "start" ? ok({ recording: true, already: false, recorder: "pw-record", max_seconds: 180 })
+    : args[1] === "stop" ? (stop.error ? refused(stop) : ok(stop)) : args[1] === "cancel" ? ok({ cancelled: true })
+      : ok({ spoken: true, whole: true }),
+});
+
 const SETUP = {
+  voice: { replies: VOICE_CLI() },
+  "voice-send": { replies: VOICE_CLI({ text: "send it on Friday", seconds: 2.5, latency_ms: 1240, send: true }) },
+  "voice-keys": { replies: VOICE_CLI() },
+  "voice-early": { replies: VOICE_CLI() },
+  "voice-refused": { replies: { ...VOICE_CLI(), voice: () => refused({
+    error: "no voice key: create COS_VOICE_OPENAI_API_KEY (an OpenAI API key) in your secrets manager, folder /" }) } },
+  "voice-failed": { replies: VOICE_CLI({ error: "OpenAI's API is down (HTTP 503): try again in a moment" }) },
+  "read-aloud": { replies: VOICE_CLI() },
   team: { replies: { read: () => ok(TEAM_READ) } },
   hidden: { readToken: false, replies: { read: () => ok({ ...fixture("read-shop"), thread: "manager", detail: "none", session: "", cursor: "",
     folder: "", events: [], attention: [] }) } },

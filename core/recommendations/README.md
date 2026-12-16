@@ -10,6 +10,9 @@ The same limits keep it from nagging: one recommendation is open at a time (in f
 there are at most two questions a day, "later" snoozes it, and "skip" means it is never asked
 again. Someone who pulls five releases at once gets them one by one, not five at once.
 
+These files are closed: they keep their ids and are asked first, as version `0.0.0`. A new
+recommendation is an `ask` step in `core/migrations/` (see its README), which the same source asks.
+
 ## When to add one
 
 Add one only when the owner has to do something to benefit. A fix, or a change that works as soon
