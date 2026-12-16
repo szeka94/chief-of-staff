@@ -16,7 +16,9 @@ DESCRIPTION = (
     "Show the owner data in their chat with you: Markdown, a chart, a table, a file, or one of your "
     "Attention items, in the order given. It changes nothing and sends nothing: the call itself is "
     "what their chat window draws, below your reply. Use raise instead when the owner has to decide "
-    "something or must not miss it, and send for other agents."
+    "something or must not miss it, and send for other agents. A report, doc, PDF or image you "
+    "mention to the owner goes here as a file block (with a note saying what it is), not as a bare "
+    "path, and is opened beside your chat in the same turn."
 )
 
 
