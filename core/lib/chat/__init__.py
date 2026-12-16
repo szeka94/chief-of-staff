@@ -12,7 +12,7 @@ import sys
 from argparse import Namespace
 from collections.abc import Mapping
 
-VERSION = 1  # what `version --json` reports; the window checks it against its own
+VERSION = 2  # what `version --json` reports; the window checks it against its own
 
 
 def reply(args: Namespace, record: Mapping[str, object], text: str) -> None:

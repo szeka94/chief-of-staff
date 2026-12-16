@@ -7,7 +7,7 @@ import { world, nesting } from "./herdr.mjs";
 
 register("./hooks.mjs", import.meta.url);
 const mod = await import(new URL("../../herdr/space-view/main.js", import.meta.url).href);
-const { where, face, wanted, leadPane, agentPane, noticed, strays, adopt, PAINT, paneClose, memory, default: SpaceView, SHOWN, FACE, TEAM } = mod;
+const { where, face, wanted, leadPane, agentPane, noticed, strays, adopt, paneClose, memory, default: SpaceView, SHOWN, FACE, TEAM } = mod;
 
 const M = "👑 manager";
 const IDS = { stack: "space-view", terminal: "main", viewer: "space-view-viewer" };
@@ -23,13 +23,11 @@ function space(name, shown, tabs, active = true) {
     tabs: tabs.map(([id, tabName, panes]) => ({ id, name: tabName, active: id === shown, panes: panes || 1, zoomed: false })) };
 }
 
-// A chat child as views/layout.py builds it: a row of framed panes, the chat under its header first.
-const FRAME = { background: "background", border: { width: 1, color: "border" }, radius: 11, focus: { border: { width: 1, color: "accent" } } };
+// A chat child as views/layout.py builds it: the header over a row of the chat (and what is adopted).
 function chatChild(child) {
   return { id: child, type: "column", children: [
-    { id: `${child}-body`, type: "row", gap: 8, background: "chrome", children: [
-      { id: `${child}-main`, type: "column", ...FRAME, children: [{ id: `${child}-head`, type: "block" }, { id: `${child}-chat`, type: "block" }] },
-    ] },
+    { id: `${child}-head`, type: "block" },
+    { id: `${child}-body`, type: "row", children: [{ id: `${child}-chat`, type: "block" }] },
   ] };
 }
 
@@ -110,7 +108,7 @@ const hidden = () => ({ side: world.layout.children[1].hidden, viewer: world.lay
   ];
   const list = strays([{ tab: "tb-m", pane: "p-a" }], all, { id: "tb-m" });
   const built = adopt(tree(), "sv-m", list);
-  const body = (t) => t.children[0].children[1].children[0];
+  const body = (t) => t.children[0].children[1].children[1];
   const old = tree();
   old.children[0].children[1] = { id: "sv-m", type: "column", children: [{ id: "sv-m-head" }, { id: "sv-m-chat", size: { weight: 1 } }] };
   const wrapped = adopt(old, "sv-m", list);
@@ -118,7 +116,6 @@ const hidden = () => ({ side: world.layout.children[1].hidden, viewer: world.lay
     strays: list,
     body: body(built).children.map((c) => c.id),
     pane: body(built).children[1].children.map((c) => c.content),
-    frame: Object.fromEntries(Object.entries(body(built).children[1]).filter(([k]) => PAINT.includes(k))),
     again: adopt(built, "sv-m", list),
     gone: body(adopt(built, "sv-m", [])).children.map((c) => c.id),
     nothing: adopt(tree(), "sv-m", []),
@@ -135,7 +132,7 @@ const hidden = () => ({ side: world.layout.children[1].hidden, viewer: world.lay
   await paneHead.read(cx);
   paneHead.sync(paneHead.at());                      // the chat comes up (front)
   chatHead.sync(chatHead.at());                      // the watch has seen the tab
-  const slotBody = () => world.layout.children[0].children[1].children[0].children.map((c) => c.id);
+  const slotBody = () => world.layout.children[0].children[1].children[1].children.map((c) => c.id);
   const step = (lead) => { world.runs = []; lead.sync(lead.at()); return { runs: world.runs.map(([c]) => c), active: active(), body: slotBody(), face: memory().faces[M] ?? null }; };
   world.panes = [own, { pane: "p-s1", tab: "tb-m", terminal: "t2" }];
   const fromChat = step(chatHead);

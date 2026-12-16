@@ -18,13 +18,8 @@ not across restarts.
   chat is not a pane, so nothing is zoomed, parked or closed to switch.
 - **A split.** A terminal pane split into the agent's tab, by hand or by a key, in either face, keeps
   the face. It is part of the view: Claude Code's face shows it as Herdr lays out the tab, and the
-  chat face shows it beside the chat, with its own pane row (name, folder, split, close). Closing it
-  leaves the view as it was.
-- **The same window in both faces.** Every pane in the chat face (the chat, each pane beside it)
-  and the viewer is framed and spaced as Herdr frames the tab's panes: Settings > Look > Pane gaps
-  decides the gap, the border and the round corners in both faces. The chat's own header, the one
-  with the switch, sits over the chat only, as the agent's row sits over its own pane in Claude
-  Code's face.
+  chat face shows it beside the chat, under the chat's header, with its own pane row (name, folder,
+  split, close). Closing it leaves the view as it was.
 - **One header.** The same 32 px row over Claude Code and over the chat: the agent's name, its
   status ("Needs you" when it waits on the owner), and [Chat | Terminal] at the right end. Over the
   chat it also has the team button. The viewer has the same row, with the file's name and an x.
@@ -76,8 +71,8 @@ A layout belongs to the window, not to a space, so `core/lib/views/` puts every 
 layout cos owns (`attention`, from `attention.py install-layout`). Its tab block `main`, where Herdr
 draws the shown tab, becomes a row:
 
-- the slot: a stack whose children are `main` itself and, for each view, a row (`<child>-body`)
-  whose first column (`<child>-main`) is the chat under its header;
+- the slot: a stack whose children are `main` itself and, for each view, a header over a row
+  (`<child>-body`) holding its chat;
 - each view's side panes, hidden but for the shown space's;
 - the viewer: a header over the doc viewer, hidden until there is something to show.
 
@@ -111,13 +106,6 @@ show a file while the owner looks at another space: it comes up when the owner o
 leaves no pane id behind. Without a view, `herdr_open` splits the viewer beside the agent in its
 tab, only while the space is on screen, and nothing is zoomed.
 
-The frames come from the tab block's pane style as the layout's options set it (`look()` in
-`views/layout.py`, the options from `settings.json`'s `layouts.attention`): each pane's background,
-border, focus line and corner radius go on each column (`PAINT`), the gap and the desk colour on the
-rows that hold them (`<child>-body`, and the area beside the slot). The header mod gives a pane it
-adopts the chat column's frame. A change to Pane gaps reaches the chat face at the next views
-build (a manager start, or `cos views --build`).
-
 Agent terminals are never parked, moved or closed by any of this.
 
 ## Limits
@@ -133,9 +121,6 @@ Agent terminals are never parked, moved or closed by any of this.
   close buttons work. Asked upstream.
 - Herdr redraws the agent's tab's split panes its own way in Claude Code's face, and the chat face
   lines them up left to right beside the chat.
-- A layout node's focus line shows only when a tab pane inside it has the keyboard. So in the chat
-  face no frame turns accent: the chat is a mod, and a pane beside it is a `{terminal}` block (its
-  cursor shows it has the keyboard).
 - Herdr keeps no stack per tab, so the face isn't saved across restarts.
 - A mod command (`space-view.sync`) reaches only the copies on screen, and carries no arguments:
   the viewer's file goes through `cos-overlays.json`.

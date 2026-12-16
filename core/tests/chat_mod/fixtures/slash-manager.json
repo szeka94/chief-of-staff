@@ -1,0 +1,10 @@
+{"thread": "manager", "app": "claude-code", "source": "session", "commands": [
+  {"name": "/clear", "about": "Start a new conversation (the chat follows it)", "kind": "command"},
+  {"name": "/compact", "about": "Summarise the conversation so far to free context", "kind": "command"},
+  {"name": "/model", "about": "Switch model: give its name", "kind": "command"},
+  {"name": "/records", "about": "How the manager keeps its records", "kind": "skill"},
+  {"name": "/route-work", "about": "Size a piece of work and pick how it starts", "kind": "skill"},
+  {"name": "/signals", "about": "The manager's signal watch", "kind": "skill"},
+  {"name": "/acme-tools:release-notes", "about": "Release notes for Acme's shop", "kind": "skill"},
+  {"name": "no slash", "about": "dropped: not a command", "kind": "skill"}
+]}

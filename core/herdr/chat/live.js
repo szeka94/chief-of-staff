@@ -8,6 +8,7 @@
 //   read <thread> --json [--after C]    the thread's events since cursor C, and its open items
 //   traffic --json [--after S]          the hub's message log
 //   say <thread> --text=T --json        the owner's message, typed into that thread's terminal
+//   slash <thread> --json               what that thread's agent can run with "/": commands, skills
 // and the Attention CLI (core/bin/attention.py) for the inbox and for answering a card. Two secrets
 // in Herdr's home show the CLI it is the owner's window (core/lib/chat/owner.py): the read token goes
 // with read and traffic, which run all the time, on the CLI's stdin and never on a command line; the
@@ -19,7 +20,7 @@
 import { exec, appHome, readTextFile, watchFolder, run, checking, spaces, panes, notify } from "herdr";
 import { Voice } from "./voice.js";
 
-export const VERSION = 1;          // what this window needs of chat.py `version`, raised together
+export const VERSION = 2;          // what this window needs of chat.py `version`, raised together
 const POLL_MS = 5000;              // the shown thread is read this often while nothing watches it
 const SLOW_TICKS = 6;              // …and every this many ticks even then; threads, inbox and traffic too
 const LIMIT = 200;                 // events per read
@@ -71,11 +72,6 @@ function loose(text) {
   return String(text).replace(/\s+/g, " ").trim();
 }
 
-// `say` may take over a minute: hc holds a send while someone has unsent text in that terminal, at
-// most a minute after their last key (chat/say.py SEND_TIMEOUT, 75 s, is how long the CLI waits).
-// An agent at work takes it in at once. A send still going after HELD_MS is being held, and says so.
-const SAY_TIMEOUT_MS = 90000;
-const HELD_MS = 5000;
 const SETTLE_SLACK_MS = 5000;      // an owner message recorded this soon before a sent one was sent may still be it
 
 // What an owner message says and shows: its words without image paths or tags, and its images
@@ -265,6 +261,7 @@ export class Live {
     this.team = [];
     this.selected = null;       // a thread id
     this.reads = {};            // thread id → what was read of it
+    this.slash = {};            // thread id → {list, asking}: what its agent can run with "/"
     this.cardsById = {};        // item id → the card drawn for it (what was clicked stays on it)
     this.inbox = null;          // the open Attention items, from attention.py list
     this.inboxError = null;
@@ -274,7 +271,6 @@ export class Live {
     this.trafficReason = "";
     this.note = null;           // the composer's {text, error}: a refused message's reason
     this.sending = false;
-    this.attempt = null;        // the send in flight, while `say` runs
     this.mic = new Voice(this);  // the microphone and read-aloud, when [chat] voice is on
     this.ticks = 0;
   }
@@ -327,12 +323,12 @@ export class Live {
 
   // --- the CLIs ------------------------------------------------------------------------------------
 
-  async call(cli, args, timeout = 60000) {
-    return parsed(await exec("python3", [cli, ...args], { timeout }));
+  async call(cli, args) {
+    return parsed(await exec("python3", [cli, ...args], { timeout: 60000 }));
   }
 
-  chat(args, timeout) {
-    return this.call(`${this.home}/core/bin/chat.py`, ["--home", this.home, ...args], timeout);
+  chat(args) {
+    return this.call(`${this.home}/core/bin/chat.py`, ["--home", this.home, ...args]);
   }
 
   // A file in this thread's viewer, beside the chat (blocks.js viewFile): chat.py view --overlay. A failure is a toast.
@@ -516,6 +512,31 @@ export class Live {
     return this.list;
   }
 
+  // What the shown thread's agent can run with "/" (chat.py slash): its commands and skills.
+  slashList() {
+    return this.slash[this.selected]?.list || [];
+  }
+
+  // Asked again each time the composer's list opens; the last answer shows meanwhile. A failure
+  // keeps it as it was: a name typed is sent as typed all the same.
+  loadSlash(cx) {
+    const id = this.selected;
+    if (!id || !this.thread()?.running) return;
+    const held = (this.slash[id] ||= { list: [], asking: false });
+    if (held.asking) return;
+    held.asking = true;
+    cx.spawn(async (cx) => {
+      try {
+        const out = await this.chat(["slash", id, "--json"]);
+        held.list = (Array.isArray(out.commands) ? out.commands : [])
+          .filter((c) => typeof c?.name === "string" && /^\/\S+$/.test(c.name))
+          .map((c) => ({ name: c.name, about: String(c.about ?? ""), kind: c.kind === "skill" ? "skill" : "command" }));
+      } catch { /* kept */ }
+      held.asking = false;
+      cx.notify();
+    });
+  }
+
   select(id, cx) {
     const th = this.list.find((x) => x.id === id);
     if (!th) return;
@@ -660,19 +681,10 @@ export class Live {
     if ((!text && !images.length) || !th || !this.canSend()) return;
     this.sending = true;
     this.note = { text: `Sending to ${th.title}…`, error: false };
-    const attempt = {};
-    this.attempt = attempt;
-    // Still going: hc is holding it for someone's unsent text in that terminal (not the agent being busy).
-    cx.timer.after(HELD_MS, (cx) => {
-      if (this.attempt !== attempt) return;
-      this.note = { text: `Held: there is unsent text in ${th.title}'s terminal (someone typing there). Yours goes in `
-        + "once it is sent or cleared, within a minute.", error: false };
-      cx.notify();
-    });
     cx.spawn(async (cx) => {
       try {
         const out = await this.chat(await this.withToken(["say", th.id, `--text=${text}`,
-          ...images.map((img) => `--image=${img.path}`), "--json"]), SAY_TIMEOUT_MS);
+          ...images.map((img) => `--image=${img.path}`), "--json"]));
         if (out.sent !== true) throw new Error(out.reason || "it wasn't sent");
         onSent();
         this.readOf(th.id).timeline.sent(text, images);
@@ -684,7 +696,6 @@ export class Live {
         this.note = { text: `Not sent: ${why(e)}`, error: true };
       } finally {
         this.sending = false;
-        this.attempt = null;
         cx.notify();
       }
     });

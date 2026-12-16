@@ -6,7 +6,6 @@ from __future__ import annotations
 import io
 import json
 import os
-import re
 import sys
 import tempfile
 import textwrap
@@ -20,7 +19,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import attention
-import herdr
 import hub
 from chat import owner
 from chat import say as chat_say
@@ -167,30 +165,8 @@ class Say(Home):
         self.herdr.statuses["t1"] = "blocked"
         self.refused("the manager is waiting on a prompt in its terminal: answer it there")
         self.herdr.statuses.clear()
-        self.herdr.blocked.add("t1")      # a dialog opened between the check and the send
-        self.refused(r"a dialog opened in the manager's terminal: answer it there, then send again")
-
-    def test_a_busy_agent_takes_it_and_the_send_outlasts_hcs_hold_for_a_draft(self) -> None:
-        self.herdr.statuses["t1"] = "working"
-        self.assertEqual(self.say("manager", "Merge it"), "t1")
-        self.assertEqual(self.herdr.sent, [("t1", "Merge it")])
-        self.assertGreater(self.herdr.send_timeouts[0], herdr.DRAFT_HOLD)   # not the 30 s every other call gets
-        self.assertEqual(chat_say.SEND_TIMEOUT, herdr.DRAFT_HOLD + 15)
-
-    def test_someone_typing_there_past_the_hold_is_told_apart(self) -> None:
-        self.herdr.statuses["t1"] = "working"
-        self.herdr.held.add("t1")
-        self.refused(r"someone kept typing in the manager's terminal: hc held your message for over 75 s .*"
-                     r"Send or clear it there, then send again")
-
-    def test_the_window_waits_longer_than_say_does(self) -> None:
-        live = (Path(__file__).resolve().parents[1] / "herdr" / "chat" / "live.js").read_text(encoding="utf-8")
-        window = int(re.search(r"^const SAY_TIMEOUT_MS = (\d+);", live, re.MULTILINE)[1])
-        self.assertGreater(window, chat_say.SEND_TIMEOUT * 1000)   # its own refusal reaches the window
-
-    def test_any_other_failure_says_hcs_own_words(self) -> None:
-        self.herdr.send = mock.Mock(side_effect=chat_say.HerdrError("hc send t1: unavailable"))
-        self.refused(r"the manager's terminal didn't take the text: hc send t1: unavailable")
+        self.herdr.blocked.add("t1")
+        self.refused(r"the manager's terminal didn't take the text .*hc send t1: blocked")
 
     def test_the_window_unreadable_is_a_refusal(self) -> None:
         self.herdr.snapshot = mock.Mock(side_effect=chat_say.HerdrError("herdr-app ls: not running"))

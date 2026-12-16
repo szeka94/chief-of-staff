@@ -286,6 +286,9 @@ export class Scripted {
   loaded() { return true; }
   canSend() { return !this.working(); }
 
+  // The demo's own commands, in the composer's list as the live source gives an agent's.
+  slashList() { return COMMANDS.map((c) => ({ name: c.cmd, about: c.about, kind: "command" })); }
+
   // A message from the team: who sent it, in the demo's words.
   describe(m) {
     return { name: m.agent, initiative: m.initiative,
