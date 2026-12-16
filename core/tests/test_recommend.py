@@ -32,6 +32,7 @@ class RecommendTest(unittest.TestCase):
         self.source.home = self.home
         self.source.releases = Path(self.tmp.name) / "recommendations"
         self.source.releases.mkdir()
+        self.source.root = Path(self.tmp.name)   # no core/migrations: only what a test writes is asked
         self.ask_owner = next(s for s in sources if s.name == "ask_owner")
         self.ask_owner.home = self.home
 

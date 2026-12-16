@@ -4,6 +4,7 @@ stand-in that keeps each tab's panes."""
 
 from __future__ import annotations
 
+import importlib.util
 import io
 import json
 import os
@@ -166,6 +167,28 @@ class OnTop(unittest.TestCase):
             code, _ = self.chat("view", str(path), "--thread", "shop", "--overlay")
             self.assertNotEqual(code, 0)
         self.assertFalse((self.herdr / "cos-overlays.json").exists())
+
+
+class FromAnInitiativeManager(unittest.TestCase):
+    """An initiative manager's $MANAGER_HOME is its initiative's home: the chat CLI goes to that home's
+    [instance] parent, the manager's home, where the threads are."""
+
+    def test_an_initiative_home_resolves_to_its_parent(self) -> None:
+        spec = importlib.util.spec_from_file_location(
+            "chat_cli", Path(__file__).resolve().parents[1] / "bin" / "chat.py")
+        assert spec and spec.loader
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        with tempfile.TemporaryDirectory() as tmp:
+            manager = Path(tmp) / "home"
+            shop = manager / "initiatives" / "shop"
+            shop.mkdir(parents=True)
+            (manager / "manager.toml").write_text("[chat]\nenabled = true\n", encoding="utf-8")
+            (shop / "manager.toml").write_text(
+                f'[instance]\nkind = "initiative"\ninitiative = "shop"\nparent = "{manager}"\n', encoding="utf-8")
+            self.assertEqual(cli._manager_home(shop), manager)
+            self.assertEqual(cli._manager_home(manager), manager)
+            self.assertEqual(cli._manager_home(Path(tmp)), Path(tmp))   # no manager.toml: left as given
 
 
 if __name__ == "__main__":

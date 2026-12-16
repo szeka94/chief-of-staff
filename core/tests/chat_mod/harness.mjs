@@ -209,6 +209,7 @@ const SCENARIOS = {
   async "answer-relay"(v) { await press(v, "b-e-3-6-o-0"); },
   async "answer-policy"(v) { await press(v, "b-e-3-6-o-0"); },
   async refused() {},
+  async "card-order"() {},
   async incremental(v) { v.source.read("manager", asyncCx()); await idle(); },
   // Pasted text, as Claude Code records it: tags with a random id around it, typed words beside it.
   async pasted(v) {
@@ -327,6 +328,40 @@ const SCENARIOS = {
     await press(v, "b-e-3-5-view"); await press(v, "b-e-3-6-file");
   },
   async "docked-other"(v) { oneCall((cx) => v.source.select("manager", cx)); await idle(); },
+  // Voice ([chat] voice on): the microphone records until the check, and the words land in the box.
+  async voice(v) {
+    type(v, "About the invoice:");
+    await press(v, "chat-mic");
+    world.mid = { recording: drawn(draw(v)).texts.filter((x) => x.startsWith("Recording")) };
+    await press(v, "voice-done");
+  },
+  async "voice-send"(v) { await press(v, "chat-mic"); await press(v, "voice-done"); },
+  // Alt+V starts and ends it; Esc discards one.
+  async "voice-keys"(v) {
+    const key = async (name) => { oneCall((cx) => v.action(name, cx)); await idle(); };
+    await key("voice");
+    await key("voice");
+    await key("voice");
+    await key("escape");
+  },
+  // Ended while the microphone was still opening: it is transcribed once it records.
+  async "voice-early"(v) {
+    adopt(oneCall((cx) => v.action("voice", cx)), "voice");
+    oneCall((cx) => v.action("voice", cx));
+    await idle();
+  },
+  async "voice-refused"(v) { await press(v, "chat-mic"); },
+  async "voice-failed"(v) { await press(v, "chat-mic"); await press(v, "voice-done"); },
+  // Read-aloud on: what was there is not read; a new reply is, once it has settled.
+  async "read-aloud"(v) {
+    globalThis.localStorage = { store: {}, getItem(k) { return this.store[k] ?? null; }, setItem(k, x) { this.store[k] = x; } };
+    await press(v, "chat-read-aloud");
+    world.mid = { stored: localStorage.getItem("chat.readAloud"), on: v.source.readAloud() };
+    await tick();
+    v.source.read("manager", asyncCx());
+    await idle();
+    await tick();
+  },
   async real() {},
   async "real-shop"(v) { await press(v, "thread-shop"); },
   // The Manager shows its item in a reply: its card is drawn there, so the first option is that one's.
@@ -360,6 +395,8 @@ const SCENARIOS = {
   },
   async team() {},
   async "team-open"(v) { await press(v, "agent-text-e-2"); },
+  async notices() {},
+  async "notices-open"(v) { await press(v, "notice-e-1"); },
   async "real-say"(v) { await press(v, "thread-shop"); type(v, "Ship it\u0007 today"); await press(v, "chat-send"); },
 };
 
@@ -387,6 +424,24 @@ const REFUSED_READ = { ...fixture("read-shop"), thread: "manager",
     { id: "6", at: "", type: "hub_out", call: "c3", to: "t3a1", kind: "task", title: "Check the prices" },
     { id: "7", at: "", type: "step_result", call: "c3", status: "ok", why: "" }] };
 
+// Cards at their raise time, oldest first as `read` gives them: one raised before the first row, one
+// during the first reply (after that reply), one after the last row, one from an earlier year, and
+// one with no time (last). The times are local, as the Attention queue writes them.
+const ITEM = { kind: "decide", initiative: "shop", about: "", decide: "", recommendation: "", file: "",
+  options: ["Yes", "No"], questions: [], relay: false, panel_only: false };
+const ORDER_READ = { ...fixture("read-shop"), thread: "manager",
+  events: [{ id: "1", at: "2026-12-16T10:00:00", type: "owner", text: "Plan the week" },
+    { id: "2", at: "2026-12-16T10:05:00", type: "assistant", text: "Raising the launch date." },
+    { id: "3", at: "2026-12-16T10:06:00", type: "assistant", text: "Done: it is in Attention." },
+    { id: "4", at: "2026-12-16T11:00:00", type: "owner", text: "And the blog?" },
+    { id: "5", at: "2026-12-16T11:01:00", type: "assistant", text: "Asked too." }],
+  attention: [
+    { ...ITEM, id: "shop.old", title: "Old question", created: "2025-03-01T09:30:00", updated: "2025-03-01T09:30:00" },
+    { ...ITEM, id: "shop.early", title: "Early question", created: "2026-12-16T09:00:00", updated: "2026-12-16T11:30:00" },
+    { ...ITEM, id: "shop.launch", title: "Launch date", created: "2026-12-16T10:05:30", updated: "2026-12-16T10:05:30" },
+    { ...ITEM, id: "shop.blog", title: "Blog post", created: "2026-12-16T12:00:00", updated: "2026-12-16T12:00:00" },
+    { ...ITEM, id: "shop.untimed", title: "No time", created: "", updated: "" }] };
+
 // Claude Code's own team messages (not the hub's), as `read` gives them: one in, a session's folded
 // "finished", a SendMessage out and a session started with the Agent tool, whose call failed.
 const TEAM_READ = { ...fixture("read-shop"), thread: "manager",
@@ -398,12 +453,40 @@ const TEAM_READ = { ...fixture("read-shop"), thread: "manager",
   { id: "4", at: "", type: "hub_out", via: "team", call: "c2", to: "pdf-viewer", kind: "started", title: "Build a viewer" },
   { id: "5", at: "", type: "step_result", call: "c2", status: "error", why: "" }] };
 
+const VOICE_ON = { ...fixture("version"), voice: { enabled: true, send: false } };
+const VOICE_CLI = (stop = { text: "send it on Friday", seconds: 2.5, latency_ms: 1240, send: false }) => ({
+  version: VOICE_ON,
+  voice: (args) => args[1] === "start" ? ok({ recording: true, already: false, recorder: "pw-record", max_seconds: 180 })
+    : args[1] === "stop" ? (stop.error ? refused(stop) : ok(stop)) : args[1] === "cancel" ? ok({ cancelled: true })
+      : ok({ spoken: true, whole: true }),
+});
+
+// Lines the harness wrote into the conversation, as `read` gives them: a background command that
+// ended (its details folded), a terminal that exited, an interruption, beside a compaction.
+const NOTICES_READ = { ...fixture("read-shop"), thread: "manager",
+  events: [{ id: "1", at: "", type: "notice", kind: "task", text: "Background command finished: Apply the fix (exit 0)",
+    detail: "Status: completed\nTask: b1x\nOutput file: /srv/tasks/b1x.output" },
+  { id: "2", at: "", type: "notice", kind: "terminal", text: "Terminal t7 exited (exit 0)" },
+  { id: "3", at: "", type: "notice", kind: "interrupt", text: "Interrupted" },
+  { id: "4", at: "", type: "notice", text: "The conversation was compacted." }] };
+
 const SETUP = {
+  voice: { replies: VOICE_CLI() },
+  "voice-send": { replies: VOICE_CLI({ text: "send it on Friday", seconds: 2.5, latency_ms: 1240, send: true }) },
+  "voice-keys": { replies: VOICE_CLI() },
+  "voice-early": { replies: VOICE_CLI() },
+  "voice-refused": { replies: { ...VOICE_CLI(), voice: () => refused({
+    error: "no voice key: create COS_VOICE_OPENAI_API_KEY (an OpenAI API key) in your secrets manager, folder /" }) } },
+  "voice-failed": { replies: VOICE_CLI({ error: "OpenAI's API is down (HTTP 503): try again in a moment" }) },
+  "read-aloud": { replies: VOICE_CLI() },
   team: { replies: { read: () => ok(TEAM_READ) } },
+  notices: { replies: { read: () => ok(NOTICES_READ) } },
+  "notices-open": { replies: { read: () => ok(NOTICES_READ) } },
   hidden: { readToken: false, replies: { read: () => ok({ ...fixture("read-shop"), thread: "manager", detail: "none", session: "", cursor: "",
     folder: "", events: [], attention: [] }) } },
   relay: { replies: { read: () => ok(RELAY_READ), "attention list": RELAY_LIST } },
   refused: { replies: { read: () => ok(REFUSED_READ) } },
+  "card-order": { replies: { read: () => ok(ORDER_READ) } },
   "answer-relay": { replies: { "attention show": { ...fixture("show-shop-12"), relay: { request_id: "abcde", pid: 7 } } } },
   "answer-policy": { replies: { "attention show": { ...fixture("show-shop-12"), policy_request: { id: "r1", call: "c" } } } },
   "say-refused": { replies: { say: () => refused({ sent: false,

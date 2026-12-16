@@ -363,9 +363,11 @@ For session instructions, read [signals](../.claude/skills/signals/BUS.md) and
 
 ## 9. When to add a hook
 
-The skeleton ships one hook: `SessionStart` on `compact` in the settings template, which tells the
+The skeleton ships two kinds of hook. `SessionStart` on `compact` in the settings template tells the
 manager to load `session-start` again after a compaction (an initiative manager's settings have the
-same, for its own skill). Beyond that, the mission's rules are enough until one of them fails in
+same, for its own skill). The debug trace's hooks (`core/bin/cos-trace.py hook`, on every event,
+async) log each session's tool calls while `[debug] trace` is on ([DEBUGGING.md](DEBUGGING.md)).
+Beyond that, the mission's rules are enough until one of them fails in
 practice. When one does (say the manager keeps forgetting to re-arm the watch), a hook makes the rule
 automatic. For that case, a Stop hook in your fork's `.claude/settings.json` that reminds it:
 
