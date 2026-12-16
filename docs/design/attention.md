@@ -584,6 +584,14 @@ Attention 2                      attention-section
   (`hub.space_owners`, placing spaces as `discover` places agents), asked every 10 s and as soon as
   the spaces change. Its initiative's space not open, or nobody's, it stands on its own. Without an
   answer from cos the list is flat. Folded, the marks with the status as a dot.
+  Its keys (`core/herdr/initiatives/keys.json`, merged by install-mod under `layout:attention`):
+  `initiatives.next` and `initiatives.prev` step through the list's rows in order (nested ones
+  where they sit), wrapping around; from a space the list leaves out (the manager's), next is the
+  first row and prev the last. They take the space keys the owner had (`space.next` and
+  `space.prev` on Ctrl+A Shift+N/P, Alt+Shift+N/P, Ctrl+Shift+PageDown/PageUp), which wrap through
+  every space, the manager's too. `tab.next` and `tab.prev` (Ctrl+A N/P) wrap inside the space and
+  never cross into another, so they stay as they are. A mod command reaches only a copy Herdr
+  draws: with the sidebar hidden, the keys do nothing but say so.
 - **Agents** is taken out of the layout.
 
 Herdr's list takes no heading or filter, and a mod can't import another mod's files ("resolves

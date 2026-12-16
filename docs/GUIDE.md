@@ -802,6 +802,15 @@ a question. **Attention** is one list of them, in Herdr. The design record is
   sidebar under the Initiatives, "Attention" and how many are open, red while any are, with
   the items grouped by initiative (in its space's sidebar colour; a click on a group folds it),
   each row its kind, title and age. It shows every item, in every space.
+- **The keys for the next and previous space skip the manager** in the `attention` layout: they
+  step through the Initiatives list in its order (a ticket run's space after its initiative's),
+  wrapping around, and never land on the manager's space, which has a key of its own (`space.select`
+  with index 1, or the Manager block). From the manager's space, next is the first initiative and
+  previous the last. They are Ctrl+A Shift+N / Shift+P, Alt+Shift+N / P and Ctrl+Shift+PageDown /
+  PageUp, bound under `layout:attention` (`initiatives.next`, `initiatives.prev`), which wins over
+  your `global` keys without replacing them; `attention.py install-mod` adds them, and never over a
+  key you already bound there. Ctrl+A N / P still switch tabs: they stay inside a space. With the
+  sidebar hidden the list isn't drawn, so these keys say Herdr can't find it: show the sidebar.
 - **A click on an item opens it beside what you are doing**: a split right of the focused pane, in
   the tab you are in, never a tab of its own. One at a time: one open in another tab closes first,
   and with one open here a click shows that item in it. It shows the item (with the file it points

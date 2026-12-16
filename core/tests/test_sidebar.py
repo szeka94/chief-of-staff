@@ -80,6 +80,25 @@ class InitiativesList(unittest.TestCase):
             ],
         )
 
+    def test_next_and_prev_step_through_the_list_and_wrap(self) -> None:
+        keys = self.seen["keys"]
+        self.assertEqual(keys["flat"], {"next": "s2", "prev": "s4", "lastNext": "s1", "firstPrev": "s4"})
+
+    def test_from_the_manager_s_space_next_is_the_first_prev_the_last(self) -> None:
+        self.assertEqual(self.seen["keys"]["fromManager"], {"next": "s1", "prev": "s4"})
+
+    def test_a_ticket_s_space_comes_after_its_initiative(self) -> None:
+        self.assertEqual(self.seen["keys"]["nested"], {"next": "s3", "nextNext": "s2", "prev": "s3"})
+
+    def test_nowhere_to_go_selects_nothing(self) -> None:
+        self.assertIsNone(self.seen["keys"]["alone"])
+        self.assertIsNone(self.seen["keys"]["none"])
+
+    def test_a_key_selects_the_space_and_others_are_ignored(self) -> None:
+        # From the manager's space (s0): next is shop (s1); then, shop shown in the fake's fixed world
+        # still reads s0 as shown, so prev is the last (s4); "toggle" isn't one of this list's.
+        self.assertEqual(self.seen["keys"]["runs"], [["space.select", {"id": "s1"}], ["space.select", {"id": "s4"}]])
+
     def test_folded_it_draws_the_marks(self) -> None:
         rail = self.seen["rail"]
         self.assertNotIn("Initiatives", rail["texts"])
@@ -142,3 +161,37 @@ class Link(unittest.TestCase):
             (mods / "initiatives").unlink()
             (mods / "initiatives").mkdir()
             self.assertIn("a folder of its own", sidebar.link(home, mods))
+
+    def test_install_mod_adds_the_list_s_keys_without_replacing_the_owner_s(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home, herdr = Path(tmp) / "home", Path(tmp) / "herdr"
+            shutil.copytree(ROOT / "core" / "herdr" / "initiatives", home / "core" / "herdr" / "initiatives")
+            (herdr / "mods").mkdir(parents=True)
+            owner = {
+                "global": {"ctrl-a shift-n": "space.next", "ctrl-a n": "tab.next"},
+                "layout:attention": {"ctrl-`": "space-view.toggle", "alt-shift-p": "space.prev"},
+            }
+            (herdr / "keys.json").write_text(json.dumps(owner), encoding="utf-8")
+            said = sidebar.link(home, herdr / "mods")
+            keys = json.loads((herdr / "keys.json").read_text(encoding="utf-8"))
+            self.assertEqual(keys["global"], owner["global"])  # his global keys stay
+            self.assertEqual(keys["layout:attention"]["ctrl-`"], "space-view.toggle")
+            self.assertEqual(keys["layout:attention"]["alt-shift-p"], "space.prev")  # bound already: kept
+            self.assertEqual(keys["layout:attention"]["ctrl-a shift-n"], "initiatives.next")
+            self.assertEqual(keys["layout:attention"]["ctrl-a shift-p"], "initiatives.prev")
+            self.assertEqual(keys["layout:attention"]["ctrl-shift-pagedown"], "initiatives.next")
+            self.assertNotIn("ctrl-a n", keys["layout:attention"])  # tab.next never leaves its space
+            self.assertIn("layout:attention ctrl-a shift-n", said)
+            self.assertNotIn("added", sidebar.link(home, herdr / "mods"))  # once is enough
+
+    def test_keys_are_left_alone_when_the_list_isn_t_ours_or_the_file_isn_t_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home, herdr = Path(tmp) / "home", Path(tmp) / "herdr"
+            shutil.copytree(ROOT / "core" / "herdr" / "initiatives", home / "core" / "herdr" / "initiatives")
+            (herdr / "mods" / "initiatives").mkdir(parents=True)
+            sidebar.link(home, herdr / "mods")
+            self.assertFalse((herdr / "keys.json").exists())
+            (herdr / "mods" / "initiatives").rmdir()
+            (herdr / "keys.json").write_text("{not json", encoding="utf-8")
+            self.assertIn("isn't JSON", sidebar.link(home, herdr / "mods"))
+            self.assertEqual((herdr / "keys.json").read_text(encoding="utf-8"), "{not json")

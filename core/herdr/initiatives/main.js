@@ -11,13 +11,17 @@
 //   that initiative's own space, as the hub places its agents (`cos spaces --json`, asked every
 //   ASK_MS, and when the spaces change). Until cos answers, or when it can't, the list is flat.
 //   a folded sidebar (the rail): the marks only, with the status as a dot.
+//   keys (keys.json: `initiatives.next`, `initiatives.prev`): the next or previous space in this list's
+//   order, a ticket's space after its initiative's, wrapping around and never landing on the manager's
+//   space (it has a key of its own). From the manager's space, next is the first and prev the last.
 //
 // Herdr's list (sheet-side) takes no heading or filter, and a mod can't import another mod's files,
 // so this is a small list of our own. It leaves out what the owner's window doesn't use: drag to
 // reorder, worktrees nested under their repo, machine groups.
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { spaces, terminals, run, theme, layout, layoutOptions, shared, openOverlay, window, exec, appHome, readTextFile, checking } from "herdr";
+import { spaces, terminals, run, theme, layout, layoutOptions, shared, openOverlay, window, exec, appHome, readTextFile, checking,
+  nextCommand } from "herdr";
 
 export const MANAGER_SPACE = "👑 manager";  // core/lib/hub.py MANAGER_SPACE
 export const TITLE = "Initiatives";
@@ -55,6 +59,17 @@ export function arrange(list, owners = {}) {
     else top.push(s);
   }
   return top.flatMap((s) => [{ space: s, nested: false }, ...(under[s.id] ?? []).map((c) => ({ space: c, nested: true }))]);
+}
+
+// The space `by` steps (1 next, -1 prev) from the one shown, in the list's order, wrapping around; from
+// a space the list leaves out (the manager's), next is the first and prev the last. Null: the list is
+// empty, or the step lands where it started.
+export function step(rows, by) {
+  const list = rows.map((r) => r.space);
+  if (list.length === 0) return null;
+  const at = list.findIndex((s) => s.active);
+  const to = at < 0 ? (by > 0 ? 0 : list.length - 1) : (at + by + list.length) % list.length;
+  return to === at ? null : list[to].id;
 }
 
 // The home whose CLI says whose each space is: Herdr's cos-home file (Attention's install-mod
@@ -97,6 +112,13 @@ export default class Initiatives extends View {
     this.asking = false;
     this.cos = null;
     if (checking()) return;
+    cx.spawn(async () => {
+      for (;;) {
+        const by = { next: 1, prev: -1 }[await nextCommand()];
+        const to = by && step(arrange(initiatives(), this.owners), by);
+        if (to) run("space.select", { id: to });
+      }
+    });
     cx.spawn(async (cx) => {
       try {
         this.cos = `${await cosHome()}/core/bin/cos.py`;
