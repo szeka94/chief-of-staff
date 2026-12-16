@@ -339,7 +339,7 @@ def _stop_and_sweep(cos: Command, sel: Selection, spaces: Spaces, *, configured_
     if not _selected_safe(cos, spaces, sel.names):
         raise ValueError("the selected tabs are protected; stopped nothing")
     result = cos.stop_parts(sel.ini, sel.names, force=sel.force)
-    keep = {p.tab for name, p in sel.ini.parts.items() if p.in_tab and name not in sel.names}
+    keep = {p.tab for name, p in sel.ini.parts.items() if name not in sel.names}   # a stack's own tab too
     if MANAGER in sel.ini.parts and MANAGER not in sel.names:
         keep.add(chat_dock.TAB)                   # the initiative manager's chat stays with it
     _sweep(cos, spaces, keep, configured_only=configured_only, force=sel.force)

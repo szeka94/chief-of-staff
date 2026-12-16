@@ -190,9 +190,15 @@ by hand after a change.
   --json`), or its terminal below an Attention item, moved there by Discuss (its `attention.*`
   home labels name this space and tab: docs/design/attention.md); for a command part with `up`,
   its `up` exits 0 within 10 s.
-- **Stop** closes the part's tab (`tab.close`, confirmed) or runs its `stop`. Nothing else. cos
-  never closes a space, but Herdr does when its last tab goes. A part below an Attention item is
-  sent home first (`stop` and `restart` alike), then its tab is closed.
+- **Stop** closes the part's tab (`tab.close`, confirmed) or runs its `stop`. A space cos made
+  closes when its last tab goes (Herdr does that). A space a stack built (`space_by`) keeps the
+  stack's own tabs, shells once it is down: when a stop leaves every part stopped, cos closes that
+  space, if nothing but shells (or nothing) is left in it, never with an agent or a terminal
+  Discuss moved in it (it says why it left it open). A part below an Attention item is sent home
+  first (`stop` and `restart` alike), then its tab is closed.
+- **A stack's own tab is its part's.** A command part with `up` has no tab cos opens, but a stack
+  that builds its space usually names one after it (`services`): `cos status` shows it on that
+  part's line, not under "other tabs", and a wind-down's sweep leaves it while the part runs.
 - A tab whose program ended is closed and opened again by `run` (it is the part's, by name).
 - Every `herdr-app` and `hc` call runs without the caller's Claude Code and Herdr markers, as
   `bin/manager` does, so an agent cos opens never thinks it is nested.

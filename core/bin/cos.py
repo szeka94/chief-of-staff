@@ -8,7 +8,8 @@
                                manager so)
     cos stop <i> [word…] [--force]
                                stop them, last first (no words: the default profile); a working
-                               agent's tab only with --force
+                               agent's tab only with --force; a space its stack built (space_by)
+                               closes once every part is stopped and only shells are left
     cos restart <i> [manager]  close <i>'s initiative manager's tab and open it again on the same
                                conversation (--manager: the manager's own tab), so it has the
                                hub's new tools and the current skills; run from inside that
@@ -233,9 +234,11 @@ class Cos:
         width = max(len(p) for p in ini.parts)
         for part in ini.parts.values():
             state, why = self.state(ini, part, snap)
+            if not part.in_tab and snap is not None and snap.tab(ini.space, part.tab):
+                why += f", its tab {part.tab}"
             self.say(f"  {part.name:<{width}}  {state:<8} {part.kind}, {why}")
         if snap is not None and snap.space(ini.space):
-            ours = {p.tab for p in ini.parts.values() if p.in_tab}
+            ours = {p.tab for p in ini.parts.values()}         # a stack's own tab, of its part's name, too
             others = [t.get("name") or "?" for t in snap.space(ini.space).get("tabs", [])
                       if t.get("name") not in ours]
             if others:
@@ -712,9 +715,31 @@ class Cos:
                          and self.state(ini, ini.parts[n], snap)[0] == RUNNING]
                 if still:
                     self.say(f"{name} {pname}: note: {', '.join(still)} need(s) it and still run(s)")
+            self.close_stack_space(ini)
         except HerdrError:
             pass
         return 1 if failed else 0
+
+    def close_stack_space(self, ini: Initiative) -> None:
+        """Close a space its stack built (space_by) once every part is stopped and only shells are left.
+
+        The stack's own tabs are back at their prompt; never with an agent in it. A space cos made
+        needs nothing: Herdr closes it when stop closes its last tab.
+        """
+        if not ini.space_by or not self.herdr.available():
+            return
+        snap = self.herdr.snapshot()
+        space = snap.space(ini.space)
+        if space is None:
+            return
+        if any(self.state(ini, p, snap)[0] != STOPPED for p in ini.parts.values()):
+            return
+        why = agent_in(self.herdr, snap, space)
+        if why:
+            self.say(f"{ini.name}: left space {ini.space} open: {why}")
+            return
+        self.herdr.do("space.close", {"id": space["id"], "confirmed": True})
+        self.say(f"{ini.name}: every part stopped; closed space {ini.space} (only shells were left)")
 
     def stop_part(self, ini: Initiative, part: Part, force: bool) -> bool:
         if part.kind == "specialist":
@@ -878,6 +903,19 @@ class Cos:
         self.say("Next: fill the charter, add the parts and a default profile to initiative.toml, "
                  f"then cos check {name}. Commit by name: git -C {self.home} add -- {' '.join(added)}")
         return 0
+
+
+def agent_in(herdr: Herdr, snap: Snapshot, space: dict) -> str:
+    """Why a space mustn't be closed (an agent, or a terminal Discuss moved, is in it), or ""."""
+    for tab in space.get("tabs", []):
+        for term in snap.live_terminals(tab):
+            address = term.get("terminal") or ""
+            labels = herdr.labels_of(address) if address else {}
+            if harness.is_agent(snap.live[address].get("agent")) or term.get("app") or labels.get("cos.role"):
+                return f"an agent runs in tab {tab.get('name') or tab.get('id')} ({address})"
+            if labels.get("attention.tab") or labels.get(attention.RESUMED):
+                return f"Discuss put {address} in tab {tab.get('name') or tab.get('id')}"
+    return ""
 
 
 def below(away: dict) -> str:

@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / "core" / "lib"))
 
 import initiative  # noqa: E402
 import toml_lite  # noqa: E402
+import winddown
 from herdr import HerdrError, Snapshot  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("cos", ROOT / "core" / "bin" / "cos.py")
@@ -91,6 +92,8 @@ class FakeHerdr:
             for s in self.spaces:
                 s["tabs"] = [t for t in s["tabs"] if t["id"] != args["id"]]
             self.spaces = [s for s in self.spaces if s["tabs"]]
+        elif command == "space.close":
+            self.spaces = [s for s in self.spaces if s["id"] != args["id"]]
         elif command == "tab.move":
             for s in self.spaces:
                 tab = next((t for t in s["tabs"] if t["id"] == args["id"]), None)
@@ -698,6 +701,59 @@ class Stop(StackBase):
         self.assertEqual(self.cos.stop("shop", ["services", "worker"]), 0)
         self.assertEqual(self.output().count("not running"), 2)
 
+    def stack_space(self) -> None:
+        """shop's stack builds its space and leaves its own tab there, a shell once it stops."""
+        self.manager_toml()
+        self.write("""\
+            folder = "FOLDER"
+            launcher = "sh"
+            space_by = "services"
+            [parts]
+            services = { run = "touch up", up = "test -f up", stop = "rm up" }
+            manager = { needs = ["services"] }
+            [profiles]
+            default = ["services", "manager"]
+            """)
+        (self.folder / "up").touch()
+        self.herdr.add_space("shop", "services", "chat")          # a shell, and a tab left empty
+        self.herdr.spaces[0]["tabs"][1]["terminals"] = []
+        self.herdr.spaces[0]["tabs"].insert(0, self.herdr._tab("manager", ["claude"]))
+
+    def test_stop_closes_a_stack_built_space_left_with_shells(self) -> None:
+        self.stack_space()
+        self.assertEqual(self.cos.stop("shop", []), 0)
+        self.assertEqual(self.herdr.spaces, [])
+        self.assertIn(("space.close", {"id": "sp-shop", "confirmed": True}), self.herdr.calls)
+        self.assertIn("every part stopped; closed space shop (only shells were left)", self.output())
+
+    def test_stop_leaves_a_stack_built_space_with_an_agent_in_it(self) -> None:
+        self.stack_space()
+        self.herdr.spaces[0]["tabs"].append(self.herdr._tab("shop-33", ["claude"]))     # a worker
+        self.assertEqual(self.cos.stop("shop", []), 0)
+        self.assertEqual(self.herdr.tabs("shop"), ["services", "chat", "shop-33"])
+        self.assertNotIn("space.close", [c for c, _ in self.herdr.calls])
+        self.assertIn("left space shop open: an agent runs in tab shop-33", self.output())
+
+    def test_stop_leaves_the_space_while_a_part_still_runs(self) -> None:
+        self.stack_space()
+        self.assertEqual(self.cos.stop("shop", ["manager"]), 0)                # the stack runs on
+        self.assertEqual(self.herdr.tabs("shop"), ["services", "chat"])
+        self.assertNotIn("space.close", [c for c, _ in self.herdr.calls])
+
+    def test_a_sweep_keeps_the_tab_of_a_stack_that_still_runs(self) -> None:
+        self.stack_space()
+        run = winddown.Run(winddown.Options(now=True, close_space=True), False, lambda: None, lambda: 0.0)
+        self.assertEqual(winddown.stop(self.cos, "shop", ["manager"], run), 0)
+        self.assertIn("services", self.herdr.tabs("shop"))
+        self.assertNotIn("manager", self.herdr.tabs("shop"))
+
+    def test_stop_never_closes_a_space_cos_made(self) -> None:
+        self.stack()
+        self.cos.run("shop", ["worker"])
+        self.herdr.spaces[0]["tabs"].append(self.herdr._tab("term"))          # the owner's shell
+        self.assertEqual(self.cos.stop("shop", ["worker"]), 0)
+        self.assertEqual(self.herdr.tabs("shop"), ["term"])
+
     def test_a_command_part_without_stop(self) -> None:
         self.write('folder = "FOLDER"\n[parts]\ns = { run = "true", up = "true" }')
         self.assertEqual(self.cos.stop("shop", ["s"]), 1)
@@ -723,6 +779,23 @@ class StatusCheckNew(StackBase):
         self.assertEqual(self.cos.status(None), 0)
         self.assertIn("broken  1 problem(s)", self.output())
         self.assertIn("shop    2/3 running (services, worker) · space open", self.output())
+
+    def test_status_shows_a_stacks_own_tab_as_its_part(self) -> None:
+        self.manager_toml()
+        self.write("""\
+            folder = "FOLDER"
+            launcher = "sh"
+            space_by = "services"
+            [parts]
+            services = { run = "touch up", up = "test -f up" }
+            manager = {}
+            """)
+        (self.folder / "up").touch()
+        self.herdr.add_space("shop", "services", "aside")
+        self.assertEqual(self.cos.status("shop"), 0)
+        out = self.output()
+        self.assertRegex(out, r"services\s+running\s+command, its up check, its tab services")
+        self.assertIn("other tabs (not parts; cos leaves them alone): aside\n", out)
 
     def test_check(self) -> None:
         self.stack()
