@@ -74,6 +74,7 @@ export const panes = () => world.panes;
 export const shared = (key) => world.shared?.[key];
 export const setShared = (key, value) => { (world.shared ??= {})[key] = value; };
 export const agents = () => world.agents ?? [];
+export const terminals = () => world.terminals ?? [];     // hc ls, with labels: the space view reads Discuss's
 export const nextCommand = () => new Promise(() => {});     // no command comes
 export const run = (command, args) => { world.runs.push([command, args]); act(command, args); };
 export const layout = () => world.layout ?? null;     // the space view tests set world.layout

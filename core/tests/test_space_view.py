@@ -71,6 +71,15 @@ class Header(unittest.TestCase):
         self.assertEqual(self.out["leadPane"], {"first": "p1", "zoomed": "p2"})
         self.assertEqual(self.out["agentPane"], {"agent": "p2", "exited": "p1"})  # where the agent's row goes
 
+    def test_closing_an_agent_discuss_moved_here_sends_it_back_and_never_ends_it(self) -> None:
+        close = self.out["paneClose"]
+        self.assertEqual(close["own"], ["pane.close", {"pane": "p1"}, "Close"])
+        self.assertEqual(close["moved"][:1], ["attention.close"])          # Attention's End: back to its tab
+        self.assertIn("would end it", close["moved"][2])
+        self.assertIsNone(close["movedNoAttention"])                       # nothing here can send it back: no close
+        self.assertEqual(close["backHome"], ["pane.close", {"pane": "p9"}, "Close"])   # in its own tab: a plain close
+        self.assertEqual(close["modPane"], ["pane.close", {"pane": "pa"}, "Close"])
+
     def test_the_terminal_comes_up_when_the_agent_needs_the_owner_or_its_tab_gains_a_pane(self) -> None:
         self.assertEqual(self.out["noticed"], {"first": [], "blocked": ["shop"], "split": ["shop"], "stillBlocked": []})
 

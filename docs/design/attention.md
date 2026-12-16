@@ -573,9 +573,16 @@ owner's own tab now, not one of Attention's, so it stays until the owner ends th
 
 While it is there:
 
-- **closing its pane, or the tab, ends the agent**, as closing its own tab would, and nothing can
-  stop it: closing a terminal pane calls no mod. So the pane's name, the flash line and End next
-  to Submit say it;
+- **its pane's ×, in the views layout, sends it back** (2026-12-16). Every pane header there is
+  the space-view mod (docs/design/views.md); on a pane whose terminal's `attention.tab` names
+  another tab, its close runs Attention's `close` instead of `pane.close`, and without an Attention
+  pane in that tab it has no close at all. Before, that × closed the pane, and an initiative
+  manager Discuss had just started light died 36 seconds later with what the owner had typed;
+- **closing it any other way, or the tab, still ends the agent** (Herdr's close key, a header
+  that isn't the space view's), as closing its own tab would: closing a terminal pane calls no
+  mod. So the pane's name, the flash line and End next to Submit say it, and for an initiative
+  whose stack builds its space, the manager hears of a stack left without its initiative manager
+  (`stack_unattended`, core/sources/initiative_stack.py);
 - the agent's `herdr.space` is the owner's space. The hub knows the agents it registered by their
   `cos.*` labels, and places one whose labels don't name its initiative by its home
   (`attention.space_name` and `attention.name`), so an initiative manager below an item is still
