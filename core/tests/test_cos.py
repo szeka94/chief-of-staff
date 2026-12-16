@@ -1222,7 +1222,7 @@ class Restart(StackBase):
         self.assertEqual(self.cos.restart(None, [], when_idle=True), 1)
         [line] = self.signals()
         self.assertEqual((line["kind"], line["tag"]), ("restart_failed", ""))
-        self.assertIn("bin/manager", line["action"])
+        self.assertIn("cos start --manager", line["action"])
 
     def test_the_managers_fresh_start_after_a_refused_resume_gets_a_space_again(self) -> None:
         # its tab is its space's only one: closing it takes the space, so the fresh start makes it anew
@@ -1286,10 +1286,13 @@ class Restart(StackBase):
         self.assertEqual(opened["argv"][0], "claude")
         self.assertEqual(opened["argv"][-2:], [cos.hub.CHANNELS, "--resume=s-m"])
 
-    def test_the_manager_outside_herdr_is_left_alone(self) -> None:
-        self.assertEqual(self.cos.restart(None, []), 1)
+    def test_the_manager_with_no_tab_is_started_afresh_in_the_background(self) -> None:
+        self.assertEqual(self.cos.restart(None, []), 0)
         self.assertIn("not running in the", self.output())
         self.assertEqual(self.herdr.calls, [])
+        [(cmd, env, log)] = self.spawned
+        self.assertEqual(cmd[2:], ["start", "--manager", "--detached"])
+        self.assertEqual((env["MANAGER_HOME"], log.name), (str(self.home), "manager.log"))
 
     def test_only_the_manager_part(self) -> None:
         self.assertEqual(self.cos.restart("shop", ["term"]), 1)
