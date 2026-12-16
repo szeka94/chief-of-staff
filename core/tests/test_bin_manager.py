@@ -77,7 +77,7 @@ class BinManagerTest(unittest.TestCase):
             f'exec {quote(sys.executable)} "$@"\n',
         )
 
-    def _launch(self, entry: Path, home: Path, terminals: list[dict[str, str]]) -> None:
+    def _launch(self, entry: Path, home: Path, terminals: list[dict[str, str]]) -> str:
         (home / ".claude").mkdir()
         (home / ".claude/settings.json").write_text("{}", encoding="utf-8")
         (self.scratch / "terminals").write_text(json.dumps({"terminals": terminals}), encoding="utf-8")
@@ -94,6 +94,7 @@ class BinManagerTest(unittest.TestCase):
             (self.scratch / "attention").read_text(encoding="utf-8").splitlines(),
             [attention, "install-mod", attention, "install-layout"],
         )
+        return result.stdout + result.stderr
 
     def _assert_space(self, home: Path, hub: Path | None = None) -> None:
         server = {
@@ -139,3 +140,21 @@ class BinManagerTest(unittest.TestCase):
         self._assert_space(home, self.hub)
         self.assertEqual((self.user / ".local/bin/manager").readlink(), entry)
         self.assertFalse((self.user / ".local/bin/cos").is_symlink())
+
+    def test_from_an_initiative_managers_shell_it_starts_the_manager_of_its_parent(self) -> None:
+        """MANAGER_HOME there names the initiative's home: the manager is still its parent's."""
+        (self.root / ".git").touch()
+        shop = self.root / "initiatives/shop"
+        (shop / ".claude").mkdir(parents=True)
+        (shop / ".claude/settings.json").write_text("{}", encoding="utf-8")
+        (shop / "manager.toml").write_text(
+            f'[instance]\nkind = "initiative"\ninitiative = "shop"\nparent = "{self.root}"\n', encoding="utf-8"
+        )
+        (self.user / ".local/bin").mkdir(parents=True)
+        (self.user / ".local/bin/manager").symlink_to(self.launcher)       # linked on an earlier run
+        self.env["MANAGER_HOME"] = str(shop)
+        out = self._launch(self.launcher, self.root, [])
+        self._assert_space(self.root)
+        self.assertIn(f"{shop} is an initiative manager's home; starting the manager of {self.root}", out)
+        self.assertNotIn("is something else", out)
+        self.assertEqual((self.user / ".local/bin/manager").readlink(), self.launcher)
