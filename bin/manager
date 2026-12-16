@@ -200,11 +200,12 @@ link_cos() {
     echo "manager: linked $bin/cos -> $target (cos run|stop|status|new|check <initiative>)"
 }
 
-# Link the Attention panel (core/herdr/attention) into Herdr's mods, the same way: never over a folder,
+# Link the Attention panel (core/herdr/attention) and the manager chip (core/herdr/manager-chip) into
+# Herdr's mods, the same way: never over a folder,
 # or a link to something else; another clone's is repointed (core/bin/attention.py install-mod). Herdr
 # doesn't see edits through a link, so install-mod also touches it: that reloads the panel after a pull.
 # An `attention` layout the owner made already is brought up to date (install-layout adds the sidebar
-# section and takes out earlier releases' button and column); one is never made here.
+# section and the manager chip, and takes out earlier releases' button and column); one is never made here.
 link_attention() {
     local mods="${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods"
     [ -d "$(dirname "$mods")" ] || return 0      # Herdr has never run here
@@ -261,7 +262,7 @@ for t in json.load(sys.stdin).get("terminals", []):
 }
 
 gui() {
-    local addr spec
+    local addr
     clean_env hc server status >/dev/null  # any hc call starts the core if it's down: start it clean
     open_window
     addr="$(running_manager)"
@@ -271,16 +272,10 @@ gui() {
         echo "manager: shown in the Herdr window ($addr)"
         return 0
     fi
-    spec="$(python3 -c 'import json, sys; print(json.dumps({"name": "👑 manager", "folder": sys.argv[1], "tab": "manager", "argv": ["claude"] + sys.argv[2:], "task": "Load the session-start skill and follow it."}))' "$HOME_DIR" "${HUB[@]}")"
-    addr="$(clean_env herdr-app do space.new "$spec" | python3 -c 'import json, sys; print(json.load(sys.stdin).get("terminal", ""))' 2>/dev/null)"
-    # the hub's channel shows a warning at startup; one Enter passes it (its default goes on)
-    if [ -n "$addr" ]; then
-        (clean_env python3 "$ROOT_DIR/core/lib/hub.py" confirm "$addr" >/dev/null 2>&1 &)
-    else
-        echo "manager: the Herdr window didn't say which terminal it started (herdr-app status says why)" >&2
-    fi
-    build_views   # needs no tab: the header finds the manager's tab by name when it is shown
-    echo "manager: started in the Herdr window, in the 👑 manager space"
+    # The one start path (core/lib/manager_start.py), as the chip's Start manager and cos restart use:
+    # a fresh session in its space, the channel warning passed and the views built, in the background.
+    clean_env env MANAGER_HOME="$HOME_DIR" python3 "$ROOT_DIR/core/bin/cos.py" start --manager 2>&1 \
+        | sed 's/^/manager: /'
 }
 
 # Every space's view (docs/design/views.md): its agent's chat and terminal in one slot. Herdr

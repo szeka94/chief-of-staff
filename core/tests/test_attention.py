@@ -1420,8 +1420,20 @@ class InstallLayout(unittest.TestCase):
         self.assertEqual(section["content"], {"mod": "attention", "props": {"part": "sidebar"}})
         for gone in ("attention-button", "attention-tab-row", "attention-panel"):
             self.assertEqual(cli.find_node(tree, gone), (None, None))
-        self.assertEqual(cli.find_node(tree, "tabs"), cli.find_node(json.loads(json.dumps(MAIN)), "tabs"))
+        self.assert_the_chip(tree)
         self.assertEqual([c["id"] for c in cli.find_node(tree, "panel")[1]["children"]], ["main", "panel"])
+
+    def assert_the_chip(self, tree: dict) -> None:
+        """The tab bar and the manager chip in a row, in the bar's place and height in main."""
+        tabs, work = cli.find_node(json.loads(json.dumps(MAIN)), "tabs")
+        bar, row = cli.find_node(tree, "tabs")
+        self.assertEqual(row["id"], "manager-chip-row")
+        self.assertEqual((row["size"], row["resizable"]), (tabs["size"], False))
+        self.assertEqual(cli.find_node(tree, "manager-chip-row")[1]["id"], work["id"])
+        self.assertEqual(bar, {**{k: v for k, v in tabs.items() if k != "size"}, "size": {"weight": 1}})
+        chip = row["children"][1]
+        self.assertEqual((chip["id"], chip["content"]), ("manager-chip", {"mod": "manager-chip"}))
+        self.assertEqual(len(row["children"]), 2)
 
     def test_main_is_copied_once_with_the_section(self) -> None:
         self.assertIn("made", cli.install_layout(self.herdr))
@@ -1458,6 +1470,7 @@ class InstallLayout(unittest.TestCase):
         said = cli.install_layout(self.herdr, do=self.fake_do)
         self.assertIn("removed the Attention button", said)
         self.assertIn("added the Attention section", said)
+        self.assertIn("added the manager chip to the top bar", said)
         self.assertEqual(self.calls, [])                    # an edit of the file: Herdr follows it
         tree = self.layout()
         self.assert_this_release(tree)
@@ -1467,6 +1480,21 @@ class InstallLayout(unittest.TestCase):
         self.assertIn("already", cli.install_layout(self.herdr, do=self.fake_do))      # again: nothing changes
         self.assertEqual((self.layouts / "attention.json").read_bytes(), made)
         self.others_untouched()
+
+    def test_a_layout_with_the_section_gains_the_chip_once(self) -> None:
+        tree = json.loads(json.dumps(MAIN))
+        cli.add_section(tree)
+        (self.layouts / "attention.json").write_text(json.dumps(tree), encoding="utf-8")
+        self.assertEqual(cli.install_layout(self.herdr).split(" in ")[0], "added the manager chip to the top bar")
+        self.assert_this_release(self.layout())
+        made = (self.layouts / "attention.json").read_bytes()
+        self.assertIn("already", cli.install_layout(self.herdr))
+        self.assertEqual((self.layouts / "attention.json").read_bytes(), made)
+
+    def test_a_layout_without_a_tab_bar_gets_no_chip(self) -> None:
+        tree = {"id": "root", "type": "row", "children": []}
+        self.assertFalse(cli.manager_chip.add(tree))
+        self.assertEqual(tree, {"id": "root", "type": "row", "children": []})
 
     def test_the_first_release_s_column_goes_too(self) -> None:
         self.earlier(column=True)

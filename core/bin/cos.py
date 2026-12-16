@@ -26,6 +26,7 @@ below an Attention item counts as running; stop and restart send it home first.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import fcntl
 import json
@@ -48,6 +49,7 @@ import harness  # noqa: E402
 import hub  # noqa: E402
 import initiative as ini_lib  # noqa: E402
 import instance  # noqa: E402
+import manager_start
 import paths
 import place
 import stack_space
@@ -497,10 +499,9 @@ class Cos:
         tab = snap.tab(ini.space, part.tab)
         terms = snap.live_terminals(tab)
         term = terms[0]["terminal"] if terms else ""
-        if not term and name is None:
-            self.say(f"{label}: not running in the {ini.space} space's {part.tab} tab. In a terminal, "
-                     "exit it and run `manager --resume <its session id>` there")
-            return 1
+        if not term and name is None:         # gone: start it afresh, as the chip and the launcher do
+            self.say(f"{label}: not running in the {ini.space} space's {part.tab} tab: starting it afresh")
+            return manager_start.start(self, [sys.executable, str(CODE / "core/bin/cos.py")])
         me = self.place.terminal(self.me, os.environ)
         if me and me in {t["terminal"] for t in terms} and not self.detached:
             return self.restart_from_inside(name, words, ini, part, session, term)
@@ -634,7 +635,7 @@ class Cos:
     def restart_failed(self, name: Optional[str], part: Part, label: str, why: str) -> None:
         """Say it, and leave a line for the manager's signal watch: whoever asked for the restart may
         have ended its turn (the detached copy is nobody's), and the part is down until restarted."""
-        again = f"cos run {name} {part.name}" if name else "start it again: bin/manager in its home"
+        again = f"cos run {name} {part.name}" if name else "cos start --manager (or the chip: Start manager)"
         self.say(f"{label}: the restart failed, it is down ({why}). Start it with: {again}")
         try:
             watch.drop(self.home / ".signals", watch.Signal(
@@ -948,15 +949,15 @@ def fill(path: Path, values: dict) -> str:
     return re.sub(r"\{\{([^}]*)\}\}", lambda m: values.get(m.group(1), m.group(0)), text)
 
 
-def detach(cmd: List[str], env: dict, log: Path) -> None:
+def detach(cmd: list[str], env: dict, log: Path) -> int:
     """Start cmd in a session of its own, its output in log: closing the tab it was started from
-    (and the agent in it) doesn't end it."""
+    (and the agent in it) doesn't end it. Its pid."""
     log.parent.mkdir(parents=True, exist_ok=True)
     with open(log, "a", encoding="utf-8") as out:
         out.write(f"--- {datetime.datetime.now().isoformat(timespec='seconds')}: {shlex.join(cmd)}\n")
         out.flush()
-        subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
-                         start_new_session=True, close_fds=True)
+        return subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                                start_new_session=True, close_fds=True).pid
 
 
 def manager_home(home: Path) -> Path:
@@ -991,6 +992,10 @@ def main(argv=None) -> int:
     p.add_argument("--when-idle", action="store_true", help=f"wait until its turn has ended (at most {IDLE_WAIT} s)")
     p.add_argument("--force", action="store_true", help="restart it even while it is working")
     p.add_argument("--detached", action="store_true", help=argparse.SUPPRESS)   # a self-restart's copy
+    p = sub.add_parser("start", help="start the manager when none runs: a fresh session, in the background")
+    p.add_argument("--manager", action="store_true", required=True, help="the manager (initiatives: cos run)")
+    p.add_argument("--status", action="store_true", help="say as JSON whether it runs, starts or is down")
+    p.add_argument("--detached", action="store_true", help=argparse.SUPPRESS)   # the process that starts it
     p = sub.add_parser("status", help="what runs: every initiative, or one part by part")
     p.add_argument("initiative", nargs="?")
     p = sub.add_parser("new", help="scaffold initiatives/<i>/ (charter, state, initiative.toml) and its Herdr space")
@@ -1008,6 +1013,22 @@ def main(argv=None) -> int:
     return _run_builtin(ap, args, home)
 
 
+def _start_or_restart(ap: argparse.ArgumentParser, args: argparse.Namespace, cos: Cos) -> int:
+    """`cos start --manager` (core/lib/manager_start.py) and `cos restart`."""
+    cos.detached = args.detached
+    if args.cmd == "start" and args.status:
+        print(json.dumps(manager_start.status(cos), ensure_ascii=False))
+        return 0
+    if args.cmd == "start":
+        return manager_start.start(cos, [sys.executable, str(CODE / "core/bin/cos.py")])
+    if bool(args.manager) == bool(args.initiative):
+        ap.error("restart: name an initiative, or --manager for the manager's own tab")
+    mark = manager_start.marked if args.manager and args.detached else None   # the chip shows it
+    with mark(manager_start.folder(cos.place), os.getpid()) if mark else contextlib.nullcontext():
+        return cos.restart(None if args.manager else args.initiative, args.words, args.session,
+                           args.when_idle, args.force)
+
+
 def _run_builtin(ap: argparse.ArgumentParser, args: argparse.Namespace, home: Path) -> int:
     cos = Cos(manager_home(home), me=os.environ.get("HC_TERMINAL_ID", ""))
     if args.cmd == "run":
@@ -1015,12 +1036,8 @@ def _run_builtin(ap: argparse.ArgumentParser, args: argparse.Namespace, home: Pa
     if args.cmd == "stop":
         return winddown.from_cli(cos, args, cos.stop_run(
             force=args.force, options=winddown.Options(args.now, args.timeout, args.close_space)))
-    if args.cmd == "restart":
-        cos.detached = args.detached
-        if bool(args.manager) == bool(args.initiative):
-            ap.error("restart: name an initiative, or --manager for the manager's own tab")
-        return cos.restart(None if args.manager else args.initiative, args.words, args.session,
-                           args.when_idle, args.force)
+    if args.cmd in ("start", "restart"):
+        return _start_or_restart(ap, args, cos)
     if args.cmd == "status":
         return cos.status(args.initiative)
     if args.cmd == "new":

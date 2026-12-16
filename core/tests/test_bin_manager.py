@@ -35,8 +35,6 @@ class BinManagerTest(unittest.TestCase):
         self.herdr = self.scratch / "herdr"
         (self.herdr / "layouts").mkdir(parents=True)
         (self.herdr / "layouts/attention.json").touch()
-        self.hub = self.scratch / "cos-hub-shop"
-        self.hub.mkdir()
         self.env = {
             "HOME": str(self.user),
             "PATH": f"{self.tools}:/usr/bin:/bin",
@@ -72,6 +70,7 @@ class BinManagerTest(unittest.TestCase):
             'case "$1" in\n'
             '  */attention.py) printf "%s\\n" "$1" "$2" >>"$RECORDS/attention"; exit 0;;\n'
             '  */hub.py) [ "$2" = args ]; printf "%s\\n" "$1" "$3" >"$RECORDS/hub-args";;\n'
+            '  */cos.py) printf "%s | %s\\n" "$MANAGER_HOME" "$*" >>"$RECORDS/cos"; exit 0;;\n'
             "  -c) :;;\n"
             "  *) exit 94;;\nesac\n"
             f'exec {quote(sys.executable)} "$@"\n',
@@ -96,22 +95,11 @@ class BinManagerTest(unittest.TestCase):
         )
         return result.stdout + result.stderr
 
-    def _assert_space(self, home: Path, hub: Path | None = None) -> None:
-        server = {
-            "command": "python3",
-            "args": [str(self.root / "core/bin/cos-mcp.py"), "--home", str(home), "--channel"],
-        }
-        if hub is not None:
-            server["env"] = {"COS_HUB_DIR": str(hub)}
-        config = json.dumps({"mcpServers": {"cos": server}}, separators=(",", ":"))
-        spec = {
-            "name": "👑 manager",
-            "folder": str(home),
-            "tab": "manager",
-            "argv": ["claude", f"--mcp-config={config}", "--dangerously-load-development-channels=server:cos"],
-            "task": "Load the session-start skill and follow it.",
-        }
-        self.assertEqual((self.scratch / "space").read_text(encoding="utf-8"), json.dumps(spec))
+    def _assert_space(self, home: Path) -> None:
+        """No manager ran: the launcher handed the start to cos (core/lib/manager_start.py)."""
+        calls = (self.scratch / "cos").read_text(encoding="utf-8").splitlines()
+        self.assertIn(f"{home} | {self.root / 'core/bin/cos.py'} start --manager", calls)
+        self.assertFalse((self.scratch / "space").exists())              # cos opens the space, not the launcher
 
     def test_fork_space_and_links(self) -> None:
         """A worktree is a clone and gets the same argv and links as before."""
@@ -137,7 +125,7 @@ class BinManagerTest(unittest.TestCase):
         )
         terminals = [{"state": "live", "agent": "claude-code", "cwd": str(self.root), "address": "t1"}]
         self._launch(entry, home, terminals)
-        self._assert_space(home, self.hub)
+        self._assert_space(home)
         self.assertEqual((self.user / ".local/bin/manager").readlink(), entry)
         self.assertFalse((self.user / ".local/bin/cos").is_symlink())
 

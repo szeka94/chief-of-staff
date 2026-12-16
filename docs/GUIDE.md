@@ -58,7 +58,10 @@ you what changed (section 10).
 The [Herdr](https://herdr.dev) GUI is required; `/install` installs it with Herdr's official
 installer (macOS on Apple silicon, or Linux).
 - **`manager`** (or the Manager launcher) opens the window on the 👑 manager space, starting the
-  manager there if it isn't running, and only brings it to the front if it is. `manager <claude
+  manager there if it isn't running (`cos start --manager`), and only brings it to the front if it
+  is. In the window, the **manager chip** at the right end of the top bar shows the manager's
+  status; when it has gone, it offers **Start manager** (a fresh session that picks up from its
+  records). It never starts one by itself. `manager <claude
   args>` runs it in the current terminal instead (`manager -c`, `manager -p "…"`).
 - **Two tools drive it:** `herdr-app do …` for the window (make a space or a tab, select, rename,
   close) and `hc` for the terminals in it (list the agents and their state, read a screen, send a
@@ -583,6 +586,7 @@ cos run shop full              # a profile: a named list of parts
 cos stop shop apps             # the same words in reverse
 cos restart shop manager       # shop's initiative manager, back on the same conversation
 cos restart --manager          # the manager's own tab (only after you say yes)
+cos start --manager            # a fresh manager, when none runs (the chip's Start manager)
 cos status [shop]              # what runs
 cos new <i> [--folder F]       # initiatives/<i>/: charter, state, initiative.toml, and its space
 cos check [<i>]                # validate initiative.toml
@@ -608,6 +612,11 @@ the manager only after you say yes. A launcher that refuses `--resume` gets `res
 part, and comes back fresh, with its first message; one that refuses without the key is seen (its tab
 runs no Claude Code) and started fresh too. A restart that leaves no Claude Code in the tab tells the
 manager (`restart_failed`). Design: [design/cos-cli.md](design/cos-cli.md).
+
+`cos start --manager` starts the manager when none runs: always a fresh session that loads
+`session-start`, in the background, so the launcher, the chip or a shell that asked can go away. It
+does nothing while the manager runs, or while a start or restart of it is under way; `cos restart
+--manager` with no tab left calls it. Design: [design/manager-start.md](design/manager-start.md).
 
 ## 14. The hub: how agents talk to each other, and start agents
 

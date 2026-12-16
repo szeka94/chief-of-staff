@@ -48,6 +48,7 @@ import action_grants
 import harness
 import initiative as ini_lib
 import instance
+import manager_chip
 
 KINDS = ("review", "approve", "merge", "error", "question", "decision")
 KEY = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
@@ -195,7 +196,9 @@ def install_mod(home: Path, target: Path) -> str:
         target.symlink_to(mod)
     os.utime(target, follow_symlinks=False)  # reload after the pointer is ready
     make_token(token_path(herdr))
-    return f"{target} -> {mod} already; reloaded" if current == mod else f"linked {target} -> {mod}; reloaded"
+    chip = manager_chip.link(home, target.parent)        # the top bar's manager chip, beside it
+    done = f"{target} -> {mod} already; reloaded" if current == mod else f"linked {target} -> {mod}; reloaded"
+    return f"{done}; {chip}"
 
 
 def now_iso(now: Optional[datetime.datetime] = None) -> str:

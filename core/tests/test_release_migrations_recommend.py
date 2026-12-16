@@ -53,7 +53,7 @@ class MigrationRecommendationsTests(unittest.TestCase):
         )
         self.assertEqual(actual[: len(expected)], expected)
         # then the ask steps of later releases, from core/migrations
-        self.assertEqual([ask["id"] for ask in actual[len(expected) :]], ["chat-voice", "space-views"])
+        self.assertEqual([ask["id"] for ask in actual[len(expected) :]], ["chat-voice", "manager-chip", "space-views"])
 
     def test_only_asks_reach_recommend(self) -> None:
         with TemporaryDirectory() as directory:
