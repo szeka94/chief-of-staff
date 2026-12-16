@@ -19,7 +19,7 @@ from herdr import HerdrError
 from hub import Agent, Directory
 
 MANAGER = "manager"
-ITEM_TEXT = ("id", "kind", "initiative", "title", "about", "decide", "recommendation", "file")
+ITEM_TEXT = ("id", "kind", "initiative", "title", "about", "decide", "recommendation", "file", "created", "updated")
 ITEM_LISTS = ("options", "questions")
 
 
@@ -100,6 +100,16 @@ def card(item: dict[str, object]) -> dict[str, object]:
     # when approved is answered only in the Attention panel, where the call is shown.
     out["panel_only"] = bool(item.get("relay") or item.get("policy_request") or item.get("action"))
     return out
+
+
+def raised_at(item: dict[str, object]) -> str:
+    """When an item was raised (its `created`, else its `updated`): the order its card takes."""
+    return str(item.get("created") or item.get("updated") or "")
+
+
+def in_time(items: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Items oldest first, as their cards stand in a thread: the newest nearest the composer."""
+    return sorted(items, key=lambda i: (raised_at(i), str(i.get("id") or "")))
 
 
 def item_check(queue: Path, thread: Thread) -> Callable[[str], None]:

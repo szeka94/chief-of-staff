@@ -7,6 +7,7 @@ only the tool arguments and hub messages show.
 
 from __future__ import annotations
 
+import datetime
 import io
 import json
 import os
@@ -187,12 +188,13 @@ class Home(unittest.TestCase):
             "options": ["Raise", "Keep"],
         }
         attention.raise_item(
-            queue, {**fields, "key": "price-check"}, {"raised_by": "t1", "role": "manager", "session": MGR}
+            queue, {**fields, "key": "price-check"}, {"raised_by": "t1", "role": "manager", "session": MGR}, RAISED
         )
         attention.raise_item(
             queue,
             {**fields, "key": "discount", "title": "Discount mugs?"},
             {"raised_by": "t2", "role": "initiative-manager", "initiative": "shop", "session": SHOP},
+            RAISED,
         )
 
     def read_token(self, home: Path) -> str:
@@ -231,6 +233,9 @@ class Home(unittest.TestCase):
             f.writelines(json.dumps(r) + "\n" for r in rows)
 
 
+RAISED = datetime.datetime.fromisoformat("2026-11-30T10:00:00")  # local, as the Attention queue writes it
+
+
 def said(role: str, text: str, n: int, session: str = MGR, cwd: str = HOME_CWD) -> dict:
     return {
         "type": role,
@@ -262,12 +267,33 @@ class Read(Home):
                 "decide": "Raise it or keep it.",
                 "recommendation": "",
                 "file": "",
+                "created": "2026-11-30T10:00:00",
+                "updated": "2026-11-30T10:00:00",
                 "options": ["Raise", "Keep"],
                 "questions": [],
                 "relay": False,
                 "panel_only": False,
             },
         )
+
+    def test_cards_come_oldest_raised_first_whatever_was_updated_since(self) -> None:
+        queue = attention.queue_dir(self.home)
+        raiser = {"raised_by": "t1", "role": "manager", "session": MGR}
+        fields = {"kind": "decision", "about": "Mugs.", "decide": "Yes or no.", "options": ["Yes", "No"]}
+        for key, hour in (("later", 12), ("earlier", 9)):
+            attention.raise_item(queue, {**fields, "key": key, "title": key}, raiser, RAISED.replace(hour=hour))
+        # raised first of all, then updated last: it keeps its place
+        attention.raise_item(queue, {**fields, "key": "price-check", "title": "again"}, raiser, RAISED.replace(hour=13))
+        cards = self.read("manager")["attention"]
+        self.assertEqual(
+            [(i["id"], i["created"]) for i in cards],
+            [
+                ("manager.earlier", "2026-11-30T09:00:00"),
+                ("manager.price-check", "2026-11-30T10:00:00"),
+                ("manager.later", "2026-11-30T12:00:00"),
+            ],
+        )
+        self.assertEqual(cards[1]["updated"], "2026-11-30T13:00:00")
 
     def test_pi_record_gives_the_expected_events(self) -> None:
         full = self.read("shop")
