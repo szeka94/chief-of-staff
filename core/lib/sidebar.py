@@ -7,6 +7,9 @@ its status) and the top and foot rows. install-layout (core/bin/attention.py) ma
   the lists: the manager, its status, a click to its tab; Start manager when it has gone;
 - the `spaces` block drawn by our Initiatives list (core/herdr/initiatives): every space but the
   manager's, under the name "Initiatives", a ticket run's space under its initiative;
+- the Initiatives list's keys (its keys.json) merged into the owner's, under `layout:attention`:
+  next/previous space in the list's order, skipping the manager's space (a key already bound there
+  is left as it is);
 - the `agents` block taken out: what needs the owner comes through Attention instead (an agent
   stopped at a dialog in its terminal raises an item itself: core/lib/hubtools/relay.py).
 
@@ -19,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import manager_chip
+from herdr_keys import merge_keys
 
 NAME = "initiatives"  # the Initiatives list's mod (core/herdr/initiatives)
 SPACES = "spaces"  # Herdr's block of the spaces list (main.json)
@@ -28,8 +32,17 @@ MANAGER_PX = 66  # a heading and one row
 
 
 def link(home: Path, mods: Path) -> str:
-    """Link the Initiatives list's mod and reload it; what was done."""
-    return manager_chip.link_mod(home, mods, NAME)
+    """Link the Initiatives list's mod, reload it and merge its keys; what was done."""
+    done = manager_chip.link_mod(home, mods, NAME)
+    mod = home / "core" / "herdr" / NAME
+    if not (mods / NAME).is_symlink() or (mods / NAME).readlink() != mod:
+        return done                     # not our list there: its keys aren't ours to add either
+    keys = mods.parent / "keys.json"
+    try:
+        added = merge_keys(keys, mod / "keys.json")
+    except ValueError as e:
+        return f"{done}; {e}"
+    return f"{done}; added to {keys}: {', '.join(added)}" if added else done
 
 
 def _find(node: dict[str, Any], ident: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:

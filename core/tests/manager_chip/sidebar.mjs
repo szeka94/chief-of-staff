@@ -4,10 +4,10 @@
 //
 //   node sidebar.mjs
 import { register } from "node:module";
-import { world } from "./herdr.mjs";
+import { world, press } from "./herdr.mjs";
 
 register("./hooks.mjs", import.meta.url);
-const { default: Initiatives, arrange, initiatives } =
+const { default: Initiatives, arrange, initiatives, step } =
   await import(new URL("../../herdr/initiatives/main.js", import.meta.url).href);
 
 const errors = [];
@@ -56,7 +56,7 @@ const OWNERS = [
 
 async function begin(setup = {}) {
   Object.assign(world, { agents: [], terminals: [], files: { "/herdr/cos-home": "/cos\n" }, runs: [], execs: [],
-    overlays: [], spaces: SPACES, shared: {}, props: {},
+    overlays: [], commands: [], listening: [], spaces: SPACES, shared: {}, props: {},
     layout: { id: "root", children: [{ id: "sidebar", size: { px: 268 } }] },
     cli: () => ({ code: 1, stdout: "", stderr: "no cos" }) }, setup);
   const list = new Initiatives();
@@ -97,6 +97,22 @@ const SCENARIOS = {
   async arrange() {              // an orphan ticket space (its initiative's own space isn't open) stands alone
     const rows = arrange([SPACES[2], SPACES[3]], Object.fromEntries(OWNERS.map((o) => [o.id, o])));
     return rows.map((r) => [r.space.id, r.nested]);
+  },
+  async keys() {                 // next/prev in the list's order: shop is shown; the manager's space never comes
+    const shown = (id) => SPACES.map((s) => ({ ...s, active: s.id === id }));
+    const owners = Object.fromEntries(OWNERS.map((o) => [o.id, o]));
+    const go = (id, by, nested = false) => step(arrange(initiatives(shown(id), []), nested ? owners : {}), by);
+    const flat = { next: go("s1", 1), prev: go("s1", -1), lastNext: go("s4", 1), firstPrev: go("s1", -1) };
+    const fromManager = { next: go("s0", 1), prev: go("s0", -1) };
+    const nested = { next: go("s1", 1, true), nextNext: go("s3", 1, true), prev: go("s2", -1, true) };
+    const alone = step(arrange([{ id: "s1", name: "shop", active: true }]), 1);
+    const none = step([], 1);
+    const list = await begin({ spaces: shown("s0") });   // pressed in the window: from the manager's space
+    for (const c of ["next", "prev", "toggle"]) {
+      press(c);
+      await idle();
+    }
+    return { flat, fromManager, nested, alone, none, runs: world.runs };
   },
   async without() {
     return initiatives(SPACES, []).map((s) => s.id);

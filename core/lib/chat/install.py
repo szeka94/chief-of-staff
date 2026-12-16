@@ -17,7 +17,6 @@ Herdr's: its sections and keys are added, and a key the owner already uses is ne
 
 from __future__ import annotations
 
-import json
 import os
 import tempfile
 from pathlib import Path
@@ -25,6 +24,7 @@ from pathlib import Path
 import attention
 import instance
 from chat import owner, settings
+from herdr_keys import merge_keys
 
 MOD_FOLDER = Path("core/herdr/chat")
 MOD_NAME = "chat"
@@ -119,35 +119,6 @@ def _relink(link: Path, target: Path) -> None:
     link.unlink(missing_ok=True)
     link.parent.mkdir(parents=True, exist_ok=True)
     link.symlink_to(target)
-
-
-def merge_keys(keys: Path, extra: Path) -> list[str]:
-    """Add a mod's keys.json to Herdr's: its sections and keys, never replacing one already bound.
-
-    What was added ("section key"). Nothing when the mod has none; a keys.json that isn't JSON is
-    left alone (ValueError).
-    """
-    if not extra.is_file():
-        return []
-    wanted = json.loads(extra.read_text(encoding="utf-8"))
-    try:
-        have = json.loads(keys.read_text(encoding="utf-8")) if keys.is_file() else {}
-    except ValueError:
-        raise ValueError(f"{keys} isn't JSON: its keys were left alone") from None
-    added = []
-    for section, bindings in wanted.items():
-        table = have.setdefault(section, {})
-        if not isinstance(table, dict) or not isinstance(bindings, dict):
-            continue
-        for key, action in bindings.items():
-            if key not in table:
-                table[key] = action
-                added.append(f"{section} {key}")
-    if added:
-        tmp = keys.with_name(f".{keys.name}.tmp")
-        tmp.write_text(json.dumps(have, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        tmp.replace(keys)
-    return added
 
 
 def check(home: Path, herdr: Path) -> dict[str, object]:

@@ -15,6 +15,8 @@ export const world = {
   spaces: [],
   shared: {},                                      // shared(key)
   overlays: [],                                    // openOverlay(spec)
+  commands: [],                                    // key commands waiting for nextCommand()
+  listening: [],                                   // nextCommand() calls waiting for a key
 };
 
 const later = (value) => new Promise((resolve) => setTimeout(() => resolve(value), 0));
@@ -40,3 +42,12 @@ export const shared = (key) => world.shared[key];
 export const layoutOptions = () => ({});
 export const openOverlay = (spec) => { world.overlays.push(spec); return "o1"; };
 export const window = () => ({ platform: "linux", fullscreen: false });
+
+// Key commands: press(c) hands one to the mod's nextCommand(), as a key bound to `<mod>.<c>` would.
+export const nextCommand = () => (world.commands.length
+  ? later(world.commands.shift()) : new Promise((resolve) => world.listening.push(resolve)));
+export function press(command) {
+  const waiting = world.listening.shift();
+  if (waiting) waiting(command);
+  else world.commands.push(command);
+}

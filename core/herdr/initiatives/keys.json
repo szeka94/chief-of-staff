@@ -1,0 +1,10 @@
+{
+  "layout:attention": {
+    "ctrl-a shift-n": "initiatives.next",
+    "ctrl-a shift-p": "initiatives.prev",
+    "alt-shift-n": "initiatives.next",
+    "alt-shift-p": "initiatives.prev",
+    "ctrl-shift-pagedown": "initiatives.next",
+    "ctrl-shift-pageup": "initiatives.prev"
+  }
+}
