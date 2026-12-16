@@ -388,6 +388,8 @@ const SCENARIOS = {
   },
   async team() {},
   async "team-open"(v) { await press(v, "agent-text-e-2"); },
+  async notices() {},
+  async "notices-open"(v) { await press(v, "notice-e-1"); },
   async "real-say"(v) { await press(v, "thread-shop"); type(v, "Ship it\u0007 today"); await press(v, "chat-send"); },
 };
 
@@ -452,6 +454,15 @@ const VOICE_CLI = (stop = { text: "send it on Friday", seconds: 2.5, latency_ms:
       : ok({ spoken: true, whole: true }),
 });
 
+// Lines the harness wrote into the conversation, as `read` gives them: a background command that
+// ended (its details folded), a terminal that exited, an interruption, beside a compaction.
+const NOTICES_READ = { ...fixture("read-shop"), thread: "manager",
+  events: [{ id: "1", at: "", type: "notice", kind: "task", text: "Background command finished: Apply the fix (exit 0)",
+    detail: "Status: completed\nTask: b1x\nOutput file: /srv/tasks/b1x.output" },
+  { id: "2", at: "", type: "notice", kind: "terminal", text: "Terminal t7 exited (exit 0)" },
+  { id: "3", at: "", type: "notice", kind: "interrupt", text: "Interrupted" },
+  { id: "4", at: "", type: "notice", text: "The conversation was compacted." }] };
+
 const SETUP = {
   voice: { replies: VOICE_CLI() },
   "voice-send": { replies: VOICE_CLI({ text: "send it on Friday", seconds: 2.5, latency_ms: 1240, send: true }) },
@@ -462,6 +473,8 @@ const SETUP = {
   "voice-failed": { replies: VOICE_CLI({ error: "OpenAI's API is down (HTTP 503): try again in a moment" }) },
   "read-aloud": { replies: VOICE_CLI() },
   team: { replies: { read: () => ok(TEAM_READ) } },
+  notices: { replies: { read: () => ok(NOTICES_READ) } },
+  "notices-open": { replies: { read: () => ok(NOTICES_READ) } },
   hidden: { readToken: false, replies: { read: () => ok({ ...fixture("read-shop"), thread: "manager", detail: "none", session: "", cursor: "",
     folder: "", events: [], attention: [] }) } },
   relay: { replies: { read: () => ok(RELAY_READ), "attention list": RELAY_LIST } },
