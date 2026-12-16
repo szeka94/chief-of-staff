@@ -11,7 +11,7 @@ import json
 import re
 import uuid
 
-from chat.voice import KEY, VoiceError
+from chat.voice import KEY, KeyRefusedError, VoiceError
 
 HOST = "api.openai.com"
 TRANSCRIBE = "/v1/audio/transcriptions"
@@ -35,7 +35,7 @@ def scrub(text: str, limit: int = 200) -> str:
 def refused(status: int, body: bytes) -> VoiceError:
     """What a refusal means, in plain words."""
     if status in KEY_REFUSED:
-        return VoiceError(f"OpenAI refused the voice key (HTTP {status}): check {KEY} in your secrets manager")
+        return KeyRefusedError(f"OpenAI refused the voice key (HTTP {status}): check {KEY} in your secrets manager")
     if status == TOO_MANY:
         return VoiceError("OpenAI says too many requests, or the key's account is out of credit (HTTP 429)")
     if status >= SERVER:

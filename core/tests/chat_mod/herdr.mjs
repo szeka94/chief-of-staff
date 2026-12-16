@@ -35,7 +35,9 @@ export function exec(cmd, args = []) {
     [stdin, program] = args.slice(2, 4);
     argv = args.slice(4);
   }
-  if (program !== "python3") {
+  const python = program === "python3" || /\/python3?[0-9.]*$/.test(program);
+  if (python) (world.interpreters ??= []).push(program);
+  if (!python) {
     world.calls.push([program, ...argv]);
     return later({ code: 0, stdout: "", stderr: "" });
   }

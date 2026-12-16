@@ -25,3 +25,7 @@ SPEAK_MAX = 600  # characters: longer replies are not read aloud
 
 class VoiceError(RuntimeError):
     """Something the owner should read, in plain words: never a key, never what was said."""
+
+
+class KeyRefusedError(VoiceError):
+    """OpenAI refused the key: it is fetched again next time."""

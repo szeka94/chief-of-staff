@@ -304,6 +304,8 @@ export class Live {
     if (!slow) return;
     cx.spawn(async (cx) => {
       try { await this.loadThreads(); } catch (e) { if (e.plain) this.problem = e.message; }   // else: the list as it was
+      // The settings again, so [chat] voice and voice_send apply without reloading the window.
+      try { const v = await this.chat(["version", "--json"]); if (v.version === VERSION) this.mic.configure(v.voice); } catch { /* as they were */ }
       cx.notify();
     });
     if (!this.queue.watching) this.loadInbox(cx);
@@ -312,12 +314,13 @@ export class Live {
 
   // --- the CLIs ------------------------------------------------------------------------------------
 
-  async call(cli, args) {
-    return parsed(await exec("python3", [cli, ...args], { timeout: 60000 }));
+  async call(cli, args, python = "python3") {
+    return parsed(await exec(python, [cli, ...args], { timeout: 60000 }));
   }
 
-  chat(args) {
-    return this.call(`${this.home}/core/bin/chat.py`, ["--home", this.home, ...args]);
+  // `python`: the interpreter to run it with (voice passes the CLI's own, for speed).
+  chat(args, python) {
+    return this.call(`${this.home}/core/bin/chat.py`, ["--home", this.home, ...args], python);
   }
 
   attention(args) {
@@ -583,11 +586,11 @@ export class Live {
   hint() {
     const th = this.thread();
     return th ? `Enter sends to ${th.title}: typed into its terminal as your message · Shift+Enter: new line`
-      + (this.mic.on ? " · Alt+V: talk" : "") : null;
+      + (this.mic.on ? " · Ctrl+I: talk" : "") : null;
   }
 
   // Voice (voice.js): the same calls the scripted source answers, so the view drives both alike.
-  get voice() { return this.mic.state; }
+  get voice() { return this.mic.shown; }
   voiceOn() { return this.mic.on; }
   startVoice(cx) { this.mic.start(cx); }
   endVoice(send, cx) { this.mic.stop(send, cx); }
