@@ -57,9 +57,32 @@ class Home(unittest.TestCase):
 
 
 class Install(Home):
+    def test_the_viewer_and_the_view_header_are_linked_and_their_keys_added_never_replacing_one(self) -> None:
+        for name in ("doc", "space-view"):
+            (self.home / "core" / "herdr" / name).mkdir(parents=True)
+        (self.home / "core/herdr/space-view/keys.json").write_text(
+            '{"layout:attention": {"ctrl-`": "space-view.toggle", "ctrl-k": "space-view.chat"}}', encoding="utf-8")
+        keys = self.herdr / "keys.json"
+        keys.write_text('{"global": {"ctrl-`": "mod.open:chat-toggle"}, "layout:attention": {"ctrl-k": "mine"}}',
+                        encoding="utf-8")
+        done = install.install(self.home, self.herdr)
+        self.assertEqual((self.herdr / "mods/doc").readlink(), self.home / "core/herdr/doc")
+        self.assertEqual((self.herdr / "mods/space-view").readlink(), self.home / "core/herdr/space-view")
+        self.assertIn(f"{keys}: layout:attention ctrl-`", done["also"])
+        self.assertEqual(json.loads(keys.read_text(encoding="utf-8")), {
+            "global": {"ctrl-`": "mod.open:chat-toggle"},
+            "layout:attention": {"ctrl-k": "mine", "ctrl-`": "space-view.toggle"}})
+        self.assertEqual(install.install(self.home, self.herdr)["also"], [])     # again: nothing to do
+
+    def test_a_viewer_link_to_something_else_stops_it_before_anything_is_written(self) -> None:
+        (self.home / "core/herdr/doc").mkdir(parents=True)
+        (self.herdr / "mods").mkdir()
+        (self.herdr / "mods/doc").symlink_to(self.root)
+        self.refused("links to .*, not this mod")
+
     def test_it_links_the_mod_writes_the_pointer_and_makes_the_tokens(self) -> None:
         done = install.install(self.home, self.herdr)
-        self.assertEqual(done, {"link": str(self.link), "target": str(self.mod), "changed": True})
+        self.assertEqual(done, {"link": str(self.link), "target": str(self.mod), "changed": True, "also": []})
         self.assertEqual(self.link.readlink(), self.mod)
         self.assertEqual(self.pointer.read_text(encoding="utf-8"), f"{self.home}\n")
         self.assertTrue(self.token.is_file())
@@ -209,9 +232,8 @@ class Command(Home):
         code, said = self.chat("install-mod", "--check", "--json")
         self.assertEqual((code, json.loads(said)["ok"]), (1, False))
         code, said = self.chat("install-mod", "--json")
-        self.assertEqual(
-            (code, json.loads(said)), (0, {"link": str(self.link), "target": str(self.mod), "changed": True})
-        )
+        linked = {"link": str(self.link), "target": str(self.mod), "changed": True, "also": []}
+        self.assertEqual((code, json.loads(said)), (0, linked))
         self.assertEqual(self.chat("install-mod"), (0, f"already linked {self.link} -> {self.mod}; reloaded\n"))
         code, said = self.chat("install-mod", "--check")
         self.assertEqual((code, said), (0, f"link:     {self.link} -> {self.mod}\nchat:     on\n"))

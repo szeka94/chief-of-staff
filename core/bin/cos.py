@@ -49,9 +49,9 @@ import initiative as ini_lib  # noqa: E402
 import instance  # noqa: E402
 import paths
 import place
+import views
 import watch  # noqa: E402
 import winddown
-from chat import dock as chat_dock
 from checks import _discovery
 from commands import _discovery as command_discovery
 from herdr import Herdr, HerdrError, Snapshot, clean_env, pass_channels_warning  # noqa: E402
@@ -78,6 +78,15 @@ RESUMED = ("cos restart: this session was closed and opened again on the same co
 RESUMED_PLAIN = "cos restart: this session was closed and opened again on the same conversation. Carry on."
 MANAGER_TASK = "Load the session-start skill and follow it."     # as bin/manager starts it
 RUNNING, STOPPED, UNKNOWN = "running", "stopped", "unknown"
+
+
+def not_running(label: str, part: Part, *, pi: bool) -> str:
+    """What a start says when the tab opened but its program never ran: a manager's builds no views."""
+    program = "pi" if pi else "its program"
+    views_not_built = ("; the views were not built (cos views --build once it runs)"
+                       if part.name == ini_lib.MANAGER else "")
+    return (f"{label}: tab {part.tab} opened, but {program} isn't running "
+            f"after {TAB_TIMEOUT} s (look at the tab){views_not_built}")
 
 
 class Cos:
@@ -372,9 +381,7 @@ class Cos:
                                  for t in snap.live_terminals(tab)):
                     break
             if self.clock() >= deadline:
-                program = "pi" if pi else "its program"
-                self.say(f"{label}: tab {part.tab} opened, but {program} isn't running "
-                         f"after {TAB_TIMEOUT} s (look at the tab)")
+                self.say(not_running(label, part, pi=pi))
                 return False
             self.sleep(self.poll)
         if not pi and hub.CHANNELS in spec["argv"]:           # pass Claude Code's channel warning
@@ -386,18 +393,16 @@ class Cos:
             self.keep_first(ini, tab["id"], label)
         self.say(f"{label}: running (tab {part.tab})")
         if part.name == ini_lib.MANAGER:
-            self.dock_chat(ini, label)
+            self.build_views(label)
         return True
 
-    def dock_chat(self, ini: Initiative, label: str) -> None:
-        """Its chat docked in its space, when chat is on: a tab beside its own, or a pane in it
-        (manager.toml [chat] dock; docs/design/chat.md). A failure is said and changes nothing else:
-        the agent runs either way."""
-        try:
-            if chat_dock.dock(self.home, self.herdr, chat_dock.thread_of(ini.name)):
-                self.say(f"{label}: its chat is docked")
-        except (OSError, ValueError, HerdrError) as exc:
-            self.say(f"{label}: its chat was not docked: {exc}")
+    def build_views(self, label: str) -> None:
+        """Every space's view in Herdr's views layout, once its manager's tab runs (docs/design/views.md).
+
+        Herdr follows the rewritten file by itself; a failure is said, and the agent runs either way.
+        """
+        for line in views.build_said(self.home, attention.herdr_home())[0]:
+            self.say(f"{label}: views: {line}")
 
     def twin_space(self, ini: Initiative, snap: Snapshot) -> Optional[dict]:
         """A space open on the initiative's folder under another name: most likely a stack CLI
@@ -799,7 +804,27 @@ class Cos:
             self.say(f"{n}: {len(ini.problems)} problem(s) in {ini.path}:")
             for p in ini.problems:
                 self.say(f"  - {p}")
-        return 1 if bad else 0
+        return 1 if bad + self.check_views() else 0
+
+    def check_views(self) -> int:
+        """Say what each space's [view] shows (core/lib/views/), or what is wrong; 1 when something is."""
+        said, ok = views.summary(self.home, attention.herdr_home())
+        for line in said:
+            self.say(line)
+        return 0 if ok else 1
+
+    def show_views(self, *, build: bool = False) -> int:
+        """Say what each space's view shows; with `build`, put the views in Herdr's layout now.
+
+        1 when a view or the layout has a problem.
+        """
+        bad = self.check_views()
+        if not build:
+            return bad
+        said, built = views.build_said(self.home, attention.herdr_home())
+        for line in said or (["views: the layout is up to date"] if built else []):
+            self.say(line)
+        return 1 if bad or not built else 0
 
     # --- new -------------------------------------------------------------------------------
 
@@ -932,6 +957,8 @@ def main(argv=None) -> int:
     p.add_argument("--folder", help="the initiative's own folder (default: none, its notes folder)")
     p = sub.add_parser("check", help="validate initiative.toml (every initiative's when no name)")
     p.add_argument("initiative", nargs="?")
+    p = sub.add_parser("views", help="what each space's [view] shows (docs/design/views.md)")
+    p.add_argument("--build", action="store_true", help="put every view in Herdr's views layout now")
     command_discovery.register(CODE / "core" / "lib" / "commands", import_module, sub.add_parser)
     args = ap.parse_args(argv)
     home = paths.home(explicit=getattr(args, "home", None) or HOME, called=__file__)
@@ -956,7 +983,7 @@ def _run_builtin(ap: argparse.ArgumentParser, args: argparse.Namespace, home: Pa
         return cos.status(args.initiative)
     if args.cmd == "new":
         return cos.new(args.initiative, args.folder)
-    return cos.check(args.initiative)
+    return cos.show_views(build=args.build) if args.cmd == "views" else cos.check(args.initiative)
 
 
 if __name__ == "__main__":

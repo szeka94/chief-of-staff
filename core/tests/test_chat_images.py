@@ -20,6 +20,7 @@ from chat.timeline import Timeline
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 32
 WAYLAND = {"WAYLAND_DISPLAY": "wayland-0"}
+NOW = time.time()
 
 
 def clipboard(types: str, data: bytes):
@@ -46,7 +47,7 @@ class Images(unittest.TestCase):
 
     def test_the_clipboards_image_is_kept_under_herdrs_cache(self) -> None:
         run, calls = clipboard("text/html\nimage/png\n", PNG)
-        path = images.clip(self.herdr, run=run, env=WAYLAND, platform="linux")
+        path = images.clip(self.herdr, run=run, env=WAYLAND, now=NOW, platform="linux")
         self.assertEqual(path.parent, self.herdr / "cache" / "chat")
         self.assertEqual((path.suffix, path.read_bytes()), (".png", PNG))
         self.assertEqual(calls[-1], ["wl-paste", "--no-newline", "--type", "image/png"])
@@ -54,24 +55,24 @@ class Images(unittest.TestCase):
     def test_no_image_or_no_tool_says_so_and_keeps_nothing(self) -> None:
         run, _ = clipboard("text/plain\n", b"hello")
         with self.assertRaisesRegex(ValueError, "the clipboard holds no image"):
-            images.clip(self.herdr, run=run, env=WAYLAND, platform="linux")
+            images.clip(self.herdr, run=run, env=WAYLAND, now=NOW, platform="linux")
         with self.assertRaisesRegex(ValueError, "install wl-clipboard"):
-            images.clip(self.herdr, run=run, env={}, platform="linux")
+            images.clip(self.herdr, run=run, env={}, now=NOW, platform="linux")
         self.assertFalse((self.herdr / "cache").exists())
 
     def test_an_image_over_the_limit_is_refused(self) -> None:
         run, _ = clipboard("image/png", b"x" * (images.MAX_BYTES + 1))
         with self.assertRaisesRegex(ValueError, "at most 5 MB"):
-            images.clip(self.herdr, run=run, env=WAYLAND, platform="linux")
+            images.clip(self.herdr, run=run, env=WAYLAND, now=NOW, platform="linux")
 
     def test_a_dropped_image_is_copied_and_anything_else_refused(self) -> None:
         src = self.herdr.parent / "shot.JPEG"
         src.write_bytes(b"jpeg")
-        kept = images.add(self.herdr, src)
+        kept = images.add(self.herdr, src, now=NOW)
         self.assertEqual((kept.parent, kept.suffix, kept.read_bytes()), (images.folder(self.herdr), ".jpg", b"jpeg"))
         (self.herdr.parent / "notes.txt").write_text("x", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "not an image"):
-            images.add(self.herdr, self.herdr.parent / "notes.txt")
+            images.add(self.herdr, self.herdr.parent / "notes.txt", now=NOW)
 
     def test_old_images_go_when_another_is_kept(self) -> None:
         where = images.folder(self.herdr)
@@ -83,13 +84,13 @@ class Images(unittest.TestCase):
         os.utime(old, (past, past))
         os.utime(other, (past, past))
         run, _ = clipboard("image/png", PNG)
-        images.clip(self.herdr, run=run, env=WAYLAND, platform="linux")
+        images.clip(self.herdr, run=run, env=WAYLAND, now=NOW, platform="linux")
         self.assertFalse(old.exists())
         self.assertTrue(other.exists())
 
     def test_only_the_windows_own_images_may_be_sent(self) -> None:
         run, _ = clipboard("image/png", PNG)
-        kept = images.clip(self.herdr, run=run, env=WAYLAND, platform="linux")
+        kept = images.clip(self.herdr, run=run, env=WAYLAND, now=NOW, platform="linux")
         self.assertEqual(images.checked(self.herdr, [str(kept)]), [str(kept)])
         elsewhere = self.herdr.parent / "x.png"
         elsewhere.write_bytes(PNG)

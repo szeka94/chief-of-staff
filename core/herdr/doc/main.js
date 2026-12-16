@@ -1,5 +1,5 @@
 // Doc: one file, shown the way a person reads it, in a pane. Markdown rendered (YAML front matter
-// shown dimmed above it), a PDF's pages, an image, any other text in monospace. Props {path}.
+// shown dimmed above it), a PDF's pages, an image, any other text in monospace. Props {path}, or {follow: "space-view"}: the file the shown space's viewer shows (core/herdr/space-view).
 // The chat opens it beside itself (blocks.js viewFile: pane.split {direction: "right", mod: "doc",
 // props: {path}, pane: <the chat's pane>}); the X in its header closes its pane.
 //
@@ -10,7 +10,7 @@
 // 30 days are removed when another is made. Nothing runs or opens the file: it is only read.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
-import { props, theme, exec, run, panes, focused, checking, settings, appHome, readTextFile } from "herdr";
+import { props, theme, exec, run, panes, focused, checking, settings, appHome, readTextFile, shared } from "herdr";
 
 const DPI = 110;            // sharp enough at a typical width, small enough to render fast
 const MAX_PAGES = 60;       // a longer PDF shows its first pages and says so
@@ -18,6 +18,7 @@ const MAX_TEXT = 200000;    // characters of text shown; a longer file says it w
 const PAD = 16;
 const READ = 880;           // the widest a column of text gets, so a wide pane still reads well
 const ICONS = "mods/doc/icons";
+const SHOWN = "space-view.shown";   // core/herdr/space-view: {space, path} of the overlay on screen
 const PDF = /\.pdf$/i;
 const IMAGE = /\.(png|jpe?g|gif|webp|bmp|svg)$/i;
 const MARKDOWN = /\.(md|markdown|mdx)$/i;
@@ -94,23 +95,35 @@ function fenced(text, lang = "") {
 export default class Doc extends View {
   init(_props, cx) {
     const p = props() || {};
-    this.path = typeof p.path === "string" ? p.path : "";
+    // Following the space view's header (core/herdr/space-view): the file the shown space has on top,
+    // changing as it does, and the X closes the overlay instead of a pane.
+    this.follow = p.follow === "space-view";
+    this.width = 0;
+    // pane.split focuses the new pane, so the focused doc pane at start is this copy's own.
+    this.pane = this.follow ? null : panes().find((q) => q.mod === "doc" && q.focused)?.pane || null;
+    this.load(this.follow ? "" : typeof p.path === "string" ? p.path : "", cx);
+  }
+
+  load(path, cx) {
+    this.path = path;
     this.name = this.path.split("/").pop() || "File";
     this.kind = PDF.test(this.path) ? "pdf" : IMAGE.test(this.path) ? "image" : MARKDOWN.test(this.path) ? "markdown" : "text";
     this.doc = null;            // pdf/image: {title, pages, images}; text: {text, front, cut}
-    this.error = this.path ? null : "No file given (props.path).";
-    this.width = 0;
-    // pane.split focuses the new pane, so the focused doc pane at start is this copy's own.
-    this.pane = panes().find((q) => q.mod === "doc" && q.focused)?.pane || null;
+    this.error = this.path ? null : this.follow ? "Nothing is shown here." : "No file given (props.path).";
     // Element state (scroll offset, text selection) is keyed by id: a new viewer starts at the top.
     this.key = `doc-${this.pane || Date.now()}`;
     if (checking() || !this.path) return;
+    const want = this.path;
     cx.spawn(async (cx) => {
+      let doc = null, error = null;
       try {
-        this.doc = this.kind === "pdf" || this.kind === "image" ? await this.cached() : await this.text();
+        doc = this.kind === "pdf" || this.kind === "image" ? await this.cached() : await this.text();
       } catch (e) {
-        this.error = `Couldn't show it: ${String(e?.message ?? e)}`;
+        error = `Couldn't show it: ${String(e?.message ?? e)}`;
       }
+      if (this.path !== want) return;      // another file came on top meanwhile
+      this.doc = doc;
+      this.error = error;
       cx.notify();
     });
   }
@@ -138,6 +151,7 @@ export default class Doc extends View {
   }
 
   close() {
+    if (this.follow) return run("space-view.close");
     // A mod pane isn't told its own id: the one it started in, else the focused or only doc pane here.
     const all = panes().filter((q) => q.mod === "doc");
     const inTab = all.filter((q) => q.tab === focused()?.tab);
@@ -208,13 +222,17 @@ export default class Doc extends View {
       .child(this.kind === "pdf" || this.kind === "image" ? this.pictures(t) : this.words(t));
   }
 
-  render() {
+  render(cx) {
     const t = theme();
+    if (this.follow) {
+      const shown = shared(SHOWN)?.path || "";
+      if (shown !== this.path) this.load(shown, cx);
+    }
     return v_flex().id("doc").size_full().min_h(0).bg(t.background).text_color(t.foreground)
       .on_size_change((size, cx) => {
         if (Math.round(size.width) !== Math.round(this.width)) { this.width = size.width; cx.notify(); }
       })
-      .child(this.header(t))
+      .when(!this.follow, (el) => el.child(this.header(t)))   // in a view, the row over it is the header
       .child(this.body(t));
   }
 }

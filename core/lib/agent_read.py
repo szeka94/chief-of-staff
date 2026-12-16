@@ -35,7 +35,7 @@ def record_path(home: Path, app: str, cwd: str, session: str) -> Optional[Path]:
     if app == "claude-code":
         # Claude replaces punctuation (including path separators and underscores) with dashes, and
         # keys the folder by the real path: a cwd reached through a symlink is stored under its target.
-        path = None
+        path: Path | None = None
         for folder in dict.fromkeys((cwd, os.path.realpath(cwd))):
             key = re.sub(r"[^a-zA-Z0-9-]", "-", folder)
             path = home / ".claude" / "projects" / key / f"{session}.jsonl"
@@ -43,15 +43,15 @@ def record_path(home: Path, app: str, cwd: str, session: str) -> Optional[Path]:
                 break
     elif app == "pi":
         key = "--" + re.sub(r"[/\\:]", "-", cwd[1:]) + "--"
-        folder = home / ".pi" / "agent" / "sessions" / key
-        matches = list(folder.glob(f"*_{session}.jsonl"))
+        store = home / ".pi" / "agent" / "sessions" / key
+        matches = list(store.glob(f"*_{session}.jsonl"))
         if len(matches) != 1:
             return None
         path = matches[0]
     else:
         return None
     # Don't follow a link to another session (or to a file outside the harness store).
-    return path if path.resolve() == path and path.is_file() else None
+    return path if path is not None and path.resolve() == path and path.is_file() else None
 
 
 def records(path: Path) -> Iterator[dict]:

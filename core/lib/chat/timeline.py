@@ -385,7 +385,7 @@ class Timeline:
         if isinstance(message, dict):
             title = str(message.get("type") or "").replace("_", " ")
         else:
-            title = args.get("summary") or (message.strip().partition("\n")[0] if isinstance(message, str) else "")
+            title = str(args.get("summary") or (message.strip().partition("\n")[0] if isinstance(message, str) else ""))
         self.add(
             "hub_out",
             call=call,

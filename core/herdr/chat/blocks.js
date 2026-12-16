@@ -269,7 +269,11 @@ export function file(v, b, t, key) {
 // A file shown by the doc mod (core/herdr/doc) in a split to the right of this chat's own pane, in the
 // tab shown (never a pane focused elsewhere): markdown rendered, a PDF's pages, an image, other text
 // as written. One viewer per tab: the next View replaces it. It only reads the file.
-export function viewFile(path) {
+// Show a file to the owner. The chat face of a space's view (core/herdr/space-view, props {face: true})
+// puts it in that view's viewer, beside the slot (`chat.py view --overlay`); elsewhere it opens in the
+// viewer split beside the chat, replacing the one in that tab.
+export function viewFile(path, v) {
+  if (v?.face && v.source?.overlay) return v.source.overlay(path);
   const tab = focused()?.tab;
   if (!tab) return;
   const here = panes().filter((p) => p.tab === tab);
@@ -284,11 +288,11 @@ function pathFile(v, b, t, key) {
   const row = h_flex().p(12).gap(12).items_center()
     .child(div().flex_none().size(36).rounded(8).bg(t.hover).flex().items_center().justify_center()
       .text_color(t.accent).child(icon("file", 18)))
-    .child(v_flex().id(`${key}-name`).flex_1().min_w(0).cursor_pointer().on_click(() => viewFile(b.path))
+    .child(v_flex().id(`${key}-name`).flex_1().min_w(0).cursor_pointer().on_click(() => viewFile(b.path, v))
       .child(div().truncate().text_size(13).font_medium().hover((s) => s.text_color(t.accent)).child(name))
       .when(Boolean(b.note), (el) => el.child(div().text_size(12).text_color(t.muted).child(b.note)))
       .child(div().truncate().font_family(mono()).text_size(11).text_color(t.dim).child(b.path)))
-    .child(button(t, `${key}-view`, "View", "file", () => viewFile(b.path), true))
+    .child(button(t, `${key}-view`, "View", "file", () => viewFile(b.path, v), true))
     .child(button(t, `${key}-copy`, b.copied ? "Copied" : "Copy path", b.copied ? "check" : "copy", (cx) => v.copy(b, cx)))
     .child(button(t, `${key}-folder`, "Open folder", "file", () => v.openFolder(b.path)));
   return card(t).child(row);
@@ -378,7 +382,7 @@ export function decision(v, b, t, key) {
     .when(Boolean(b.recommendation), (el) => el.child(div().text_size(12).text_color(t.dim)
       .child(`Recommended: ${b.recommendation}`)))
     .when(Boolean(b.file), (el) => el.child(h_flex().id(`${key}-file`).gap(7).items_center().cursor_pointer()
-      .text_size(12).text_color(t.muted).hover((s) => s.text_color(t.accent)).on_click(() => viewFile(b.file))
+      .text_size(12).text_color(t.muted).hover((s) => s.text_color(t.accent)).on_click(() => viewFile(b.file, v))
       .child(icon("file", 13)).child(div().truncate().font_family(mono()).child(b.file))
       .child(div().flex_none().text_color(t.accent).child("View"))));
   if (b.answered) {

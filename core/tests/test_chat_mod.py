@@ -560,9 +560,19 @@ class Window(unittest.TestCase):
         self.assertEqual(out["runs"], [["tab.select", {"id": "tab-shop"}]])
         self.assertEqual([c[3] for c in out["calls"]], ["read"])
 
-    def test_docked_as_a_pane_its_terminal_button_zooms_the_terminal_in_the_same_tab(self) -> None:
-        out = self.scenario("docked-pane")
-        self.assertEqual(out["runs"], [["pane.zoom", {"pane": "p-t2b4"}]])
+    def test_in_a_view_the_row_over_it_is_its_header_and_its_team_button_opens_the_panel(self) -> None:
+        out = self.scenario("face")
+        self.assertNotIn("chat-terminal", out["ids"])
+        self.assertNotIn("chat-team", out["ids"])
+        self.assertIn("team-close", out["ids"])  # the panel, opened by the team button over the chat
+        self.assertEqual(out["runs"], [])
+
+    def test_in_a_view_a_file_goes_in_the_views_viewer_and_no_pane_is_split(self) -> None:
+        out = self.scenario("face-file")
+        self.assertEqual(out["runs"], [])
+        self.assertEqual([c for c in out["calls"] if c[3] == "view"], [
+            chat("view", "/srv/reports/weekly.md", "--thread", "manager", "--overlay", "--json"),
+            chat("view", "/srv/shop/PLAN.md", "--thread", "manager", "--overlay", "--json")])
 
     def test_docked_it_shows_its_own_thread_and_opens_its_terminal(self) -> None:
         out = self.scenario("docked")

@@ -355,44 +355,35 @@ two sources. `live.js` is the CLI above. `demo.js` is the scripted source the de
 to send says "Demo: nothing was sent."
 
 The home is the one Herdr's `cos-home` file names; with none, the live source says so and stops.
-## Where it shows: docked, a tab per thread
+## Where it shows: in the space's view, or docked by hand
 
-The live chat is the main surface, not a floating window. Each thread's space has a tab named
-`chat` whose only pane is the mod, with props `{"thread": "<id>"}` (Herdr's `tab.new {mod, props}`).
-It sits right after the agent's own tab, and the agent's terminal stays in that tab, one click
-away for prompts and dialogs. `core/lib/chat/dock.py` makes it, and `chat.py dock <thread>
-[--focus]` runs it:
+The live chat is the main surface, not a floating window. With chat on, each thread's space shows
+it in its view (below, and docs/design/views.md); starts build the views and no longer dock it.
 
-- `bin/manager` docks the manager's chat and shows it (`--focus`), both when it starts the manager
-  and when it finds the manager already running.
-- `cos` docks an initiative manager's chat each time it starts or restarts one (`start_tab`), so
-  a thread started after the window opened gets its tab too. The tab does not take the screen.
-- Docking again finds the tab by its name, so it is made once per space. With chat off it does
-  nothing. A failure is said, and the agent runs either way.
-- `cos stop` of some parts keeps the chat tab while the initiative manager stays. Stopping the
-  initiative manager sweeps the tab with the space's other leftovers.
+Docked by hand (`chat.py dock <thread> [--focus]`, `core/lib/chat/dock.py`), a thread's space has
+a tab named `chat` whose only pane is the mod, with props `{"thread": "<id>"}` (Herdr's `tab.new
+{mod, props}`), right after the agent's own tab; the agent's terminal stays in that tab. Docking
+again finds the tab by its name. `cos stop` of some parts keeps the chat tab while the initiative
+manager stays; stopping the initiative manager sweeps it with the space's other leftovers.
 
 Docked, the view shows its own thread only: no thread list. **Open terminal** in its header runs
 `tab.select` on the thread's `tab_id`. Picking another thread (an inbox item) selects that
 thread's own chat tab, or its agent's tab when it has none, and leaves this one as it is. Without
 a `thread` prop the view lists every thread, as before.
 
-**Docked as a pane** (`[chat] dock = "pane"` in manager.toml, the default; `"tab"` docks the chat as a tab of its own): the space shows one
-tab for the agent and what shows is the chat. `dock` splits the agent's terminal pane with the chat
-mod and zooms the chat pane over it (`pane.split {mod}`, `pane.zoom`), then closes the space's old
-chat tab (a tab named `chat` with no terminal). Claude Code keeps running in the hidden pane. The
-chat's terminal button (and the banner's Open terminal) zoom the terminal pane instead of selecting
-a tab; the chat-toggle mod (`mod.open chat-toggle`, the owner's key) zooms one or the other, and from
-another tab of the space selects the agent's tab with the chat in front. Herdr keeps the zoom per
-screen (view.json); a new pane in the tab (Attention's discussion, the file viewer) ends it, and
-`pane.focus` on the terminal (an agent needing the owner, from Attention) zooms the terminal. A
-restart makes a new agent tab, and its start docks again. `chat.py dock <thread> --mode pane|tab`
-overrides the setting once. `Herdr.panes(tab)` reads a tab's panes, mod panes too, from the core's
-layout document (`herdr-app ls` lists only terminals).
+**In a view** (docs/design/views.md): a space with a view shows its chat as the slot's chat face, a
+layout block with props `{"thread": "<id>", "face": true}`. It draws no header of its own: the row
+over it (core/herdr/space-view) has the agent's name, its status, [Chat | Terminal] and the team
+button, which opens the chat's panel through the shared `space-view.team`. A file it shows (View, an
+image) goes in the view's viewer, beside the slot (`chat.py view --overlay`), instead of splitting a
+pane. `chat.py dock <thread> --undock` takes away what an earlier release docked: the chat tab, and a
+chat pane zoomed over the agent's terminal. `Herdr.panes(tab)` reads a tab's panes, mod panes too,
+from the core's layout document (`herdr-app ls` lists only terminals).
 
-Why a tab and not a pane in the agent's tab (the default): Attention opens discussion panes beside an agent's
-terminal and moves terminals between tabs. A chat pane zoomed over the terminal would hide those,
-and a restart closes and reopens the agent's tab. A tab of its own stays out of both.
+Why not a pane in the agent's tab: Attention opens discussion panes beside an agent's terminal and
+moves terminals between tabs. A chat pane zoomed over the terminal would hide those, and a restart
+closes and reopens the agent's tab. The slot holds the chat beside Herdr's drawing of the tab, so it
+stays out of both, and the agent's tab keeps one pane, its terminal.
 
 There is no palette entry and no `mod.open` window: `mod.json` declares neither. The demo tour's
 **Chat (demo)** button still opens the scripted one as a window through `openOverlay`, with its
