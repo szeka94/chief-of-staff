@@ -9,6 +9,8 @@ A restart or a compaction must lose nothing: everything you need is in the recor
 before you say anything about the state of things.
 
 If the hub's instructions say it is watching signals, skip the steps below that arm or check the watch.
+When they say it delivers or queues signals from the bus, `BUS.md` beside this file says what
+replaces them.
 
 ## A new session
 

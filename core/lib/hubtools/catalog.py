@@ -21,6 +21,8 @@ ORDER = (
     "herdr_shot",
     "read_messages",
     "resolve",
+    "signals",
+    "journal",
     "status",
     "start",
     "stop",

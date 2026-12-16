@@ -23,6 +23,7 @@ CHANGED: list[str] = [
     "check",  # H8 (absent in log)
     "stop", "ready_to_stop",  # L1 (opt-in)
     "herdr_space", "herdr_open", "herdr_arrange", "herdr_close", "herdr_shot",  # own-space Herdr tools (managers)
+    "journal",  # new: the manager's and initiative managers' journal line
 ]
 
 

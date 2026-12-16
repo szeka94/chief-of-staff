@@ -69,6 +69,8 @@ run  = "shop --local --gui --no-apps --no-attach"
 up   = "ss -ltnH 'sport = :8080' | grep -q ."     # exit 0 = running
 stop = "shop stop"
 wait = 180                                        # seconds `up` may take after `run`; default 60
+health = "shop health"                            # read-only check for the hub's status with health
+logs = "shop logs --tail 50"                      # read-only; prints its recent log lines
 
 # A command part without `up`: it runs in a tab of its own, and the tab is the process.
 [parts.worker]
@@ -115,6 +117,8 @@ relative paths are from this notes folder, as for `folder`. `cos check` says whe
 | `up` | a shell check, exit 0 = running. With it, cos runs `run` in the foreground and then waits up to `wait` s for `up`. Without it, `run` goes in a tab named after the part, and the tab's terminal being live is "running" | — |
 | `stop` | the command that stops it (with `up`); without `up`, stop closes the tab | — |
 | `wait` | seconds `up` may take to pass after `run` (default 60) | — |
+| `health` | a read-only check the hub's `status` runs with `health`: exit 0 = healthy, its last line is shown. Never run by `cos run` or the up wait | — |
+| `logs` | a read-only command printing the part's recent log lines; `status` with `health` shows the last of them and counts error lines. Without it, a part in a tab shows the end of its tab | — |
 | `launcher` | — | the command that starts the agent (default: the top-level `launcher`). Required one way or the other: cos never falls back to a bare `claude` (writing `launcher = "claude"` is fine) |
 | `prompt` | — | a file (relative to this folder), sent as the first message "Read `<path>` and follow it." |
 | `task` | — | a literal first message instead of `prompt` |
@@ -225,6 +229,11 @@ The template `core/templates/initiative.toml` is what `cos new` writes.
   to a running stack: `cos run` says so and exits 1. The stack CLI can grow a way to add it.
 - **`up` checks** are whatever exits 0 when the part runs: a port probe works; a stack CLI's own
   "is it up" command is better.
+- **`health` and `logs` are for looking, not starting (2026-12-16).** `up` says whether a part
+  runs; `health` says whether it works (a health endpoint, the stack CLI's own check), and `logs`
+  prints its recent lines. Only the hub's `status` with `health` runs them, each with a 20 s limit,
+  so an agent sees the stack's state in one call instead of running the stack CLI in a shell.
+  They must change nothing.
 - **A part Discuss moved below an Attention item runs (2026-12-07).** `cos status` said "stopped,
   no tab manager" for an initiative manager sitting below an item in another tab, and `cos run`
   would have started a second one. `stop` and `restart` send it home first rather than refuse: the

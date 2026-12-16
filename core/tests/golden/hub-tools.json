@@ -340,13 +340,53 @@
    }
   },
   {
+   "name": "journal",
+   "description": "Append one line to your own journal.md, under today's heading, stamped with the time from the clock: HH:MM [tag] text. Then commit journal.md and the files you changed with it, by explicit path, in one commit that leaves anything else staged in the repo alone. Use it for every journal entry instead of date and echo >> journal.md. It never pushes.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string",
+      "description": "what happened, what was decided, what to check next"
+     },
+     "tag": {
+      "type": "string",
+      "description": "global, or an initiative's folder name; none: global"
+     },
+     "files": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "other files in your home you changed with this entry (state.md, TODO.md, a report), relative to your home: committed with it"
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
    "name": "status",
-   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents.",
+   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents. With health (one initiative): each command part's own health check and the last lines of its logs command, or of its tab, with a count of error lines.",
    "inputSchema": {
     "type": "object",
     "properties": {
      "initiative": {
       "type": "string"
+     },
+     "health": {
+      "type": "boolean",
+      "default": false,
+      "description": "also run the parts' health and logs checks"
+     },
+     "lines": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 200,
+      "default": 20,
+      "description": "log lines per part, with health"
      }
     },
     "required": [],
@@ -899,13 +939,53 @@
    }
   },
   {
+   "name": "journal",
+   "description": "Append one line to your own journal.md, under today's heading, stamped with the time from the clock: HH:MM [tag] text. Then commit journal.md and the files you changed with it, by explicit path, in one commit that leaves anything else staged in the repo alone. Use it for every journal entry instead of date and echo >> journal.md. It never pushes.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string",
+      "description": "what happened, what was decided, what to check next"
+     },
+     "tag": {
+      "type": "string",
+      "description": "global, or an initiative's folder name; none: global"
+     },
+     "files": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "other files in your home you changed with this entry (state.md, TODO.md, a report), relative to your home: committed with it"
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
    "name": "status",
-   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents.",
+   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents. With health (one initiative): each command part's own health check and the last lines of its logs command, or of its tab, with a count of error lines.",
    "inputSchema": {
     "type": "object",
     "properties": {
      "initiative": {
       "type": "string"
+     },
+     "health": {
+      "type": "boolean",
+      "default": false,
+      "description": "also run the parts' health and logs checks"
+     },
+     "lines": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 200,
+      "default": 20,
+      "description": "log lines per part, with health"
      }
     },
     "required": [],
@@ -1458,13 +1538,53 @@
    }
   },
   {
+   "name": "journal",
+   "description": "Append one line to your own journal.md, under today's heading, stamped with the time from the clock: HH:MM [tag] text. Then commit journal.md and the files you changed with it, by explicit path, in one commit that leaves anything else staged in the repo alone. Use it for every journal entry instead of date and echo >> journal.md. It never pushes.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string",
+      "description": "what happened, what was decided, what to check next"
+     },
+     "tag": {
+      "type": "string",
+      "description": "global, or an initiative's folder name; none: yours"
+     },
+     "files": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "other files in your home you changed with this entry (state.md, TODO.md, a report), relative to your home: committed with it"
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
    "name": "status",
-   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop).",
+   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop). With health (one initiative): each command part's own health check and the last lines of its logs command, or of its tab, with a count of error lines.",
    "inputSchema": {
     "type": "object",
     "properties": {
      "initiative": {
       "type": "string"
+     },
+     "health": {
+      "type": "boolean",
+      "default": false,
+      "description": "also run the parts' health and logs checks"
+     },
+     "lines": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 200,
+      "default": 20,
+      "description": "log lines per part, with health"
      }
     },
     "required": [],
@@ -2647,13 +2767,53 @@
    }
   },
   {
+   "name": "journal",
+   "description": "Append one line to your own journal.md, under today's heading, stamped with the time from the clock: HH:MM [tag] text. Then commit journal.md and the files you changed with it, by explicit path, in one commit that leaves anything else staged in the repo alone. Use it for every journal entry instead of date and echo >> journal.md. It never pushes.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string",
+      "description": "what happened, what was decided, what to check next"
+     },
+     "tag": {
+      "type": "string",
+      "description": "global, or an initiative's folder name; none: yours"
+     },
+     "files": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "other files in your home you changed with this entry (state.md, TODO.md, a report), relative to your home: committed with it"
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
    "name": "status",
-   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop).",
+   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop). With health (one initiative): each command part's own health check and the last lines of its logs command, or of its tab, with a count of error lines.",
    "inputSchema": {
     "type": "object",
     "properties": {
      "initiative": {
       "type": "string"
+     },
+     "health": {
+      "type": "boolean",
+      "default": false,
+      "description": "also run the parts' health and logs checks"
+     },
+     "lines": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 200,
+      "default": 20,
+      "description": "log lines per part, with health"
      }
     },
     "required": [],
@@ -3271,13 +3431,53 @@
    }
   },
   {
+   "name": "journal",
+   "description": "Append one line to your own journal.md, under today's heading, stamped with the time from the clock: HH:MM [tag] text. Then commit journal.md and the files you changed with it, by explicit path, in one commit that leaves anything else staged in the repo alone. Use it for every journal entry instead of date and echo >> journal.md. It never pushes.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string",
+      "description": "what happened, what was decided, what to check next"
+     },
+     "tag": {
+      "type": "string",
+      "description": "global, or an initiative's folder name; none: yours"
+     },
+     "files": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "other files in your home you changed with this entry (state.md, TODO.md, a report), relative to your home: committed with it"
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
    "name": "status",
-   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop).",
+   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop). With health (one initiative): each command part's own health check and the last lines of its logs command, or of its tab, with a count of error lines.",
    "inputSchema": {
     "type": "object",
     "properties": {
      "initiative": {
       "type": "string"
+     },
+     "health": {
+      "type": "boolean",
+      "default": false,
+      "description": "also run the parts' health and logs checks"
+     },
+     "lines": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 200,
+      "default": 20,
+      "description": "log lines per part, with health"
      }
     },
     "required": [],
@@ -3827,13 +4027,53 @@
    }
   },
   {
+   "name": "journal",
+   "description": "Append one line to your own journal.md, under today's heading, stamped with the time from the clock: HH:MM [tag] text. Then commit journal.md and the files you changed with it, by explicit path, in one commit that leaves anything else staged in the repo alone. Use it for every journal entry instead of date and echo >> journal.md. It never pushes.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string",
+      "description": "what happened, what was decided, what to check next"
+     },
+     "tag": {
+      "type": "string",
+      "description": "global, or an initiative's folder name; none: yours"
+     },
+     "files": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "description": "other files in your home you changed with this entry (state.md, TODO.md, a report), relative to your home: committed with it"
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
    "name": "status",
-   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop).",
+   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop). With health (one initiative): each command part's own health check and the last lines of its logs command, or of its tab, with a count of error lines.",
    "inputSchema": {
     "type": "object",
     "properties": {
      "initiative": {
       "type": "string"
+     },
+     "health": {
+      "type": "boolean",
+      "default": false,
+      "description": "also run the parts' health and logs checks"
+     },
+     "lines": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 200,
+      "default": 20,
+      "description": "log lines per part, with health"
      }
     },
     "required": [],

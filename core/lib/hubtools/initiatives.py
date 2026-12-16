@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import os
+import subprocess
 import tempfile
 import typing
 from functools import partial
@@ -12,8 +13,9 @@ from typing import Callable, List, Optional
 
 import initiative as ini_lib
 import paths
+import stack_health
 from bus.listeners import im
-from herdr import Herdr, HerdrError, Snapshot
+from herdr import Herdr, HerdrError, Snapshot, clean_env
 from hub import MANAGER, discover
 from message_queue import MessageQueue
 from overview import (
@@ -25,11 +27,14 @@ from overview import (
     specialist_status,
     worker_messages,
 )
+from place import Place
 
 from .base import WORDS, HubBase, Refused, S, _schema, _specs, cos_cli
 from .bus_tools import bus_settings
 from .catalog import ToolSpec
 from .specialist_launch import enabled
+
+CHECK_TIMEOUT = 20  # seconds a part's health or logs command may take
 
 
 class Initiatives(HubBase):
@@ -58,11 +63,13 @@ class Initiatives(HubBase):
                 raise Refused(text or f"exit {rc}")
         return text or "done"
 
-    def status(self, initiative: str = "") -> str:
+    def status(self, initiative: str = "", *, health: bool = False, lines: int = stack_health.LINES) -> str:
         """Report running parts and initiative.toml problems within the caller's scope."""
         if self.inst.kind == "initiative":
             initiative = initiative or self.inst.initiative
         name = self.mine(initiative) if initiative else None
+        if health and name is None:
+            raise Refused("health is for one initiative: name it")
         user_home = paths.user_home(os.environ) if enabled(self.manager_home) else None
         settings, home = bus_settings(self), self.manager_home
         queue = self.dispatch.queue
@@ -76,7 +83,32 @@ class Initiatives(HubBase):
                     c.say(line)
             return result
 
-        return self.cos(show)
+        text = self.cos(show)
+        if health and name is not None:
+            text += "\n" + "\n".join(self.stack_health(name, lines))
+        return text
+
+    def stack_health(self, name: str, lines: int) -> list[str]:
+        """Run the parts' own health and logs commands, and read the tabs of the others."""
+        if self.manager_home is None:
+            raise Refused("there is no manager home to read initiative.toml from")
+        ini = ini_lib.load(self.manager_home, name)
+        if ini.problems:
+            return ["health: not checked while initiative.toml has problems (check)"]
+        snap: Snapshot | None = None
+        try:
+            if self.herdr.available():
+                snap = self.herdr.snapshot()
+        except HerdrError:
+            snap = None
+        probes = []
+        for part in ini.parts.values():
+            if part.kind != "command":
+                continue
+            terms = snap.live_terminals(snap.tab(ini.space, part.tab)) if snap and part.in_tab else []
+            probes.append(stack_health.Probe(part.name, part.folder, part.env, part.health, part.logs,
+                                             str(terms[0]["terminal"]) if terms else "", part.tab))
+        return stack_health.report(probes, partial(_run_check, self.place), partial(_read_tab, self.herdr), lines=lines)
 
     def start(self, initiative: str, words: Optional[List[str]] = None) -> str:
         name = self.mine(initiative)
@@ -119,6 +151,26 @@ class Initiatives(HubBase):
         if not ini_lib.NAME.fullmatch(name or ""):
             raise Refused(f"{name!r}: use letters, digits, - and _")
         return self.cos(lambda c: c.new(name, folder or None))
+
+
+def _read_tab(herdr: Herdr, terminal: str, lines: int) -> str:
+    try:
+        return herdr.read(terminal, lines)
+    except HerdrError as exc:
+        raise RuntimeError(str(exc)) from None
+
+
+def _run_check(place: Place, command: str, folder: Path, env: dict[str, str]) -> tuple[int | None, str]:
+    """Run one of the initiative's read-only checks; its output, stdout and stderr together."""
+    try:
+        done = subprocess.run(["/bin/sh", "-c", command], cwd=str(folder), env=clean_env(env, at=place),
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              timeout=CHECK_TIMEOUT, check=False)
+    except subprocess.TimeoutExpired:
+        return None, ""
+    except OSError as exc:
+        return 127, str(exc)
+    return done.returncode, done.stdout[-65536:].decode("utf-8", errors="replace")
 
 
 class _StatusReader(typing.Protocol):
@@ -197,8 +249,16 @@ def specs(session: Initiatives) -> dict[str, ToolSpec]:
         out += [
             ("status", "Running parts and initiative.toml problems: one line per initiative, "
                 "or details for one initiative, including known session ids of live agents" + mine + "."
-                + specialists + bus + messages,
-                _schema({"initiative": S}, []), session.status),
+                + specialists + bus + messages + " With health (one initiative): each command part's "
+                "own health check and the last lines of its logs command, or of its tab, with a count "
+                "of error lines.",
+                _schema({"initiative": S,
+                         "health": {"type": "boolean", "default": False,
+                                    "description": "also run the parts' health and logs checks"},
+                         "lines": {"type": "integer", "minimum": 1, "maximum": stack_health.MAX_LINES,
+                                   "default": stack_health.LINES,
+                                   "description": "log lines per part, with health"}}, []),
+                session.status),
             ("start", "Start an initiative's parts (cos run): only what isn't running, each part's needs first"
                 + mine + ".", _schema({"initiative": S, "words": WORDS}, ["initiative"]), session.start),
             ("stop", "Stop an initiative's parts (cos stop), last first; a working agent only with force"

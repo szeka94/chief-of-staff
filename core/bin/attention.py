@@ -513,7 +513,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(json.dumps(out, ensure_ascii=False))
             return 1 if "error" in out else 0
         text = answer_from_cli(home, queue, args, herdr, spool=spool)
-        print(json.dumps({"ok": text}, ensure_ascii=False))
+        print(json.dumps({"ok": text, "said": attention.said(text)}, ensure_ascii=False))
         return 0
     except (ValueError, OSError, UnicodeDecodeError, HerdrError) as exc:
         return fail(str(exc))

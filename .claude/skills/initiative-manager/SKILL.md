@@ -29,6 +29,8 @@ Your mission says who you are, what you own and your limits. This skill is how y
   (`/design`, `/pm`, its ticket and release skills) are the initiative's: use them as they say.
 
 If the hub's instructions say it is watching signals, handle messages from `signals` (kind `signals`) as wakes without arming or re-arming the watch, even after a restart.
+When they say it delivers or queues signals from the bus, `BUS.md` beside this file says what
+replaces the watch.
 
 ## Starting (a new session, or after a compaction)
 1. `python3 "$MANAGER_HOME/core/bin/archive.py"` (moves earlier days out of the journal).
@@ -42,6 +44,12 @@ If the hub's instructions say it is watching signals, handle messages from `sign
 You run all day as the first tab of the initiative's space (starting the initiative starts you).
 Started light (by Discuss, for an Attention item), your services may be down: start them with
 `cos run <i> services` when the work needs them.
+
+To see whether the stack works, call the hub's `status` with `health: true`: what runs, each
+part's own health check, and the last lines of its logs (or its tab) with a count of error lines.
+Reach for the stack CLI's status or logs in a shell only when that doesn't say enough. A part
+without a `health` or `logs` check in `initiative.toml` is named at the end: propose one to the
+manager (a `report` titled `Proposal: …`) when you keep checking that part by hand.
 
 ## Each wake
 Take every line as the `signals` skill says, with `$MANAGER_HOME/sources/PLAYBOOK.md` for its
@@ -195,7 +203,9 @@ an item doesn't get the owner's answer from the hub: it comes to you, and you re
 a worker that waits on one is waiting on you.
 
 ## Git in the home
-The home is inside the manager's git repo. Commit only paths inside it, each staged by name:
+The home is inside the manager's git repo. The hub's `journal` tool commits your records for you:
+name the files you changed with an entry in its `files`. When you commit by hand, commit only
+paths inside the home, each staged by name:
 
 ```bash
 git -C "$MANAGER_HOME" add -- <path>…
