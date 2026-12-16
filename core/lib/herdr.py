@@ -130,10 +130,12 @@ class Herdr:
         """A terminal's screen, and `lines` of history above it."""
         return str(self._call("hc", "read", address, "--json", "--lines", str(lines)).get("text", ""))
 
-    def panes(self, tab_id: str) -> List[dict]:
-        """One tab's panes in layout order, mod panes too (`herdr-app ls` lists only terminals):
+    def panes(self, tab_id: str) -> list[dict]:
+        """One tab's panes in layout order, mod panes too (`herdr-app ls` lists only terminals).
+
         [{"pane", "terminal", "mod", "props"}], read from the window's layout document in the core
-        (`hc connect`, doc.get "herdr-app"). An unknown tab has none."""
+        (`hc connect`, doc.get "herdr-app"). An unknown tab has none.
+        """
         request = {"jsonrpc": "2.0", "id": 1, "method": "doc.get", "params": {"name": "herdr-app"}}
         try:
             proc = subprocess.run(["hc", "connect"], input=json.dumps(request) + "\n", capture_output=True,
@@ -142,7 +144,7 @@ class Herdr:
         except (OSError, subprocess.TimeoutExpired, ValueError, IndexError, KeyError, TypeError) as exc:
             raise HerdrError(f"hc connect doc.get: {exc}") from None
 
-        def blocks(node: dict) -> List[dict]:
+        def blocks(node: dict) -> list[dict]:
             if node.get("type") == "block":
                 content = node.get("content") or {}
                 return [{"pane": node.get("id"), "terminal": content.get("terminal"), "mod": content.get("mod"),
