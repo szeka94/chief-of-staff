@@ -212,10 +212,17 @@ clean_env() {
 
 window_up() { herdr-app status >/dev/null 2>&1; }
 
+window_log() {  # with the debug trace on (docs/DEBUGGING.md), where the window's own output goes
+    local dir="${COS_TRACE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/cos/trace}"
+    python3 "$ROOT_DIR/core/bin/cos-trace.py" status 2>/dev/null | grep -q '^trace: on' \
+        && mkdir -p "$dir" && echo "$dir/herdr-app.log" || echo /dev/null
+}
+
 open_window() {  # open the window, or raise it if it's open
-    local was_up=0 i
+    local was_up=0 i log
     window_up && was_up=1
-    (clean_env herdr-app </dev/null >/dev/null 2>&1 &)
+    log="$(window_log)"
+    (clean_env herdr-app </dev/null >>"$log" 2>&1 &)
     [ "$was_up" = 1 ] && return 0
     for i in $(seq 60); do window_up && return 0; sleep 0.5; done
     echo "manager: the Herdr window didn't open within 30 s (herdr-app status says why)" >&2

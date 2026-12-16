@@ -119,14 +119,12 @@ export default class Chat extends View {
       const traced = s.rows().filter((m) => m.trace?.steps.length);
       const open = !traced.some((m) => m.trace.open);
       for (const m of traced) m.trace.open = open;
-    } else if (!s.demo) return;
-    else if (name === "voice") s.voice ? s.endVoice(true, cx) : s.startVoice(cx);
+    } else if (name === "voice" && (s.demo || s.voiceOn?.())) s.voice ? s.endVoice(true, cx) : s.startVoice(cx);
+    else if (name === "escape" && s.voice) s.endVoice(false, cx);
+    else if (!s.demo) return;
     else if (name === "clear") s.clear(cx);
     else if (name === "keys") s.submit("/keys", cx);
-    else if (name === "escape") {
-      if (s.voice) s.endVoice(false, cx);
-      else if (s.working()) s.stop(cx);
-    }
+    else if (name === "escape" && s.working()) s.stop(cx);
     cx.notify();
   }
 
@@ -391,13 +389,22 @@ export default class Chat extends View {
         .child(this.source.loaded() ? "Nothing in this session yet." : "Reading…"));
     }
     const fresh = this.entering(rows, cards, cx);
-    for (const m of rows) list.child(this.enter(this.row(m, t), fresh.has(`msg-${m.id}`)));
     // An item the agent already placed in a reply (`show`) is drawn there, with its buttons, not twice.
     const shown = new Set(rows.flatMap((m) => (m.blocks || []).filter((b) => b.type === "attention").map((b) => b.id)));
-    for (const c of cards.filter((c) => !shown.has(c.id))) {
-      list.child(this.enter(v_flex().id(`card-${c.id}`).w_full().max_w(COLUMN).child(decision(this, c, t, `card-${c.id}`)),
-        fresh.has(`card-${c.id}`)));
+    // The rest stand at their raise time (the source gives them oldest first): before the first row
+    // that began after it, so one raised during a reply comes after that reply. One with no time
+    // goes last.
+    const due = cards.filter((c) => !shown.has(c.id)).map((c) => ({ c, at: Date.parse(c.created || c.updated || "") || 0 }));
+    const timed = due.filter((d) => d.at).sort((a, b) => a.at - b.at);
+    const place = (c) => list.child(this.enter(v_flex().id(`card-${c.id}`).w_full().max_w(COLUMN)
+      .child(decision(this, c, t, `card-${c.id}`)), fresh.has(`card-${c.id}`)));
+    let n = 0;
+    for (const m of rows) {
+      const began = m.began || m.at;
+      while (began && n < timed.length && timed[n].at < began) place(timed[n++].c);
+      list.child(this.enter(this.row(m, t), fresh.has(`msg-${m.id}`)));
     }
+    for (const d of timed.slice(n).concat(due.filter((d) => !d.at))) place(d.c);
     // The end of the log, for follow(): a row that is partly on screen (a reply still growing) isn't
     // scrolled to, so the newest content is reached through this marker below it.
     return list.child(div().id("chat-end").w_full().h(1));
@@ -407,10 +414,25 @@ export default class Chat extends View {
     if (m.from === "you") return this.mine(m, t);
     if (m.from === "agent") return this.agent(m, t);
     if (m.from === "out") return this.out(m, t);
-    if (m.from === "notice") {
+    if (m.from === "notice") return this.notice(m, t);
+    return this.theirs(m, t);
+  }
+
+  // A notice: the session's own events (a compaction) centred; one the harness wrote into the
+  // conversation (a task ended, a terminal exited) a quiet line with its time, opened for details.
+  notice(m, t) {
+    if (!m.kind) {
       return div().id(`msg-${m.id}`).w_full().max_w(COLUMN).text_center().text_size(11.5).text_color(t.dim).child(m.text);
     }
-    return this.theirs(m, t);
+    return v_flex().id(`msg-${m.id}`).w_full().max_w(COLUMN).gap(3).pl(34).text_size(11.5).text_color(t.dim)
+      .child(h_flex().id(`notice-${m.id}`).gap(7).items_center()
+        .when(Boolean(m.detail), (el) => el.cursor_pointer().hover((s) => s.text_color(t.muted))
+          .on_click((_e, cx) => { m.open = !m.open; cx.notify(); }))
+        .child(icon(m.detail ? (m.open ? "chevron-down" : "chevron-right") : "tool", 11))
+        .child(div().flex_1().min_w(0).truncate().child(m.text))
+        .child(div().flex_none().text_size(10.5).child(clock(m.at))))
+      .when(Boolean(m.detail && m.open), (el) => el.child(div().pl(18).text_size(11).line_height("17px")
+        .text_color(t.muted).child(m.detail)));
   }
 
   welcome(t) {
@@ -543,7 +565,7 @@ export default class Chat extends View {
       area.child(div().id("chat-note").text_size(12).text_color(s.note.error ? t.blocked : t.dim).child(s.note.text));
     }
     if (this.images.length) area.child(this.attachments(t));
-    area.child(s.demo && s.voice ? this.voiceBar(t) : this.inputRow(t));
+    area.child(!s.voice ? this.inputRow(t) : s.demo ? this.voiceBar(t) : this.recordingBar(t));
     if (s.demo) {
       area.child(h_flex().justify_center().gap(14).text_size(10.5).text_color(t.dim)
         .child(h_flex().gap(5).items_center().child(kbd(t, "Enter")).child("send"))
@@ -596,13 +618,38 @@ export default class Chat extends View {
       ? round("chat-stop", "stop", "Stop the reply (Esc)", (el) => el.bg(t.solid).text_color(t.solid_foreground), (cx) => s.stop(cx))
       : round("chat-send", "send", "Send (Enter)", (el) => ready ? el.bg(t.solid).text_color(t.solid_foreground)
         : el.bg(t.hover).text_color(t.dim), (cx) => s.submit(this.input.value(), cx));
-    return h_flex().w_full().min_h(46).pl(s.demo ? 6 : 16).pr(6).py(5).gap(6).items_end().rounded(23).border_1().border_color(t.input)
+    const mic = s.demo || Boolean(s.voiceOn?.());
+    const quiet = (st) => st.text_color(t.dim).hover((h) => h.bg(t.hover).text_color(t.foreground));
+    return h_flex().w_full().min_h(46).pl(mic ? 6 : 16).pr(6).py(5).gap(6).items_end().rounded(23).border_1().border_color(t.input)
       .bg(t.background)
-      .when(s.demo, (el) => el.child(round("chat-mic", "mic", "Voice mode (Alt V): a demo, nothing is recorded",
-        (st) => st.text_color(t.dim).hover((h) => h.bg(t.hover).text_color(t.foreground)), (cx) => s.startVoice(cx))))
+      .when(mic, (el) => el.child(round("chat-mic", "mic", s.demo ? "Voice mode (Alt V): a demo, nothing is recorded"
+        : "Talk (Alt V): records until you press it again", quiet, (cx) => s.startVoice(cx))))
+      .when(mic && !s.demo, (el) => el.child(round("chat-read-aloud", "volume", s.readAloud() ? "Reading replies aloud: click to stop"
+        : "Read short replies aloud", (st) => s.readAloud() ? st.text_color(t.accent).bg(t.hover) : quiet(st),
+        (cx) => s.toggleReadAloud(cx))))
       .child(div().flex_1().min_w(0).min_h(34).py(7).flex().items_center().cursor_text()
         .child(Textarea.new(this.input).w_full().text_size(13.5).text_color(t.foreground)))
       .child(action);
+  }
+
+  // Live voice (voice.js): recording until Alt+V or the check, then transcribing; Esc or the x discards.
+  recordingBar(t) {
+    const s = this.source, v = s.voice;
+    const secs = Math.max(0, Math.floor((Date.now() - v.since) / 1000));
+    const clock = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
+    const recording = v.phase === "recording";
+    const label = recording ? `Recording ${clock}` : v.phase === "starting" ? "Opening the microphone…" : `Transcribing… ${clock}`;
+    return h_flex().id("chat-recording").w_full().h(46).pl(16).pr(6).gap(10).items_center().rounded(23).border_1()
+      .border_color(recording ? t.blocked : t.accent).bg(t.background)
+      .child(div().size(9).rounded_full().bg(recording ? t.blocked : t.accent).loop("opacity", { from: 0.25, to: 1, period: 1100 }))
+      .child(div().text_size(12.5).font_medium().child(label))
+      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim)
+        .child(recording ? "Alt V or ✓ to transcribe · Esc to discard" : ""))
+      .when(v.phase !== "transcribing", (el) => el
+        .child(this.iconButton(t, "voice-discard", "x", "Discard it (Esc)", (cx) => s.endVoice(false, cx)))
+        .child(h_flex().id("voice-done").size(34).flex_none().items_center().justify_center().rounded_full().cursor_pointer()
+          .bg(t.solid).text_color(t.solid_foreground).tooltip("Transcribe it (Alt V)")
+          .on_click((_e, cx) => { s.endVoice(true, cx); cx.notify(); }).child(icon("check", 16))));
   }
 
   voiceBar(t) {

@@ -17,6 +17,7 @@
 // one plain sentence in the window. Nothing is retried on its own: a refused message stays in the
 // box with the reason.
 import { exec, appHome, readTextFile, watchFolder, run, checking, spaces, panes } from "herdr";
+import { Voice } from "./voice.js";
 
 export const VERSION = 1;          // what this window needs of chat.py `version`, raised together
 const POLL_MS = 5000;              // the shown thread is read this often while nothing watches it
@@ -147,7 +148,7 @@ class Timeline {
   reply(e) {
     const at = stamp(e.at);
     if (!this.turn) {
-      this.turn = { id: `e-${e.id}`, from: "reply", at, status: "done", blocks: [], text: "",
+      this.turn = { id: `e-${e.id}`, from: "reply", at, began: at, status: "done", blocks: [], text: "",
         trace: { steps: [], shown: 0, started: 0, ended: 0, open: false } };
       this.rows.push(this.turn);
     }
@@ -200,7 +201,10 @@ class Timeline {
       this.push(out);
       this.calls.set(e.call, { out });
     } else if (e.type === "notice") {
-      this.push({ id, from: "notice", text: String(e.text ?? ""), at });
+      // A line the harness wrote (a background task ended, a terminal exited, an interruption): one
+      // quiet line, its details (status, task, output file) folded under it when it has any.
+      const detail = typeof e.detail === "string" ? e.detail.slice(0, BODY_MAX) : "";
+      this.push({ id, from: "notice", text: String(e.text ?? ""), at, kind: String(e.kind ?? ""), detail, open: false });
     }
     // Another type is from a newer CLI: the version check says so; it isn't drawn.
   }
@@ -259,6 +263,7 @@ export class Live {
     this.trafficReason = "";
     this.note = null;           // the composer's {text, error}: a refused message's reason
     this.sending = false;
+    this.mic = new Voice(this);  // the microphone and read-aloud, when [chat] voice is on
     this.ticks = 0;
   }
 
@@ -280,6 +285,7 @@ export class Live {
           + `pull ${this.home}, then reload the mod.`);
       }
       if (v.enabled !== true) throw plain(`Chat is off in ${this.home}: set [chat] enabled = true in its manager.toml.`);
+      this.mic.configure(v.voice);
       await this.loadThreads();
       this.loadInbox(cx);
       if (this.selected) this.read(this.selected, cx);
@@ -393,7 +399,9 @@ export class Live {
           r.timeline = new Timeline();
           r.timeline.pending = waiting;
         }
+        const first = !r.loaded;
         r.timeline.add(Array.isArray(out.events) ? out.events : []);
+        this.mic.heard(id, first, cx);
         r.cursor = typeof out.cursor === "string" ? out.cursor : "";
         r.state = out.state;
         r.detail = out.detail;
@@ -577,8 +585,17 @@ export class Live {
 
   hint() {
     const th = this.thread();
-    return th ? `Enter sends to ${th.title}: typed into its terminal as your message · Shift+Enter: new line` : null;
+    return th ? `Enter sends to ${th.title}: typed into its terminal as your message · Shift+Enter: new line`
+      + (this.mic.on ? " · Alt+V: talk" : "") : null;
   }
+
+  // Voice (voice.js): the same calls the scripted source answers, so the view drives both alike.
+  get voice() { return this.mic.state; }
+  voiceOn() { return this.mic.on; }
+  startVoice(cx) { this.mic.start(cx); }
+  endVoice(send, cx) { this.mic.stop(send, cx); }
+  readAloud() { return this.mic.aloud; }
+  toggleReadAloud(cx) { this.mic.toggleAloud(cx); }
 
   canSend() {
     return Boolean(this.thread()?.running) && !this.sending;

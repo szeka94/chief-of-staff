@@ -26,6 +26,8 @@ that has one is someone's installed manager). How the system works: [GUIDE.md](G
 - `core/tests/e2e.py` is the end-to-end test: it runs the setup and talks to the manager in real
   Claude sessions. It costs a few dollars and takes minutes: run it only when asked.
 - `DEBUG=1 ./bin/manager` rehearses the setup in a throwaway sandbox outside your HOME.
+- To see what agents and Herdr did at run time: [DEBUGGING.md](DEBUGGING.md) (`cos logs`). `core/herdr/`,
+  `core/lib/` and `core/tests/` each have a short `CLAUDE.md` with their tests and docs.
 
 ## The quality bar
 
@@ -82,9 +84,10 @@ in code, tests, docs or commit messages.
 - Commit subjects are "Area: sentence" (`Hub: a question is delivered, not filed`), the area
   being the part you changed: `Hub`, `cos`, `Docs`, `Install`, `Signals`, …
 - Docs in the existing voice: plain, short sentences, no marketing.
-- A change an owner must act on to benefit (a source to turn on, a setting, a skill) also gets a
-  file in `core/recommendations/`, in the same pull request: see its README. A fix that works as
-  soon as it is pulled needs none.
+- A change an owner must act on to benefit (a source to turn on, a setting, a skill) also gets an
+  `ask` step in `core/migrations/`, listed under `migrations:` in the release's note in
+  `core/releases/`, in the same pull request: see their READMEs. A fix that works as soon as it is
+  pulled needs none.
 - A change to how the agents should work (a new hub tool, a new or changed skill, a new way to do
   something) also gets a note in `core/news/`, in the same pull request, so running managers and
   initiative managers hear about it: see its README.
