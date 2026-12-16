@@ -31,6 +31,7 @@ from __future__ import annotations
 from views.declare import Owner, Pane, View, collect, read
 from views.layout import AREA, CONFIG, LAYOUT, MOD, OVERLAY, STACK, TERMINAL, VIEWER, apply, build, find, shown_spaces
 from views.overlay import OVERLAYS, close, overlays, show
+from views.report import build_said, summary
 
 __all__ = [
     "AREA",
@@ -47,6 +48,7 @@ __all__ = [
     "View",
     "apply",
     "build",
+    "build_said",
     "close",
     "collect",
     "find",
@@ -54,4 +56,5 @@ __all__ = [
     "read",
     "show",
     "shown_spaces",
+    "summary",
 ]

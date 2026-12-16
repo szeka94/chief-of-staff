@@ -27,7 +27,7 @@ cos restart --manager   the same for the manager's own tab (👑 manager)
 cos status [<i>]        what runs: every initiative, one line each, or one initiative part by part
 cos new <i> [--folder F] scaffold initiatives/<i>/ (charter, state, initiative.toml) and its space
 cos check [<i>]         validate initiative.toml (every initiative when no name)
-cos views [--build]     what each space's [view] shows; --build puts the views in Herdr now (views.md)
+cos views [--build]     what each space's [view] shows; --build puts the views in Herdr (views.md)
 ```
 
 - **Words** after the name are part names or profile names, mixed freely: `cos run shop`,
@@ -131,6 +131,26 @@ A plain string is a command part: `worker = "npm run worker"` is `{ run = "npm r
 
 **Profiles** are named lists of parts. A profile may not share a name with a part. `default` is
 what `run` and `stop` use with no words; an initiative with no `default` needs words.
+
+**`[view]`** (optional) is what the initiative manager's space shows (design: `views.md`): the
+agent's chat and its terminal in one slot, the panes beside it, and which of the two shows after a
+start. The manager's own space takes the same section in `manager.toml`. With chat on and no
+`[view]`, a space shows the chat and the terminal alone.
+
+```toml
+[view]
+front = "chat"         # chat (default) or terminal
+side  = ["board"]      # panes beside the slot, left to right; "attention" is shipped
+
+[view.board]
+mod    = "herdr/board" # a mod folder of the initiative's, or a mod already in Herdr's mods/
+width  = 360           # px (default 360)
+column = "doing"       # every other key is a prop the mod gets
+```
+
+`cos check` and `cos views` say what each view shows, or what is wrong with it. A start of a
+manager or an initiative manager builds every view once its tab runs; `cos views --build` does it
+by hand after a change.
 
 **That's all it holds.** Merge policy, repos, boards, signals and secrets stay where they are
 (below).
