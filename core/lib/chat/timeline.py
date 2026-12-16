@@ -14,6 +14,7 @@ from __future__ import annotations
 import html
 import json
 import re
+import textwrap
 from collections.abc import Callable
 
 import agent_read
@@ -33,13 +34,167 @@ CHANNEL = re.compile(r"<channel\b([^>]*)>\n?(.*?)\n?(?:</channel>|\Z)", re.DOTAL
 ATTRIBUTE = re.compile(r'([A-Za-z_][\w.-]*)="([^"]*)"')
 HEAD = re.compile(r"(?P<kind>\S+) from (?P<sender>\S+)(?: \(.*?\))?(?:: (?P<title>.*))?")
 ANSWER_HINT = re.compile(r"\n\nAnswer, if it needs one: [^\n]*\Z")
+# Claude Code's own messages between sessions of one team (its SendMessage and Agent tools), not the
+# hub's: they come in as a user row of these, and go out as those two tools' calls.
+TEAMMATE = re.compile(r"<teammate-message\b([^>]*)>\n?(.*?)\n?</teammate-message>", re.DOTALL)
+TEAMMATE_INTRO = "Another Claude session sent a message:"
+TEAM_TOOLS = {"claude-code": {"SendMessage": "send", "Agent": "start", "Task": "start"}}
 COMPACTION = "The conversation was compacted: what came before is summarised for the agent."
+# Where Claude Code says a user row came from (its `origin.kind`): only "human" is someone at the
+# terminal. A task-notification, a channel push or a peer's message is the harness's, whatever its
+# text says. Rows from before Claude Code recorded an origin have none.
+HUMAN = "human"
+PEER_TAGS = ("<agent-message", "<cross-session-message")
+PEER = re.compile(r"<(agent-message|cross-session-message)\b([^>]*)>\n?(.*?)\n?(?:</\1>|\Z)", re.DOTALL)
+HANDBACK, REPORT_FOLLOWS = "[Subagent hand-back]", "The report follows:\n"
+# The harness's own lines, recognised only by their whole shape: a row that merely contains one
+# stays the owner's.
+TASK = re.compile(r"<task-notification>(.*?)</task-notification>", re.DOTALL)
+TASK_FIELD = re.compile(r"<(task-id|task-type|status|summary|output-file)>(.*?)</\1>", re.DOTALL)
+COMMAND_ENDED = re.compile(
+    r'Background command "(.*)" (?:completed \(exit code (-?\d+)\)|failed with exit code (-?\d+))', re.DOTALL
+)
+AGENT_ENDED = re.compile(r'Agent "(.*)" finished', re.DOTALL)
+TERMINAL = re.compile(r"<hc>(t\d{1,9}) exited \(([^()\n]{1,60})\)\.?(?: Read: hc read t\d{1,9})?</hc>")
+INTERRUPTED = re.compile(r"\[Request interrupted by user( for tool use)?\]")
+NAME_MAX, NOTICE_MAX = 80, 160
 
 
 def is_hub(text: str) -> bool:
     """A hub message: pushed in on a channel, or typed in (agent_read.render's test)."""
     text = agent_read.clean_text(text).lstrip()
     return text.startswith("[cos hub]") or re.match(r"<channel\b", text) is not None
+
+
+def is_team(text: str) -> bool:
+    """A message from another session of Claude Code's team: never the owner's words."""
+    text = agent_read.clean_text(text).lstrip()
+    return text.startswith((TEAMMATE_INTRO, "<teammate-message", *PEER_TAGS))
+
+
+def team_messages(text: str, origin: dict[str, object] | None = None) -> list[dict[str, object]]:
+    """{from, kind, title, body, fold?} of each teammate or peer message in a row, in hub_in's shape.
+
+    A session that went idle reports it as JSON ({"type": "idle_notification", "result"}): a
+    "finished" row whose result is folded, since it mostly repeats what the session last sent.
+    """
+    found = peer_messages(text, origin)
+    for match in TEAMMATE.finditer(agent_read.clean_text(text)):
+        attrs = {k: html.unescape(v) for k, v in ATTRIBUTE.findall(match[1])}
+        sender, body = attrs.get("teammate_id", ""), match[2].strip()
+        title, kind, fold = attrs.get("summary", ""), "message", False
+        try:
+            data = json.loads(body) if body.startswith("{") else None
+        except ValueError:
+            data = None
+        if isinstance(data, dict) and isinstance(data.get("type"), str):
+            kind = "finished" if data["type"] == "idle_notification" else data["type"].replace("_", " ")
+            sender = sender or str(data.get("from") or "")
+            result = data.get("result") or data.get("reason") or data.get("content") or ""
+            body = result if isinstance(result, str) else ""
+            title, fold = (body.strip().partition("\n")[0] or kind), bool(body)
+        elif not title:
+            title, _, body = body.partition("\n")
+        found.append(
+            {
+                "from": one_line(sender, 80),
+                "kind": one_line(kind, 40),
+                "title": one_line(title, 120),
+                "body": body.strip()[:BODY_MAX],
+                **({"fold": True} if fold else {}),
+            }
+        )
+    return found
+
+
+def peer_messages(text: str, origin: dict[str, object] | None) -> list[dict[str, object]]:
+    """A subagent's report (<agent-message>) or another session's message (<cross-session-message>).
+
+    A report comes inside the harness's frame, indented: only the report is kept, and it is folded
+    to its first line. Its sender is the session's name where the row gives one, else its id.
+    """
+    found: list[dict[str, object]] = []
+    name = origin.get("name") if origin else None
+    for match in PEER.finditer(agent_read.clean_text(text)):
+        attrs = {k: html.unescape(v) for k, v in ATTRIBUTE.findall(match[2])}
+        sender = attrs.get("from-name") or (name if isinstance(name, str) else "") or attrs.get("from", "")
+        body, report = match[3], HANDBACK in match[3]
+        if report:
+            body = body.partition(REPORT_FOLLOWS)[2] or body
+        body = textwrap.dedent(body).strip()
+        title, _, rest = body.partition("\n")
+        found.append(
+            {
+                "from": one_line(sender, 80),
+                "kind": "report" if report else "message",
+                "title": one_line(title, 120),
+                "body": (body if report else rest.strip())[:BODY_MAX],
+                **({"fold": True} if report and rest.strip() else {}),
+            }
+        )
+    return found
+
+
+def harness_notice(text: str, origin: str | None) -> dict[str, str] | None:
+    """{kind, text, detail?} of a line the harness wrote as the user's; None for the owner's words.
+
+    Under an origin other than "human" every row is the harness's. Without one (older records), only
+    a whole notification or interruption is. Under "human", only a Herdr terminal's exit, which Herdr
+    types in.
+    """
+    bare = agent_read.clean_text(agent_read.INTERNAL.sub("", text)).strip()
+    terminal = TERMINAL.fullmatch(bare)
+    if terminal:
+        return {"kind": "terminal", "text": f"Terminal {terminal[1]} exited ({terminal[2]})"}
+    if origin == HUMAN:
+        return None
+    interrupted = INTERRUPTED.fullmatch(bare)
+    if interrupted:
+        return {"kind": "interrupt", "text": "Interrupted" + (" during a tool call" if interrupted[1] else "")}
+    task = TASK.fullmatch(bare)
+    if task:
+        return task_notice(task[1])
+    if origin is None or not bare:
+        return None
+    return {"kind": "harness", "text": one_line(bare, NOTICE_MAX)}
+
+
+def task_notice(inner: str) -> dict[str, str]:
+    """A background command, agent, monitor or workflow that finished or stopped.
+
+    What it was and how it ended, with its status, id and output file folded under it. Its output
+    is never copied.
+    """
+    fields: dict[str, str] = {}
+    for key, value in TASK_FIELD.findall(inner):
+        fields.setdefault(key, " ".join(html.unescape(value).split()))
+    summary, status = fields.get("summary", ""), fields.get("status", "")
+    command, agent = COMMAND_ENDED.fullmatch(summary), AGENT_ENDED.fullmatch(summary)
+    if command:
+        ended, code = ("finished", command[2]) if command[2] is not None else ("failed", command[3])
+        text = f"Background command {ended}: {one_line(command[1], NAME_MAX)} (exit {code})"
+    elif agent:
+        text = f"Agent finished: {one_line(agent[1], NAME_MAX)}"
+    else:
+        text = one_line(summary, NOTICE_MAX) or f"A background task {one_line(status, 40) or 'ended'}"
+    detail = [
+        f"{label}: {one_line(fields[key], 300)}"
+        for key, label in (
+            ("summary", "Summary"),
+            ("status", "Status"),
+            ("task-id", "Task"),
+            ("task-type", "Task"),
+            ("output-file", "Output file"),
+        )
+        if fields.get(key)
+    ]
+    return {"kind": "task", "text": text, **({"detail": "\n".join(detail)} if detail else {})}
+
+
+def origin_kind(origin: dict[str, object] | None) -> str | None:
+    """The kind of a row's origin ("human", "task-notification", "peer", ...), if it says."""
+    kind = origin.get("kind") if origin else None
+    return kind if isinstance(kind, str) else None
 
 
 def one_line(value: object, limit: int) -> str:
@@ -96,6 +251,7 @@ class Timeline:
     def __init__(self, app: str, *, check_item: Callable[[str], None]) -> None:
         self.check_item = check_item
         self.hub_tools = HUB_TOOLS.get(app, {})
+        self.team_tools = TEAM_TOOLS.get(app, {})
         self.events: list[Event] = []
         self._key, self._at, self._n = "", "", 0
 
@@ -108,8 +264,11 @@ class Timeline:
         self.events.append({"id": f"{self._key}:{self._n}", "at": self._at, "type": event, **fields})
         self._n += 1
 
-    def message(self, message: dict[str, object]) -> None:
-        """Every event one message holds, in its order."""
+    def message(self, message: dict[str, object], origin: dict[str, object] | None = None) -> None:
+        """Every event one message holds, in its order.
+
+        `origin` is where Claude Code says a user row came from (its row's `origin`), when it says.
+        """
         role, content = message.get("role"), message.get("content")
         blocks = [{"type": "text", "text": content}] if isinstance(content, str) else content
         if role == COMPACTED:
@@ -117,7 +276,7 @@ class Timeline:
         elif not isinstance(blocks, list):
             return
         elif role == "user":
-            self._user([b for b in blocks if isinstance(b, dict)])
+            self._user([b for b in blocks if isinstance(b, dict)], origin)
         elif role == "assistant":
             self._assistant([b for b in blocks if isinstance(b, dict)])
         elif role == "toolResult":
@@ -132,18 +291,40 @@ class Timeline:
             if found is not None:
                 self.add("hub_in", **found)
 
-    def _user(self, blocks: list[dict[str, object]]) -> None:
+    def _user(self, blocks: list[dict[str, object]], origin: dict[str, object] | None) -> None:
+        kind = origin_kind(origin)
         texts = [str(b["text"]) for b in blocks if b.get("type") == "text" and isinstance(b.get("text"), str)]
         if any(is_hub(t) for t in texts):
             self.hub([t for t in texts if is_hub(t)])
             return  # like render: nothing else of such a message
+        if kind != HUMAN and any(is_team(t) for t in texts):
+            for text in texts:
+                for found in team_messages(text, origin):
+                    self.add("hub_in", via="team", **found)
+            return
+        harness = kind not in (None, HUMAN)  # never the owner's, whatever it says
+        # A pasted image is a block of its own beside "[Image #1]" in the text: the first owner event
+        # of the message says how many came with it.
+        images = 0 if harness else sum(1 for b in blocks if b.get("type") == "image")
         for block in blocks:
             if block.get("type") == "text" and isinstance(block.get("text"), str):
-                text = prose(str(block["text"]))
-                if text:
-                    self.add("owner", text=text)
+                images = self._said(str(block["text"]), kind, images)
             elif block.get("type") == "tool_result":
                 self.result(block.get("tool_use_id"), error=block.get("is_error") is True, content=block.get("content"))
+        if images:
+            self.add("owner", text="", images=images)
+
+    def _said(self, raw: str, kind: str | None, images: int) -> int:
+        """One text of a user row: a harness notice, or the owner's words. Returns the images left."""
+        notice = harness_notice(raw, kind)
+        if notice:
+            self.add("notice", **notice)
+            return images
+        text = prose(raw) if kind in (None, HUMAN) else ""
+        if not text:
+            return images
+        self.add("owner", text=text, **({"images": images} if images else {}))
+        return 0
 
     def _assistant(self, blocks: list[dict[str, object]]) -> None:
         for block in blocks:
@@ -162,6 +343,10 @@ class Timeline:
         call = one_line(block.get("id"), 200)
         args = block.get("input", block.get("arguments"))
         hub = self.hub_tools.get(name) if isinstance(args, dict) else None
+        team = self.team_tools.get(name) if isinstance(args, dict) else None
+        if team and isinstance(args, dict):
+            self.team_call(call, team, args)
+            return
         if hub == "send" and isinstance(args, dict):
             self.add(
                 "hub_out",
@@ -182,6 +367,33 @@ class Timeline:
                 self.add("blocks", call=call, blocks=shown)
                 return
         self.add("step", call=call, tool=name, summary=summary(args))
+
+    def team_call(self, call: str, team: str, args: dict[str, object]) -> None:
+        """A message to another session of the team, or a session started: a hub_out row of its own kind."""
+        if team == "start":
+            to = args.get("name") or args.get("subagent_type") or "an agent"
+            self.add(
+                "hub_out",
+                call=call,
+                via="team",
+                to=one_line(to, 80),
+                kind="started",
+                title=one_line(args.get("description"), 120),
+            )
+            return
+        message = args.get("message")
+        if isinstance(message, dict):
+            title = str(message.get("type") or "").replace("_", " ")
+        else:
+            title = args.get("summary") or (message.strip().partition("\n")[0] if isinstance(message, str) else "")
+        self.add(
+            "hub_out",
+            call=call,
+            via="team",
+            to=one_line(args.get("to"), 80),
+            kind="message",
+            title=one_line(title, 120),
+        )
 
     def result(self, call: object, *, error: bool, content: object) -> None:
         """How a call ended; a denial says why as agent_read.denial does, and no output is copied."""

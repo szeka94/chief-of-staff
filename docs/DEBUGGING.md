@@ -1,0 +1,85 @@
+# Debugging cos
+
+Where every log is, how to read it, and where to start when something misbehaved. For changing the
+code: [CONTRIBUTING.md](CONTRIBUTING.md). How the parts fit: [GUIDE.md](GUIDE.md).
+
+## The debug trace
+
+One JSON line per event, for every agent and for Herdr, in `~/.local/state/cos/trace/`
+(`$XDG_STATE_HOME/cos/trace`, or `$COS_TRACE_DIR`). Outside every git tree.
+
+| File | Written by | One line per |
+|---|---|---|
+| `agents-<day>.jsonl` | Claude Code hooks (`core/bin/cos-trace.py hook`) in the manager's and each initiative manager's settings | session start/end, prompt, tool call (`tool.pre`), its result (`tool.ok`/`tool.fail`), stop, subagent stop, compaction, notification |
+| `herdr-<day>.jsonl` | the Herdr follower (`cos-trace.py follow`) | terminal created/finished/labels/status/title (`hc.*`, from `hc events`), window errors when they change (`app.errors`, from `herdr-app status`), a snapshot per connection |
+| `herdr-app.log` | the window's own stdout/stderr, when `manager` opened it with the trace on | whatever the app prints (mod `console.log` may land here) |
+| `trace-errors.log` | the hook itself | a hook that failed (the agent carries on) |
+| `sessions/<id>.json` | the hook | a session's terminal and Herdr labels, cached |
+
+Fields: `t` (local time), `ev`, `who` (`manager`, `im:<initiative>`, `agent:<initiative>`), `term`
+(Herdr terminal), `sid` (Claude session id: its transcript is
+`~/.claude/projects/<cwd with / as ->/<sid>.jsonl`, and `session.start` names it), `sub` (the
+subagent or teammate that made the call), `tool`, `id` (joins `tool.pre` to its result), `in`
+(the tool's input, short), `out` (sizes and flags only).
+
+**What is never logged:** file contents, prompts, message bodies and tool output (lengths only);
+the owner's own prompts (length only; a `[cos hub]` message keeps its first line). Values that
+look like credentials, every `NAME=value` environment value, URL query values and passwords in
+URLs are replaced by `<redacted>`/`<v>`. The window's token files are never read.
+
+**The switch:** `[debug] trace = true` in the portfolio home's `manager.toml` (default off), with
+`keep_days` (14) and `max_mb` (100, per file and day). `COS_TRACE=0` or `1` in an agent's
+environment overrides it. The hooks stay wired either way and cost nothing (they run async).
+
+**What applies when:** the switch is read on every event, so turning it on or off is immediate.
+Wiring the hooks (`cos migrate`, or `cos-trace.py wire`) reaches sessions started afterwards (a
+running session may pick up the edited settings, but don't count on it). The follower starts
+with the first traced session start; `cos-trace.py status` says whether it runs. The window log
+needs the window to be opened by `manager` again.
+
+**Workers and other sessions:** agents an initiative opens run in the initiative's own repo with
+its settings, so they are traced only through user-level hooks: `cos-trace.py wire --user` adds
+them to `~/.claude/settings.json`, and they skip sessions their own settings already trace.
+
+## Reading it: `cos logs`
+
+```sh
+cos logs                                  # the last 30 minutes of agent events
+cos logs --since 2h --agent im:shop       # one initiative manager (or a terminal: t42, a session id prefix)
+cos logs --tool 'mcp__cos__.*'            # hub calls: send, start, stop, open_agent, raise …
+cos logs --errors --since 1d              # failed tools, non-zero exits, window errors, notifications
+cos logs --herdr --since 10m              # agents and Herdr merged
+cos logs --only-herdr --ev hc.finished    # terminals that ended
+cos logs --json | jq …                    # the raw records
+cos logs --path                           # where, and whether it is on
+```
+
+`tool.ok` and `tool.fail` lines show how long the call took. For the full call (input, output,
+the model's reasoning), open the session's transcript at the `t` you found.
+
+## The other logs
+
+| What | Where | Read it with |
+|---|---|---|
+| Signal watch: every line it raised | `<home>/.signals/log.jsonl`, state in `.signals/state.json` | `tail`, `signals.py --list` |
+| Hub messages, durable | `<home>/.signals/bus/log/<month>.jsonl`, only with `[hub] messages = "both"` or `"log"` (section 14 of the GUIDE) | `chat.py traffic`, `read_messages` |
+| Hub messages, mailbox mode | `initiatives/<i>/inbox/`, `outbox/`; the trace's `mcp__cos__send` calls and `[cos hub]` prompts | `cos logs --tool mcp__cos__send` |
+| The hub's own errors and channel pushes | Claude Code's MCP log: `~/.cache/claude-cli-nodejs/<project>/mcp-logs-cos/` | `tail` the newest file |
+| Hub spool and delivery ledger | `$XDG_RUNTIME_DIR/cos-hub/` (`seen/`) | `ls` |
+| Attention items | `<home>/attention/` | `attention.py list` |
+| Migrations | `<home>/.cos/migrations.log` | `cos migrate --dry-run` |
+| Herdr: file and mod errors | `~/.config/herdr-app/*.error`, `herdr-app status` (`errors`) | `herdr-app status`, `herdr-app check <mod>` |
+| Herdr: the window as drawn | | `herdr-app shot` |
+| Herdr core | `~/.local/state/herdr-core/default/core.log` | `tail` |
+| A terminal's screen | | `hc read <t> --lines 80` |
+
+## Where to start
+
+- **An agent did something odd:** `cos logs --agent <who> --since 1h`, then its transcript.
+- **A hub message didn't arrive:** the sender's `mcp__cos__send` in `cos logs --tool send`, its
+  `tool.ok`/`tool.fail`; the receiver's `prompt` lines with `hub=`; the MCP log for the hub's error.
+- **A tab or terminal vanished:** `cos logs --only-herdr --ev hc.finished`, and `hc ls --all`.
+- **The window or a mod misbehaves:** `herdr-app status`, `cos logs --only-herdr --ev app.errors`,
+  `herdr-app check core/herdr/<mod>`, `herdr-app shot`; then `herdr-app.log`.
+- **The trace is empty:** `cos logs --path` (on?), `cos-trace.py wire --check` (wired?),
+  `trace-errors.log`.

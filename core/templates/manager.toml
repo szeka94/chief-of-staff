@@ -97,3 +97,10 @@ stop_timeout = 600
 [backup]
 # Set to "declined" to stop the backup reminder without configuring a Git remote.
 choice = ""
+
+[debug]
+# The debug trace (docs/DEBUGGING.md): every agent's tool calls and Herdr's terminal events and
+# window errors, one JSON line each, under ~/.local/state/cos/trace. `COS_TRACE=0|1` overrides.
+trace = false
+# keep_days = 14
+# max_mb = 100   # per file and day

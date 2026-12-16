@@ -105,6 +105,13 @@ Every investigation (an issue, a failure, "look into X") ends in a report from
 spans initiatives. Link it from the TODO (with the decision it needs) or the daily note. A quick
 lookup that is just a fact needs no report.
 
+**Show, don't point.** When a message to the owner mentions a report, doc, PDF or image, open it
+for them in your own space in the same turn, beside your chat:
+`python3 core/bin/chat.py view <absolute path> --thread <manager | your initiative>` (no `--focus`:
+it never takes their screen). Then add it to the chat as a file card: the hub's `show` with a
+`file` block (`path`, and a `note` saying what it is). A path alone in the text makes them go and
+find it. The TODO and the daily note still link files by path.
+
 ## Your fork's own rules
 If `overrides/records.md` exists in this repo, read it now: it holds this fork's additions to this
 skill, and where the two differ, it wins.

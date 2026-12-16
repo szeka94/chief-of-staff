@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import BinaryIO, NamedTuple, cast
 
 import agent_read
-from chat.timeline import COMPACTED, COMPACTION, HUB_ROLE, Event, Timeline, is_hub
+from chat.timeline import COMPACTED, COMPACTION, HUB_ROLE, HUMAN, Event, Timeline, is_hub, origin_kind
 
 LINE_MAX = 8 * 1024 * 1024  # a longer row (a pasted image) is skipped, not read
 HEAD_MAX = 16 * 1024 * 1024  # how far from the start a Claude Code conversation must bind to its folder
@@ -169,13 +169,17 @@ def _binding(src: BinaryIO, record: Record) -> dict[str, object]:
             yield row
 
     for _ in agent_read.claude_messages(feed(), record.cwd, record.session):
-        if spot.row.get("cwd") == record.cwd:
+        if agent_read.same_folder(spot.row.get("cwd"), record.cwd):
             return spot.row
     raise ValueError("no matching working folder in the Claude Code conversation")
 
 
 def _aside(row: dict[str, object], session: str, timeline: Timeline, end: int) -> None:
-    """Rows claude_messages passes over that the chat shows: a compaction, a hub message pushed in."""
+    """Rows claude_messages passes over that the chat shows.
+
+    A compaction, a hub message pushed in, a subagent's report, and what was queued while the agent
+    was working.
+    """
     if row.get("isSidechain") or row.get("sessionId") != session:
         return
     message = row.get("message")
@@ -184,7 +188,39 @@ def _aside(row: dict[str, object], session: str, timeline: Timeline, end: int) -
         timeline.add("notice", text=COMPACTION)
     elif row.get("type") == "user" and row.get("isMeta") and isinstance(message, dict):
         timeline.begin(_key(row, end), _at(row))
-        timeline.hub([t for t in agent_read.text_blocks(message.get("content")) if is_hub(t)])
+        origin = _origin(row.get("origin"))
+        if origin_kind(origin) == "peer":
+            timeline.message({"role": "user", "content": message.get("content")}, origin)
+        else:
+            timeline.hub([t for t in agent_read.text_blocks(message.get("content")) if is_hub(t)])
+    elif row.get("type") == "attachment":
+        queued = _queued(row.get("attachment"))
+        if queued is not None:
+            timeline.begin(_key(row, end), _at(row))
+            timeline.message({"role": "user", "content": queued[0]}, queued[1])
+
+
+def _origin(origin: object) -> dict[str, object] | None:
+    """Where Claude Code says a user row came from ({kind, ...}); None when it doesn't say."""
+    return origin if isinstance(origin, dict) and isinstance(origin.get("kind"), str) else None
+
+
+def _queued(attachment: object) -> tuple[object, dict[str, object]] | None:
+    """What came in while the agent was working (a queued command), and where it came from.
+
+    The owner's typing, a hub push, a peer's message or a background task's notice.
+
+    A queued row without a stated origin is a task notice when queued as one, else not shown.
+    """
+    if not isinstance(attachment, dict) or attachment.get("type") != "queued_command":
+        return None
+    prompt, mode = attachment.get("prompt"), attachment.get("commandMode")
+    if not isinstance(prompt, (str, list)) or mode not in ("prompt", "task-notification"):
+        return None
+    origin = _origin(attachment.get("origin"))
+    if mode == "task-notification" and origin_kind(origin) in (None, HUMAN):
+        origin = {"kind": "task-notification"}
+    return (prompt, origin) if origin is not None else None
 
 
 def _key(row: dict[str, object], end: int) -> str:
@@ -220,7 +256,7 @@ def _pass(
     next(messages)  # the binding row's own message: not this pass's
     for message in messages:
         timeline.begin(_key(spot.row, spot.end), _at(spot.row))
-        timeline.message(message)
+        timeline.message(message, _origin(spot.row.get("origin")))
     return spot.end
 
 
