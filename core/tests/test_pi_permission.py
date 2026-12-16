@@ -542,6 +542,40 @@ class Permissions(Base):
         self.assertEqual(self.check_at(call), "allow")
         self.assertEqual(self.check_at(call), "deny")
 
+    def test_an_item_whose_request_already_ended_can_be_dropped_and_grants_nothing(self):
+        call = {"tool": "bash", "input": {"command": "gh pr merge 17"}}
+        req = self.request(self.check(call)["denial"], reviewer="t1")
+        self.decide(self.manager, req, verdict="escalate", note="The shop review is complete.")
+        record = policy.record(self.spool.root, "requests", req)
+        record["state"] = "expired"
+        policy.save_record(self.spool.root, "requests", record)
+        with self.assertRaisesRegex(ValueError, "no longer waiting for the owner: Drop clears it"):
+            self.panel()
+        item, _ = self.owner_item()
+        path = self.user / attention.TOKEN
+        now = dt.datetime.fromtimestamp(self.t[0]).astimezone()
+        out = attention.respond(self.home, attention.queue_dir(self.home), item["id"], {}, True, "panel",
+                                self.herdr, self.spool, now=now, panel_token=attention.read_token(path),
+                                panel_token_path=path)
+        self.assertIn("dropped", out)
+        self.assertIn("(initiative manager of shop)", out)     # the drop goes to the IM to tidy up
+        self.assertEqual(attention.items(attention.queue_dir(self.home)), [])
+        self.assertEqual(policy.record(self.spool.root, "requests", req)["state"], "expired")
+        self.assertEqual(self.check_at(call), "deny")
+
+    def test_a_manager_can_drop_a_waiting_request_but_never_allow_it(self):
+        call = {"tool": "bash", "input": {"command": "gh pr merge 17"}}
+        req = self.request(self.check(call)["denial"], reviewer="t1")
+        self.decide(self.manager, req, verdict="escalate", note="The shop review is complete.")
+        item, _ = self.owner_item()
+        self.assertIn("only the owner's click", self.rpc(
+            self.manager, "answer", False, id=item["id"], choice="Allow once"))
+        self.rpc(self.manager, "answer", True, id=item["id"], drop=True)
+        self.assertEqual(attention.items(attention.queue_dir(self.home)), [])
+        self.assertEqual(policy.record(self.spool.root, "requests", req)["state"], "deny")
+        self.assertIn("did not allow", self.last_message("t3"))
+        self.assertEqual(self.check_at(call), "deny")
+
     def test_the_gate_reads_the_signed_grant_but_an_explicit_deny_still_wins(self):
         self.defaults.write_text('{"version": 1, "agent": {"ask": ["Bash(printf *)"]}}', encoding="utf-8")
         self.request(reviewer="t1")
