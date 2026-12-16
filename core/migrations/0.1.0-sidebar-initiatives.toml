@@ -1,0 +1,8 @@
+id = "sidebar-initiatives"
+version = "0.1.0"
+kind = "ask"
+question = "Show the manager apart at the top of Herdr's sidebar, list the rest as Initiatives, and take the Agents list out?"
+why = "The sidebar listed the manager's space among the others and every agent with its status. Now the manager has a block of its own, the spaces are listed as Initiatives (a ticket's space under its initiative), and an agent stuck at a question or prompt in its terminal raises an Attention item by itself, so the Agents list isn't needed. Drag to reorder spaces isn't there yet."
+recommended = "Yes: from the manager's home run python3 core/bin/attention.py install-mod (it links the Initiatives list into Herdr), then python3 core/bin/attention.py install-layout (it changes the sidebar of the attention layout, once). Running manager does both too."
+record_to = "~/.config/herdr-app/layouts/attention.json"
+done_when = "grep -q '\"manager-block\"' \"${HERDR_APP_HOME:-$HOME/.config/herdr-app}/layouts/attention.json\" && test -L \"${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods/initiatives\""

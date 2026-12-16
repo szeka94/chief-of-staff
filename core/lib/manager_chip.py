@@ -20,17 +20,23 @@ WIDTH = 180  # px: "Start manager" and its icon, or the status, never cut
 
 
 def link(home: Path, mods: Path) -> str:
-    """Link mods/manager-chip to this home's chip and reload it; what was done.
+    """Link mods/manager-chip to this home's chip and reload it; what was done."""
+    return link_mod(home, mods, NAME)
 
-    A folder of its own, or a link to something that isn't a chip, is left alone and said.
+
+def link_mod(home: Path, mods: Path, name: str) -> str:
+    """Link mods/<name> to this home's core/herdr/<name> and reload it; what was done.
+
+    A folder of its own, or a link to something that isn't that mod, is left alone and said.
     """
-    target = mods / NAME
-    mod = home / FOLDER
+    folder = Path("core") / "herdr" / name
+    target = mods / name
+    mod = home / folder
     current = target.readlink() if target.is_symlink() else None
     if current is None and target.exists():
         return f"{target} is a folder of its own; left it alone"
-    if current is not None and not current.as_posix().endswith(FOLDER.as_posix()):
-        return f"{target} links to {current}, not a manager chip; left it alone"
+    if current is not None and not current.as_posix().endswith(folder.as_posix()):
+        return f"{target} links to {current}, not this mod; left it alone"
     if current != mod:
         target.unlink(missing_ok=True)
         target.parent.mkdir(parents=True, exist_ok=True)

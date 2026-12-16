@@ -20,15 +20,17 @@ the agent that raised it.
 ## What the owner sees
 
 1. **The section**, always on, in the `attention` layout (below): a part of the left sidebar,
-   between Spaces and Agents, that looks and behaves like Agents. Its heading says "Attention" and
+   under the Initiatives (the sidebar's Manager block and Initiatives list: "The sidebar", below),
+   drawn like Herdr's own lists. Its heading says "Attention" and
    how many items are open, with a dot that is red while any are. Below it, the items grouped by
    initiative, the group with the newest item first; a click on a group's name folds it (each
    group's fold is remembered). Each row is the item's kind, its title and when it was last updated (a time today, a date before). The row of the
    item the pane shows is highlighted. In a folded sidebar (a rail) it is the dot and the count. The
    command palette's "Attention" opens the pane on the newest item, or closes it. (Earlier releases
    had a column of the items at the right of the window, then a button at the top right that
-   showed an Attention tab. The owner wanted the list where Agents are, and the item beside the
-   work they are doing, not in a tab of its own.)
+   showed an Attention tab. The owner wanted the list where Agents were, and the item beside the
+   work they are doing, not in a tab of its own. The Agents list has gone since: what needs the
+   owner comes here.)
 2. **Every item, everywhere.** The section shows every open item in every space and counts them
    all. (A release scoped the views to the shown initiative's space; the owner wanted to see
    everything. `list` still accepts that release's `--space`/`--all` and ignores them, so a panel
@@ -236,6 +238,22 @@ owner's click answers the harness's own prompt.
    nobody. So an agent raises "Merge PR #N?" and runs the merge at once: the owner clicks Allow
    once. If it waits for the merge item's answer first, the owner answers it, then Allows the
    prompt. While the prompt waits, the session does nothing else; its messages wait.
+
+**A dialog nothing relays.** Any other prompt, and a question (AskUserQuestion), shows only in
+the agent's terminal, and the window has no Agents list to show it "blocked". So every agent's hub
+(on the channel or not) also watches its own Herdr status (`Relay.waiting_pass`, at most every 5 s):
+
+- `blocked` for a minute (`WAIT`), with no prompt of its own relayed here and no pi permission
+  request of its own open, raises one item (`attention.raise_waiting`): key `waiting-<terminal>`,
+  kind `question`, title "<agent> is waiting on you in its terminal", no options, the last 40 lines
+  of its screen in the body, and `waiting` (the hub's pid, its terminal). Idle at its prompt is
+  not blocked: nothing is raised for an agent waiting for its next message.
+- **Discuss** puts its terminal below the item, where the owner answers the dialog; the agent is
+  told nothing (as for a relayed prompt).
+- Not blocked two looks in a row, it is withdrawn ("Answered in the agent's terminal."); its
+  session ending withdraws it, and a hub that died is swept by the next to start.
+- The owner's Submit or Drop closes it and tells nobody (`answer_waiting`): the agent waits for its
+  terminal, not for an answer here. It isn't raised again until the agent has moved on.
 
 **Switching it on for an agent.** Nothing reaches the relay unless Claude Code prompts, and the
 prompt matches `relay`. In auto
@@ -510,9 +528,9 @@ python3 core/bin/attention.py install-layout [--switch]
 ```
 
 makes `layouts/attention.json` ("Herdr + Attention") from `main`, once: a block
-`attention-section` (`{"part": "sidebar"}`) goes into the sidebar's `sidebar-lists` column,
-between `spaces` and `agents`, and the three get the same weight (`{"weight": 1}`), so they share
-the sidebar's height.
+`attention-section` (`{"part": "sidebar"}`) goes into the sidebar's `sidebar-lists` column, under
+`spaces`, and the two get the same weight (`{"weight": 1}`), so they share the sidebar's height;
+the sidebar gets the Manager block and the Initiatives list and loses Agents (below).
 
 With Herdr running it uses `layout.clone {name: "main", as: "attention"}`, which copies the owner's
 clicks too (theme, sidebar width), adds the section, and switches back to the layout that was
@@ -529,10 +547,50 @@ out, puts the tab bar back where the row was (with the row's size), takes the co
 section, puts the manager chip right of the tab bar (`manager-chip`, in a row with it:
 [manager-start.md](manager-start.md)), and keeps everything else in the file (the owner's look);
 run again, it changes nothing.
+It also changes the sidebar ("The sidebar", below) of a layout an earlier release made, keeping
+the heights the owner gave its lists.
 When the sidebar isn't shaped as expected it writes nothing and says so. It edits the file in
 place: Herdr follows an edit of a layout file while it runs, so the change shows without a restart
 or a switch. `bin/manager` runs it on every start when the layout exists (never to make one), so a
 pull and `./bin/manager` are enough.
+
+## The sidebar: the manager apart, the initiatives, no Agents list
+
+The owner asked for the manager to stand apart from the spaces, for the rest to be called
+initiatives, and for the Agents list to go: what needs them is to come through Attention.
+`install-layout` (`core/lib/sidebar.py`) makes `sidebar-lists`, top to bottom:
+
+```
+Manager                          manager-block: the manager chip, props {part: "sidebar"}
+ 👑 manager          ● working
+Initiatives                  +   spaces: drawn by core/herdr/initiatives
+ ■ shop          needs you
+    ■ shop-ticket-42         ●
+ ■ blog
+Attention 2                      attention-section
+```
+
+- **Manager** (`manager-block`, 66 px): the manager chip's sidebar shape
+  ([manager-start.md](manager-start.md)): the manager and its status, a click to its tab; Start
+  manager, Starting, Not started with Retry and Log, as the chip at the right end of the top bar,
+  which stays. In a folded sidebar, the crown and a dot.
+- **Initiatives** (the `spaces` block, its content our `initiatives` mod): every space but the
+  manager's (by its name, or a live terminal its hub labelled `cos.role=manager`), in Herdr's
+  order, each with the colour mark Herdr's list gives it (`space.colors`), its name, and "needs
+  you" when an agent in it is blocked (a dot while one works or has finished unseen). A click shows
+  it; a right click opens Herdr's own space menu (rename, colour, close); + makes a space. A space
+  opened for an initiative (a ticket run's, on a worktree of its repo, or one an agent labelled
+  `cos.initiative`) sits indented under that initiative's own space: `cos spaces --json`
+  (`hub.space_owners`, placing spaces as `discover` places agents), asked every 10 s and as soon as
+  the spaces change. Its initiative's space not open, or nobody's, it stands on its own. Without an
+  answer from cos the list is flat. Folded, the marks with the status as a dot.
+- **Agents** is taken out of the layout.
+
+Herdr's list takes no heading or filter, and a mod can't import another mod's files ("resolves
+outside the application directory", Herdr 0.1.21), so the Initiatives list is a small mod of its
+own. It leaves out what Herdr's list had and the owner's window doesn't use: drag to reorder,
+worktrees nested by git with their branch, machine groups. Asked upstream: a heading and a space
+filter as props of `sheet-side`'s spaces part.
 
 ## Discuss as a split
 

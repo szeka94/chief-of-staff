@@ -48,6 +48,24 @@ class Chip(unittest.TestCase):
     def test_a_manager_its_hub_labelled_counts_wherever_it_is(self) -> None:
         self.assertEqual(self.seen["labelled"]["face"], {"kind": "alive", "status": "blocked", "terminal": "t9"})
 
+    def test_in_the_sidebar_it_is_the_manager_s_row(self) -> None:
+        shown = self.seen["sidebar-alive"]
+        self.assertEqual(shown["face"]["kind"], "alive")
+        self.assertIn("manager-chip-block", shown["ids"])
+        self.assertIn("manager-chip-row", shown["ids"])
+        self.assertEqual(shown["runs"], [["agent.focus", {"terminal": "t1"}]])
+
+    def test_in_the_sidebar_gone_it_offers_start(self) -> None:
+        shown = self.seen["sidebar-start"]
+        self.assertEqual(shown["face"], {"kind": "start"})
+        self.assertIn("manager-chip-start", shown["ids"])
+        self.assertEqual(shown["starts"], 1)
+
+    def test_in_a_folded_sidebar_it_is_the_crown(self) -> None:
+        shown = self.seen["sidebar-rail"]
+        self.assertNotIn("manager-chip-row", shown["ids"])
+        self.assertEqual(shown["runs"], [["agent.focus", {"terminal": "t1"}]])
+
     def test_gone_for_a_few_seconds_shows_no_button(self) -> None:
         self.assertEqual(self.seen["gone-briefly"]["face"], {"kind": "waiting"})
         self.assertNotIn("manager-chip-start", self.seen["gone-briefly"]["ids"])
