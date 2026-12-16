@@ -119,14 +119,12 @@ export default class Chat extends View {
       const traced = s.rows().filter((m) => m.trace?.steps.length);
       const open = !traced.some((m) => m.trace.open);
       for (const m of traced) m.trace.open = open;
-    } else if (!s.demo) return;
-    else if (name === "voice") s.voice ? s.endVoice(true, cx) : s.startVoice(cx);
+    } else if (name === "voice" && (s.demo || s.voiceOn?.())) s.voice ? s.endVoice(true, cx) : s.startVoice(cx);
+    else if (name === "escape" && s.voice) s.endVoice(false, cx);
+    else if (!s.demo) return;
     else if (name === "clear") s.clear(cx);
     else if (name === "keys") s.submit("/keys", cx);
-    else if (name === "escape") {
-      if (s.voice) s.endVoice(false, cx);
-      else if (s.working()) s.stop(cx);
-    }
+    else if (name === "escape" && s.working()) s.stop(cx);
     cx.notify();
   }
 
@@ -543,7 +541,7 @@ export default class Chat extends View {
       area.child(div().id("chat-note").text_size(12).text_color(s.note.error ? t.blocked : t.dim).child(s.note.text));
     }
     if (this.images.length) area.child(this.attachments(t));
-    area.child(s.demo && s.voice ? this.voiceBar(t) : this.inputRow(t));
+    area.child(!s.voice ? this.inputRow(t) : s.demo ? this.voiceBar(t) : this.recordingBar(t));
     if (s.demo) {
       area.child(h_flex().justify_center().gap(14).text_size(10.5).text_color(t.dim)
         .child(h_flex().gap(5).items_center().child(kbd(t, "Enter")).child("send"))
@@ -596,13 +594,38 @@ export default class Chat extends View {
       ? round("chat-stop", "stop", "Stop the reply (Esc)", (el) => el.bg(t.solid).text_color(t.solid_foreground), (cx) => s.stop(cx))
       : round("chat-send", "send", "Send (Enter)", (el) => ready ? el.bg(t.solid).text_color(t.solid_foreground)
         : el.bg(t.hover).text_color(t.dim), (cx) => s.submit(this.input.value(), cx));
-    return h_flex().w_full().min_h(46).pl(s.demo ? 6 : 16).pr(6).py(5).gap(6).items_end().rounded(23).border_1().border_color(t.input)
+    const mic = s.demo || Boolean(s.voiceOn?.());
+    const quiet = (st) => st.text_color(t.dim).hover((h) => h.bg(t.hover).text_color(t.foreground));
+    return h_flex().w_full().min_h(46).pl(mic ? 6 : 16).pr(6).py(5).gap(6).items_end().rounded(23).border_1().border_color(t.input)
       .bg(t.background)
-      .when(s.demo, (el) => el.child(round("chat-mic", "mic", "Voice mode (Alt V): a demo, nothing is recorded",
-        (st) => st.text_color(t.dim).hover((h) => h.bg(t.hover).text_color(t.foreground)), (cx) => s.startVoice(cx))))
+      .when(mic, (el) => el.child(round("chat-mic", "mic", s.demo ? "Voice mode (Alt V): a demo, nothing is recorded"
+        : "Talk (Alt V): records until you press it again", quiet, (cx) => s.startVoice(cx))))
+      .when(mic && !s.demo, (el) => el.child(round("chat-read-aloud", "volume", s.readAloud() ? "Reading replies aloud: click to stop"
+        : "Read short replies aloud", (st) => s.readAloud() ? st.text_color(t.accent).bg(t.hover) : quiet(st),
+        (cx) => s.toggleReadAloud(cx))))
       .child(div().flex_1().min_w(0).min_h(34).py(7).flex().items_center().cursor_text()
         .child(Textarea.new(this.input).w_full().text_size(13.5).text_color(t.foreground)))
       .child(action);
+  }
+
+  // Live voice (voice.js): recording until Alt+V or the check, then transcribing; Esc or the x discards.
+  recordingBar(t) {
+    const s = this.source, v = s.voice;
+    const secs = Math.max(0, Math.floor((Date.now() - v.since) / 1000));
+    const clock = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
+    const recording = v.phase === "recording";
+    const label = recording ? `Recording ${clock}` : v.phase === "starting" ? "Opening the microphone…" : `Transcribing… ${clock}`;
+    return h_flex().id("chat-recording").w_full().h(46).pl(16).pr(6).gap(10).items_center().rounded(23).border_1()
+      .border_color(recording ? t.blocked : t.accent).bg(t.background)
+      .child(div().size(9).rounded_full().bg(recording ? t.blocked : t.accent).loop("opacity", { from: 0.25, to: 1, period: 1100 }))
+      .child(div().text_size(12.5).font_medium().child(label))
+      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim)
+        .child(recording ? "Alt V or ✓ to transcribe · Esc to discard" : ""))
+      .when(v.phase !== "transcribing", (el) => el
+        .child(this.iconButton(t, "voice-discard", "x", "Discard it (Esc)", (cx) => s.endVoice(false, cx)))
+        .child(h_flex().id("voice-done").size(34).flex_none().items_center().justify_center().rounded_full().cursor_pointer()
+          .bg(t.solid).text_color(t.solid_foreground).tooltip("Transcribe it (Alt V)")
+          .on_click((_e, cx) => { s.endVoice(true, cx); cx.notify(); }).child(icon("check", 16))));
   }
 
   voiceBar(t) {
