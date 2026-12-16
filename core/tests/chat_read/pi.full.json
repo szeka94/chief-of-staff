@@ -125,7 +125,8 @@
   "call": "call_5",
   "to": "manager",
   "kind": "report",
-  "title": "Discount set"
+  "title": "Discount set",
+  "body": "MARKER-HUB ten percent on mugs"
  },
  {
   "id": "e0e:0",

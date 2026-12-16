@@ -252,7 +252,10 @@ How a session hears that it should restart: the `news` source (`core/news/README
   hub started before this existed has no label: cos then reads the id from its hub's process, the
   `cos-mcp.py` whose environment has that terminal's `HC_TERMINAL_ID` (Herdr gives it to every
   process in the terminal) and a `CLAUDE_CODE_SESSION_ID` (`/proc/<pid>/environ`, so Linux only).
-  Two different ids there, no such process, or no `/proc`: it refuses and says why. `--session <id>`
+  `/clear` and `/resume` move a session onto another conversation without restarting its hub, so
+  that variable goes stale: the SessionStart hook `core/bin/cos-session.py` records the new id
+  (`<hub dir>/claude-sessions/<terminal>`), the hub moves the label, and `cos restart` reads that
+  record first, then the label, then (from inside) its own environment. Two different ids there, no such process, or no `/proc`: it refuses and says why. `--session <id>`
   gives one by hand. `--continue` is never used: workers run in the same folder as their initiative
   manager, so "the newest conversation here" may be theirs.
 - **The tab comes back as `cos run` makes it** (same launcher, `--add-dir`, `--settings`, hub
