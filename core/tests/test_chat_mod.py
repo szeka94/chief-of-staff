@@ -268,8 +268,10 @@ class Window(unittest.TestCase):
             "→ failed: no such file",  # error
             "to t3a1",
             "task",
-            "Draft the launch post",  # hub_out
-            "Checkout fix merged\n\nTests pass. MARKER-BODY",
+            "Draft the launch post",  # hub_out, with what it said
+            "Two paragraphs, MARKER-SENT.",
+            "Checkout fix merged",
+            "Tests pass. MARKER-BODY",
             "agent in shop",  # hub_in, full detail
         )
         self.assertEqual(out["rows"], 5)  # notice, owner, one reply (text, trace, blocks), hub_out, hub_in
@@ -279,7 +281,8 @@ class Window(unittest.TestCase):
         out = self.scenario("team")
         self.assert_drawn(
             out,
-            "Item 1 done\n\nRows fade in now.",
+            "Item 1 done",
+            "Rows fade in now.",
             "teammate",
             "All done here",  # the session's "finished", folded to its title
             "to chat-polish",
@@ -294,6 +297,33 @@ class Window(unittest.TestCase):
         self.assertFalse(any(i.startswith("msg-p-") for i in out["ids"]))
         opened = self.scenario("team-open")
         self.assert_drawn(opened, "All done here\nMARKER-FOLDED")
+
+    def test_hub_messages_both_ways_are_cards_with_their_direction_and_first_lines(self) -> None:
+        out = self.scenario("cards")
+        self.assertEqual(out["rows"], 5)
+        self.assertEqual([i for i in out["ids"] if i.startswith(("sent-", "received-"))],
+                         ["sent-e-1", "sent-e-2", "received-e-3", "received-e-4", "sent-e-5"])
+        self.assert_drawn(
+            out,
+            "to t3a1", "task", "Draft the launch post", "Two paragraphs.",  # short, out: whole
+            "to t9", "ticket", "Fix the checkout",
+            "Brief line 1.\nBrief line 2.\nBrief line 3.\nBrief line 4.…",  # long, out: its first lines
+            "report", "Draft done", "It is in /srv/blog/post.md.",  # short, in: whole
+            "escalation", "Prices look wrong",
+            "Detail line 1.\nDetail line 2.\nDetail line 3.\nDetail line 4.…",  # long, in: its first lines
+            "question", "Which supplier?", "not sent: the hub refused it",  # no body, refused
+        )
+        self.assertEqual(out["texts"].count("Show all"), 2)  # only the long ones open
+        self.assertEqual([i for i in out["ids"] if i.startswith("more-")], ["more-e-2", "more-e-4"])
+        self.assertFalse([x for x in out["texts"] if "line 5." in x])
+
+        opened = self.scenario("cards-open")  # the long one out by its card, the long one in by Show all
+        whole = [x for x in opened["texts"] if "line 8." in x]
+        self.assertEqual(whole, ["\n".join(f"{w} line {n}." for n in range(1, 9)) for w in ("Brief", "Detail")])
+        self.assertEqual(opened["texts"].count("Show less"), 2)
+
+        folded = self.scenario("cards-fold")  # a second click folds each again
+        self.assertEqual(folded["texts"], out["texts"])
 
     def test_harness_notices_are_quiet_lines_never_the_owners(self) -> None:
         out = self.scenario("notices")

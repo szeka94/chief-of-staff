@@ -90,7 +90,8 @@
   "call": "toolu_04",
   "to": "shop",
   "kind": "request",
-  "title": "Price check"
+  "title": "Price check",
+  "body": "MARKER-HUB please check the mug prices"
  },
  {
   "id": "row-10:0",
@@ -159,7 +160,8 @@
   "call": "toolu_06",
   "to": "t9",
   "kind": "task",
-  "title": "Draft the launch post"
+  "title": "Draft the launch post",
+  "body": "Two paragraphs."
  },
  {
   "id": "row-23:0",

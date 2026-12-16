@@ -203,6 +203,11 @@ def one_line(value: object, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
+def body_text(value: object) -> str:
+    """A message's body: control characters out, line breaks kept, cut at BODY_MAX."""
+    return agent_read.clean_text(value).strip()[:BODY_MAX] if isinstance(value, str) else ""
+
+
 def prose(text: str) -> str:
     """Said text without the harness's internal tags, cut at TEXT_MAX."""
     text = agent_read.clean_text(agent_read.INTERNAL.sub("", text)).strip()
@@ -354,6 +359,7 @@ class Timeline:
                 to=one_line(args.get("to"), 80),
                 kind=one_line(args.get("kind"), 40).lower() or "message",
                 title=one_line(args.get("title"), 120),
+                body=body_text(args.get("body")),
             )
             return
         if hub == "show" and isinstance(args, dict):
@@ -369,7 +375,11 @@ class Timeline:
         self.add("step", call=call, tool=name, summary=summary(args))
 
     def team_call(self, call: str, team: str, args: dict[str, object]) -> None:
-        """A message to another session of the team, or a session started: a hub_out row of its own kind."""
+        """A message to another session of the team, or a session started: a hub_out row of its own kind.
+
+        Its body is what was sent, as team_messages gives an incoming one: the message under its
+        summary, or under its first line when it has none; a session's brief when one is started.
+        """
         if team == "start":
             to = args.get("name") or args.get("subagent_type") or "an agent"
             self.add(
@@ -379,13 +389,16 @@ class Timeline:
                 to=one_line(to, 80),
                 kind="started",
                 title=one_line(args.get("description"), 120),
+                body=body_text(args.get("prompt")),
             )
             return
-        message = args.get("message")
+        message, body = args.get("message"), ""
         if isinstance(message, dict):
             title = str(message.get("type") or "").replace("_", " ")
+        elif isinstance(message, str) and not args.get("summary"):
+            title, _, body = message.strip().partition("\n")
         else:
-            title = str(args.get("summary") or (message.strip().partition("\n")[0] if isinstance(message, str) else ""))
+            title, body = str(args.get("summary") or ""), str(message or "")
         self.add(
             "hub_out",
             call=call,
@@ -393,6 +406,7 @@ class Timeline:
             to=one_line(args.get("to"), 80),
             kind="message",
             title=one_line(title, 120),
+            body=body_text(body),
         )
 
     def result(self, call: object, *, error: bool, content: object) -> None:

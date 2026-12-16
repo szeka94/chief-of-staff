@@ -25,7 +25,7 @@ const SLOW_TICKS = 6;              // …and every this many ticks even then; th
 const LIMIT = 200;                 // events per read
 const MAX_ROWS = 400;              // rows kept per thread: older ones leave the top
 const TRAFFIC_KEEP = 50;
-const BODY_MAX = 4000;             // a hub message's body shown, at most
+const BODY_MAX = 8000;             // a hub message's body shown, at most (as much as `read` gives)
 const MAX_IMAGES = 5;              // images with one message, as `say` takes them
 const WATCH_PAUSE_MS = 1000;       // after a watched folder changes, this long before reading again
 const LOST_MS = 60000;             // a sent message the agent hasn't taken in after this long: "not delivered"
@@ -190,11 +190,12 @@ class Timeline {
       // via "team": a message from another session of Claude Code's team, not the hub; a folded one
       // (a session's "finished") shows its title until it is opened.
       this.push({ id, from: "agent", agent: String(e.from ?? ""), kind: String(e.kind ?? ""), title: String(e.title ?? ""),
-        text: body ? `${e.title}\n\n${body}` : String(e.title ?? ""), at, team: e.via === "team", fold: e.fold === true,
-        body, open: false });
+        at, team: e.via === "team", fold: e.fold === true, body, open: false });
     } else if (e.type === "hub_out") {
+      // What this agent sent, drawn as the card a received one is, with its body to open.
+      const body = typeof e.body === "string" ? e.body.slice(0, BODY_MAX) : "";
       const out = { id, from: "out", to: String(e.to ?? ""), kind: String(e.kind ?? ""), title: String(e.title ?? ""), at,
-        failed: "", team: e.via === "team" };
+        failed: "", team: e.via === "team", body, open: false };
       this.push(out);
       this.calls.set(e.call, { out });
     } else if (e.type === "notice") {
