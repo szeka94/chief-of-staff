@@ -843,6 +843,8 @@ class Restart(StackBase):
         self.proc = Path(self.tmp.name) / "proc"           # never the machine's own processes
         self.proc.mkdir()
         self.cos.proc = self.proc
+        self.hub_dir = Path(self.tmp.name) / "hub"         # never the machine's own hub
+        self.cos.place = self.cos.place._replace(hub_dir=self.hub_dir)
         self.herdr.calls.clear()
         self.out.truncate(0)
 
@@ -968,6 +970,7 @@ class Restart(StackBase):
 
     def test_from_inside_it_the_restart_is_detached(self) -> None:
         self.cos.me = self.im
+        self.herdr.labels[self.im] = {"cos": "1"}           # no label: the environment's session
         with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "s-own"}):
             self.assertEqual(self.cos.restart("shop", ["manager"]), 0)
         self.assertEqual(self.herdr.calls, [])                              # nothing closed: it would kill the caller
@@ -976,6 +979,29 @@ class Restart(StackBase):
         self.assertEqual(env["MANAGER_HOME"], str(self.home))
         self.assertNotIn("CLAUDE_CODE_SESSION_ID", env)
         self.assertIn("End your turn now", self.output())
+
+    def test_from_inside_it_after_a_clear_it_resumes_the_conversation_it_is_on_now(self) -> None:
+        # /clear started a new conversation; this process (or the hub running the restart) still
+        # has the old one in its environment, and the hub may not have moved the label yet.
+        self.cos.me = self.im
+        cos.hub.save_session(self.hub_dir, self.im, "5a1e0000-0000-4000-8000-0000000000c2")
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "s-own"}):
+            self.assertEqual(self.cos.restart("shop", ["manager"]), 0)
+        cmd, _, _ = self.spawned[0]
+        self.assertEqual(cmd[-3:], ["--session", "5a1e0000-0000-4000-8000-0000000000c2", "--when-idle"])
+        self.assertIn("on this conversation (5a1e0000-0000-4000-8000-0000000000c2)", self.output())
+
+    def test_from_inside_it_the_label_the_hub_moved_wins_over_the_environment(self) -> None:
+        self.cos.me = self.im
+        self.herdr.labels[self.im] = {"cos": "1", "cos.session": "s-2"}
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "s-own"}):
+            self.assertEqual(self.cos.restart("shop", ["manager"]), 0)
+        self.assertEqual(self.spawned[0][0][-3:], ["--session", "s-2", "--when-idle"])
+
+    def test_from_outside_a_cleared_session_is_resumed_on_its_new_conversation(self) -> None:
+        cos.hub.save_session(self.hub_dir, self.im, "5a1e0000-0000-4000-8000-0000000000c2")
+        self.assertEqual(self.cos.restart("shop", []), 0)
+        self.assertEqual(self.herdr.tab_argv("shop", "manager")[-1], "--resume=5a1e0000-0000-4000-8000-0000000000c2")
 
     def test_from_inside_it_a_launcher_that_wont_resume_is_told_it_comes_back_afresh(self) -> None:
         self.write('folder = "FOLDER"\nlauncher = "sh"\n[parts]\nmanager = { task = "Start.", resume = false }\n')

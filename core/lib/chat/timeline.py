@@ -57,6 +57,10 @@ COMMAND_ENDED = re.compile(
 AGENT_ENDED = re.compile(r'Agent "(.*)" finished', re.DOTALL)
 TERMINAL = re.compile(r"<hc>(t\d{1,9}) exited \(([^()\n]{1,60})\)\.?(?: Read: hc read t\d{1,9})?</hc>")
 INTERRUPTED = re.compile(r"\[Request interrupted by user( for tool use)?\]")
+# A slash command run in the terminal (/clear, /model, a skill): Claude Code records it as a user row
+# of these tags alone, which is no one's words.
+COMMAND_TAG = re.compile(r"<(command-name|command-message|command-args)>(.*?)</\1>", re.DOTALL)
+CLEARED = "Conversation cleared"
 NAME_MAX, NOTICE_MAX = 80, 160
 
 
@@ -157,6 +161,21 @@ def harness_notice(text: str, origin: str | None) -> dict[str, str] | None:
     if origin is None or not bare:
         return None
     return {"kind": "harness", "text": one_line(bare, NOTICE_MAX)}
+
+
+def command_notice(text: str) -> dict[str, str] | None:
+    """{kind: "command", text, command} of a slash command's row; None for anything else.
+
+    `command` is its name ("/model"): the window settles the message it sent with it.
+    """
+    bare = agent_read.clean_text(text).strip()
+    tags = {name: value.strip() for name, value in COMMAND_TAG.findall(bare)}
+    if COMMAND_TAG.sub("", bare).strip() or not tags.get("command-name"):
+        return None
+    name = one_line("/" + tags["command-name"].lstrip("/"), NAME_MAX)
+    args = one_line(tags.get("command-args", ""), NOTICE_MAX)
+    said = CLEARED if name == "/clear" else f"Ran {name}" + (f" {args}" if args else "")
+    return {"kind": "command", "text": one_line(said, NOTICE_MAX), "command": name}
 
 
 def task_notice(inner: str) -> dict[str, str]:
@@ -315,8 +334,11 @@ class Timeline:
             self.add("owner", text="", images=images)
 
     def _said(self, raw: str, kind: str | None, images: int) -> int:
-        """One text of a user row: a harness notice, or the owner's words. Returns the images left."""
-        notice = harness_notice(raw, kind)
+        """One text of a user row: a slash command, a harness notice, or the owner's words.
+
+        Returns the images left.
+        """
+        notice = (command_notice(raw) if kind in (None, HUMAN) else None) or harness_notice(raw, kind)
         if notice:
             self.add("notice", **notice)
             return images

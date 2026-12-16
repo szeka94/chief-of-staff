@@ -458,6 +458,20 @@ class Window(unittest.TestCase):
         self.assertTrue([x for x in out["texts"] if x.endswith("not delivered")])
         self.assertIn("Merge it", out["texts"])
 
+    def test_a_sent_slash_command_settles_into_its_quiet_notice(self) -> None:
+        out = self.scenario("say-command")
+        self.assertIn("Ran /model", out["texts"])
+        self.assertNotIn("/model", out["texts"])                  # no bubble of its own
+        self.assertFalse([x for x in out["texts"] if x.endswith(("waiting for the agent", "not delivered"))])
+
+    def test_a_sent_clear_follows_the_new_conversation_and_stops_waiting(self) -> None:
+        out = self.scenario("say-clear")
+        self.assertIn("Conversation cleared", out["texts"])
+        self.assertNotIn("/clear", out["texts"])
+        self.assertIn("Merge it", out["texts"])                   # sent to the old one: not delivered
+        self.assertEqual(len([x for x in out["texts"] if x.endswith("not delivered")]), 1)
+        self.assertFalse([x for x in out["texts"] if x.endswith("waiting for the agent")])
+
     def test_a_pasted_image_goes_with_the_message_and_settles_into_the_recorded_one(self) -> None:
         out = self.scenario("say-image")
         self.assertEqual(

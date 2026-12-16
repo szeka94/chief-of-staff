@@ -217,7 +217,8 @@ in the hub directory.
 - `cursor` is opaque: pass back what the last read returned. A first read returns the newest
   `--limit` events (default 200, at most 1000). When the session changed or the file no longer
   continues the cursor, `reset` is true and the events start over; a new session also adds a
-  notice. Claude Code records are read from a byte offset (a first read looks back at most 32 MiB,
+  notice, unless it opens with its own `/clear`. The thread follows its agent's `cos.session`
+  label, which the hub moves on `/clear` and `/resume` (GUIDE, "The cos hub"). Claude Code records are read from a byte offset (a first read looks back at most 32 MiB,
   a later one reads at most 8 MiB); a pi record is read whole.
 - `folder` is the folder of the session record, `""` when there is none. The window watches it.
 - `events` are oldest first, each with `id` (stable within the session), `at` (ISO time or `""`)
@@ -232,7 +233,12 @@ in the hub directory.
 | `hub_in` | `from`, `kind`, `title`, `body` |
 | `hub_out` | `call`, `to`, `kind`, `title` (from a `send` call) |
 | `blocks` | `call`, `blocks` (checked again with the rules above; an invalid call is a `step` only) |
-| `notice` | `text` (a compaction, a session change) |
+| `notice` | `text` (a compaction, a session change), `kind`; a slash command has `kind` `command` and `command` (`/clear`, `/model`, a skill's name) |
+
+  A slash command run in the terminal is recorded as a row of `<command-name>` tags, not the
+  owner's words: it is a quiet notice ("Conversation cleared", "Ran /model"), and the window
+  settles the message it sent with that command, the oldest one whose first word it is, even one
+  the new session `/clear` started had marked not delivered.
 
   An event's `id` is the record entry's id and its place in the entry, so it stays the same
   across reads. Text is cut at 20000 characters, a hub message's body at 8000.

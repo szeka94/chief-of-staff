@@ -201,6 +201,14 @@ class Timeline {
       // A line the harness wrote (a background task ended, a terminal exited, an interruption): one
       // quiet line, its details (status, task, output file) folded under it when it has any.
       const detail = typeof e.detail === "string" ? e.detail.slice(0, BODY_MAX) : "";
+      // A slash command the owner sent (/clear, /model, a skill) is recorded as this notice, not as
+      // their words: it settles the oldest sent message that is that command, even one marked not
+      // delivered by the new session /clear starts. Only that one: a command runs at once, while a
+      // message sent before it may still wait for the agent's turn to end.
+      if (typeof e.command === "string" && e.command) {
+        const n = this.pending.findIndex((p) => loose(unwrapPasted(p.text)).split(" ")[0] === e.command);
+        if (n >= 0) this.pending.splice(n, 1);
+      }
       this.push({ id, from: "notice", text: String(e.text ?? ""), at, kind: String(e.kind ?? ""), detail, open: false });
     }
     // Another type is from a newer CLI: the version check says so; it isn't drawn.

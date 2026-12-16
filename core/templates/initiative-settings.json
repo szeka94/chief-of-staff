@@ -11,6 +11,16 @@
   "hooks": {
     "SessionStart": [
       {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"{{home}}/core/bin/cos-session.py\" hook --home \"{{home}}\"",
+            "timeout": 10,
+            "async": true
+          }
+        ]
+      },
+      {
         "matcher": "compact",
         "hooks": [
           {
