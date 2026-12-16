@@ -9,7 +9,6 @@ image. Files older than KEEP_DAYS are removed when another is saved.
 
 from __future__ import annotations
 
-import os
 import secrets
 import shutil
 import subprocess
@@ -26,7 +25,7 @@ MAX_IMAGES = 5  # in one message
 KEEP_DAYS = 30
 CLIP_TIMEOUT = 10
 
-Run = Callable[..., subprocess.CompletedProcess]
+Run = Callable[..., "subprocess.CompletedProcess[bytes]"]
 
 
 def folder(herdr_home: Path) -> Path:
@@ -40,7 +39,7 @@ def _name(suffix: str, now: float) -> str:
 
 def _readers(env: Mapping[str, str], platform: str) -> list[tuple[list[str] | None, Callable[[str], list[str]]]]:
     """The clipboard tools to try: (how to list its types, None for a PNG-only tool; how to read one type)."""
-    found = []
+    found: list[tuple[list[str] | None, Callable[[str], list[str]]]] = []
     if env.get("WAYLAND_DISPLAY") and shutil.which("wl-paste"):
         found.append((["wl-paste", "--list-types"], lambda kind: ["wl-paste", "--no-newline", "--type", kind]))
     if env.get("DISPLAY") and shutil.which("xclip"):
@@ -59,9 +58,9 @@ def clip(
     herdr_home: Path,
     *,
     run: Run = subprocess.run,
-    env: Mapping[str, str] = os.environ,
+    env: Mapping[str, str],
+    now: float,
     platform: str = sys.platform,
-    now: float | None = None,
 ) -> Path:
     """Save the clipboard's image into the window's folder; its path. ValueError when there is none."""
     readers = _readers(env, platform)
@@ -85,7 +84,7 @@ def clip(
     raise ValueError("the clipboard holds no image")
 
 
-def add(herdr_home: Path, source: Path, *, now: float | None = None) -> Path:
+def add(herdr_home: Path, source: Path, *, now: float) -> Path:
     """Copy a dropped image file into the window's folder; its path. ValueError for anything else."""
     if source.suffix.lower() not in SUFFIXES:
         raise ValueError(f"{source.name} is not an image the agent can take (png, jpg, gif or webp)")
@@ -95,14 +94,13 @@ def add(herdr_home: Path, source: Path, *, now: float | None = None) -> Path:
     return _keep(herdr_home, data, ".jpg" if source.suffix.lower() == ".jpeg" else source.suffix.lower(), now)
 
 
-def _keep(herdr_home: Path, data: bytes, suffix: str, now: float | None) -> Path:
+def _keep(herdr_home: Path, data: bytes, suffix: str, now: float) -> Path:
     if len(data) > MAX_BYTES:
         raise ValueError(f"the image is {len(data) // 1024} KB; the agent takes at most {MAX_BYTES // 1024 // 1024} MB")
-    at = time.time() if now is None else now
     where = folder(herdr_home)
     where.mkdir(parents=True, exist_ok=True)
-    prune(where, at)
-    path = where / _name(suffix, at)
+    prune(where, now)
+    path = where / _name(suffix, now)
     path.write_bytes(data)
     return path
 

@@ -118,6 +118,14 @@ class QualityTests(unittest.TestCase):
             )
         self.assertIn("--strict", run.call_args_list[0].args)
 
+    def test_strict_judges_only_the_new_files_not_what_they_import(self) -> None:
+        shop, blog = "core/lib/shop.py", "core/lib/blog.py"
+        self.write(shop, "", baseline=True)
+        self.write(shop, "")
+        responses = [f"{blog}:5:2: error: strict failure\n{shop}:7:1: error: untyped import\n", "", ""]
+        with patch.object(check, "_run", side_effect=[r.encode() for r in responses]):
+            self.assertEqual(check._type_bar(self.root, self.old, [blog], {}), [f"strict {blog}:5 mypy strict failure"])
+
     def test_purity_and_names(self) -> None:
         source = """\
 from datetime import datetime as stamp

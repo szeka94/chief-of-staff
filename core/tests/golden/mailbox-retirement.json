@@ -1,12 +1,17 @@
 {
  "manager": {
-  "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. This home uses the message log, not inbox or outbox files. Use send with file to point at a brief or report, and re on a report to answer its brief. Reports stay quiet: use read_messages to take them. To validate initiative.toml, use cos check from the shell.",
+  "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. This home uses the message log, not inbox or outbox files. Use send with file to point at a brief or report, and re on a report to answer its brief. Reports stay quiet: use read_messages to take them. To validate initiative.toml, use cos check from the shell. To show the owner a file or a mod in Herdr, or arrange and close what you opened, use the herdr_ tools (herdr_space first), not herdr-app from the shell: they act in your own space only.",
   "order": [
    "send",
    "list_agents",
    "raise",
    "answer",
    "attention",
+   "herdr_space",
+   "herdr_open",
+   "herdr_arrange",
+   "herdr_close",
+   "herdr_shot",
    "read_messages",
    "status",
    "start",
@@ -82,13 +87,18 @@
   ]
  },
  "initiative_manager": {
-  "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. This home uses the message log, not inbox or outbox files. Use send with file to point at a brief or report, and re on a report to answer its brief. Reports stay quiet: use read_messages to take them. To validate initiative.toml, use cos check from the shell.",
+  "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. This home uses the message log, not inbox or outbox files. Use send with file to point at a brief or report, and re on a report to answer its brief. Reports stay quiet: use read_messages to take them. To validate initiative.toml, use cos check from the shell. To show the owner a file or a mod in Herdr, or arrange and close what you opened, use the herdr_ tools (herdr_space first), not herdr-app from the shell: they act in your own space only.",
   "order": [
    "send",
    "list_agents",
    "raise",
    "answer",
    "attention",
+   "herdr_space",
+   "herdr_open",
+   "herdr_arrange",
+   "herdr_close",
+   "herdr_shot",
    "read_messages",
    "status",
    "start",

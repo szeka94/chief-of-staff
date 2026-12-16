@@ -206,6 +206,123 @@
    }
   },
   {
+   "name": "herdr_space",
+   "description": "Your Herdr space: its tabs (which is shown, which is yours) and what each pane holds (an agent, a terminal, or a mod and its file), and whether the space is on screen. Use it for the ids the other herdr_ tools take. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "herdr_open",
+   "description": "Show the owner a file in the doc viewer (markdown, PDF, image, text), or open your chat or the Attention pane, in your space: in your view's viewer, beside you in your tab, in a new tab, or in place of the viewer already in your tab. Use it, not herdr-app or chat.py, when asked to open or show something here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "mod": {
+      "type": "string",
+      "enum": [
+       "doc",
+       "chat",
+       "attention"
+      ],
+      "default": "doc",
+      "description": "doc: the file viewer (markdown, PDF, image, text); chat: your chat with the owner; attention: the owner's Attention pane"
+     },
+     "path": {
+      "type": "string",
+      "description": "the file, for doc"
+     },
+     "where": {
+      "type": "string",
+      "enum": [
+       "here",
+       "viewer",
+       "new_tab",
+       "replace"
+      ],
+      "default": "viewer",
+      "description": "viewer: your space's viewer, beside your chat or Claude Code, until closed (shown when the owner opens your space; a space with no view: a split beside you, only while on screen); here: a split beside you in your tab; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here and replace only while your space is on screen"
+     },
+     "name": {
+      "type": "string",
+      "description": "new_tab: the tab's name (default: the file's name)"
+     },
+     "show": {
+      "type": "boolean",
+      "default": true,
+      "description": "new_tab: show it at once; only when your space is on screen"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "herdr_arrange",
+   "description": "In your space: select shows a tab (refused while another space is on screen: never take the owner's screen), zoom shows one pane over its tab (or all again), rename names a tab that holds no terminal. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "action": {
+      "type": "string",
+      "enum": [
+       "select",
+       "zoom",
+       "rename"
+      ]
+     },
+     "tab": {
+      "type": "string",
+      "description": "a tab id from herdr_space"
+     },
+     "pane": {
+      "type": "string",
+      "description": "a pane id from herdr_space"
+     },
+     "name": {
+      "type": "string",
+      "description": "rename: the new name; empty: back to its number"
+     }
+    },
+    "required": [
+     "action"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "herdr_close",
+   "description": "Close a pane or a tab you opened in your space: mods only; a tab's close shows the tab it covered again. With neither tab nor pane: what your space's viewer shows. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "tab": {
+      "type": "string",
+      "description": "a tab id from herdr_space"
+     },
+     "pane": {
+      "type": "string",
+      "description": "a pane id from herdr_space"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "herdr_shot",
+   "description": "A screenshot of the Herdr window, to check what you opened looks right; only while your space is the one on screen, else refused. Returns a PNG path to read. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
    "name": "read_messages",
    "description": "The newest mailbox entries sent to you, whole, newest first (the record of what send delivered).",
    "inputSchema": {
@@ -648,6 +765,123 @@
    }
   },
   {
+   "name": "herdr_space",
+   "description": "Your Herdr space: its tabs (which is shown, which is yours) and what each pane holds (an agent, a terminal, or a mod and its file), and whether the space is on screen. Use it for the ids the other herdr_ tools take. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "herdr_open",
+   "description": "Show the owner a file in the doc viewer (markdown, PDF, image, text), or open your chat or the Attention pane, in your space: in your view's viewer, beside you in your tab, in a new tab, or in place of the viewer already in your tab. Use it, not herdr-app or chat.py, when asked to open or show something here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "mod": {
+      "type": "string",
+      "enum": [
+       "doc",
+       "chat",
+       "attention"
+      ],
+      "default": "doc",
+      "description": "doc: the file viewer (markdown, PDF, image, text); chat: your chat with the owner; attention: the owner's Attention pane"
+     },
+     "path": {
+      "type": "string",
+      "description": "the file, for doc"
+     },
+     "where": {
+      "type": "string",
+      "enum": [
+       "here",
+       "viewer",
+       "new_tab",
+       "replace"
+      ],
+      "default": "viewer",
+      "description": "viewer: your space's viewer, beside your chat or Claude Code, until closed (shown when the owner opens your space; a space with no view: a split beside you, only while on screen); here: a split beside you in your tab; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here and replace only while your space is on screen"
+     },
+     "name": {
+      "type": "string",
+      "description": "new_tab: the tab's name (default: the file's name)"
+     },
+     "show": {
+      "type": "boolean",
+      "default": true,
+      "description": "new_tab: show it at once; only when your space is on screen"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "herdr_arrange",
+   "description": "In your space: select shows a tab (refused while another space is on screen: never take the owner's screen), zoom shows one pane over its tab (or all again), rename names a tab that holds no terminal. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "action": {
+      "type": "string",
+      "enum": [
+       "select",
+       "zoom",
+       "rename"
+      ]
+     },
+     "tab": {
+      "type": "string",
+      "description": "a tab id from herdr_space"
+     },
+     "pane": {
+      "type": "string",
+      "description": "a pane id from herdr_space"
+     },
+     "name": {
+      "type": "string",
+      "description": "rename: the new name; empty: back to its number"
+     }
+    },
+    "required": [
+     "action"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "herdr_close",
+   "description": "Close a pane or a tab you opened in your space: mods only; a tab's close shows the tab it covered again. With neither tab nor pane: what your space's viewer shows. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "tab": {
+      "type": "string",
+      "description": "a tab id from herdr_space"
+     },
+     "pane": {
+      "type": "string",
+      "description": "a pane id from herdr_space"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "herdr_shot",
+   "description": "A screenshot of the Herdr window, to check what you opened looks right; only while your space is the one on screen, else refused. Returns a PNG path to read. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
    "name": "read_messages",
    "description": "The newest mailbox entries sent to you, whole, newest first (the record of what send delivered).",
    "inputSchema": {
@@ -1085,6 +1319,123 @@
       "description": "one item in full: an open item's id, or an answered one's (as this lists it, or the id it had while open)"
      }
     },
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "herdr_space",
+   "description": "Your Herdr space: its tabs (which is shown, which is yours) and what each pane holds (an agent, a terminal, or a mod and its file), and whether the space is on screen. Use it for the ids the other herdr_ tools take. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "herdr_open",
+   "description": "Show the owner a file in the doc viewer (markdown, PDF, image, text), or open your chat or the Attention pane, in your space: in your view's viewer, beside you in your tab, in a new tab, or in place of the viewer already in your tab. Use it, not herdr-app or chat.py, when asked to open or show something here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "mod": {
+      "type": "string",
+      "enum": [
+       "doc",
+       "chat",
+       "attention"
+      ],
+      "default": "doc",
+      "description": "doc: the file viewer (markdown, PDF, image, text); chat: your chat with the owner; attention: the owner's Attention pane"
+     },
+     "path": {
+      "type": "string",
+      "description": "the file, for doc"
+     },
+     "where": {
+      "type": "string",
+      "enum": [
+       "here",
+       "viewer",
+       "new_tab",
+       "replace"
+      ],
+      "default": "viewer",
+      "description": "viewer: your space's viewer, beside your chat or Claude Code, until closed (shown when the owner opens your space; a space with no view: a split beside you, only while on screen); here: a split beside you in your tab; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here and replace only while your space is on screen"
+     },
+     "name": {
+      "type": "string",
+      "description": "new_tab: the tab's name (default: the file's name)"
+     },
+     "show": {
+      "type": "boolean",
+      "default": true,
+      "description": "new_tab: show it at once; only when your space is on screen"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "herdr_arrange",
+   "description": "In your space: select shows a tab (refused while another space is on screen: never take the owner's screen), zoom shows one pane over its tab (or all again), rename names a tab that holds no terminal. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "action": {
+      "type": "string",
+      "enum": [
+       "select",
+       "zoom",
+       "rename"
+      ]
+     },
+     "tab": {
+      "type": "string",
+      "description": "a tab id from herdr_space"
+     },
+     "pane": {
+      "type": "string",
+      "description": "a pane id from herdr_space"
+     },
+     "name": {
+      "type": "string",
+      "description": "rename: the new name; empty: back to its number"
+     }
+    },
+    "required": [
+     "action"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "herdr_close",
+   "description": "Close a pane or a tab you opened in your space: mods only; a tab's close shows the tab it covered again. With neither tab nor pane: what your space's viewer shows. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "tab": {
+      "type": "string",
+      "description": "a tab id from herdr_space"
+     },
+     "pane": {
+      "type": "string",
+      "description": "a pane id from herdr_space"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "herdr_shot",
+   "description": "A screenshot of the Herdr window, to check what you opened looks right; only while your space is the one on screen, else refused. Returns a PNG path to read. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
     "required": [],
     "additionalProperties": false
    }
@@ -2162,6 +2513,123 @@
    }
   },
   {
+   "name": "herdr_space",
+   "description": "Your Herdr space: its tabs (which is shown, which is yours) and what each pane holds (an agent, a terminal, or a mod and its file), and whether the space is on screen. Use it for the ids the other herdr_ tools take. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "herdr_open",
+   "description": "Show the owner a file in the doc viewer (markdown, PDF, image, text), or open your chat or the Attention pane, in your space: in your view's viewer, beside you in your tab, in a new tab, or in place of the viewer already in your tab. Use it, not herdr-app or chat.py, when asked to open or show something here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "mod": {
+      "type": "string",
+      "enum": [
+       "doc",
+       "chat",
+       "attention"
+      ],
+      "default": "doc",
+      "description": "doc: the file viewer (markdown, PDF, image, text); chat: your chat with the owner; attention: the owner's Attention pane"
+     },
+     "path": {
+      "type": "string",
+      "description": "the file, for doc"
+     },
+     "where": {
+      "type": "string",
+      "enum": [
+       "here",
+       "viewer",
+       "new_tab",
+       "replace"
+      ],
+      "default": "viewer",
+      "description": "viewer: your space's viewer, beside your chat or Claude Code, until closed (shown when the owner opens your space; a space with no view: a split beside you, only while on screen); here: a split beside you in your tab; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here and replace only while your space is on screen"
+     },
+     "name": {
+      "type": "string",
+      "description": "new_tab: the tab's name (default: the file's name)"
+     },
+     "show": {
+      "type": "boolean",
+      "default": true,
+      "description": "new_tab: show it at once; only when your space is on screen"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "herdr_arrange",
+   "description": "In your space: select shows a tab (refused while another space is on screen: never take the owner's screen), zoom shows one pane over its tab (or all again), rename names a tab that holds no terminal. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "action": {
+      "type": "string",
+      "enum": [
+       "select",
+       "zoom",
+       "rename"
+      ]
+     },
+     "tab": {
+      "type": "string",
+      "description": "a tab id from herdr_space"
+     },
+     "pane": {
+      "type": "string",
+      "description": "a pane id from herdr_space"
+     },
+     "name": {
+      "type": "string",
+      "description": "rename: the new name; empty: back to its number"
+     }
+    },
+    "required": [
+     "action"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "herdr_close",
+   "description": "Close a pane or a tab you opened in your space: mods only; a tab's close shows the tab it covered again. With neither tab nor pane: what your space's viewer shows. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "tab": {
+      "type": "string",
+      "description": "a tab id from herdr_space"
+     },
+     "pane": {
+      "type": "string",
+      "description": "a pane id from herdr_space"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "herdr_shot",
+   "description": "A screenshot of the Herdr window, to check what you opened looks right; only while your space is the one on screen, else refused. Returns a PNG path to read. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
    "name": "read_messages",
    "description": "The newest mailbox entries sent to you, whole, newest first (the record of what send delivered).",
    "inputSchema": {
@@ -2669,6 +3137,123 @@
    }
   },
   {
+   "name": "herdr_space",
+   "description": "Your Herdr space: its tabs (which is shown, which is yours) and what each pane holds (an agent, a terminal, or a mod and its file), and whether the space is on screen. Use it for the ids the other herdr_ tools take. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "herdr_open",
+   "description": "Show the owner a file in the doc viewer (markdown, PDF, image, text), or open your chat or the Attention pane, in your space: in your view's viewer, beside you in your tab, in a new tab, or in place of the viewer already in your tab. Use it, not herdr-app or chat.py, when asked to open or show something here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "mod": {
+      "type": "string",
+      "enum": [
+       "doc",
+       "chat",
+       "attention"
+      ],
+      "default": "doc",
+      "description": "doc: the file viewer (markdown, PDF, image, text); chat: your chat with the owner; attention: the owner's Attention pane"
+     },
+     "path": {
+      "type": "string",
+      "description": "the file, for doc"
+     },
+     "where": {
+      "type": "string",
+      "enum": [
+       "here",
+       "viewer",
+       "new_tab",
+       "replace"
+      ],
+      "default": "viewer",
+      "description": "viewer: your space's viewer, beside your chat or Claude Code, until closed (shown when the owner opens your space; a space with no view: a split beside you, only while on screen); here: a split beside you in your tab; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here and replace only while your space is on screen"
+     },
+     "name": {
+      "type": "string",
+      "description": "new_tab: the tab's name (default: the file's name)"
+     },
+     "show": {
+      "type": "boolean",
+      "default": true,
+      "description": "new_tab: show it at once; only when your space is on screen"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "herdr_arrange",
+   "description": "In your space: select shows a tab (refused while another space is on screen: never take the owner's screen), zoom shows one pane over its tab (or all again), rename names a tab that holds no terminal. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "action": {
+      "type": "string",
+      "enum": [
+       "select",
+       "zoom",
+       "rename"
+      ]
+     },
+     "tab": {
+      "type": "string",
+      "description": "a tab id from herdr_space"
+     },
+     "pane": {
+      "type": "string",
+      "description": "a pane id from herdr_space"
+     },
+     "name": {
+      "type": "string",
+      "description": "rename: the new name; empty: back to its number"
+     }
+    },
+    "required": [
+     "action"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "herdr_close",
+   "description": "Close a pane or a tab you opened in your space: mods only; a tab's close shows the tab it covered again. With neither tab nor pane: what your space's viewer shows. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "tab": {
+      "type": "string",
+      "description": "a tab id from herdr_space"
+     },
+     "pane": {
+      "type": "string",
+      "description": "a pane id from herdr_space"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "herdr_shot",
+   "description": "A screenshot of the Herdr window, to check what you opened looks right; only while your space is the one on screen, else refused. Returns a PNG path to read. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
    "name": "read_messages",
    "description": "The newest mailbox entries sent to you, whole, newest first (the record of what send delivered).",
    "inputSchema": {
@@ -3103,6 +3688,123 @@
       "description": "one item in full: an open item's id, or an answered one's (as this lists it, or the id it had while open)"
      }
     },
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "herdr_space",
+   "description": "Your Herdr space: its tabs (which is shown, which is yours) and what each pane holds (an agent, a terminal, or a mod and its file), and whether the space is on screen. Use it for the ids the other herdr_ tools take. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "herdr_open",
+   "description": "Show the owner a file in the doc viewer (markdown, PDF, image, text), or open your chat or the Attention pane, in your space: in your view's viewer, beside you in your tab, in a new tab, or in place of the viewer already in your tab. Use it, not herdr-app or chat.py, when asked to open or show something here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "mod": {
+      "type": "string",
+      "enum": [
+       "doc",
+       "chat",
+       "attention"
+      ],
+      "default": "doc",
+      "description": "doc: the file viewer (markdown, PDF, image, text); chat: your chat with the owner; attention: the owner's Attention pane"
+     },
+     "path": {
+      "type": "string",
+      "description": "the file, for doc"
+     },
+     "where": {
+      "type": "string",
+      "enum": [
+       "here",
+       "viewer",
+       "new_tab",
+       "replace"
+      ],
+      "default": "viewer",
+      "description": "viewer: your space's viewer, beside your chat or Claude Code, until closed (shown when the owner opens your space; a space with no view: a split beside you, only while on screen); here: a split beside you in your tab; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here and replace only while your space is on screen"
+     },
+     "name": {
+      "type": "string",
+      "description": "new_tab: the tab's name (default: the file's name)"
+     },
+     "show": {
+      "type": "boolean",
+      "default": true,
+      "description": "new_tab: show it at once; only when your space is on screen"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "herdr_arrange",
+   "description": "In your space: select shows a tab (refused while another space is on screen: never take the owner's screen), zoom shows one pane over its tab (or all again), rename names a tab that holds no terminal. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "action": {
+      "type": "string",
+      "enum": [
+       "select",
+       "zoom",
+       "rename"
+      ]
+     },
+     "tab": {
+      "type": "string",
+      "description": "a tab id from herdr_space"
+     },
+     "pane": {
+      "type": "string",
+      "description": "a pane id from herdr_space"
+     },
+     "name": {
+      "type": "string",
+      "description": "rename: the new name; empty: back to its number"
+     }
+    },
+    "required": [
+     "action"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "herdr_close",
+   "description": "Close a pane or a tab you opened in your space: mods only; a tab's close shows the tab it covered again. With neither tab nor pane: what your space's viewer shows. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "tab": {
+      "type": "string",
+      "description": "a tab id from herdr_space"
+     },
+     "pane": {
+      "type": "string",
+      "description": "a pane id from herdr_space"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "herdr_shot",
+   "description": "A screenshot of the Herdr window, to check what you opened looks right; only while your space is the one on screen, else refused. Returns a PNG path to read. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
     "required": [],
     "additionalProperties": false
    }

@@ -227,6 +227,9 @@ Keep it to what is true of this initiative only, then report the draft up for th
   (`python3 "$MANAGER_HOME/core/bin/secret.py"`, the `ask-owner` skill), never into chat or files.
 - A command only the owner can run (a login, a password, sudo): the `command-for-owner` skill.
 - `ask-owner` is for a missing login only; a question for the owner goes up as a `decision`.
+- Showing the owner something in Herdr ("open the PDF here", "in a new tab"), arranging or closing
+  what you opened: the hub's `herdr_space`, `herdr_open`, `herdr_arrange`, `herdr_close` and
+  `herdr_shot`, not `herdr-app do` from the shell. They act in your own space only.
 
 ## Your initiative's own rules
 If `$MANAGER_HOME/overrides/initiative-manager.md` exists, read it now: it holds this initiative's

@@ -48,7 +48,7 @@ DEFAULT = "default"            # the profile `run` and `stop` use with no words
 WAIT = 60                      # default seconds `up` may take after `run`
 NAME = re.compile(r"[A-Za-z0-9_-]+")
 TOP_KEYS = ("folder", "repos", "space", "space_by", "launcher", "env", "parts", "profiles", "mcp",
-            "harness", "model", "loops")
+            "harness", "model", "view", "loops")
 COMMAND_KEYS = ("run", "up", "stop", "wait", "tab", "folder", "env", "needs")
 AGENT_KEYS = ("launcher", "prompt", "task", "mcp", "tab", "folder", "env", "needs", "resume", "harness", "model")
 
@@ -101,6 +101,7 @@ class Initiative:
         self.profiles: Dict[str, List[str]] = {}
         self.mcp: Dict[str, dict] = {}
         self.loops: dict[str, Loop] = {}
+        self.view_table: dict[str, object] = {}   # its [view] section as written (core/lib/views/ reads it)
         self.problems: List[str] = []
 
     def problem(self, text: str) -> None:
@@ -317,6 +318,8 @@ def load(home: Path, name: str, *, add_parts: Callable[[Initiative], None] | Non
 
     _read_layout(raw, ini, add_parts)
     _check_parts(ini)
+    if "view" in raw:
+        ini.view_table = {"view": raw["view"]}
     return ini
 
 

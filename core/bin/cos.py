@@ -49,6 +49,7 @@ import initiative as ini_lib  # noqa: E402
 import instance  # noqa: E402
 import paths
 import place
+import views
 import watch  # noqa: E402
 import winddown
 from chat import dock as chat_dock
@@ -390,9 +391,10 @@ class Cos:
         return True
 
     def dock_chat(self, ini: Initiative, label: str) -> None:
-        """Its chat docked in its space, when chat is on: a tab beside its own, or a pane in it
-        (manager.toml [chat] dock; docs/design/chat.md). A failure is said and changes nothing else:
-        the agent runs either way."""
+        """Its chat docked in its space, when chat is on: a tab beside its own (docs/design/chat.md).
+
+        A failure is said and changes nothing else: the agent runs either way.
+        """
         try:
             if chat_dock.dock(self.home, self.herdr, chat_dock.thread_of(ini.name)):
                 self.say(f"{label}: its chat is docked")
@@ -799,7 +801,38 @@ class Cos:
             self.say(f"{n}: {len(ini.problems)} problem(s) in {ini.path}:")
             for p in ini.problems:
                 self.say(f"  - {p}")
-        return 1 if bad else 0
+        return 1 if bad + self.check_views() else 0
+
+    def check_views(self) -> int:
+        """Say what each space's [view] shows (core/lib/views/), or what is wrong; 1 when something is."""
+        found, problems = views.collect(self.home, attention.herdr_home() / "mods")
+        for p in problems:
+            self.say(f"view: {p}")
+        if not problems:
+            shown = "; ".join(f"{v.space}: {' + '.join([v.front, *(p.name for p in v.side)])}" for v in found)
+            self.say(f"views: ok · {shown or 'none (chat is off and nothing declares one)'}")
+        return 1 if problems else 0
+
+    def show_views(self, *, build: bool = False) -> int:
+        """Say what each space's view shows; with `build`, put the views in Herdr's layout now.
+
+        Manual only: nothing runs the build by itself yet. 1 when a view or the layout has a problem.
+        """
+        bad = self.check_views()
+        if not build:
+            return bad
+        herdr = attention.herdr_home()
+        said = views.build(self.home, herdr)
+        for line in said:
+            self.say(line)
+        target = herdr / "layouts" / f"{views.LAYOUT}.json"
+        try:
+            built = views.find(json.loads(target.read_text(encoding="utf-8")), views.AREA)[0] is not None
+        except (OSError, ValueError):
+            built = False
+        if built and not said:
+            self.say(f"views: {target} is up to date")
+        return 1 if bad or not built else 0
 
     # --- new -------------------------------------------------------------------------------
 
@@ -932,6 +965,8 @@ def main(argv=None) -> int:
     p.add_argument("--folder", help="the initiative's own folder (default: none, its notes folder)")
     p = sub.add_parser("check", help="validate initiative.toml (every initiative's when no name)")
     p.add_argument("initiative", nargs="?")
+    p = sub.add_parser("views", help="what each space's [view] shows (docs/design/views.md)")
+    p.add_argument("--build", action="store_true", help="put every view in Herdr's views layout now")
     command_discovery.register(CODE / "core" / "lib" / "commands", import_module, sub.add_parser)
     args = ap.parse_args(argv)
     home = paths.home(explicit=getattr(args, "home", None) or HOME, called=__file__)
@@ -956,7 +991,7 @@ def _run_builtin(ap: argparse.ArgumentParser, args: argparse.Namespace, home: Pa
         return cos.status(args.initiative)
     if args.cmd == "new":
         return cos.new(args.initiative, args.folder)
-    return cos.check(args.initiative)
+    return cos.show_views(build=args.build) if args.cmd == "views" else cos.check(args.initiative)
 
 
 if __name__ == "__main__":

@@ -5,6 +5,8 @@ from __future__ import annotations
 from argparse import ArgumentParser, Namespace
 from pathlib import Path
 
+import clock
+import paths
 from chat import images, owner, reply
 
 NAME = "image"
@@ -24,8 +26,8 @@ def run(args: Namespace, home: Path) -> int:
     if args.how == "add":
         if not args.path:
             raise ValueError("add needs the image file's path")
-        path = images.add(herdr_home, Path(args.path))
+        path = images.add(herdr_home, Path(args.path), now=clock.now())
     else:
-        path = images.clip(herdr_home)
+        path = images.clip(herdr_home, env=paths.machine()[0], now=clock.now())
     reply(args, {"path": str(path), "image": str(path.relative_to(herdr_home))}, str(path))
     return 0

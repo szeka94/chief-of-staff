@@ -24,7 +24,7 @@ import stat
 import sys
 from collections.abc import Callable, Generator, Iterator
 from pathlib import Path
-from typing import BinaryIO, NamedTuple, cast
+from typing import Any, BinaryIO, NamedTuple, cast
 
 import agent_read
 from chat.timeline import COMPACTED, COMPACTION, HUB_ROLE, Event, Timeline, is_hub
@@ -188,7 +188,7 @@ def _aside(row: dict[str, object], session: str, timeline: Timeline, end: int) -
     elif row.get("type") == "attachment" and _owner_queued(row.get("attachment")):
         # The owner typed while the agent was working: Claude Code keeps it as a queued command.
         timeline.begin(_key(row, end), _at(row))
-        timeline.message({"role": "user", "content": row["attachment"]["prompt"]})
+        timeline.message({"role": "user", "content": cast("dict[str, Any]", row["attachment"])["prompt"]})
 
 
 def _owner_queued(attachment: object) -> bool:

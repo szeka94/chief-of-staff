@@ -27,6 +27,7 @@ cos restart --manager   the same for the manager's own tab (👑 manager)
 cos status [<i>]        what runs: every initiative, one line each, or one initiative part by part
 cos new <i> [--folder F] scaffold initiatives/<i>/ (charter, state, initiative.toml) and its space
 cos check [<i>]         validate initiative.toml (every initiative when no name)
+cos views [--build]     what each space's [view] shows; --build puts the views in Herdr now (views.md)
 ```
 
 - **Words** after the name are part names or profile names, mixed freely: `cos run shop`,

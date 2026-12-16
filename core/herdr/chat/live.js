@@ -16,7 +16,7 @@
 // It never falls back to made-up data: no home, a CLI of another release, or chat switched off is
 // one plain sentence in the window. Nothing is retried on its own: a refused message stays in the
 // box with the reason.
-import { exec, appHome, readTextFile, watchFolder, run, checking, spaces, panes } from "herdr";
+import { exec, appHome, readTextFile, watchFolder, run, checking, spaces, panes, notify } from "herdr";
 import { Voice } from "./voice.js";
 
 export const VERSION = 1;          // what this window needs of chat.py `version`, raised together
@@ -33,13 +33,10 @@ const LOST_WORKING_MS = 300000;    // …or this long while it is working (it ta
 const READ_TOKEN = "cos-chat-read-token";   // chat/owner.py READ_FILE, made by chat.py install-mod
 const CHAT_TAB = "chat";                     // a thread's chat tab in its space (core/lib/chat/dock.py TAB)
 
-// Show a thread's terminal. Docked as a pane (core/lib/chat/dock.py, [chat] dock = "pane"), the chat
-// and the terminal share the agent's tab and the terminal pane is zoomed over the chat; docked as a
-// tab, the agent's tab is selected.
-export function showTerminal(th) {
-  const here = panes().filter((p) => p.tab === th.tab_id);
-  const term = here.find((p) => p.terminal && p.terminal === th.agent) || here.find((p) => p.terminal);
-  if (term && here.some((p) => p.mod === "chat")) run("pane.zoom", { pane: term.pane });
+// Show a thread's terminal. A chat in a space's view asks the view's header for its terminal face
+// (core/herdr/space-view); docked as a tab, the agent's tab is selected.
+export function showTerminal(th, face = false) {
+  if (face) run("space-view.terminal");
   else run("tab.select", { id: th.tab_id });
 }
 
@@ -320,6 +317,15 @@ export class Live {
     return this.call(`${this.home}/core/bin/chat.py`, ["--home", this.home, ...args]);
   }
 
+  // A file in this thread's viewer, beside the chat (blocks.js viewFile): chat.py view --overlay. A failure is a toast.
+  async overlay(path) {
+    try {
+      await this.chat(["view", path, "--thread", this.view.pinned, "--overlay", "--json"]);
+    } catch (e) {
+      notify({ title: "Not shown", body: why(e), level: "error" });
+    }
+  }
+
   attention(args) {
     return this.call(`${this.home}/core/bin/attention.py`, args);
   }
@@ -565,7 +571,7 @@ export class Live {
     if (!th.running || r?.state === "stopped") return { text: "Not running: start it from its space." };
     if (th.status === "blocked") {
       return { text: "Waiting on a prompt in its terminal.", button: th.tab_id ? { id: "chat-open-terminal", label: "Open terminal",
-        click: () => showTerminal(th) } : undefined };
+        click: () => showTerminal(th, this.view.face) } : undefined };
     }
     if (r?.state === "no-transcript") return { text: "Running, but its conversation can't be read: no transcript was found." };
     if (r?.detail === "none") {
@@ -577,7 +583,7 @@ export class Live {
   // Open terminal, docked: the agent's terminal (showTerminal). Null while it has none.
   terminal() {
     const th = this.thread();
-    return this.view.pinned && th?.running && th.tab_id ? () => showTerminal(th) : null;
+    return this.view.pinned && th?.running && th.tab_id ? () => showTerminal(th, this.view.face) : null;
   }
 
   hint() {

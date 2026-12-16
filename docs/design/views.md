@@ -1,0 +1,100 @@
+# One view per agent space
+
+The manager's space and each initiative manager's show their agent in one slot: the chat, or Claude
+Code as it runs. [Chat | Terminal] in the header row switches between them (Ctrl+` too). Nothing
+else on the screen moves: the panes beside the slot, and the viewer where an agent shows a file,
+stay as they are in both faces.
+
+## Status
+
+Built in the views PR, on Herdr app 0.1.21. The slot is a layout `stack`, because Herdr has no pane
+that can show a terminal or a mod in turn (see Limits). The face is kept while the window is open,
+not across restarts.
+
+## What the owner sees
+
+- **The slot.** The chat, or Claude Code as Herdr draws the agent's tab (its terminal, and any pane
+  split beside it inside that tab). Under the hood the agent's tab keeps one pane, its terminal: the
+  chat is not a pane, so nothing is zoomed, parked or closed to switch.
+- **One header.** The same 32 px row over Claude Code and over the chat: the agent's name, its
+  status ("Needs you" when it waits on the owner), and [Chat | Terminal] at the right end. Over the
+  chat it also has the team button. The viewer has the same row, with the file's name and an x.
+- **Side panes.** The panes declared in `[view]`, beside the slot, in both faces.
+- **The viewer.** A file an agent showed (`herdr_open`, `chat.py view --overlay`, the chat's View
+  buttons), beside the slot until its x closes it.
+
+The face is remembered per space while the window is open; after a restart every space starts on its
+`front`. Claude Code comes up by itself when the agent starts waiting on the owner (a permission
+prompt, a question in its terminal), and when a pane is added to its tab (Attention's discussion):
+both need the terminal in front.
+
+Another tab of the space (a worker's) shows plain Herdr, without the side panes or the viewer. A
+space nobody declared a view for (a worker's space, a shell) is plain Herdr too.
+
+## Declaring a view
+
+In `initiatives/<i>/initiative.toml`, or for the manager in `manager.toml`:
+
+```toml
+[view]
+front = "chat"         # what the slot shows after a start: chat (default) or terminal
+side = ["board"]       # panes beside the slot, left to right; default none
+
+[view.board]
+mod = "herdr/board"    # a mod folder of the initiative's, or a mod already in Herdr's mods/
+width = 360            # px (default 360)
+column = "doing"       # every other key is a prop the mod gets
+```
+
+- `attention` is a shipped side pane and needs no table.
+- With chat off (`[chat] enabled`), the slot shows Claude Code only, and a space with no side pane
+  has no view.
+- A mod folder is linked into Herdr's mods/ as `<initiative>-<pane>` (`<i>-board` above), so two
+  initiatives can each ship a `board`. A name without a `/` is a mod already linked.
+- It is flat on purpose: manager.toml's reader takes no inline tables.
+- `cos check` and `cos views` say what each space's view shows, or what is wrong with it. A view
+  with a problem is still built, without the panes that have one.
+- `cos views --build` puts every view in Herdr's layout; the first build keeps the layout as it was
+  beside it (`attention.json.before-views`). Nothing runs it by itself yet: until `cos run` and
+  `bin/manager` build the views as they start an agent, the owner runs it after a change.
+
+## How it is built
+
+A layout belongs to the window, not to a space, so `core/lib/views/` puts every view in the one
+layout cos owns (`attention`, from `attention.py install-layout`). Its tab block `main`, where Herdr
+draws the shown tab, becomes a row:
+
+- the slot: a stack whose children are `main` itself and, for each view, its chat under a header;
+- each view's side panes, hidden but for the shown space's;
+- the viewer: a header over the doc viewer, hidden until there is something to show.
+
+Every header is the `space-view` mod (`core/herdr/space-view/`), the tab block's pane headers too:
+on the agent's own pane it draws the agent's row, on any other pane a plain pane header. One copy
+leads at a time, the one on screen in the slot. It runs `layout.select` on the slot and `layout.show`
+/ `layout.hide` on the side panes and the viewer as the shown space and tab change, and it takes the
+mod's commands (toggle, chat, terminal, close, sync). The views reach the mod through
+`cos-views.json` in Herdr's home, which the build writes beside the layout.
+
+Building doesn't need the agent's tab to exist: the header finds the tab by name (the manager's is
+`manager`, hub.py `MANAGER_TAB`; an initiative manager's is its part's `tab`) when it is shown.
+Renaming those tabs means changing them together.
+
+What each viewer shows is kept in Herdr's home (`cos-overlays.json`, by space name), so an agent can
+show a file while the owner looks at another space: it comes up when the owner opens that space.
+`herdr_close` with no tab or pane closes it. The viewer is a layout node, never a pane, so closing it
+leaves no pane id behind. Without a view, `herdr_open` splits the viewer beside the agent in its
+tab, only while the space is on screen, and nothing is zoomed.
+
+Agent terminals are never parked, moved or closed by any of this.
+
+## Limits
+
+- Herdr has no pane that shows a terminal or a mod in turn. `terminal.show` into a mod pane answers
+  ok but draws nothing, and parking the terminal first turns its core keep off and drops its space
+  and tab labels (tried on Herdr 0.1.21 with a scratch terminal). So the slot is a window-wide
+  layout stack, and a pane someone splits by hand inside the agent's tab is part of the Claude Code
+  face: it is hidden while the chat is up. The ask upstream: a pane that shows a terminal or a mod,
+  switchable and saved with the tab.
+- Herdr keeps no stack per tab, so the face isn't saved across restarts.
+- A mod command (`space-view.sync`) reaches only the copies on screen, and carries no arguments:
+  the viewer's file goes through `cos-overlays.json`.
