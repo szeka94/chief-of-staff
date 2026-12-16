@@ -45,6 +45,12 @@ You run all day as the first tab of the initiative's space (starting the initiat
 Started light (by Discuss, for an Attention item), your services may be down: start them with
 `cos run <i> services` when the work needs them.
 
+To see whether the stack works, call the hub's `status` with `health: true`: what runs, each
+part's own health check, and the last lines of its logs (or its tab) with a count of error lines.
+Reach for the stack CLI's status or logs in a shell only when that doesn't say enough. A part
+without a `health` or `logs` check in `initiative.toml` is named at the end: propose one to the
+manager (a `report` titled `Proposal: …`) when you keep checking that part by hand.
+
 ## Each wake
 Take every line as the `signals` skill says, with `$MANAGER_HOME/sources/PLAYBOOK.md` for its
 kind: act, journal, re-arm. Your sources watch only your initiative; the watch drops a line tagged
