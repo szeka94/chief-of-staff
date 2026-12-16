@@ -1,6 +1,7 @@
 """The space view's header mod (core/herdr/space-view): which copy leads, the slot's child it shows for
-the shown space and tab, the Chat/Terminal switch, the terminal coming up by itself, the side panes,
-and a file in the viewer until closed.
+the shown space and tab, the Chat/Terminal switch, the terminal coming up by itself, a pane split into
+the agent's tab shown beside the chat in both faces, the face put back after a re-layout, the side
+panes, and a file in the viewer until closed.
 
 Skipped without node. Run: python3 -m pytest -q core/tests/test_space_view.py"""
 
@@ -71,8 +72,46 @@ class Header(unittest.TestCase):
         self.assertEqual(self.out["leadPane"], {"first": "p1", "zoomed": "p2"})
         self.assertEqual(self.out["agentPane"], {"agent": "p2", "exited": "p1"})  # where the agent's row goes
 
-    def test_the_terminal_comes_up_when_the_agent_needs_the_owner_or_its_tab_gains_a_pane(self) -> None:
-        self.assertEqual(self.out["noticed"], {"first": [], "blocked": ["shop"], "split": ["shop"], "stillBlocked": []})
+    def test_the_terminal_comes_up_when_the_agent_needs_the_owner_or_its_tab_gains_a_mod_pane(self) -> None:
+        self.assertEqual(
+            self.out["noticed"],
+            {"first": [], "blocked": ["shop"], "split": [], "modPane": ["shop"], "stillBlocked": []},
+        )  # a terminal pane split in keeps the face: the chat face shows it
+
+    def test_the_terminal_panes_split_into_the_agents_tab_go_beside_its_chat(self) -> None:
+        adopt = self.out["adopt"]
+        self.assertEqual(adopt["strays"], [{"pane": "p-b", "terminal": "t2"}])  # not the agent's, a mod, another tab
+        self.assertEqual(adopt["body"], ["sv-m-chat", "sv-m-pane-t2"])
+        head, term = adopt["pane"]
+        self.assertEqual(head, {"mod": "space-view", "props": {"pane": "p-b", "terminal": "t2", "adopted": True}})
+        self.assertEqual(term, {"terminal": "t2"})
+        self.assertIsNone(adopt["again"])  # already shown: no new layout
+        self.assertEqual(adopt["gone"], ["sv-m-chat"])  # its pane closed
+        self.assertIsNone(adopt["nothing"])
+        self.assertEqual(adopt["wrapped"], ["sv-m-chat", "sv-m-pane-t2"])  # a layout built before adoption
+        self.assertIsNone(adopt["noChat"])
+
+    def test_a_split_keeps_the_face_and_its_pane_belongs_to_the_view(self) -> None:
+        split = self.out["split"]
+        from_chat = split["fromChat"]
+        self.assertEqual((from_chat["runs"], from_chat["active"]), (["layout.set"], "sv-m"))  # no flip to Terminal
+        self.assertEqual(from_chat["body"], ["sv-m-chat", "sv-m-pane-t2"])
+        self.assertEqual(split["ofSide"]["body"], ["sv-m-chat", "sv-m-pane-t2", "sv-m-pane-t3"])  # a split of that pane
+        self.assertEqual(split["ofSide"]["active"], "sv-m")
+        from_terminal = split["fromTerminal"]
+        self.assertEqual((from_terminal["runs"], from_terminal["active"]), (["layout.set"], "main"))
+        self.assertEqual(split["back"]["active"], "sv-m")  # the toggle: the chat with all three beside it
+        self.assertEqual(split["back"]["body"], ["sv-m-chat", "sv-m-pane-t2", "sv-m-pane-t3", "sv-m-pane-t4"])
+        closed = split["closed"]
+        self.assertEqual((closed["active"], closed["face"]), ("sv-m", "chat"))  # closing it leaves the view as it was
+        self.assertEqual(closed["body"], ["sv-m-chat", "sv-m-pane-t3", "sv-m-pane-t4"])
+        self.assertFalse(split["sideLeads"])  # the header over a pane beside the chat never leads
+
+    def test_after_a_re_layout_the_face_is_selected_again(self) -> None:
+        relaid = self.out["relaid"]
+        self.assertEqual(relaid["first"], "sv-m")
+        self.assertEqual(relaid["runs"], [select("sv-m")])
+        self.assertEqual(relaid["active"], "sv-m")
 
     def test_one_copy_leads_the_one_on_screen_in_the_slot(self) -> None:
         lead = self.out["lead"]
