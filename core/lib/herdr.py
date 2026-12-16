@@ -129,6 +129,42 @@ class Herdr:
         """A terminal's screen, and `lines` of history above it."""
         return str(self._call("hc", "read", address, "--json", "--lines", str(lines)).get("text", ""))
 
+    def panes(self, tab_id: str) -> List[dict]:
+        """One tab's panes in layout order, mod panes too (`herdr-app ls` lists only terminals):
+        [{"pane", "terminal", "mod", "props"}], read from the window's layout document in the core
+        (`hc connect`, doc.get "herdr-app"). An unknown tab has none."""
+        request = {"jsonrpc": "2.0", "id": 1, "method": "doc.get", "params": {"name": "herdr-app"}}
+        try:
+            proc = subprocess.run(["hc", "connect"], input=json.dumps(request) + "\n", capture_output=True,
+                                  text=True, timeout=30, env=clean_env(at=self.place), check=False)
+            doc = json.loads(proc.stdout.splitlines()[0])["result"]["value"]
+        except (OSError, subprocess.TimeoutExpired, ValueError, IndexError, KeyError, TypeError) as exc:
+            raise HerdrError(f"hc connect doc.get: {exc}") from None
+
+        def blocks(node: dict) -> List[dict]:
+            if node.get("type") == "block":
+                content = node.get("content") or {}
+                return [{"pane": node.get("id"), "terminal": content.get("terminal"), "mod": content.get("mod"),
+                         "props": content.get("props") or {}}]
+            return [b for child in node.get("children") or [] for b in blocks(child)]
+
+        for space in (doc or {}).get("spaces", []):
+            for tab in space.get("tabs", []):
+                if tab.get("id") == tab_id:
+                    return blocks(tab.get("root") or {})
+        return []
+
+    def shot(self, path: str) -> str:
+        """Save the window as it is now as a PNG at `path` (`herdr-app shot`); the path it wrote."""
+        try:
+            proc = subprocess.run(["herdr-app", "shot", path], capture_output=True, text=True, timeout=30,
+                                  env=clean_env(at=self.place), check=False)
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            raise HerdrError(f"herdr-app shot: {exc}") from None
+        if proc.returncode != 0:
+            raise HerdrError(f"herdr-app shot: {proc.stderr.strip() or proc.stdout.strip()}")
+        return proc.stdout.strip().splitlines()[-1] if proc.stdout.strip() else path
+
     def send(self, address: str, text: str) -> dict:
         """Paste `text` into the terminal and press Enter (hc waits for a person's unfinished draft)."""
         return self._call("hc", "send", address, text, "--json")

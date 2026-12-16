@@ -73,7 +73,7 @@ def run(args: Namespace, home: Path) -> int:
         "events": [],
         "attention": [
             threads.card(i)
-            for i in (attention.items(queue) if full else [])
+            for i in threads.in_time(attention.items(queue) if full else [])
             if "error" not in i and threads.raised_here(thread, i)
         ],
     }

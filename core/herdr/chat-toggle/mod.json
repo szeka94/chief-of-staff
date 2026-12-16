@@ -1,0 +1,13 @@
+{
+  "place": "none",
+  "title": "Chat or terminal",
+  "overlay": { "kind": "popup", "at": "top", "offset": 0, "width": 1, "height": 1 },
+  "palette": [
+    {
+      "title": "Chat or terminal: switch this space between its chat and its agent's terminal",
+      "command": "mod.open",
+      "args": { "name": "chat-toggle" },
+      "words": "chat terminal toggle manager claude"
+    }
+  ]
+}

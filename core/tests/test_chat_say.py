@@ -104,6 +104,18 @@ class Say(Home):
         self.say("manager", "- one\n- two")
         self.assertEqual(self.herdr.sent, [("t1", " --force"), ("t1", " - one\n- two")])
 
+    def test_images_go_after_the_words_one_path_a_line(self) -> None:
+        from chat import images
+
+        where = images.folder(self.herdr_home)
+        where.mkdir(parents=True)
+        a, b = where / "1-aa.png", where / "2-bb.jpg"
+        a.write_bytes(b"png")
+        b.write_bytes(b"jpg")
+        self.say("manager", chat_say.with_images("look at these", [str(a), str(b)]))
+        self.say("manager", chat_say.with_images("", [str(a)]))
+        self.assertEqual(self.herdr.sent, [("t1", f"look at these\n\n{a}\n{b}"), ("t1", str(a))])
+
     def test_without_the_windows_token_nothing_is_sent(self) -> None:
         self.refused("token is missing or wrong", token="")
         self.refused("token is missing or wrong", token="0" * 64)
@@ -222,6 +234,22 @@ class Command(Home):
         self.assertEqual(code, 1)
         self.assertIn("no Herdr home recorded for the chat window", str(said["reason"]))
         self.assertEqual(self.herdr.sent, [])
+
+    def test_images_are_the_windows_own_or_nothing_is_sent(self) -> None:
+        from chat import images
+
+        where = images.folder(self.herdr_home)
+        where.mkdir(parents=True)
+        (where / "1-aa.png").write_bytes(b"png")
+        (self.herdr_home / "x.png").write_bytes(b"png")
+        kept = str(where.resolve() / "1-aa.png")
+        code, said = self.chat("say", "shop", "--text=", f"--image={kept}", "--panel-token", self.token, "--json")
+        self.assertEqual((code, said), (0, {"sent": True}))
+        bad = str(self.herdr_home / "x.png")
+        code, said = self.chat("say", "shop", "--text=hi", f"--image={bad}", "--panel-token", self.token, "--json")
+        self.assertEqual((code, said["sent"]), (1, False))
+        self.assertIn("not an image the chat window kept", str(said["reason"]))
+        self.assertEqual(self.herdr.sent, [("t2", kept)])
 
     def test_the_caller_names_the_thread_and_nothing_else(self) -> None:
         for extra in (["t3"], ["--to", "t3"], ["--address", "t3"]):

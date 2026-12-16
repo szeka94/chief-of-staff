@@ -4,7 +4,7 @@
 //   node harness.mjs <scenario>           the CLI answers from fixtures/ (spec: docs/design/chat.md)
 //   node harness.mjs real <Herdr home>    the real CLI, in the home that Herdr home's cos-home names
 //                                         (real-shop: open shop's thread; real-say: send in it;
-//                                         real-answer: the Manager's card's first option;
+//                                         real-answer: the Manager's shown card's first option;
 //                                         test_chat_e2e.py builds that home and its stand-in hc)
 //   node harness.mjs tour                 the demo tour's chat button, clicked
 //
@@ -177,14 +177,70 @@ function type(view, text) {
   view.input.set_value(text);
 }
 
+// "Merge it", sent, and waiting past the longest the window waits for the agent to take it in.
+async function lostRow(view) {
+  type(view, "Merge it");
+  await press(view, "chat-send");
+  for (const p of view.source.readOf("manager").timeline.pending) p.at -= 3600000;
+  if (!drawn(draw(view)).texts.some((x) => x.endsWith("not delivered"))) throw new Error("not marked not delivered");
+}
+
+// Typed as a person would: the textarea reports the change.
+function edit(view, text) {
+  view.input.set_value(text);
+  oneCall((cx) => view.input.handlers.change({}, cx));
+}
+
+// The log scrolled up to read (or, `end`, at its end), new events arriving, then (`pill`) the pill
+// clicked: world.mid keeps what was drawn and scrolled before the click.
+async function arrive(v, { end = false, pill = false } = {}) {
+  v.scroll.at = { y: end ? 1500 : 200, view: 500, content: 2000 };
+  v.scroll.scrolled.length = 0;
+  v.source.read("manager", asyncCx());
+  await idle();
+  world.mid = { ids: drawn(draw(v)).ids.filter((i) => i === "chat-new-messages"), scrolled: v.scroll.scrolled.slice() };
+  if (pill) await press(v, "chat-new-messages");
+}
+
 const SCENARIOS = {
   async live(v) { await press(v, "trace-e-3"); },
   async hidden() {},
   async relay() {},
-  async "answer-relay"(v) { await press(v, "card-shop-12-o-0"); },
-  async "answer-policy"(v) { await press(v, "card-shop-12-o-0"); },
+  async "answer-relay"(v) { await press(v, "b-e-3-6-o-0"); },
+  async "answer-policy"(v) { await press(v, "b-e-3-6-o-0"); },
   async refused() {},
+  async "card-order"() {},
   async incremental(v) { v.source.read("manager", asyncCx()); await idle(); },
+  // Pasted text, as Claude Code records it: tags with a random id around it, typed words beside it.
+  async pasted(v) {
+    world.cli = fixtureCli({ read: () => ok({ ...fixture("read-manager-after"), events: [{ id: "paste", at: "", type: "owner",
+      text: 'Look:\n<pasted_content id="b252">\nline one\n\nline two\n</pasted_content id="b252">\nand <pasted_content id="c1">this</pasted_content>' }] }) });
+    v.source.read("manager", asyncCx());
+    await idle();
+  },
+  // Sent (pasted, two paragraphs), then recorded wrapped in the paste's tags with its spacing changed.
+  async "say-pasted-settles"(v) {
+    type(v, "line one\n\nline two");
+    await press(v, "chat-send");
+    world.cli = fixtureCli({ read: () => ok({ ...fixture("read-manager-after"), events: [{ id: "paste", at: new Date().toISOString(),
+      type: "owner", text: '<pasted_content id="b9">\nline one\nline two\n</pasted_content id="b9">' }] }) });
+    v.source.read("manager", asyncCx());
+    await idle();
+  },
+  // Sent, then another owner message recorded after it was sent: it came in with that one.
+  async "say-settled-by-later"(v) {
+    type(v, "Merge it");
+    await press(v, "chat-send");
+    world.cli = fixtureCli({ read: () => ok({ ...fixture("read-manager-after"), events: [{ id: "both", at: new Date().toISOString(),
+      type: "owner", text: "Merge it, and the other one too" }] }) });
+    v.source.read("manager", asyncCx());
+    await idle();
+  },
+  async "follow-at-end"(v) { await arrive(v, { end: true }); },
+  async "follow-scrolled-up"(v) { await arrive(v); },
+  async "follow-pill"(v) { await arrive(v, { pill: true }); },
+  async "follow-scrolled-back"(v) { await arrive(v); v.scroll.at = { y: 1490, view: 500, content: 2000 }; },
+  async "follow-say"(v) { await arrive(v); type(v, "Merge it"); await press(v, "chat-send"); },
   async reset(v) {
     world.cli = fixtureCli({ read: (args) => ok(fixture(args.includes("--after") ? "read-manager-reset" : "read-manager")) });
     v.source.read("manager", asyncCx());
@@ -193,17 +249,61 @@ const SCENARIOS = {
   async say(v) { type(v, "Merge it\tplease"); await press(v, "chat-send"); },
   async "say-twice"(v) { type(v, "Merge it"); await press(v, "chat-send", 2); },
   async "say-enter"(v) { type(v, "Merge it"); oneCall((cx) => v.input.handlers.submit({}, cx)); await idle(); },
+  // Shift+Enter: a new line, nothing sent; Enter then sends both lines.
+  async "say-shift-enter"(v) {
+    edit(v, "Merge it");
+    oneCall((cx) => v.input.handlers.submit({ shift: true }, cx));
+    edit(v, `${v.input.value()}please`);
+    oneCall((cx) => v.input.handlers.submit({}, cx));
+    await idle();
+  },
+  // A textarea that puts Enter's newline in itself, before it reports the key: it isn't sent.
+  async "say-enter-own-newline"(v) {
+    edit(v, "Merge it");
+    edit(v, "Merge it\n");
+    oneCall((cx) => v.input.handlers.submit({}, cx));
+    await idle();
+  },
   async "say-refused"(v) { type(v, "Merge it"); await press(v, "chat-send"); },
   async "say-no-token"(v) { type(v, "Merge it"); await press(v, "chat-send"); },
-  async "answer-no-token"(v) { await press(v, "card-shop-12-o-0"); },
-  async answer(v) { await press(v, "card-shop-12-o-0"); },
-  async "answer-action"(v) { await press(v, "card-shop-12-o-0"); },
+  async "answer-no-token"(v) { await press(v, "b-e-3-6-o-0"); },
+  async answer(v) { await press(v, "b-e-3-6-o-0"); },
+  async "answer-action"(v) { await press(v, "b-e-3-6-o-0"); },
   async "not-running"(v) { await press(v, "thread-blog"); type(v, "hello"); await press(v, "chat-send"); },
   async blocked(v) { await press(v, "thread-shop"); await press(v, "chat-open-terminal"); },
   async panel(v) { await press(v, "chat-team"); },
   async "traffic-off"(v) { await press(v, "chat-team"); },
   async inbox(v) { await press(v, "chat-team"); await press(v, "inbox-blog-3"); },
   async "file-folder"(v) { await press(v, "b-e-3-5-folder"); await press(v, "b-e-3-5-copy"); },
+  // The shown tab t1 holds this chat (p1) and a viewer (p2); tab t2 has its own chat and viewer, focused.
+  async "file-view"(v) {
+    world.focused = { space: "s1", tab: "t1", pane: "p1" };
+    world.panes = [{ pane: "p1", tab: "t1", mod: "chat", focused: false }, { pane: "p2", tab: "t1", mod: "doc", focused: false },
+      { pane: "p3", tab: "t2", mod: "chat", focused: true }, { pane: "p4", tab: "t2", mod: "doc", focused: false }];
+    await press(v, "b-e-3-5-view"); await press(v, "b-e-3-5-name"); await press(v, "b-e-3-6-file");
+  },
+  // A sent message the agent never took in: "not delivered" once it has waited too long, then Resend
+  // types it in again (a new waiting row) or the x dismisses it.
+  async "say-lost"(v) { await lostRow(v); await press(v, drawn(draw(v)).ids.find((i) => i.startsWith("resend-"))); },
+  async "say-lost-dismiss"(v) { await lostRow(v); await press(v, drawn(draw(v)).ids.find((i) => i.startsWith("dismiss-"))); },
+  // A new session: what was sent to the old one is "not delivered" at once.
+  async "say-restart"(v) {
+    type(v, "Merge it");
+    await press(v, "chat-send");
+    world.cli = fixtureCli({ read: () => ok(fixture("read-manager-reset")) });
+    v.source.read("manager", asyncCx());
+    await idle();
+  },
+  // A thumbnail in an owner message: the image, large, in the same viewer beside the chat.
+  async "image-view"(v) {
+    world.focused = { space: "s1", tab: "t1", pane: "p1" };
+    world.panes = [{ pane: "p1", tab: "t1", mod: "chat", focused: false }];
+    world.cli = fixtureCli({ read: () => ok({ ...fixture("read-manager-after"),
+      events: [{ id: "img", at: "", type: "owner", text: "Look\n/herdr/cache/chat/1-aa.png", images: 1 }] }) });
+    v.source.read("manager", asyncCx());
+    await idle();
+    await press(v, "pic-e-img-0");
+  },
   async off() {},
   async "no-home"() {},
   async "old-cli"() {},
@@ -214,15 +314,80 @@ const SCENARIOS = {
     await tick(40);
   },
   async docked(v) { await press(v, "chat-terminal"); },
+  // Docked as a pane ([chat] dock = "pane"): the chat shares the agent's tab; its terminal is zoomed.
+  async "docked-pane"(v) {
+    world.panes = [{ pane: "p-t2b4", tab: "tab-shop", terminal: "t2b4", zoomed: false },
+      { pane: "p-chat", tab: "tab-shop", mod: "chat", zoomed: true }];
+    await press(v, "chat-terminal");
+  },
   async "docked-other"(v) { oneCall((cx) => v.source.select("manager", cx)); await idle(); },
+  // Voice ([chat] voice on): the microphone records until the check, and the words land in the box.
+  async voice(v) {
+    type(v, "About the invoice:");
+    await press(v, "chat-mic");
+    world.mid = { recording: drawn(draw(v)).texts.filter((x) => x.startsWith("Recording")) };
+    await press(v, "voice-done");
+  },
+  async "voice-send"(v) { await press(v, "chat-mic"); await press(v, "voice-done"); },
+  // Alt+V starts and ends it; Esc discards one.
+  async "voice-keys"(v) {
+    const key = async (name) => { oneCall((cx) => v.action(name, cx)); await idle(); };
+    await key("voice");
+    await key("voice");
+    await key("voice");
+    await key("escape");
+  },
+  // Ended while the microphone was still opening: it is transcribed once it records.
+  async "voice-early"(v) {
+    adopt(oneCall((cx) => v.action("voice", cx)), "voice");
+    oneCall((cx) => v.action("voice", cx));
+    await idle();
+  },
+  async "voice-refused"(v) { await press(v, "chat-mic"); },
+  async "voice-failed"(v) { await press(v, "chat-mic"); await press(v, "voice-done"); },
+  // Read-aloud on: what was there is not read; a new reply is, once it has settled.
+  async "read-aloud"(v) {
+    globalThis.localStorage = { store: {}, getItem(k) { return this.store[k] ?? null; }, setItem(k, x) { this.store[k] = x; } };
+    await press(v, "chat-read-aloud");
+    world.mid = { stored: localStorage.getItem("chat.readAloud"), on: v.source.readAloud() };
+    await tick();
+    v.source.read("manager", asyncCx());
+    await idle();
+    await tick();
+  },
   async real() {},
   async "real-shop"(v) { await press(v, "thread-shop"); },
-  async "real-answer"(v) { await press(v, "card-manager.price-check-o-0"); },
+  // The Manager shows its item in a reply: its card is drawn there, so the first option is that one's.
+  async "real-answer"(v) {
+    const id = drawn(draw(v)).ids.find((i) => /^b-.*-o-0$/.test(i));
+    if (!id) throw new Error("no shown card to answer");
+    await press(v, id);
+  },
   async "real-relay"(v) {      // a relayed prompt's card has no buttons; a stale click is refused all the same
     const card = v.source.cards().find((c) => c.relay);
     if (card) oneCall((cx) => v.source.answer(card, "Allow", cx));
     await idle();
   },
+  // An image pasted (Ctrl+V found no text) and one dropped, then sent with no words; the record then
+  // has the message as Claude Code keeps a pasted image: "[Image #1]" and a count.
+  async "say-image"(v) {
+    oneCall((cx) => v.input.handlers.paste_other({}, cx));
+    await idle();
+    const composer = find(draw(v), "chat-attachments");
+    if (!composer) throw new Error("no attachment shown");
+    adopt(oneCall((cx) => v.source.dropImages(["/pics/a.txt"], cx)), "drop a text file");
+    await idle();
+    adopt(oneCall((cx) => v.source.dropImages(["/pics/b.jpg"], cx)), "drop an image");
+    await idle();
+    await press(v, "chat-unattach-1");
+    await press(v, "chat-send");
+    world.cli = fixtureCli({ read: () => ok({ ...fixture("read-manager-after"),
+      events: [{ id: "img", at: "", type: "owner", text: "[Image #1]", images: 1 }] }) });
+    v.source.read("manager", asyncCx());
+    await idle();
+  },
+  async team() {},
+  async "team-open"(v) { await press(v, "agent-text-e-2"); },
   async "real-say"(v) { await press(v, "thread-shop"); type(v, "Ship it\u0007 today"); await press(v, "chat-send"); },
 };
 
@@ -250,11 +415,58 @@ const REFUSED_READ = { ...fixture("read-shop"), thread: "manager",
     { id: "6", at: "", type: "hub_out", call: "c3", to: "t3a1", kind: "task", title: "Check the prices" },
     { id: "7", at: "", type: "step_result", call: "c3", status: "ok", why: "" }] };
 
+// Cards at their raise time, oldest first as `read` gives them: one raised before the first row, one
+// during the first reply (after that reply), one after the last row, one from an earlier year, and
+// one with no time (last). The times are local, as the Attention queue writes them.
+const ITEM = { kind: "decide", initiative: "shop", about: "", decide: "", recommendation: "", file: "",
+  options: ["Yes", "No"], questions: [], relay: false, panel_only: false };
+const ORDER_READ = { ...fixture("read-shop"), thread: "manager",
+  events: [{ id: "1", at: "2026-12-16T10:00:00", type: "owner", text: "Plan the week" },
+    { id: "2", at: "2026-12-16T10:05:00", type: "assistant", text: "Raising the launch date." },
+    { id: "3", at: "2026-12-16T10:06:00", type: "assistant", text: "Done: it is in Attention." },
+    { id: "4", at: "2026-12-16T11:00:00", type: "owner", text: "And the blog?" },
+    { id: "5", at: "2026-12-16T11:01:00", type: "assistant", text: "Asked too." }],
+  attention: [
+    { ...ITEM, id: "shop.old", title: "Old question", created: "2025-03-01T09:30:00", updated: "2025-03-01T09:30:00" },
+    { ...ITEM, id: "shop.early", title: "Early question", created: "2026-12-16T09:00:00", updated: "2026-12-16T11:30:00" },
+    { ...ITEM, id: "shop.launch", title: "Launch date", created: "2026-12-16T10:05:30", updated: "2026-12-16T10:05:30" },
+    { ...ITEM, id: "shop.blog", title: "Blog post", created: "2026-12-16T12:00:00", updated: "2026-12-16T12:00:00" },
+    { ...ITEM, id: "shop.untimed", title: "No time", created: "", updated: "" }] };
+
+// Claude Code's own team messages (not the hub's), as `read` gives them: one in, a session's folded
+// "finished", a SendMessage out and a session started with the Agent tool, whose call failed.
+const TEAM_READ = { ...fixture("read-shop"), thread: "manager",
+  events: [{ id: "1", at: "", type: "hub_in", via: "team", from: "chat-polish", kind: "message",
+    title: "Item 1 done", body: "Rows fade in now." },
+  { id: "2", at: "", type: "hub_in", via: "team", from: "chat-polish", kind: "finished", title: "All done here",
+    body: "All done here\nMARKER-FOLDED", fold: true },
+  { id: "3", at: "", type: "hub_out", via: "team", call: "c1", to: "chat-polish", kind: "message", title: "Go on item 2" },
+  { id: "4", at: "", type: "hub_out", via: "team", call: "c2", to: "pdf-viewer", kind: "started", title: "Build a viewer" },
+  { id: "5", at: "", type: "step_result", call: "c2", status: "error", why: "" }] };
+
+const VOICE_ON = { ...fixture("version"), voice: { enabled: true, send: false } };
+const VOICE_CLI = (stop = { text: "send it on Friday", seconds: 2.5, latency_ms: 1240, send: false }) => ({
+  version: VOICE_ON,
+  voice: (args) => args[1] === "start" ? ok({ recording: true, already: false, recorder: "pw-record", max_seconds: 180 })
+    : args[1] === "stop" ? (stop.error ? refused(stop) : ok(stop)) : args[1] === "cancel" ? ok({ cancelled: true })
+      : ok({ spoken: true, whole: true }),
+});
+
 const SETUP = {
+  voice: { replies: VOICE_CLI() },
+  "voice-send": { replies: VOICE_CLI({ text: "send it on Friday", seconds: 2.5, latency_ms: 1240, send: true }) },
+  "voice-keys": { replies: VOICE_CLI() },
+  "voice-early": { replies: VOICE_CLI() },
+  "voice-refused": { replies: { ...VOICE_CLI(), voice: () => refused({
+    error: "no voice key: create COS_VOICE_OPENAI_API_KEY (an OpenAI API key) in your secrets manager, folder /" }) } },
+  "voice-failed": { replies: VOICE_CLI({ error: "OpenAI's API is down (HTTP 503): try again in a moment" }) },
+  "read-aloud": { replies: VOICE_CLI() },
+  team: { replies: { read: () => ok(TEAM_READ) } },
   hidden: { readToken: false, replies: { read: () => ok({ ...fixture("read-shop"), thread: "manager", detail: "none", session: "", cursor: "",
     folder: "", events: [], attention: [] }) } },
   relay: { replies: { read: () => ok(RELAY_READ), "attention list": RELAY_LIST } },
   refused: { replies: { read: () => ok(REFUSED_READ) } },
+  "card-order": { replies: { read: () => ok(ORDER_READ) } },
   "answer-relay": { replies: { "attention show": { ...fixture("show-shop-12"), relay: { request_id: "abcde", pid: 7 } } } },
   "answer-policy": { replies: { "attention show": { ...fixture("show-shop-12"), policy_request: { id: "r1", call: "c" } } } },
   "say-refused": { replies: { say: () => refused({ sent: false,
@@ -265,10 +477,15 @@ const SETUP = {
   "old-cli": { replies: { version: { version: 2, enabled: true } } },
   demo: { props: { source: "demo" } },
   docked: { props: { thread: "shop" } },
+  "docked-pane": { props: { thread: "shop" } },
   "docked-other": { props: { thread: "shop" } },
   "say-no-token": { token: false, replies: { say: (args) => (args.some((a) => a.startsWith("--panel-token"))
     ? ok({ sent: true }) : refused({ sent: false, reason: "only the owner's window may type into a terminal: no panel token" })) } },
   "answer-no-token": { token: false },
+  "team-open": { replies: { read: () => ok(TEAM_READ) } },
+  "say-image": { replies: { image: (args) => ok(args[1] === "clip"
+    ? { path: "/herdr/cache/chat/1-aa.png", image: "cache/chat/1-aa.png" }
+    : { path: "/herdr/cache/chat/2-bb.jpg", image: "cache/chat/2-bb.jpg" }) } },
 };
 
 const [name, herdrHome] = process.argv.slice(2);
@@ -306,5 +523,7 @@ console.log(JSON.stringify({
   input: view.input.value(),
   rows: view.source.rows().length,
   selected: view.source.selected ?? null,
+  scrolled: view.scroll.scrolled,
+  mid: world.mid ?? null,
   errors,
 }));
