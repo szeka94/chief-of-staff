@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import itertools
 import json
 import os
 import shutil
@@ -446,15 +447,19 @@ class Agents(Base):
             manager.close_agent("t2")
 
     def test_restart_yourself_is_detached_until_your_turn_ends(self) -> None:
-        for home, me, args in ((self.shop, "t2", ["shop"]), (self.home, "t1", ["--manager"])):
-            with self.subTest(me=me):
+        # With when_idle too: waiting in-process would close the tab under the restart (and end it).
+        cases = ((self.shop, "t2", "shop", ["shop"]), (self.home, "t1", None, ["--manager"]))
+        for (home, me, name, args), when_idle in itertools.product(cases, (False, True)):
+            with self.subTest(me=me, when_idle=when_idle):
                 h = self.hub(home, me)
                 spawned = []
                 h.spawn = lambda cmd, env, log: spawned.append(cmd)
                 with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": f"s-{me}"}):
-                    out = h.restart()
+                    out = (h.cos(lambda c, name=name: c.restart(name, [], when_idle=True)) if when_idle
+                           else h.restart())
                 self.assertIn("End your turn now", out)
-                self.assertEqual(spawned[0][2:], ["restart", *args, "--session", f"s-{me}", "--when-idle"])
+                self.assertEqual(spawned[0][2:],
+                                 ["restart", *args, "--session", f"s-{me}", "--when-idle", "--detached"])
         self.assertEqual(self.herdr.calls, [])
 
     def test_the_manager_restarts_an_initiative_manager_on_its_conversation(self) -> None:

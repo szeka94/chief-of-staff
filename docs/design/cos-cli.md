@@ -289,14 +289,17 @@ How a session hears that it should restart: the `news` source (`core/news/README
   that starts it again (`cos run <i> manager`). The restart that waited for a session's turn to
   end runs detached, with no one reading its output, so the line is the only way the manager hears.
   The tab is left as it is, to show what went wrong.
-- **Restarting yourself.** Run from inside the session it restarts (`HC_TERMINAL_ID` is the tab's
-  terminal: the hub's `restart`, or `cos restart` in that session's shell), closing the tab would
-  kill the caller mid-call. So cos starts a copy of itself in a session of its own
-  (`start_new_session`, output in `$XDG_RUNTIME_DIR/cos-hub/restart/<i>.log`) with
-  `--session <its id> --when-idle`, and returns at once. The copy waits until Herdr has seen the
-  agent not working twice in a row (its turn has ended; at most 5 minutes, then it restarts anyway,
-  as asked), then restarts it. Checked in Herdr: a process started that way outlives the tab it
-  was started from; a plain child does not.
+- **Restarting yourself.** Run from inside the tab it restarts (`HC_TERMINAL_ID` is one of the
+  tab's terminals: the hub's `restart`, `cos restart` in that session's shell, or a pane split into
+  the tab), closing the tab would kill the caller mid-call. So cos starts a copy of itself in a
+  session of its own (`start_new_session`, output in `$XDG_RUNTIME_DIR/cos-hub/restart/<i>.log`)
+  with `--session <its id> --when-idle --detached`, and returns at once, whatever it was given:
+  `--when-idle` too, since waiting in the caller ends the same way once the turn is over. The copy
+  waits until Herdr has seen the agent not working twice in a row (its turn has ended; at most 5
+  minutes, then it restarts anyway, as asked), then restarts it. Checked in Herdr: a process
+  started that way outlives the tab it was started from; a plain child does not. `--detached`
+  (hidden) marks the copy; whatever is given, cos never closes a tab that holds its own terminal,
+  and says so.
 - **A watch left behind.** A Claude Code session's background shells run in sessions of their own,
   so its `signals.py --wait` may outlive the closed tab. It would keep the home's lock: the new
   session's watch would exit 3 ("already running") and the old one would print its lines to nobody.

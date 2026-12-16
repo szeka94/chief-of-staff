@@ -1061,10 +1061,54 @@ class Restart(StackBase):
             self.assertEqual(self.cos.restart("shop", ["manager"]), 0)
         self.assertEqual(self.herdr.calls, [])                              # nothing closed: it would kill the caller
         cmd, env, log = self.spawned[0]
-        self.assertEqual(cmd[2:], ["restart", "shop", "manager", "--session", "s-own", "--when-idle"])
+        self.assertEqual(cmd[2:], ["restart", "shop", "manager", "--session", "s-own", "--when-idle", "--detached"])
         self.assertEqual(env["MANAGER_HOME"], str(self.home))
         self.assertNotIn("CLAUDE_CODE_SESSION_ID", env)
         self.assertIn("End your turn now", self.output())
+
+    def test_from_inside_it_with_when_idle_the_restart_is_still_detached(self) -> None:
+        # Waiting in this process would close the tab under it: the session ends, and this restart
+        # with it, before the tab opens again.
+        self.cos.me = self.im
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "s-own"}):
+            self.assertEqual(self.cos.restart("shop", ["manager"], when_idle=True), 0)
+        self.assertEqual(self.herdr.calls, [])
+        self.assertEqual(self.spawned[0][0][2:],
+                         ["restart", "shop", "manager", "--session", "s-1", "--when-idle", "--detached"])
+        self.assertIn("End your turn now", self.output())
+
+    def test_from_a_pane_split_into_its_tab_the_restart_is_detached(self) -> None:
+        tab = next(t for s in self.herdr.spaces for t in s["tabs"] if t["name"] == "manager")
+        tab["terminals"].append({"terminal": "t-split", "status": None})
+        self.cos.me = "t-split"
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "s-split"}):
+            self.assertEqual(self.cos.restart("shop", ["manager"]), 0)
+        self.assertEqual(self.herdr.calls, [])
+        self.assertEqual(self.spawned[0][0][-4:], ["--session", "s-1", "--when-idle", "--detached"])
+
+    def test_the_detached_restart_never_closes_the_tab_it_runs_in(self) -> None:
+        self.cos.me = self.im                 # --detached given by hand, from inside the tab
+        self.cos.detached = True
+        self.assertEqual(self.cos.restart("shop", ["manager"], when_idle=True), 1)
+        self.assertNotIn("tab.close", [c for c, _ in self.herdr.calls])
+        self.assertEqual(self.spawned, [])
+        self.assertIn(f"holds this command's own terminal ({self.im})", self.output())
+        self.assertEqual(self.herdr.tabs("shop"), ["manager", "term"])
+
+    def test_the_detached_restart_closes_and_reopens_the_tab(self) -> None:
+        # The handed-off process runs with no terminal of its own (clean_env drops HC_TERMINAL_ID).
+        self.cos.detached = True
+        self.assertEqual(self.cos.restart("shop", ["manager"], session="s-own", when_idle=True), 0)
+        self.assertEqual([c for c, _ in self.herdr.calls][:2], ["tab.close", "tab.new"])
+        self.assertEqual(self.herdr.tab_argv("shop", "manager")[-1], "--resume=s-own")
+
+    def test_the_command_line_marks_the_copy_with_detached(self) -> None:
+        seen = []
+        with mock.patch.object(cos.Cos, "restart", lambda c, *a, **k: seen.append(c.detached) or 0), \
+                mock.patch.dict(os.environ, {"MANAGER_HOME": str(self.home)}):
+            self.assertEqual(cos.main(["restart", "shop", "--when-idle", "--detached"]), 0)
+            self.assertEqual(cos.main(["restart", "shop", "--when-idle"]), 0)
+        self.assertEqual(seen, [True, False])
 
     def test_from_inside_it_after_a_clear_it_resumes_the_conversation_it_is_on_now(self) -> None:
         # /clear started a new conversation; this process (or the hub running the restart) still
@@ -1074,7 +1118,7 @@ class Restart(StackBase):
         with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "s-own"}):
             self.assertEqual(self.cos.restart("shop", ["manager"]), 0)
         cmd, _, _ = self.spawned[0]
-        self.assertEqual(cmd[-3:], ["--session", "5a1e0000-0000-4000-8000-0000000000c2", "--when-idle"])
+        self.assertEqual(cmd[-4:], ["--session", "5a1e0000-0000-4000-8000-0000000000c2", "--when-idle", "--detached"])
         self.assertIn("on this conversation (5a1e0000-0000-4000-8000-0000000000c2)", self.output())
 
     def test_from_inside_it_the_label_the_hub_moved_wins_over_the_environment(self) -> None:
@@ -1082,7 +1126,7 @@ class Restart(StackBase):
         self.herdr.labels[self.im] = {"cos": "1", "cos.session": "s-2"}
         with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "s-own"}):
             self.assertEqual(self.cos.restart("shop", ["manager"]), 0)
-        self.assertEqual(self.spawned[0][0][-3:], ["--session", "s-2", "--when-idle"])
+        self.assertEqual(self.spawned[0][0][-4:], ["--session", "s-2", "--when-idle", "--detached"])
 
     def test_from_outside_a_cleared_session_is_resumed_on_its_new_conversation(self) -> None:
         cos.hub.save_session(self.hub_dir, self.im, "5a1e0000-0000-4000-8000-0000000000c2")
