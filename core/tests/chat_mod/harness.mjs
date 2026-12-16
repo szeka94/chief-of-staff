@@ -313,11 +313,13 @@ const SCENARIOS = {
     await tick(40);
   },
   async docked(v) { await press(v, "chat-terminal"); },
-  // Docked as a pane ([chat] dock = "pane"): the chat shares the agent's tab; its terminal is zoomed.
-  async "docked-pane"(v) {
-    world.panes = [{ pane: "p-t2b4", tab: "tab-shop", terminal: "t2b4", zoomed: false },
-      { pane: "p-chat", tab: "tab-shop", mod: "chat", zoomed: true }];
-    await press(v, "chat-terminal");
+  // A base pane of its space's view (core/herdr/space-view): the terminal is the view's other face, and
+  // a file goes on top of the view.
+  async face(v) { await press(v, "chat-terminal"); },
+  async "face-file"(v) {
+    world.focused = { space: "s1", tab: "t1", pane: "p1" };
+    world.panes = [{ pane: "p1", tab: "t1", terminal: "t2b4", focused: true }];
+    await press(v, "b-e-3-5-view"); await press(v, "b-e-3-6-file");
   },
   async "docked-other"(v) { oneCall((cx) => v.source.select("manager", cx)); await idle(); },
   async real() {},
@@ -407,7 +409,8 @@ const SETUP = {
   "old-cli": { replies: { version: { version: 2, enabled: true } } },
   demo: { props: { source: "demo" } },
   docked: { props: { thread: "shop" } },
-  "docked-pane": { props: { thread: "shop" } },
+  face: { props: { thread: "shop", face: true } },
+  "face-file": { props: { thread: "manager", face: true } },
   "docked-other": { props: { thread: "shop" } },
   "say-no-token": { token: false, replies: { say: (args) => (args.some((a) => a.startsWith("--panel-token"))
     ? ok({ sent: true }) : refused({ sent: false, reason: "only the owner's window may type into a terminal: no panel token" })) } },

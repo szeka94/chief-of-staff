@@ -68,11 +68,13 @@ export const home = () => "/home/owner";     // the owner's home folder (the pan
 export const props = () => world.props;
 export const theme = () => new Proxy({}, { get: (_t, key) => (key === "then" ? undefined : "#808080") });
 export const settings = () => ({});
-export const spaces = () => world.spaces ?? [];     // the chat-toggle tests set world.spaces
+export const spaces = () => world.spaces ?? [];     // the space view tests set world.spaces
 export const focused = () => world.focused;
 export const panes = () => world.panes;
-export const shared = () => undefined;
-export const setShared = () => {};
+export const shared = (key) => world.shared?.[key];
+export const setShared = (key, value) => { (world.shared ??= {})[key] = value; };
+export const agents = () => world.agents ?? [];
+export const nextCommand = () => new Promise(() => {});     // no command comes
 export const run = (command, args) => { world.runs.push([command, args]); };
 export const openOverlay = (spec) => { world.overlays.push(spec); return `overlay-${world.overlays.length}`; };
 export const closeOverlay = (id) => { world.closed.push(id); };
@@ -80,4 +82,7 @@ export const notify = (n) => { (world.notified ??= []).push(n); return `toast-${
 export const window = () => ({ visible: world.visible });
 export const checking = () => false;
 export const pickFolder = async () => null;
-export const writeTextFile = () => later(undefined);
+export const writeTextFile = (path, text) => {       // kept in world.files, and listed in world.written
+  if (!world.real) { world.files[path] = text; (world.written ??= {})[path] = text; }
+  return later(null);
+};

@@ -55,7 +55,7 @@ class CliTests(unittest.TestCase):
         with patch.dict("os.environ", self.env, clear=True):
             home = self.target / "home"
             self.assertEqual(cos.Cos(home, herdr=object(), out=output).check(None), 0, output.getvalue())
-        self.assertEqual([line.split(":")[0] for line in output.getvalue().splitlines()], ["acme", "blog", "shop"])
+        self.assertEqual([line.split(":")[0] for line in output.getvalue().splitlines()], ["acme", "blog", "shop", "views"])
 
     def test_refuses_without_writing(self):
         self.env["COS_DEMO_DIR"] = str(self.target)

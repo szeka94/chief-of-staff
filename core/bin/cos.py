@@ -49,6 +49,7 @@ import initiative as ini_lib  # noqa: E402
 import instance  # noqa: E402
 import paths
 import place
+import views
 import watch  # noqa: E402
 import winddown
 from chat import dock as chat_dock
@@ -390,9 +391,10 @@ class Cos:
         return True
 
     def dock_chat(self, ini: Initiative, label: str) -> None:
-        """Its chat docked in its space, when chat is on: a tab beside its own, or a pane in it
-        (manager.toml [chat] dock; docs/design/chat.md). A failure is said and changes nothing else:
-        the agent runs either way."""
+        """Its chat docked in its space, when chat is on: a tab beside its own (docs/design/chat.md).
+
+        A failure is said and changes nothing else: the agent runs either way.
+        """
         try:
             if chat_dock.dock(self.home, self.herdr, chat_dock.thread_of(ini.name)):
                 self.say(f"{label}: its chat is docked")
@@ -799,7 +801,17 @@ class Cos:
             self.say(f"{n}: {len(ini.problems)} problem(s) in {ini.path}:")
             for p in ini.problems:
                 self.say(f"  - {p}")
-        return 1 if bad else 0
+        return 1 if bad + self.check_views() else 0
+
+    def check_views(self) -> int:
+        """Say what each space's [view] shows (core/lib/views/), or what is wrong; 1 when something is."""
+        found, problems = views.collect(self.home, attention.herdr_home() / "mods")
+        for p in problems:
+            self.say(f"view: {p}")
+        if not problems:
+            shown = "; ".join(f"{v.space}: {', '.join(p.name for p in v.panes)}" for v in found)
+            self.say(f"views: ok · {shown or 'none (chat is off and nothing declares one)'}")
+        return 1 if problems else 0
 
     # --- new -------------------------------------------------------------------------------
 

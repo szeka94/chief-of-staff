@@ -5,8 +5,8 @@ version: `[section]` headers, `key = value` lines and `#` comments, where a valu
 ("basic", with the usual escapes, or 'literal'), an integer, true/false, or an array of strings on
 one line (`["a", 'b']`). Anything else (other arrays, inline tables, dotted keys, multi-line
 strings, dates) is refused with the line number, rather than read wrongly. `dumps` writes flat
-files only. The reader also accepts `[mcp.<name>]` for the manager's specialist server definitions,
-keeping each one under its full section name.
+files only. The reader also accepts `[mcp.<name>]` for the manager's specialist server definitions and
+`[view.<pane>]` for its view's panes (core/lib/views/), keeping each under its full section name.
 """
 
 from __future__ import annotations
@@ -51,7 +51,7 @@ def loads(text: str) -> Table:
 
 
 def _header(line: str, data: Table) -> dict[str, Value]:
-    match = re.fullmatch(r"\[\s*((?:mcp\.)?[A-Za-z0-9_-]+)\s*\]\s*(?:#.*)?", line)
+    match = re.fullmatch(r"\[\s*((?:(?:mcp|view)\.)?[A-Za-z0-9_-]+)\s*\]\s*(?:#.*)?", line)
     if not match:
         raise ValueError("only plain [section] headers are supported")
     name = match[1]

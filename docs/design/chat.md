@@ -327,22 +327,17 @@ Docked, the view shows its own thread only: no thread list. **Open terminal** in
 thread's own chat tab, or its agent's tab when it has none, and leaves this one as it is. Without
 a `thread` prop the view lists every thread, as before.
 
-**Docked as a pane** (`[chat] dock = "pane"` in manager.toml, the default; `"tab"` docks the chat as a tab of its own): the space shows one
-tab for the agent and what shows is the chat. `dock` splits the agent's terminal pane with the chat
-mod and zooms the chat pane over it (`pane.split {mod}`, `pane.zoom`), then closes the space's old
-chat tab (a tab named `chat` with no terminal). Claude Code keeps running in the hidden pane. The
-chat's terminal button (and the banner's Open terminal) zoom the terminal pane instead of selecting
-a tab; the chat-toggle mod (`mod.open chat-toggle`, the owner's key) zooms one or the other, and from
-another tab of the space selects the agent's tab with the chat in front. Herdr keeps the zoom per
-screen (view.json); a new pane in the tab (Attention's discussion, the file viewer) ends it, and
-`pane.focus` on the terminal (an agent needing the owner, from Attention) zooms the terminal. A
-restart makes a new agent tab, and its start docks again. `chat.py dock <thread> --mode pane|tab`
-overrides the setting once. `Herdr.panes(tab)` reads a tab's panes, mod panes too, from the core's
+**In a view** (docs/design/views.md): a space with a view shows its chat as a base pane, with
+props `{"thread": "<id>", "face": true}`. Its terminal button asks the view's header for the
+terminal (`space-view.terminal`) instead of selecting a tab, and a file it shows (View, an image)
+goes on top of the view (`chat.py view --overlay`) instead of splitting a pane. `chat.py dock
+<thread> --undock` takes away what an earlier release docked: the chat tab, and a chat pane zoomed
+over the agent's terminal. `Herdr.panes(tab)` reads a tab's panes, mod panes too, from the core's
 layout document (`herdr-app ls` lists only terminals).
 
-Why a tab and not a pane in the agent's tab (the default): Attention opens discussion panes beside an agent's
-terminal and moves terminals between tabs. A chat pane zoomed over the terminal would hide those,
-and a restart closes and reopens the agent's tab. A tab of its own stays out of both.
+Why not a pane in the agent's tab: Attention opens discussion panes beside an agent's terminal and
+moves terminals between tabs. A chat pane zoomed over the terminal would hide those, and a restart
+closes and reopens the agent's tab. A view sits above the tab, so it stays out of both.
 
 There is no palette entry and no `mod.open` window: `mod.json` declares neither. The demo tour's
 **Chat (demo)** button still opens the scripted one as a window through `openOverlay`, with its

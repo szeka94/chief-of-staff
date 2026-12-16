@@ -270,8 +270,8 @@
            "new_tab",
            "replace"
           ],
-          "default": "here",
-          "description": "here: a split beside you in your tab; overlay: over your tab until closed, then the tab is back as it was; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here, overlay and replace only while your space is on screen"
+          "default": "overlay",
+          "description": "overlay: on top of your space's view until closed, then the view is back as it was (shown when the owner opens your space; a space with no view: over your tab, only while on screen); here: a split beside you in your tab; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here and replace only while your space is on screen"
          },
          "name": {
           "type": "string",
@@ -289,7 +289,7 @@
       },
       {
        "name": "herdr_arrange",
-       "description": "In your space: select shows a tab (refused while another space is on screen: never take the screen from the owner), zoom shows one pane over its tab (or all again), rename names a tab that holds no terminal. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+       "description": "In your space: select shows a tab (refused while another space is on screen: never take the owner's screen), zoom shows one pane over its tab (or all again), rename names a tab that holds no terminal. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -322,7 +322,7 @@
       },
       {
        "name": "herdr_close",
-       "description": "Close a pane or a tab you opened in your space: mods only; what it covered is shown again. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+       "description": "Close a pane or a tab you opened in your space: mods only; what it covered is shown again. With neither tab nor pane: what you showed on top of your space's view. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -857,8 +857,8 @@
            "new_tab",
            "replace"
           ],
-          "default": "here",
-          "description": "here: a split beside you in your tab; overlay: over your tab until closed, then the tab is back as it was; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here, overlay and replace only while your space is on screen"
+          "default": "overlay",
+          "description": "overlay: on top of your space's view until closed, then the view is back as it was (shown when the owner opens your space; a space with no view: over your tab, only while on screen); here: a split beside you in your tab; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here and replace only while your space is on screen"
          },
          "name": {
           "type": "string",
@@ -876,7 +876,7 @@
       },
       {
        "name": "herdr_arrange",
-       "description": "In your space: select shows a tab (refused while another space is on screen: never take the screen from the owner), zoom shows one pane over its tab (or all again), rename names a tab that holds no terminal. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+       "description": "In your space: select shows a tab (refused while another space is on screen: never take the owner's screen), zoom shows one pane over its tab (or all again), rename names a tab that holds no terminal. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -909,7 +909,7 @@
       },
       {
        "name": "herdr_close",
-       "description": "Close a pane or a tab you opened in your space: mods only; what it covered is shown again. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+       "description": "Close a pane or a tab you opened in your space: mods only; what it covered is shown again. With neither tab nor pane: what you showed on top of your space's view. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -1445,8 +1445,8 @@
            "new_tab",
            "replace"
           ],
-          "default": "here",
-          "description": "here: a split beside you in your tab; overlay: over your tab until closed, then the tab is back as it was; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here, overlay and replace only while your space is on screen"
+          "default": "overlay",
+          "description": "overlay: on top of your space's view until closed, then the view is back as it was (shown when the owner opens your space; a space with no view: over your tab, only while on screen); here: a split beside you in your tab; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here and replace only while your space is on screen"
          },
          "name": {
           "type": "string",
@@ -1464,7 +1464,7 @@
       },
       {
        "name": "herdr_arrange",
-       "description": "In your space: select shows a tab (refused while another space is on screen: never take the screen from the owner), zoom shows one pane over its tab (or all again), rename names a tab that holds no terminal. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+       "description": "In your space: select shows a tab (refused while another space is on screen: never take the owner's screen), zoom shows one pane over its tab (or all again), rename names a tab that holds no terminal. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -1497,7 +1497,7 @@
       },
       {
        "name": "herdr_close",
-       "description": "Close a pane or a tab you opened in your space: mods only; what it covered is shown again. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+       "description": "Close a pane or a tab you opened in your space: mods only; what it covered is shown again. With neither tab nor pane: what you showed on top of your space's view. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -2741,8 +2741,8 @@
            "new_tab",
            "replace"
           ],
-          "default": "here",
-          "description": "here: a split beside you in your tab; overlay: over your tab until closed, then the tab is back as it was; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here, overlay and replace only while your space is on screen"
+          "default": "overlay",
+          "description": "overlay: on top of your space's view until closed, then the view is back as it was (shown when the owner opens your space; a space with no view: over your tab, only while on screen); here: a split beside you in your tab; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here and replace only while your space is on screen"
          },
          "name": {
           "type": "string",
@@ -2760,7 +2760,7 @@
       },
       {
        "name": "herdr_arrange",
-       "description": "In your space: select shows a tab (refused while another space is on screen: never take the screen from the owner), zoom shows one pane over its tab (or all again), rename names a tab that holds no terminal. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+       "description": "In your space: select shows a tab (refused while another space is on screen: never take the owner's screen), zoom shows one pane over its tab (or all again), rename names a tab that holds no terminal. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -2793,7 +2793,7 @@
       },
       {
        "name": "herdr_close",
-       "description": "Close a pane or a tab you opened in your space: mods only; what it covered is shown again. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+       "description": "Close a pane or a tab you opened in your space: mods only; what it covered is shown again. With neither tab nor pane: what you showed on top of your space's view. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -3394,8 +3394,8 @@
            "new_tab",
            "replace"
           ],
-          "default": "here",
-          "description": "here: a split beside you in your tab; overlay: over your tab until closed, then the tab is back as it was; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here, overlay and replace only while your space is on screen"
+          "default": "overlay",
+          "description": "overlay: on top of your space's view until closed, then the view is back as it was (shown when the owner opens your space; a space with no view: over your tab, only while on screen); here: a split beside you in your tab; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here and replace only while your space is on screen"
          },
          "name": {
           "type": "string",
@@ -3413,7 +3413,7 @@
       },
       {
        "name": "herdr_arrange",
-       "description": "In your space: select shows a tab (refused while another space is on screen: never take the screen from the owner), zoom shows one pane over its tab (or all again), rename names a tab that holds no terminal. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+       "description": "In your space: select shows a tab (refused while another space is on screen: never take the owner's screen), zoom shows one pane over its tab (or all again), rename names a tab that holds no terminal. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -3446,7 +3446,7 @@
       },
       {
        "name": "herdr_close",
-       "description": "Close a pane or a tab you opened in your space: mods only; what it covered is shown again. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+       "description": "Close a pane or a tab you opened in your space: mods only; what it covered is shown again. With neither tab nor pane: what you showed on top of your space's view. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -3979,8 +3979,8 @@
            "new_tab",
            "replace"
           ],
-          "default": "here",
-          "description": "here: a split beside you in your tab; overlay: over your tab until closed, then the tab is back as it was; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here, overlay and replace only while your space is on screen"
+          "default": "overlay",
+          "description": "overlay: on top of your space's view until closed, then the view is back as it was (shown when the owner opens your space; a space with no view: over your tab, only while on screen); here: a split beside you in your tab; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here and replace only while your space is on screen"
          },
          "name": {
           "type": "string",
@@ -3998,7 +3998,7 @@
       },
       {
        "name": "herdr_arrange",
-       "description": "In your space: select shows a tab (refused while another space is on screen: never take the screen from the owner), zoom shows one pane over its tab (or all again), rename names a tab that holds no terminal. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+       "description": "In your space: select shows a tab (refused while another space is on screen: never take the owner's screen), zoom shows one pane over its tab (or all again), rename names a tab that holds no terminal. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -4031,7 +4031,7 @@
       },
       {
        "name": "herdr_close",
-       "description": "Close a pane or a tab you opened in your space: mods only; what it covered is shown again. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+       "description": "Close a pane or a tab you opened in your space: mods only; what it covered is shown again. With neither tab nor pane: what you showed on top of your space's view. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -4340,7 +4340,7 @@
  },
  "cos_check": {
   "exit_code": 1,
-  "stdout": "shop: 1 problem(s) in <HOME>/initiatives/shop/initiative.toml:\n  - no parts yet: add one under [parts]\n"
+  "stdout": "shop: 1 problem(s) in <HOME>/initiatives/shop/initiative.toml:\n  - no parts yet: add one under [parts]\nviews: ok · none (chat is off and nothing declares one)\n"
  },
  "default_sources": [
   {
