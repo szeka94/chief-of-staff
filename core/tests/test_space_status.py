@@ -27,10 +27,6 @@ NOW = 1_800_000_000.0
 SESSION = "0f3c9a2e-1b4d-4c6e-8f00-123456789abc"
 
 
-def no_git(_path: Path) -> None:
-    return None
-
-
 class SpaceStatusTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
@@ -65,7 +61,7 @@ class SpaceStatusTests(unittest.TestCase):
         return ini_lib.load(self.home, "shop")
 
     def read(self, **kw) -> list[str]:
-        return space_status.read(self.herdr, self.home, self.ini(), now=lambda: NOW, git=no_git, **kw).lines
+        return space_status.read(self.herdr, self.home, self.ini(), now=lambda: NOW, **kw).lines
 
     def test_agents_say_their_role_status_how_long_and_session(self) -> None:
         self.herdr.since["t2"] = int((NOW - 240) * 1000)
@@ -142,18 +138,20 @@ class SpaceStatusTests(unittest.TestCase):
         )
 
     def test_an_agent_moved_out_of_its_space_is_said_elsewhere(self) -> None:
-        self.herdr.add_space("👀 attention", "review")
-        moved = self.herdr.spaces[-1]["tabs"][0]
+        self.herdr.spaces[0]["tabs"].append(self.herdr._tab("review"))  # below an item in the manager's space
+        moved = self.herdr.spaces[0]["tabs"][-1]
         moved["argv"] = ["claude"]
         self.herdr.labels[moved["terminals"][0]["terminal"]] = {
             "cos": "1",
             "cos.role": "agent",
             "cos.initiative": "shop",
         }
-        self.assertEqual(self.read()[-1], "  elsewhere: t5 claude-code · worker · idle · in 👀 attention / review")
+        self.assertEqual(
+            self.read()[-1], f"  elsewhere: t5 claude-code · worker · idle · in {hub.MANAGER_SPACE} / review"
+        )
 
     def test_sessions_come_from_the_same_read(self) -> None:
-        got = space_status.read(self.herdr, self.home, self.ini(), now=lambda: NOW, git=no_git)
+        got = space_status.read(self.herdr, self.home, self.ini(), now=lambda: NOW)
         self.assertEqual(got.sessions, [("im", SESSION)])
 
     def test_a_closed_space_says_so(self) -> None:
@@ -179,8 +177,13 @@ class SpaceStatusTests(unittest.TestCase):
             self.assertLess(time.monotonic() - started, 2)
 
     def test_a_bug_is_not_hidden_as_unknown(self) -> None:
-        with mock.patch.object(self.herdr, "get", side_effect=KeyError("x")), self.assertRaises(KeyError):
+        with (
+            mock.patch.object(self.herdr, "get", side_effect=KeyError("x")),
+            mock.patch.object(threading, "excepthook") as hook,
+            self.assertRaisesRegex(RuntimeError, "traceback is on stderr"),
+        ):
             self.read()
+        self.assertIs(hook.call_args.args[0].exc_type, KeyError)
 
     def test_count_for_the_overview(self) -> None:
         self.herdr.statuses["t2"] = "blocked"

@@ -50,6 +50,7 @@ class HerdrError(Exception):
 
 # A turn that has ended: Herdr says "done" until someone looks at the tab, then "idle".
 AT_REST = ("idle", "done")
+BLOCKED = "blocked"  # an agent waiting on a prompt in its terminal: it needs the owner
 
 
 class Snapshot:

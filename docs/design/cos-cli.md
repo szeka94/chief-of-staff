@@ -257,7 +257,8 @@ The template `core/templates/initiative.toml` is what `cos new` writes.
 
 `cos status <i>` and the hub's `status` for one initiative end with its spaces, one line per pane,
 grouped by tab: the initiative's own space, then every other space the hub counts as its (a ticket
-run's or a worktree's, by its agents' labels or its folder: `hub.space_owners`, the rule the sidebar uses too).
+run's or a worktree's, by its agents' labels or its folder: `hub.space_owners`, the rule `cos
+spaces` and the sidebar use too).
 
 ```
   space shop · on screen · tab web shown
@@ -272,7 +273,7 @@ run's or a worktree's, by its agents' labels or its folder: `hub.space_owners`, 
   space ticket 42 (~/work/shop/wt/t42) · not on screen · tab 1 shown
     tab 1
       t6 claude-code · ticket run · needs you 2m
-  elsewhere: t5 claude-code · worker, opened by t2 · idle · in 👀 attention / review
+  elsewhere: t5 claude-code · worker, opened by t2 · idle · in 👑 manager / review
 ```
 
 - **An agent**: its harness, its role (initiative manager, worker, ticket run), its status and for
