@@ -33,6 +33,8 @@ const PANEL = 330;              // the side panel's width
 const WIDE = 820;               // narrower than this, the side panel takes the whole window
 const LIST = 640;               // this wide or more, the threads are a column; narrower, a row of chips
 const CONTEXT = "Chat";
+const PREVIEW_LINES = 4;        // a hub message shows this many lines of its body until it is opened…
+const PREVIEW_CHARS = 320;      // …and at most this much of them
 const KEYS = [
   ["alt-v", "voice"], ["alt-t", "team"], ["ctrl-e", "traces"], ["ctrl-l", "clear"], ["ctrl-/", "keys"],
   ["escape", "escape"],
@@ -46,6 +48,13 @@ function newline(before, after) {
   while (p < before.length && before[p] === after[p]) p++;
   const rest = before.length - p;
   return after.slice(after.length - rest) === before.slice(p) && /^\n[ \t]*$/.test(after.slice(p, after.length - rest));
+}
+
+// The first lines of a message's body, cut at a word with "…", and whether there is more than that.
+function preview(body) {
+  let text = body.split("\n").slice(0, PREVIEW_LINES).join("\n");
+  if (text.length > PREVIEW_CHARS) text = text.slice(0, PREVIEW_CHARS).replace(/\s+\S*$/, "");
+  return text.length < body.length ? { text: `${text.trimEnd()}…`, more: true } : { text: body, more: false };
 }
 
 function clock(ms) {
@@ -427,8 +436,7 @@ export default class Chat extends View {
 
   row(m, t) {
     if (m.from === "you") return this.mine(m, t);
-    if (m.from === "agent") return this.agent(m, t);
-    if (m.from === "out") return this.out(m, t);
+    if (m.from === "agent" || m.from === "out") return this.hub(m, t);
     if (m.from === "notice") return this.notice(m, t);
     return this.theirs(m, t);
   }
@@ -491,44 +499,51 @@ export default class Chat extends View {
         .on_click((_e, cx) => { s.dismiss(m); cx.notify(); }).child(icon("x", 11)));
   }
 
-  // A hub message that reached this agent, in its sender's initiative colour: who, what kind.
-  agent(m, t) {
-    const who = this.source.describe(m);
+  // A hub message, in or out: one card either way, in the other end's initiative colour. In (↓): from
+  // its sender, under their initial. Out (↑, this agent's `send`, or a session it messaged or
+  // started): to whom, under theirs in outline, saying so when it wasn't sent. Its title and first
+  // lines; a long one opens to its whole body on a click and folds on another. A folded one (a
+  // report, a session's "finished") shows only its title until opened.
+  hub(m, t) {
+    const out = m.from === "out";
+    const who = this.source.describe(out ? { agent: m.to, team: m.team } : m);
     const color = initiativeColor(who.initiative, t);
+    const title = String(m.title ?? "");
+    const body = String(m.body ?? (m.title === undefined ? m.text ?? "" : ""));   // the demo's rows have only text
+    const cut = preview(body);
+    const opens = m.fold ? Boolean(body) : cut.more;
+    const shown = m.fold ? (m.open ? body : "") : m.open ? body : cut.text;
+    const toggle = (_e, cx) => { m.open = !m.open; cx.notify(); };
+    const name = out ? `${m.kind === "started" ? "started" : "to"} ${who.name}` : who.name;
+    const initial = div().flex_none().size(24).mt(1).rounded_full().flex().items_center().justify_center().text_size(11)
+      .font_semibold().child((who.name[0] || "?").toUpperCase());
     return h_flex().id(`msg-${m.id}`).w_full().max_w(COLUMN).gap(10).items_start()
-      .child(div().flex_none().size(24).mt(1).rounded_full().bg(color).flex().items_center().justify_center()
-        .text_size(11).font_semibold().text_color(t.background).child((who.name[0] || "?").toUpperCase()))
+      .child(out ? initial.border_1().border_color(color).text_color(color) : initial.bg(color).text_color(t.background))
       .child(v_flex().flex_1().min_w(0).gap(5)
         .child(h_flex().gap(6).items_center().text_size(12)
-          .child(div().font_semibold().text_color(color).child(who.name))
+          .child(div().id(`${out ? "sent" : "received"}-${m.id}`).flex_none().text_color(color)
+            .tooltip(out ? "Sent by this agent" : "Received by this agent").child(icon(out ? "send" : "arrow-down", 11)))
+          .child(div().font_semibold().text_color(color).child(name))
           .child(div().text_color(t.dim).child(who.role))
-          .when(Boolean(m.kind), (el) => el.child(pill(t, m.kind, color)))
+          .when(Boolean(m.kind) && !(out && m.team), (el) => el.child(pill(t, m.kind, color)))
           .when(Boolean(m.fresh), (el) => el.child(div().text_size(10.5).font_medium().text_color(color).child("new"))))
-        .child(div().id(`agent-text-${m.id}`).max_w("85%").px(13).py(9).rounded(12).border_l(3).border_color(color)
-          .bg(m.fresh ? `${color}2e` : `${color}17`).line_height("20px")
-          .when(m.fold, (el) => el.cursor_pointer().on_click((_e, cx) => { m.open = !m.open; cx.notify(); })
-            .child(h_flex().gap(6).items_start().child(div().mt(4).child(icon(m.open ? "chevron-down" : "chevron-right", 12)))
-              .child(div().flex_1().min_w(0).child(m.open ? m.body : m.title))))
-          .when(!m.fold, (el) => el.child(m.text)))
+        .child(v_flex().id(`agent-text-${m.id}`).max_w("85%").gap(4).px(13).py(9).rounded(12).border_l(3)
+          .border_color(color).bg(m.fresh ? `${color}2e` : out ? `${color}0d` : `${color}17`).line_height("20px")
+          .when(opens, (el) => el.cursor_pointer().on_click(toggle))
+          .when(Boolean(title) && !(m.fold && m.open), (el) => el.child(h_flex().gap(6).items_start()
+            .when(Boolean(m.fold), (row) => row.child(div().mt(4).child(icon("chevron-right", 12))))
+            .child(div().flex_1().min_w(0).font_semibold().child(title))))
+          .when(Boolean(shown), (el) => el.child(div().text_color(t.foreground).child(shown))))
         .child(h_flex().gap(10).items_center().text_size(10.5).text_color(t.dim)
           .child(div().child(`${m.team ? "between sessions" : "via the hub"} · ${clock(m.at)}`))
-          .when(this.source.demo, (el) => el.child(div().id(`reply-${m.id}`).cursor_pointer()
+          .when(Boolean(m.failed), (el) => el.child(div().text_color(t.blocked).child(m.failed)))
+          .when(opens, (el) => el.child(h_flex().id(`more-${m.id}`).gap(3).items_center().cursor_pointer()
+            .hover((s) => s.text_color(t.foreground)).on_click(toggle)
+            .child(icon(m.open ? "chevron-down" : "chevron-right", 11)).child(m.open ? "Show less" : "Show all")))
+          .when(this.source.demo && !out, (el) => el.child(div().id(`reply-${m.id}`).cursor_pointer()
             .hover((s) => s.text_color(t.foreground))
             .on_click((_e, cx) => { this.input.set_value(`@${m.agent} `); this.input.focus(); cx.notify(); })
             .child("Reply")))));
-  }
-
-  // A hub message this agent sent (its `send` call): one compact row, saying so when it wasn't sent.
-  out(m, t) {
-    const who = this.source.describe({ agent: m.to, team: m.team });
-    return h_flex().id(`msg-${m.id}`).w_full().max_w(COLUMN).gap(7).items_center().pl(34).text_size(11.5)
-      .text_color(t.dim)
-      .child(icon("send", 11))
-      .child(div().flex_none().child(m.kind === "started" ? `started ${who.name}` : `to ${who.name}`))
-      .when(Boolean(m.kind) && !m.team, (el) => el.child(pill(t, m.kind, t.dim)))
-      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(m.title))
-      .when(Boolean(m.failed), (el) => el.child(div().flex_none().text_color(t.blocked).child(m.failed)))
-      .child(div().flex_none().text_size(10.5).child(clock(m.at)));
   }
 
   theirs(m, t) {

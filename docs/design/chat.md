@@ -231,7 +231,7 @@ in the hub directory.
 | `step` | `call`, `tool`, `summary` (up to 200 characters) |
 | `step_result` | `call`, `status` (`ok`, `error` or `denied`), `why` (for every call, `send` and `show` too) |
 | `hub_in` | `from`, `kind`, `title`, `body` |
-| `hub_out` | `call`, `to`, `kind`, `title` (from a `send` call) |
+| `hub_out` | `call`, `to`, `kind`, `title`, `body` (from a `send` call: what was sent) |
 | `blocks` | `call`, `blocks` (checked again with the rules above; an invalid call is a `step` only) |
 | `notice` | `text` (a compaction, a session change), `kind`; a slash command has `kind` `command` and `command` (`/clear`, `/model`, a skill's name) |
 
@@ -397,7 +397,7 @@ props.
 
 The live view has the thread list (Manager and the initiative managers, each with status and open
 count), the timeline, the tool trace built from `step` and `step_result`, `hub_in` and `hub_out` as
-compact rows, the blocks, Attention cards with the item's buttons, the composer (which calls `say`
+message cards, the blocks, Attention cards with the item's buttons, the composer (which calls `say`
 once and never retries), the team rail, the inbox rail (clicking an item opens its thread) and the
 traffic rail (hidden with its reason when unavailable).
 
@@ -409,8 +409,14 @@ traffic rail (hidden with its reason when unavailable).
   `attention.py show` again before any answer and refuses those. An item that asks questions and
   one that needs a written answer are answered in the Attention panel too; so is any answer when
   the panel's token is missing.
-- **Hub rows.** A `send` the hub refused is drawn as "not sent: the hub refused it" (or "denied");
-  the blocks of a refused `show` leave the reply for a failed step in its trace.
+- **Hub rows.** A message in and a message out are the same card, in the other end's initiative
+  colour, with a direction marker (↓ received, ↑ sent), who it is from or to by name, and its kind.
+  It shows the title and the body's first four lines (at most 320 characters); a longer one opens
+  to its whole body on a click of the card or **Show all**, and folds again on another. A report or a
+  session's "finished" is folded to its title until opened. A received card has its sender's
+  initial filled in, a sent one its recipient's in outline. A `send` the hub refused is drawn as
+  "not sent: the hub refused it" (or "denied"); the blocks of a refused `show` leave the reply for a
+  failed step in its trace.
 - **Files.** A file block offers **Copy path** and **Open folder** (its folder, never the file), so a
   click never runs a file an agent named.
 - **Refresh.** The window watches the read's `folder` and the Attention queue's folder. A change

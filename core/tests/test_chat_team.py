@@ -104,17 +104,33 @@ class Team(unittest.TestCase):
                 "content": [{"type": "tool_result", "tool_use_id": "c1", "is_error": True, "content": "no"}],
             },
         )
-        outs = [(e["to"], e["kind"], e["title"], e["via"]) for e in got if e["type"] == "hub_out"]
+        outs = [(e["to"], e["kind"], e["title"], e["body"], e["via"]) for e in got if e["type"] == "hub_out"]
         self.assertEqual(
             outs,
             [
-                ("chat-polish", "started", "Chat window polish", "team"),
-                ("chat-polish", "message", "Go, plan as written.", "team"),
-                ("chat-polish", "message", "shutdown request", "team"),
+                ("chat-polish", "started", "Chat window polish", "…", "team"),  # its brief
+                ("chat-polish", "message", "Go, plan as written.", "More below.", "team"),
+                ("chat-polish", "message", "shutdown request", "", "team"),
             ],
         )
         self.assertNotIn("step", [e["type"] for e in got])
         self.assertEqual([e["status"] for e in got if e["type"] == "step_result"], ["error"])
+
+    def test_a_sendmessage_with_a_summary_keeps_the_whole_message_under_it(self) -> None:
+        got = events(
+            {
+                "role": "assistant",
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "id": "c1",
+                        "name": "SendMessage",
+                        "input": {"to": "chat-polish", "summary": "Item 2", "message": "Go on.\nThen stop."},
+                    }
+                ],
+            }
+        )
+        self.assertEqual([(e["title"], e["body"]) for e in got], [("Item 2", "Go on.\nThen stop.")])
 
     def test_the_owners_own_words_stay_the_owners(self) -> None:
         got = events({"role": "user", "content": "please look at <teammate-message> handling"})
