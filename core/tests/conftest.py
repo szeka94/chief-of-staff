@@ -46,19 +46,20 @@ _SANDBOX: list[Path] = []  # the one temporary folder, once isolate() has made i
 
 
 def real_roots(env: dict[str, str], user_home: Path) -> list[Path]:
-    """The owner's live places, as the code would find them from this environment."""
-    state = Path(env.get("XDG_STATE_HOME") or user_home / ".local" / "state")
+    """The owner's live places: the defaults under the user's home, and the ones this environment names.
+
+    The defaults count even when a variable points elsewhere: a test that unsets it falls back to them.
+    """
+    default_state = user_home / ".local" / "state"
+    state = Path(env.get("XDG_STATE_HOME") or default_state)
     runtime = Path(env.get("XDG_RUNTIME_DIR") or state)
-    roots = [
-        Path(env.get("HERDR_APP_HOME") or user_home / ".config" / "herdr-app"),
-        state,
-        runtime / "cos-hub",
-    ]
-    if env.get("COS_HUB_DIR"):
-        roots.append(Path(env["COS_HUB_DIR"]))
-    if env.get("MANAGER_HOME"):
-        roots.append(Path(env["MANAGER_HOME"]))
-    return [Path(os.path.abspath(root)) for root in roots]
+    roots = [user_home / ".config" / "herdr-app", default_state, state, runtime / "cos-hub"]
+    roots += [Path(env[key]) for key in ("HERDR_APP_HOME", "COS_HUB_DIR", "MANAGER_HOME") if env.get(key)]
+    unique: list[Path] = []
+    for root in (Path(os.path.abspath(r)) for r in roots):
+        if root not in unique:
+            unique.append(root)
+    return unique
 
 
 def protected(path: object) -> Path | None:

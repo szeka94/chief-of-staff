@@ -43,15 +43,14 @@ class SuiteIsolated(unittest.TestCase):
         self.assertEqual(leaked, [])
 
     def test_the_real_places_are_guarded(self) -> None:
-        roots = conftest.real_roots({}, Path.home())
-        self.assertIn(Path(os.path.abspath(Path.home() / ".config" / "herdr-app")), roots)
-        for root in roots[:2]:
-            self.assertIn(root, conftest.PROTECTED)
+        for default in (Path.home() / ".config" / "herdr-app", Path.home() / ".local" / "state"):
+            self.assertIn(Path(os.path.abspath(default)), conftest.PROTECTED)
+        named = conftest.real_roots({"HERDR_APP_HOME": "/srv/herdr"}, Path("/home/ann"))
+        self.assertIn(Path("/srv/herdr"), named)
+        self.assertIn(Path("/home/ann/.config/herdr-app"), named)
 
     def test_a_write_under_a_real_place_is_refused(self) -> None:
         live = Path.home() / ".config" / "herdr-app" / "cos-views.json"
-        if Path(os.path.abspath(live.parent)) not in conftest.PROTECTED:
-            self.skipTest("HERDR_APP_HOME was set when the suite started: that one is guarded instead")
         with self.assertRaises(PermissionError):
             live.write_text("{}", encoding="utf-8")
         with self.assertRaises(PermissionError):
@@ -69,7 +68,9 @@ class SuiteIsolated(unittest.TestCase):
     def test_a_keyed_hub_spool_is_guarded_too(self) -> None:
         hub = next(r for r in conftest.PROTECTED if r.name == "cos-hub")
         self.assertIsNotNone(conftest.protected(hub.parent / "cos-hub-shop" / "msg.json"))
-        self.assertIsNone(conftest.protected(hub.parent / "other" / "msg.json"))
+        beside = hub.parent / "other" / "msg.json"
+        if not any(beside.is_relative_to(root) for root in conftest.PROTECTED):  # runtime inside state: guarded
+            self.assertIsNone(conftest.protected(beside))
 
 
 if __name__ == "__main__":
