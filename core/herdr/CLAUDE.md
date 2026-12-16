@@ -1,4 +1,4 @@
-# core/herdr: the Herdr mods (Attention panel, chat window, its toggle and pane header, doc viewer)
+# core/herdr: the Herdr mods (Attention panel, chat window, space view, doc viewer)
 
 Each folder is a Herdr mod: JavaScript on gpui-kit, not a DOM. `~/.config/herdr-app/mods/<name>`
 links here, and **Herdr reloads a mod the moment a file in it is saved**: in an installed manager's
@@ -13,9 +13,9 @@ another mod name (CONTRIBUTING.md, "Trying a Herdr mod live").
 - Link and reload: `python3 core/bin/attention.py install-mod`, `python3 core/bin/chat.py
   install-mod` (`--check` changes nothing).
 - Tests: node harnesses in `core/tests/chat_mod/` and `core/tests/attention_mod/` (fake gpui and
-  herdr), driven by `test_chat_mod.py`, `test_chat_toggle.py`, `test_chat_pane_header.py`,
-  `test_attention_mod.py`. `python3 -m pytest -q core/tests/test_chat_mod.py`.
-- Design: `docs/design/chat.md`, `docs/design/attention.md`. A change to what a mod asks of its
+  herdr), driven by `test_chat_mod.py`, `test_space_view.py`, `test_attention_mod.py`.
+  `python3 -m pytest -q core/tests/test_chat_mod.py`.
+- Design: `docs/design/chat.md`, `docs/design/views.md`, `docs/design/attention.md`. A change to what a mod asks of its
   CLI raises the `PROTOCOL` on both sides.
 - Debugging: `docs/DEBUGGING.md`; `cos logs --only-herdr` has terminal events and window errors.
   The `herdr-mod` skill has the steps.

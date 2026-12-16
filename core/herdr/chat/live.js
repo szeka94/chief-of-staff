@@ -198,7 +198,10 @@ class Timeline {
       this.push(out);
       this.calls.set(e.call, { out });
     } else if (e.type === "notice") {
-      this.push({ id, from: "notice", text: String(e.text ?? ""), at });
+      // A line the harness wrote (a background task ended, a terminal exited, an interruption): one
+      // quiet line, its details (status, task, output file) folded under it when it has any.
+      const detail = typeof e.detail === "string" ? e.detail.slice(0, BODY_MAX) : "";
+      this.push({ id, from: "notice", text: String(e.text ?? ""), at, kind: String(e.kind ?? ""), detail, open: false });
     }
     // Another type is from a newer CLI: the version check says so; it isn't drawn.
   }

@@ -295,6 +295,21 @@ class Window(unittest.TestCase):
         opened = self.scenario("team-open")
         self.assert_drawn(opened, "All done here\nMARKER-FOLDED")
 
+    def test_harness_notices_are_quiet_lines_never_the_owners(self) -> None:
+        out = self.scenario("notices")
+        self.assert_drawn(
+            out,
+            "Background command finished: Apply the fix (exit 0)",
+            "Terminal t7 exited (exit 0)",
+            "Interrupted",
+            "The conversation was compacted.",
+        )
+        self.assertEqual(out["rows"], 4)
+        self.assertFalse([i for i in out["ids"] if i.startswith("msg-p-")])
+        self.assertFalse([x for x in out["texts"] if "Output file" in x])  # folded
+        opened = self.scenario("notices-open")
+        self.assertIn("Status: completed\nTask: b1x\nOutput file: /srv/tasks/b1x.output", opened["texts"])
+
     def test_every_block_type_draws(self) -> None:
         out = self.scenario("live")
         self.assert_drawn(

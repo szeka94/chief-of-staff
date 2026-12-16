@@ -175,8 +175,7 @@ class FromAnInitiativeManager(unittest.TestCase):
 
     def test_an_initiative_home_resolves_to_its_parent(self) -> None:
         spec = importlib.util.spec_from_file_location(
-            "chat_cli", Path(__file__).resolve().parents[1] / "bin" / "chat.py"
-        )
+            "chat_cli", Path(__file__).resolve().parents[1] / "bin" / "chat.py")
         assert spec and spec.loader
         cli = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cli)
@@ -186,11 +185,10 @@ class FromAnInitiativeManager(unittest.TestCase):
             shop.mkdir(parents=True)
             (manager / "manager.toml").write_text("[chat]\nenabled = true\n", encoding="utf-8")
             (shop / "manager.toml").write_text(
-                f'[instance]\nkind = "initiative"\ninitiative = "shop"\nparent = "{manager}"\n', encoding="utf-8"
-            )
+                f'[instance]\nkind = "initiative"\ninitiative = "shop"\nparent = "{manager}"\n', encoding="utf-8")
             self.assertEqual(cli._manager_home(shop), manager)
             self.assertEqual(cli._manager_home(manager), manager)
-            self.assertEqual(cli._manager_home(Path(tmp)), Path(tmp))  # no manager.toml: left as given
+            self.assertEqual(cli._manager_home(Path(tmp)), Path(tmp))   # no manager.toml: left as given
 
 
 if __name__ == "__main__":
