@@ -13,6 +13,8 @@
 [parts]
 # A command part with an up check: cos runs it, waits for up (exit 0 = running), stop undoes it.
 # services = { run = "mystack --up", up = "mystack --is-up", stop = "mystack --down", wait = 120 }
+# Read-only looks for the hub's status with health: health (exit 0 = healthy) and logs (recent lines).
+# services = { run = "mystack --up", up = "mystack --is-up", health = "mystack --health", logs = "mystack --logs" }
 # A command part without up runs in a tab of its own; the tab is the process.
 # worker = "npm run worker"
 # An agent part (no run): a tab with an agent, through the launcher.
