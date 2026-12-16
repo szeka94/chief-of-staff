@@ -353,6 +353,28 @@ class Window(unittest.TestCase):
                 out, "It is a permission prompt: answer it in the Attention panel, where the call is shown."
             )
 
+    def test_cards_stand_at_their_raise_time_with_their_date_and_time(self) -> None:
+        out = self.scenario("card-order")
+        placed = [i for i in out["ids"] if re.fullmatch(r"card-shop\.\w+|msg-e-\d+", i)]
+        self.assertEqual(
+            placed,
+            [
+                "card-shop.old",  # raised before the first row
+                "card-shop.early",  # and updated later: it stays where it was raised
+                "msg-e-1",
+                "msg-e-2",  # the reply it was raised during comes first
+                "card-shop.launch",
+                "msg-e-4",
+                "msg-e-5",
+                "card-shop.blog",  # raised after the last row: nearest the composer
+                "card-shop.untimed",  # no time: last
+            ],
+        )
+        self.assert_drawn(out, "Mar 1 2025 09:30")
+        when = [t for t in out["texts"] if re.fullmatch(r"Dec 16( \d{4})? \d\d:\d\d", t)]
+        self.assertEqual([w[-5:] for w in when], ["09:00", "10:05", "12:00"])
+        self.assertNotIn("card-shop.untimed-raised", out["ids"])
+
     def test_a_send_or_show_the_hub_refused_says_it_did_not_reach_anyone(self) -> None:
         out = self.scenario("refused")
         self.assert_drawn(out, "Draft the launch post", "not sent: the hub refused it", "Check the prices")
