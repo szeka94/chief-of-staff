@@ -252,12 +252,24 @@
   },
   {
    "name": "status",
-   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents.",
+   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents. With health (one initiative): each command part's own health check and the last lines of its logs command, or of its tab, with a count of error lines.",
    "inputSchema": {
     "type": "object",
     "properties": {
      "initiative": {
       "type": "string"
+     },
+     "health": {
+      "type": "boolean",
+      "default": false,
+      "description": "also run the parts' health and logs checks"
+     },
+     "lines": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 200,
+      "default": 20,
+      "description": "log lines per part, with health"
      }
     },
     "required": [],
@@ -722,12 +734,24 @@
   },
   {
    "name": "status",
-   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents.",
+   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents. With health (one initiative): each command part's own health check and the last lines of its logs command, or of its tab, with a count of error lines.",
    "inputSchema": {
     "type": "object",
     "properties": {
      "initiative": {
       "type": "string"
+     },
+     "health": {
+      "type": "boolean",
+      "default": false,
+      "description": "also run the parts' health and logs checks"
+     },
+     "lines": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 200,
+      "default": 20,
+      "description": "log lines per part, with health"
      }
     },
     "required": [],
@@ -1192,12 +1216,24 @@
   },
   {
    "name": "status",
-   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop).",
+   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop). With health (one initiative): each command part's own health check and the last lines of its logs command, or of its tab, with a count of error lines.",
    "inputSchema": {
     "type": "object",
     "properties": {
      "initiative": {
       "type": "string"
+     },
+     "health": {
+      "type": "boolean",
+      "default": false,
+      "description": "also run the parts' health and logs checks"
+     },
+     "lines": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 200,
+      "default": 20,
+      "description": "log lines per part, with health"
      }
     },
     "required": [],
@@ -2292,12 +2328,24 @@
   },
   {
    "name": "status",
-   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop).",
+   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop). With health (one initiative): each command part's own health check and the last lines of its logs command, or of its tab, with a count of error lines.",
    "inputSchema": {
     "type": "object",
     "properties": {
      "initiative": {
       "type": "string"
+     },
+     "health": {
+      "type": "boolean",
+      "default": false,
+      "description": "also run the parts' health and logs checks"
+     },
+     "lines": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 200,
+      "default": 20,
+      "description": "log lines per part, with health"
      }
     },
     "required": [],
@@ -2827,12 +2875,24 @@
   },
   {
    "name": "status",
-   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop).",
+   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop). With health (one initiative): each command part's own health check and the last lines of its logs command, or of its tab, with a count of error lines.",
    "inputSchema": {
     "type": "object",
     "properties": {
      "initiative": {
       "type": "string"
+     },
+     "health": {
+      "type": "boolean",
+      "default": false,
+      "description": "also run the parts' health and logs checks"
+     },
+     "lines": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 200,
+      "default": 20,
+      "description": "log lines per part, with health"
      }
     },
     "required": [],
@@ -3294,12 +3354,24 @@
   },
   {
    "name": "status",
-   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop).",
+   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop). With health (one initiative): each command part's own health check and the last lines of its logs command, or of its tab, with a count of error lines.",
    "inputSchema": {
     "type": "object",
     "properties": {
      "initiative": {
       "type": "string"
+     },
+     "health": {
+      "type": "boolean",
+      "default": false,
+      "description": "also run the parts' health and logs checks"
+     },
+     "lines": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 200,
+      "default": 20,
+      "description": "log lines per part, with health"
      }
     },
     "required": [],
