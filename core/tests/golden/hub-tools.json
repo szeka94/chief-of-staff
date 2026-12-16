@@ -369,7 +369,7 @@
   },
   {
    "name": "status",
-   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents. With health (one initiative): each command part's own health check and the last lines of its logs command, or of its tab, with a count of error lines.",
+   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents. For one initiative it also says what runs where in its Herdr spaces (its own, and a ticket run's or worktree's): one line per pane by tab, each agent's role, status and for how long ('needs you': waiting on a prompt), each shell's folder and what runs in front of it, each viewer's file, with terminal ids. Look at it before a stop, restart or cleanup. With health (one initiative): each command part's own health check and the last lines of its logs command, or of its tab, with a count of error lines.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -968,7 +968,7 @@
   },
   {
    "name": "status",
-   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents. With health (one initiative): each command part's own health check and the last lines of its logs command, or of its tab, with a count of error lines.",
+   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents. For one initiative it also says what runs where in its Herdr spaces (its own, and a ticket run's or worktree's): one line per pane by tab, each agent's role, status and for how long ('needs you': waiting on a prompt), each shell's folder and what runs in front of it, each viewer's file, with terminal ids. Look at it before a stop, restart or cleanup. With health (one initiative): each command part's own health check and the last lines of its logs command, or of its tab, with a count of error lines.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -1567,7 +1567,7 @@
   },
   {
    "name": "status",
-   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop). With health (one initiative): each command part's own health check and the last lines of its logs command, or of its tab, with a count of error lines.",
+   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop). For one initiative it also says what runs where in its Herdr spaces (its own, and a ticket run's or worktree's): one line per pane by tab, each agent's role, status and for how long ('needs you': waiting on a prompt), each shell's folder and what runs in front of it, each viewer's file, with terminal ids. Look at it before a stop, restart or cleanup. With health (one initiative): each command part's own health check and the last lines of its logs command, or of its tab, with a count of error lines.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -2796,7 +2796,7 @@
   },
   {
    "name": "status",
-   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop). With health (one initiative): each command part's own health check and the last lines of its logs command, or of its tab, with a count of error lines.",
+   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop). For one initiative it also says what runs where in its Herdr spaces (its own, and a ticket run's or worktree's): one line per pane by tab, each agent's role, status and for how long ('needs you': waiting on a prompt), each shell's folder and what runs in front of it, each viewer's file, with terminal ids. Look at it before a stop, restart or cleanup. With health (one initiative): each command part's own health check and the last lines of its logs command, or of its tab, with a count of error lines.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -3460,7 +3460,7 @@
   },
   {
    "name": "status",
-   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop). With health (one initiative): each command part's own health check and the last lines of its logs command, or of its tab, with a count of error lines.",
+   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop). For one initiative it also says what runs where in its Herdr spaces (its own, and a ticket run's or worktree's): one line per pane by tab, each agent's role, status and for how long ('needs you': waiting on a prompt), each shell's folder and what runs in front of it, each viewer's file, with terminal ids. Look at it before a stop, restart or cleanup. With health (one initiative): each command part's own health check and the last lines of its logs command, or of its tab, with a count of error lines.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -4056,7 +4056,7 @@
   },
   {
    "name": "status",
-   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop). With health (one initiative): each command part's own health check and the last lines of its logs command, or of its tab, with a count of error lines.",
+   "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop). For one initiative it also says what runs where in its Herdr spaces (its own, and a ticket run's or worktree's): one line per pane by tab, each agent's role, status and for how long ('needs you': waiting on a prompt), each shell's folder and what runs in front of it, each viewer's file, with terminal ids. Look at it before a stop, restart or cleanup. With health (one initiative): each command part's own health check and the last lines of its logs command, or of its tab, with a count of error lines.",
    "inputSchema": {
     "type": "object",
     "properties": {

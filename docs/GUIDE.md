@@ -589,7 +589,7 @@ cos stop shop apps             # the same words in reverse
 cos restart shop manager       # shop's initiative manager, back on the same conversation
 cos restart --manager          # the manager's own tab (only after you say yes)
 cos start --manager            # a fresh manager, when none runs (the chip's Start manager)
-cos status [shop]              # what runs
+cos status [shop]              # what runs (with shop: where, pane by pane)
 cos new <i> [--folder F]       # initiatives/<i>/: charter, state, initiative.toml, and its space
 cos check [<i>]                # validate initiative.toml
 cos views [--build]            # each space's view; --build puts them in Herdr (design/views.md)
@@ -663,7 +663,7 @@ agents are listed: the shells and servers in a space (`term`, `services`) are no
 | `attention` | every agent with the hub | Lists the Attention items it may see, with the same scope as `answer`: open (default), answered (the history: the answer and who decided) or all; one item in full by id. |
 | `read_messages` | the managers, and workers with a durable listener | Takes waiting messages in `both` or `log`, including quiet reports. Shows newest mailbox entries to managers unless in `log`. |
 | `journal` | the managers | Appends `HH:MM [tag] text` under today's heading in its own `journal.md`, the time from the clock, and commits it with the files named in `files` (its own home only, by explicit path; what others staged stays staged). Never pushes. |
-| `status`, `start`, `stop`, `check` | the managers | `cos status`, `cos run`, `cos stop`, `cos check` (section 13). In log mode, `check` is only available from the shell. `status` with `health` and one initiative also runs each command part's own `health` and `logs` checks from `initiative.toml` (or shows the end of its tab) and counts error lines: the stack's health in one call. |
+| `status`, `start`, `stop`, `check` | the managers | `cos status`, `cos run`, `cos stop`, `cos check` (section 13). In log mode, `check` is only available from the shell. `status` with `health` and one initiative also runs each command part's own `health` and `logs` checks from `initiative.toml` (or shows the end of its tab) and counts error lines: the stack's health in one call. With one initiative it ends with what runs where in its spaces (its own, and a ticket run's or worktree's): each agent's role, status and session id, each shell's folder and what runs in front, each viewer's file (design/cos-cli.md). Look at it before a stop, a restart or a cleanup. |
 | `restart` | the managers | `cos restart` (section 13): yourself, once your turn has ended; the manager also an initiative manager. |
 | `new_initiative` | the manager | `cos new`. |
 | `open_agent` | the managers | A new tab in an initiative's space, through the initiative's launcher, with the hub and a first message; it returns the new agent's id. |

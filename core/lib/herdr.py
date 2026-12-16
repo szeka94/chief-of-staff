@@ -202,19 +202,16 @@ class Herdr:
         """One terminal's labels."""
         return dict(self._call("hc", "get", address, "--json").get("labels") or {})
 
-    def busy(self, address: str) -> str:
-        """Name what a shell runs in front of itself (a dev server, a build, an editor).
+    def get(self, address: str) -> dict:
+        """Describe one terminal as `hc get` does.
 
-        Its foreground program's name; "" at its own prompt (the foreground is the terminal's own
-        process); "unknown" when hc doesn't say.
+        Its labels, its foreground program, its status and since when (`status_ms`).
         """
-        got = self._call("hc", "get", address, "--json")
-        front = got.get("foreground") or {}
-        if not front.get("pid") or not got.get("pid"):
-            return "unknown"
-        if front["pid"] == got["pid"]:
-            return ""
-        return str(front.get("name") or (front.get("argv") or ["a program"])[0])
+        return self._call("hc", "get", address, "--json")
+
+    def busy(self, address: str) -> str:
+        """Name what a shell runs in front of itself (a dev server, a build, an editor): in_front."""
+        return in_front(self.get(address))
 
     def labeled(self, label: str = "cos=1") -> Dict[str, Dict[str, str]]:
         """The live terminals carrying a label (`key=value`; by default the hub's registry, cos=1):
@@ -225,6 +222,20 @@ class Herdr:
             if address and t.get("state", "live") == "live":
                 out[address] = self.labels_of(address)
         return out
+
+
+def in_front(got: dict) -> str:
+    """What a terminal `hc get` described runs in front of its shell.
+
+    Its foreground program's name; "" at its own prompt (the foreground is the terminal's own
+    process); "unknown" when hc doesn't say.
+    """
+    front = got.get("foreground") or {}
+    if not front.get("pid") or not got.get("pid"):
+        return "unknown"
+    if front["pid"] == got["pid"]:
+        return ""
+    return str(front.get("name") or (front.get("argv") or ["a program"])[0])
 
 
 CHANNELS_WARNING = "Loading development channels"
