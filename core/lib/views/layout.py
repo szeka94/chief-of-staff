@@ -28,6 +28,7 @@ VIEWER = "space-view-viewer"
 OVERLAY = "space-view-overlay"  # the doc viewer in it, showing what an agent showed
 HEADER_PX = 32  # Herdr's pane header height: every header in the view is this tall
 VIEWER_PX = 640
+BEFORE = ".before-views"  # beside the layout: what it was before the first build
 RETIRED_HEADERS = ("chat-pane-header", "sheet-pane")  # pane headers the views' header replaces
 
 Node = dict[str, Any]
@@ -193,7 +194,8 @@ def build(home: Path, herdr_home: Path) -> list[str]:
     """Bring the layout cos owns up to date with every view, and link the initiatives' own mods.
 
     What was done or is wrong, in plain words. Nothing is written when nothing changed, and nothing
-    at all without that layout (attention.py install-layout makes it).
+    at all without that layout (attention.py install-layout makes it). The first build keeps the
+    layout as it was beside it (BEFORE), to go back to.
     """
     views, problems = collect(home, herdr_home / "mods")
     said = [f"view: {p}" for p in problems]
@@ -201,7 +203,8 @@ def build(home: Path, herdr_home: Path) -> list[str]:
     if not target.is_file():
         return [*said, f"no {target}: the views need it (core/bin/attention.py install-layout makes it)"]
     try:
-        tree = json.loads(target.read_text(encoding="utf-8"))
+        text = target.read_text(encoding="utf-8")
+        tree = json.loads(text)
         changed = apply(tree, views)
     except ValueError as exc:
         return [*said, f"{target}: {exc}"]
@@ -214,6 +217,10 @@ def build(home: Path, herdr_home: Path) -> list[str]:
     if known != told:
         write_json(herdr_home / CONFIG, told)
     if changed:
+        backup = target.with_name(f"{target.name}{BEFORE}")
+        if not backup.exists():  # the layout as it was before any view, to go back to
+            backup.write_text(text, encoding="utf-8")
+            said.append(f"the layout as it was is kept in {backup}")
         write_json(target, tree)
     if changed or known != told:
         said.append(f"the views of {', '.join(v.space for v in views) or 'no space'} are in {target}")

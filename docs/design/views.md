@@ -54,8 +54,9 @@ column = "doing"       # every other key is a prop the mod gets
 - It is flat on purpose: manager.toml's reader takes no inline tables.
 - `cos check` and `cos views` say what each space's view shows, or what is wrong with it. A view
   with a problem is still built, without the panes that have one.
-- `cos views --build` puts every view in Herdr's layout. Nothing runs it by itself yet: until `cos
-  run` and `bin/manager` build the views as they start an agent, the owner runs it after a change.
+- `cos views --build` puts every view in Herdr's layout; the first build keeps the layout as it was
+  beside it (`attention.json.before-views`). Nothing runs it by itself yet: until `cos run` and
+  `bin/manager` build the views as they start an agent, the owner runs it after a change.
 
 ## How it is built
 

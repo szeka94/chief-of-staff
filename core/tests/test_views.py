@@ -201,6 +201,8 @@ class Build(unittest.TestCase):
         listed = [(v["space"], v["tab"], v["side"] is not None) for v in told["views"]]
         self.assertEqual(listed, [(hub.MANAGER_SPACE, hub.MANAGER_TAB, False), ("shop", "im", True)])
         self.assertEqual(told["overlays"], str(self.herdr / views.OVERLAYS))
+        kept = self.herdr / "layouts" / "attention.json.before-views"
+        self.assertEqual(json.loads(kept.read_text(encoding="utf-8")), MAIN)  # the layout as it was
         before = self.layout.stat().st_mtime_ns
         self.assertEqual(views.build(self.home, self.herdr), [])  # again: nothing written
         self.assertEqual(self.layout.stat().st_mtime_ns, before)
@@ -213,6 +215,15 @@ class Build(unittest.TestCase):
         (self.home / "manager.toml").write_text('[chat]\nenabled = true\n[view]\nfront = "web"\n', encoding="utf-8")
         said = views.build(self.home, self.herdr)
         self.assertTrue(any("view.front must be one of" in s for s in said), said)
+
+    def test_a_later_build_keeps_the_first_copy_of_the_layout(self) -> None:
+        self.layout.write_text(json.dumps(MAIN), encoding="utf-8")
+        views.build(self.home, self.herdr)
+        (self.home / "manager.toml").write_text("[chat]\nenabled = false\n", encoding="utf-8")
+        said = views.build(self.home, self.herdr)
+        self.assertFalse(any("is kept in" in s for s in said), said)
+        kept = self.herdr / "layouts" / "attention.json.before-views"
+        self.assertEqual(json.loads(kept.read_text(encoding="utf-8")), MAIN)
 
 
 class Viewer(unittest.TestCase):
