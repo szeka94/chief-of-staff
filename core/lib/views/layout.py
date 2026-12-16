@@ -6,7 +6,9 @@ the agent's tab) and each view's chat under its header; then each view's side pa
 the shown space's; then the viewer (a file an agent showed, under its header), hidden until there is
 one. Every header is the `space-view` mod (core/herdr/space-view), the tab block's pane headers too,
 so the agent's row looks the same over Claude Code, over the chat and over the viewer. The mod reads
-the views from `cos-views.json` in Herdr's home, which build() writes.
+the views from `cos-views.json` in Herdr's home, which build() writes. The chat sits in a row
+(`<child>-body`) where the header mod adds the terminal panes split into the agent's tab, so the chat
+face shows them too; a build keeps those.
 """
 
 from __future__ import annotations
@@ -49,15 +51,23 @@ def _header(node_id: str, props: Node) -> Node:
     return {"id": node_id, "type": "block", "size": {"px": HEADER_PX}, "content": {"mod": MOD, "props": props}}
 
 
-def chat_child(view: View) -> Node:
-    """The slot's chat face for a view: the header over the chat."""
+def adopted(view: View, old: Node | None) -> list[Node]:
+    """The panes the header mod put beside a view's chat in `old` (the slot as it was), to keep."""
+    body, _ = find(old, f"{view.child}-body") if old else (None, None)
+    prefix = f"{view.child}-pane-"
+    return [c for c in (body or {}).get("children", []) if str(c.get("id", "")).startswith(prefix)]
+
+
+def chat_child(view: View, kept: list[Node] | None = None) -> Node:
+    """The slot's chat face for a view: the header over a row of the chat and the panes kept beside it."""
     chat = {"mod": "chat", "props": {"thread": view.thread, "face": True}}
+    chat_block = {"id": f"{view.child}-chat", "type": "block", "size": {"weight": 2}, "content": chat}
     return {
         "id": view.child,
         "type": "column",
         "children": [
             _header(f"{view.child}-head", {"role": "chat", "space": view.space}),
-            {"id": f"{view.child}-chat", "type": "block", "size": {"weight": 1}, "content": chat},
+            {"id": f"{view.child}-body", "type": "row", "size": {"weight": 1}, "children": [chat_block, *(kept or [])]},
         ],
     }
 
@@ -143,7 +153,7 @@ def apply(tree: Node, views: list[View]) -> bool:
         raise ValueError(f"{AREA!r} is the layout's root: nothing was changed")
     stack, _ = find(area, STACK)
     active = (stack or {}).get("active")
-    children = [main, *(chat_child(v) for v in views if v.chat)]
+    children = [main, *(chat_child(v, adopted(v, stack)) for v in views if v.chat)]
     slot: Node = {"id": STACK, "type": "stack", "size": {"weight": 1}, "children": children}
     slot["active"] = active if active in [c["id"] for c in children] else TERMINAL
     area["children"] = [slot, *(side(v) for v in views if v.side), viewer()]

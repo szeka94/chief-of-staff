@@ -128,8 +128,10 @@ class Layout(unittest.TestCase):
         self.assertNotIn("size", main)
         header = main["content"]["pane"]["header"]
         self.assertEqual((header["content"], header["height"]), ({"mod": "space-view"}, 32))
-        head, chat = slot["children"][2]["children"]
+        head, body = slot["children"][2]["children"]
         self.assertEqual((head["size"], head["content"]["props"]), ({"px": 32}, {"role": "chat", "space": "shop"}))
+        self.assertEqual((body["id"], body["type"]), (f"{shop.child}-body", "row"))  # where split panes go
+        (chat,) = body["children"]
         self.assertEqual(chat["content"], {"mod": "chat", "props": {"thread": "shop", "face": True}})
         self.assertEqual((side["hidden"], side["size"]), (True, {"px": 320}))
         self.assertEqual([b["content"]["mod"] for b in side["children"]], ["attention"])
@@ -145,6 +147,19 @@ class Layout(unittest.TestCase):
         area, _ = views.find(tree, views.AREA)
         self.assertEqual([c["id"] for c in area["children"]], [views.STACK, views.VIEWER])
         self.assertEqual(json.dumps(tree).count('"id": "space-view-area"'), 1)  # still one area
+
+    def test_a_build_keeps_the_panes_put_beside_a_chat(self) -> None:
+        tree = json.loads(json.dumps(MAIN))
+        manager, shop = self.views()
+        views.apply(tree, [manager, shop])
+        body, _ = views.find(tree, f"{shop.child}-body")
+        pane = {"id": f"{shop.child}-pane-t7", "type": "column", "children": []}
+        body["children"].append(pane)
+        body["children"].append({"id": "someone-else", "type": "block"})
+        self.assertTrue(views.apply(tree, [manager, shop]))  # the stray block goes, the pane stays
+        body, _ = views.find(tree, f"{shop.child}-body")
+        self.assertEqual([c["id"] for c in body["children"]], [f"{shop.child}-chat", pane["id"]])
+        self.assertFalse(views.apply(tree, [manager, shop]))
 
     def test_someone_elses_pane_header_stays(self) -> None:
         tree = json.loads(json.dumps(MAIN))
