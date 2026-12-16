@@ -431,7 +431,7 @@ python3 core/bin/attention.py resume <id>             the raiser of an answered 
 python3 core/bin/attention.py raise                   an item as JSON on stdin (from a shell, without the hub),
                                                       then the decision dispatcher
 python3 core/bin/attention.py version [--json]        the protocol it speaks (the mod checks it against its own)
-python3 core/bin/attention.py install-mod [--check]   link the mod into Herdr and reload it (bin/manager runs it);
+python3 core/bin/attention.py install-mod [--check]   link the mod (and the manager chip) into Herdr and reload it (bin/manager runs it);
                                                       --check: where it links, versions, what the panel last said
 python3 core/bin/attention.py install-layout [--switch]   the `attention` layout, once (and brings an
                                                       earlier release's up to date)
@@ -526,7 +526,9 @@ and install it again to start from the new one.
 with a button right of it (`attention-button`), and the first release added a column
 `attention-panel` right of `panel`. Run on a layout that has them, `install-layout` takes the button
 out, puts the tab bar back where the row was (with the row's size), takes the column out, adds the
-section, and keeps everything else in the file (the owner's look); run again, it changes nothing.
+section, puts the manager chip right of the tab bar (`manager-chip`, in a row with it:
+[manager-start.md](manager-start.md)), and keeps everything else in the file (the owner's look);
+run again, it changes nothing.
 When the sidebar isn't shaped as expected it writes nothing and says so. It edits the file in
 place: Herdr follows an edit of a layout file while it runs, so the change shows without a restart
 or a switch. `bin/manager` runs it on every start when the layout exists (never to make one), so a

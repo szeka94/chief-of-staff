@@ -152,7 +152,7 @@ Dropped by `cos restart` (`core/bin/cos.py`) when the tab it restarted runs no C
 later, neither on its conversation nor started afresh: an initiative manager (tagged with its
 initiative) or the manager is down. The line says why and the tab's last lines.
 - **Do:** read its tab (`hc read <address>`) if the line's reason isn't enough, then run the action
-  once (`cos run <i> manager`). A launcher that only refuses `--resume` never gets here (cos already
+  once (`cos run <i> manager`; for the manager, `cos start --manager`). A launcher that only refuses `--resume` never gets here (cos already
   started it afresh): this one failed a fresh start too, so if `cos run` fails as well the launcher
   is broken: don't loop on it.
 - **Reaches {{owner}}:** in the briefing when `cos run` brought it back; at once, in one line with what

@@ -23,7 +23,8 @@ for every initiative, and one file per initiative says what those words mean the
 cos run <i> [word…] [--light]   start the parts the words name; no words = the default profile
 cos stop <i> [word…]    stop them, in reverse order; no words = the default profile
 cos restart <i> [manager]   close <i>'s initiative manager's tab, open it again on its conversation
-cos restart --manager   the same for the manager's own tab (👑 manager)
+cos restart --manager   the same for the manager's own tab (👑 manager); with no tab, a fresh start
+cos start --manager [--status]   a fresh manager session in the background, when none runs
 cos status [<i>]        what runs: every initiative, one line each, or one initiative part by part
 cos new <i> [--folder F] scaffold initiatives/<i>/ (charter, state, initiative.toml) and its space
 cos check [<i>]         validate initiative.toml (every initiative when no name)
@@ -248,6 +249,16 @@ The template `core/templates/initiative.toml` is what `cos new` writes.
   owner asked for them, and restart reopens it in its own tab either way. When Herdr can't be asked
   whether it was moved, `run` starts nothing and says so.
 
+## `cos start --manager`
+
+The one way to start the manager again, for the launcher, the manager chip in the window, `cos
+restart --manager` with no tab, and an agent's shell: always a fresh session that loads
+`session-start`, never a resumed one. It does nothing when the manager runs or a start or restart
+of it is under way, and otherwise starts in the background (a session of its own, a clean
+environment, `MANAGER_HOME` the manager's home) and returns at once. `--status` prints JSON for the
+chip: `running`, `starting` or `down` (and whether the last start failed, and why). Its pid file,
+result and log are in the hub's `restart/` folder. Design: [manager-start.md](manager-start.md).
+
 ## `cos restart`
 
 Why: a release can add a hub tool, and a manager or initiative manager that runs all day would
@@ -288,7 +299,10 @@ How a session hears that it should restart: the `news` source (`core/news/README
   (`.signals/inbox/`), with the initiative, the part, why, the tab's last lines and the command
   that starts it again (`cos run <i> manager`). The restart that waited for a session's turn to
   end runs detached, with no one reading its output, so the line is the only way the manager hears.
-  The tab is left as it is, to show what went wrong.
+  The tab is left as it is, to show what went wrong. For the manager, the start again is
+  `cos start --manager`, or the manager chip's Start manager.
+- **The manager with no tab** is started afresh (`cos start --manager`, below): a restart can't
+  resume a conversation whose tab is gone.
 - **Restarting yourself.** Run from inside the tab it restarts (`HC_TERMINAL_ID` is one of the
   tab's terminals: the hub's `restart`, `cos restart` in that session's shell, or a pane split into
   the tab), closing the tab would kill the caller mid-call. So cos starts a copy of itself in a

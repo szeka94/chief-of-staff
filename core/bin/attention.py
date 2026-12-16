@@ -60,6 +60,7 @@ import attention  # noqa: E402
 import dispatch  # noqa: E402
 import hub
 import instance  # noqa: E402
+import manager_chip
 import paths
 import place
 from herdr import Herdr, HerdrError, clean_env
@@ -168,8 +169,9 @@ def add_section(tree: dict) -> bool:
 
 
 def add_attention(tree: dict) -> dict:
-    """`main`'s tree with Attention's section added; ValueError when `main` isn't shaped as expected."""
+    """`main`'s tree with Attention's section and the manager chip; ValueError when it isn't shaped so."""
     add_section(tree)
+    manager_chip.add(tree)
     tree["title"] = "Herdr + Attention"
     return tree
 
@@ -228,6 +230,15 @@ def herdr_do(command: str, args: dict) -> dict:
     return Herdr().do(command, args)
 
 
+def bring_up_to_date(tree: dict) -> list:
+    """Bring an earlier release's layout up to date: its button and column out, section and chip in."""
+    return [what for what, done in (("removed the Attention column", drop_column(tree)),
+                                    ("removed the Attention button", drop_button(tree)),
+                                    ("added the Attention section to the sidebar", add_section(tree)),
+                                    ("added the manager chip to the top bar", manager_chip.add(tree)))
+            if done]
+
+
 def install_layout(home: Optional[Path] = None, do=None, name: str = LAYOUT, switch: bool = False,
                    wait: float = 10.0) -> str:
     """Make layouts/<name>.json from `main` once: with Herdr running, by `layout.clone` (it copies the
@@ -243,10 +254,7 @@ def install_layout(home: Optional[Path] = None, do=None, name: str = LAYOUT, swi
         tree = json.loads(target.read_text(encoding="utf-8"))
         if not has_attention(tree):
             raise SystemExit(f"attention: {target} is a layout without Attention; left it alone")
-        changes = [what for what, done in (("removed the Attention column", drop_column(tree)),
-                                           ("removed the Attention button", drop_button(tree)),
-                                           ("added the Attention section to the sidebar", add_section(tree)))
-                   if done]
+        changes = bring_up_to_date(tree)
         if changes:
             write_layout(target, tree)
             said.append(f"{'; '.join(changes)} in {target}")
