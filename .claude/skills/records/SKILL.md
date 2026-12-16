@@ -15,10 +15,17 @@ daily note.
   `archive/journal/YYYY-MM-DD.md`, moved there by the archive run after midnight.
 - **Append** under today's heading, one line per entry:
   `HH:MM [tag] what happened, what was decided, what to check next`.
-  Tags: `[global]` or an initiative's folder name. Get the time with `date +%H:%M`; never guess it.
+  Tags: `[global]` or an initiative's folder name.
+- **Use the hub's `journal` tool** for every entry: `journal(text, tag, files)`. It stamps the time
+  from the clock, appends under today's heading (adding it when missing), and commits the journal
+  with the `files` you changed with it (state, TODO, a report), by explicit path, leaving anything
+  else staged in the repo alone. Leave `tag` out for your default (`global` for the manager, its
+  initiative for an initiative manager).
+- **Without the tool** (an older hub, or it refused): get the time with `date +%H:%M`, never guess
+  it; append the line yourself and commit the journal and the files you changed with it, by
+  explicit path.
 - **Journal** every decision, every action you took on your own, every correction from the owner,
   and everything you raised to them (so you never raise the same thing twice).
-- **Commit** after each entry: the journal and the files you changed with it, by explicit path.
 - **Reading history** (session start, "did I raise this already?"): today's file, then the newest
   file in `archive/journal/`; search with `grep -rn <term> journal.md archive/journal/`.
 

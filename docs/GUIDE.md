@@ -155,7 +155,7 @@ limit in the mission itself, and the settings ask before any edit to `mission.md
 | `state.md` | Facts that span initiatives: time, deadlines, commitments | Dated, rewritten in place |
 | `initiatives/<i>/charter.md` | An initiative's **stable** facts: what, where, who decides, hard limits, people | Changes rarely |
 | `initiatives/<i>/state.md` | What is **happening** in an initiative now | Dated, rewritten in place |
-| `journal.md` | What happened today, and why | Append-only, `HH:MM [tag] …` |
+| `journal.md` | What happened today, and why | Append-only, `HH:MM [tag] …`, through the hub's `journal` |
 | `TODO.md` | One list: the owner's items, and the agents' | One line per item, ticked when done |
 | `IDEAS.md` | Things we might do one day | No dates, no commitment |
 | `initiatives/<i>/briefs/` | What an agent is asked to do | From `core/templates/brief.md` |
@@ -636,6 +636,7 @@ agents are listed: the shells and servers in a space (`term`, `services`) are no
 | `answer` | every agent with the hub | Records an answer the owner gave in chat to an Attention item: the manager any item, an initiative manager its initiative's, an agent the ones it raised. It goes on like a panel answer, to the item's manager, but not back to the one that recorded it. |
 | `attention` | every agent with the hub | Lists the Attention items it may see, with the same scope as `answer`: open (default), answered (the history: the answer and who decided) or all; one item in full by id. |
 | `read_messages` | the managers, and workers with a durable listener | Takes waiting messages in `both` or `log`, including quiet reports. Shows newest mailbox entries to managers unless in `log`. |
+| `journal` | the managers | Appends `HH:MM [tag] text` under today's heading in its own `journal.md`, the time from the clock, and commits it with the files named in `files` (its own home only, by explicit path; what others staged stays staged). Never pushes. |
 | `status`, `start`, `stop`, `check` | the managers | `cos status`, `cos run`, `cos stop`, `cos check` (section 13). In log mode, `check` is only available from the shell. |
 | `restart` | the managers | `cos restart` (section 13): yourself, once your turn has ended; the manager also an initiative manager. |
 | `new_initiative` | the manager | `cos new`. |

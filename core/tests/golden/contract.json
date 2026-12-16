@@ -250,6 +250,34 @@
        }
       },
       {
+       "name": "journal",
+       "description": "Append one line to your own journal.md, under today's heading, stamped with the time from the clock: HH:MM [tag] text. Then commit journal.md and the files you changed with it, by explicit path, in one commit that leaves anything else staged in the repo alone. Use it for every journal entry instead of date and echo >> journal.md. It never pushes.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string",
+          "description": "what happened, what was decided, what to check next"
+         },
+         "tag": {
+          "type": "string",
+          "description": "global, or an initiative's folder name; none: global"
+         },
+         "files": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "description": "other files in your home you changed with this entry (state.md, TODO.md, a report), relative to your home: committed with it"
+         }
+        },
+        "required": [
+         "text"
+        ],
+        "additionalProperties": false
+       }
+      },
+      {
        "name": "status",
        "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents.",
        "inputSchema": {
@@ -716,6 +744,34 @@
          }
         },
         "required": [],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "journal",
+       "description": "Append one line to your own journal.md, under today's heading, stamped with the time from the clock: HH:MM [tag] text. Then commit journal.md and the files you changed with it, by explicit path, in one commit that leaves anything else staged in the repo alone. Use it for every journal entry instead of date and echo >> journal.md. It never pushes.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string",
+          "description": "what happened, what was decided, what to check next"
+         },
+         "tag": {
+          "type": "string",
+          "description": "global, or an initiative's folder name; none: global"
+         },
+         "files": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "description": "other files in your home you changed with this entry (state.md, TODO.md, a report), relative to your home: committed with it"
+         }
+        },
+        "required": [
+         "text"
+        ],
         "additionalProperties": false
        }
       },
@@ -1187,6 +1243,34 @@
          }
         },
         "required": [],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "journal",
+       "description": "Append one line to your own journal.md, under today's heading, stamped with the time from the clock: HH:MM [tag] text. Then commit journal.md and the files you changed with it, by explicit path, in one commit that leaves anything else staged in the repo alone. Use it for every journal entry instead of date and echo >> journal.md. It never pushes.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string",
+          "description": "what happened, what was decided, what to check next"
+         },
+         "tag": {
+          "type": "string",
+          "description": "global, or an initiative's folder name; none: yours"
+         },
+         "files": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "description": "other files in your home you changed with this entry (state.md, TODO.md, a report), relative to your home: committed with it"
+         }
+        },
+        "required": [
+         "text"
+        ],
         "additionalProperties": false
        }
       },
@@ -2370,6 +2454,34 @@
        }
       },
       {
+       "name": "journal",
+       "description": "Append one line to your own journal.md, under today's heading, stamped with the time from the clock: HH:MM [tag] text. Then commit journal.md and the files you changed with it, by explicit path, in one commit that leaves anything else staged in the repo alone. Use it for every journal entry instead of date and echo >> journal.md. It never pushes.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string",
+          "description": "what happened, what was decided, what to check next"
+         },
+         "tag": {
+          "type": "string",
+          "description": "global, or an initiative's folder name; none: yours"
+         },
+         "files": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "description": "other files in your home you changed with this entry (state.md, TODO.md, a report), relative to your home: committed with it"
+         }
+        },
+        "required": [
+         "text"
+        ],
+        "additionalProperties": false
+       }
+      },
+      {
        "name": "status",
        "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop).",
        "inputSchema": {
@@ -2906,6 +3018,34 @@
        }
       },
       {
+       "name": "journal",
+       "description": "Append one line to your own journal.md, under today's heading, stamped with the time from the clock: HH:MM [tag] text. Then commit journal.md and the files you changed with it, by explicit path, in one commit that leaves anything else staged in the repo alone. Use it for every journal entry instead of date and echo >> journal.md. It never pushes.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string",
+          "description": "what happened, what was decided, what to check next"
+         },
+         "tag": {
+          "type": "string",
+          "description": "global, or an initiative's folder name; none: yours"
+         },
+         "files": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "description": "other files in your home you changed with this entry (state.md, TODO.md, a report), relative to your home: committed with it"
+         }
+        },
+        "required": [
+         "text"
+        ],
+        "additionalProperties": false
+       }
+      },
+      {
        "name": "status",
        "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop).",
        "inputSchema": {
@@ -3370,6 +3510,34 @@
          }
         },
         "required": [],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "journal",
+       "description": "Append one line to your own journal.md, under today's heading, stamped with the time from the clock: HH:MM [tag] text. Then commit journal.md and the files you changed with it, by explicit path, in one commit that leaves anything else staged in the repo alone. Use it for every journal entry instead of date and echo >> journal.md. It never pushes.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string",
+          "description": "what happened, what was decided, what to check next"
+         },
+         "tag": {
+          "type": "string",
+          "description": "global, or an initiative's folder name; none: yours"
+         },
+         "files": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "description": "other files in your home you changed with this entry (state.md, TODO.md, a report), relative to your home: committed with it"
+         }
+        },
+        "required": [
+         "text"
+        ],
         "additionalProperties": false
        }
       },
