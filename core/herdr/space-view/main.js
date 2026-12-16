@@ -129,12 +129,16 @@ export function strays(agentList, all, tab) {
   return all.filter((p) => p.tab === tab.id && p.terminal && p.pane !== own).map((p) => ({ pane: p.pane, terminal: p.terminal }));
 }
 
+// What a frame sets on a layout node (views/layout.py PAINT): copied from the chat's column.
+export const PAINT = ["background", "border", "radius", "focus"];
+
 // The id of the node that shows terminal `t` beside the chat of chat child `child`.
 export const adoptedId = (child, t) => `${child}-pane-${t}`;
 
 // The layout with the chat child `child` showing `list` (strays()) beside its chat, or null when it
-// already does, or has no chat to put them beside. The chat goes in a row (`<child>-body`, which a
-// views build makes) if a build older than adoption left it alone under its header. The slot keeps
+// already does, or has no chat to put them beside. They go after the row's first column
+// (`<child>-body`: the chat under its header, `<child>-main`), each framed as that column is. A build
+// older than adoption left the chat alone under its header: it goes in such a row. The slot keeps
 // the child layout() says (its click): a file edit of `active` would win on screen while layout()
 // went on saying the click, and the copies would lead by the wrong one. A layout.set landing after
 // a layout.select undoes it; ask() runs the select again.
@@ -145,17 +149,19 @@ export function adopt(tree, child, list) {
   const want = list.map((s) => adoptedId(child, s.terminal));
   if (body ? shown.join("\n") === want.join("\n") : !want.length) return null;
   const copy = JSON.parse(JSON.stringify(tree));
-  const holder = parent(copy, chatId);
-  if (!holder) return null;
-  const at = holder.children.findIndex((c) => c.id === chatId);
-  const chat = holder.children[at];
-  const blocks = list.map((s) => ({ id: adoptedId(child, s.terminal), type: "column", size: { weight: 1 }, children: [
+  const into = node(copy, bodyId);
+  const holder = into || parent(copy, chatId);
+  if (!holder || !holder.children.length) return null;
+  const first = into ? holder.children[0] : holder.children.find((c) => c.id === chatId);
+  // Each pane framed as the chat's column is (the build frames it as Herdr frames the tab's panes).
+  const frame = Object.fromEntries(PAINT.filter((k) => k in first).map((k) => [k, first[k]]));
+  const blocks = list.map((s) => ({ id: adoptedId(child, s.terminal), type: "column", size: { weight: 1 }, ...frame, children: [
     { id: `${adoptedId(child, s.terminal)}-head`, type: "block", size: { px: 32 },
       content: { mod: "space-view", props: { pane: s.pane, terminal: s.terminal, adopted: true } } },
     { id: `${adoptedId(child, s.terminal)}-term`, type: "block", size: { weight: 1 }, content: { terminal: s.terminal } },
   ] }));
-  if (holder.id === bodyId) holder.children = [chat, ...blocks];
-  else holder.children[at] = { id: bodyId, type: "row", size: chat.size || { weight: 1 }, children: [chat, ...blocks] };
+  if (into) into.children = [first, ...blocks];
+  else holder.children[holder.children.indexOf(first)] = { id: bodyId, type: "row", size: first.size || { weight: 1 }, children: [first, ...blocks] };
   return copy;
 }
 
