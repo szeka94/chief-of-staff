@@ -389,13 +389,22 @@ export default class Chat extends View {
         .child(this.source.loaded() ? "Nothing in this session yet." : "Reading…"));
     }
     const fresh = this.entering(rows, cards, cx);
-    for (const m of rows) list.child(this.enter(this.row(m, t), fresh.has(`msg-${m.id}`)));
     // An item the agent already placed in a reply (`show`) is drawn there, with its buttons, not twice.
     const shown = new Set(rows.flatMap((m) => (m.blocks || []).filter((b) => b.type === "attention").map((b) => b.id)));
-    for (const c of cards.filter((c) => !shown.has(c.id))) {
-      list.child(this.enter(v_flex().id(`card-${c.id}`).w_full().max_w(COLUMN).child(decision(this, c, t, `card-${c.id}`)),
-        fresh.has(`card-${c.id}`)));
+    // The rest stand at their raise time (the source gives them oldest first): before the first row
+    // that began after it, so one raised during a reply comes after that reply. One with no time
+    // goes last.
+    const due = cards.filter((c) => !shown.has(c.id)).map((c) => ({ c, at: Date.parse(c.created || c.updated || "") || 0 }));
+    const timed = due.filter((d) => d.at).sort((a, b) => a.at - b.at);
+    const place = (c) => list.child(this.enter(v_flex().id(`card-${c.id}`).w_full().max_w(COLUMN)
+      .child(decision(this, c, t, `card-${c.id}`)), fresh.has(`card-${c.id}`)));
+    let n = 0;
+    for (const m of rows) {
+      const began = m.began || m.at;
+      while (began && n < timed.length && timed[n].at < began) place(timed[n++].c);
+      list.child(this.enter(this.row(m, t), fresh.has(`msg-${m.id}`)));
     }
+    for (const d of timed.slice(n).concat(due.filter((d) => !d.at))) place(d.c);
     // The end of the log, for follow(): a row that is partly on screen (a reply still growing) isn't
     // scrolled to, so the newest content is reached through this marker below it.
     return list.child(div().id("chat-end").w_full().h(1));

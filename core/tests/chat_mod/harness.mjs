@@ -209,6 +209,7 @@ const SCENARIOS = {
   async "answer-relay"(v) { await press(v, "b-e-3-6-o-0"); },
   async "answer-policy"(v) { await press(v, "b-e-3-6-o-0"); },
   async refused() {},
+  async "card-order"() {},
   async incremental(v) { v.source.read("manager", asyncCx()); await idle(); },
   // Pasted text, as Claude Code records it: tags with a random id around it, typed words beside it.
   async pasted(v) {
@@ -414,6 +415,24 @@ const REFUSED_READ = { ...fixture("read-shop"), thread: "manager",
     { id: "6", at: "", type: "hub_out", call: "c3", to: "t3a1", kind: "task", title: "Check the prices" },
     { id: "7", at: "", type: "step_result", call: "c3", status: "ok", why: "" }] };
 
+// Cards at their raise time, oldest first as `read` gives them: one raised before the first row, one
+// during the first reply (after that reply), one after the last row, one from an earlier year, and
+// one with no time (last). The times are local, as the Attention queue writes them.
+const ITEM = { kind: "decide", initiative: "shop", about: "", decide: "", recommendation: "", file: "",
+  options: ["Yes", "No"], questions: [], relay: false, panel_only: false };
+const ORDER_READ = { ...fixture("read-shop"), thread: "manager",
+  events: [{ id: "1", at: "2026-12-16T10:00:00", type: "owner", text: "Plan the week" },
+    { id: "2", at: "2026-12-16T10:05:00", type: "assistant", text: "Raising the launch date." },
+    { id: "3", at: "2026-12-16T10:06:00", type: "assistant", text: "Done: it is in Attention." },
+    { id: "4", at: "2026-12-16T11:00:00", type: "owner", text: "And the blog?" },
+    { id: "5", at: "2026-12-16T11:01:00", type: "assistant", text: "Asked too." }],
+  attention: [
+    { ...ITEM, id: "shop.old", title: "Old question", created: "2025-03-01T09:30:00", updated: "2025-03-01T09:30:00" },
+    { ...ITEM, id: "shop.early", title: "Early question", created: "2026-12-16T09:00:00", updated: "2026-12-16T11:30:00" },
+    { ...ITEM, id: "shop.launch", title: "Launch date", created: "2026-12-16T10:05:30", updated: "2026-12-16T10:05:30" },
+    { ...ITEM, id: "shop.blog", title: "Blog post", created: "2026-12-16T12:00:00", updated: "2026-12-16T12:00:00" },
+    { ...ITEM, id: "shop.untimed", title: "No time", created: "", updated: "" }] };
+
 // Claude Code's own team messages (not the hub's), as `read` gives them: one in, a session's folded
 // "finished", a SendMessage out and a session started with the Agent tool, whose call failed.
 const TEAM_READ = { ...fixture("read-shop"), thread: "manager",
@@ -447,6 +466,7 @@ const SETUP = {
     folder: "", events: [], attention: [] }) } },
   relay: { replies: { read: () => ok(RELAY_READ), "attention list": RELAY_LIST } },
   refused: { replies: { read: () => ok(REFUSED_READ) } },
+  "card-order": { replies: { read: () => ok(ORDER_READ) } },
   "answer-relay": { replies: { "attention show": { ...fixture("show-shop-12"), relay: { request_id: "abcde", pid: 7 } } } },
   "answer-policy": { replies: { "attention show": { ...fixture("show-shop-12"), policy_request: { id: "r1", call: "c" } } } },
   "say-refused": { replies: { say: () => refused({ sent: false,

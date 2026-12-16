@@ -148,7 +148,7 @@ class Timeline {
   reply(e) {
     const at = stamp(e.at);
     if (!this.turn) {
-      this.turn = { id: `e-${e.id}`, from: "reply", at, status: "done", blocks: [], text: "",
+      this.turn = { id: `e-${e.id}`, from: "reply", at, began: at, status: "done", blocks: [], text: "",
         trace: { steps: [], shown: 0, started: 0, ended: 0, open: false } };
       this.rows.push(this.turn);
     }

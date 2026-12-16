@@ -352,7 +352,19 @@ export function team(v, b, t, key) {
 
 // --- a decision, answered in the chat ----------------------------------------------------------------
 
-// b: an Attention item ({kind, initiative, title, about, decide?, recommendation?, options,
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// When an item was raised, with its date: "Dec 16 12:07", or "Mar 1 2025 09:30" before this year.
+export function raisedAt(stamp, now = new Date()) {
+  const ms = Date.parse(stamp || "");
+  if (Number.isNaN(ms)) return "";
+  const d = new Date(ms);
+  const hm = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  const year = d.getFullYear() === now.getFullYear() ? "" : ` ${d.getFullYear()}`;
+  return `${MONTHS[d.getMonth()]} ${d.getDate()}${year} ${hm}`;
+}
+
+// b: an Attention item ({kind, initiative, title, about, decide?, recommendation?, created?, options,
 // questions?}) plus what the window keeps on it: answered (the option sent), result (what the CLI
 // said), busy, error, and `elsewhere` (why this one is answered in the Attention panel instead).
 export function decision(v, b, t, key) {
@@ -384,7 +396,9 @@ export function decision(v, b, t, key) {
     if (b.busy) body.child(div().text_size(12).text_color(t.dim).child("Sending…"));
   }
   if (b.error) body.child(div().text_size(12).text_color(t.blocked).child(b.error));
-  return card(t).border_color(b.answered ? t.border : color).child(cardHead(t, "bell", "Needs you")).child(body);
+  const raised = raisedAt(b.created || b.updated);
+  const when = raised ? div().id(`${key}-raised`).flex_none().text_size(11.5).text_color(t.dim).child(raised) : null;
+  return card(t).border_color(b.answered ? t.border : color).child(cardHead(t, "bell", "Needs you", when)).child(body);
 }
 
 // An Attention item named in a `show` call: drawn from the item as the source knows it.

@@ -245,7 +245,10 @@ in the hub directory.
   see, or any block that doesn't check out turns it back into a step. Text in blocks loses control
   characters, lone surrogates and bidirectional overrides, as everything else read does.
 - `attention` holds the open items this thread raised, each `{id, kind, initiative, title, about,
-  decide, recommendation, options, questions, relay, panel_only}`, sent whole on every read.
+  decide, recommendation, file, created, updated, options, questions, relay, panel_only}`, sent whole
+  on every read, oldest raised first (by `created`, else `updated`). The window draws each card at its
+  raise time among the rows, with its date and time; one raised before the first row read goes
+  first, and one with no time last.
   `panel_only` is true for a permission prompt (relayed from Claude Code, or a pi permission
   request) and for an item that runs a command when approved: the window never answers those. An
   item belongs to a thread when it was raised in the thread's role (the manager; or an initiative
