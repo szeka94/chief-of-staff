@@ -53,6 +53,7 @@ class FakeHerdr:
         self.cwd = {}                # terminal → its working folder (hc ls reports it)
         self.shell = set()           # tab ids whose program exited back to the tab's shell
         self.statuses = {}           # terminal → its status, over working/idle ("blocked": on a prompt)
+        self.running = {}            # terminal → what its shell runs in front (hc get's foreground)
 
     def available(self) -> bool:
         return True
@@ -123,6 +124,9 @@ class FakeHerdr:
             else:
                 mine.pop(k, None)
         return {"ok": True}
+
+    def busy(self, address):
+        return self.running.get(address, "")
 
     def labels_of(self, address):
         return dict(self.labels.get(address, {}))
@@ -733,6 +737,15 @@ class Stop(StackBase):
         self.assertEqual(self.herdr.tabs("shop"), ["services", "chat", "shop-33"])
         self.assertNotIn("space.close", [c for c, _ in self.herdr.calls])
         self.assertIn("left space shop open: an agent runs in tab shop-33", self.output())
+
+    def test_stop_leaves_a_stack_built_space_with_a_shell_running_something(self) -> None:
+        self.stack_space()
+        shell = self.herdr.spaces[0]["tabs"][1]["terminals"][0]["terminal"]     # the services tab
+        self.herdr.running[shell] = "npm"                                         # a dev server, by hand
+        self.assertEqual(self.cos.stop("shop", []), 0)
+        self.assertEqual(self.herdr.tabs("shop"), ["services", "chat"])
+        self.assertNotIn("space.close", [c for c, _ in self.herdr.calls])
+        self.assertIn(f"left space shop open: npm runs in tab services ({shell})", self.output())
 
     def test_stop_leaves_the_space_while_a_part_still_runs(self) -> None:
         self.stack_space()

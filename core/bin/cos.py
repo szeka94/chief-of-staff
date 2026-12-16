@@ -50,6 +50,7 @@ import initiative as ini_lib  # noqa: E402
 import instance  # noqa: E402
 import paths
 import place
+import stack_space
 import views
 import watch  # noqa: E402
 import winddown
@@ -721,25 +722,8 @@ class Cos:
         return 1 if failed else 0
 
     def close_stack_space(self, ini: Initiative) -> None:
-        """Close a space its stack built (space_by) once every part is stopped and only shells are left.
-
-        The stack's own tabs are back at their prompt; never with an agent in it. A space cos made
-        needs nothing: Herdr closes it when stop closes its last tab.
-        """
-        if not ini.space_by or not self.herdr.available():
-            return
-        snap = self.herdr.snapshot()
-        space = snap.space(ini.space)
-        if space is None:
-            return
-        if any(self.state(ini, p, snap)[0] != STOPPED for p in ini.parts.values()):
-            return
-        why = agent_in(self.herdr, snap, space)
-        if why:
-            self.say(f"{ini.name}: left space {ini.space} open: {why}")
-            return
-        self.herdr.do("space.close", {"id": space["id"], "confirmed": True})
-        self.say(f"{ini.name}: every part stopped; closed space {ini.space} (only shells were left)")
+        """A space its stack built, once every part is stopped and only idle shells are left: closed."""
+        stack_space.close(self.herdr, ini, lambda p, snap: self.state(ini, p, snap)[0] == STOPPED, self.say)
 
     def stop_part(self, ini: Initiative, part: Part, force: bool) -> bool:
         if part.kind == "specialist":
@@ -903,19 +887,6 @@ class Cos:
         self.say("Next: fill the charter, add the parts and a default profile to initiative.toml, "
                  f"then cos check {name}. Commit by name: git -C {self.home} add -- {' '.join(added)}")
         return 0
-
-
-def agent_in(herdr: Herdr, snap: Snapshot, space: dict) -> str:
-    """Why a space mustn't be closed (an agent, or a terminal Discuss moved, is in it), or ""."""
-    for tab in space.get("tabs", []):
-        for term in snap.live_terminals(tab):
-            address = term.get("terminal") or ""
-            labels = herdr.labels_of(address) if address else {}
-            if harness.is_agent(snap.live[address].get("agent")) or term.get("app") or labels.get("cos.role"):
-                return f"an agent runs in tab {tab.get('name') or tab.get('id')} ({address})"
-            if labels.get("attention.tab") or labels.get(attention.RESUMED):
-                return f"Discuss put {address} in tab {tab.get('name') or tab.get('id')}"
-    return ""
 
 
 def below(away: dict) -> str:

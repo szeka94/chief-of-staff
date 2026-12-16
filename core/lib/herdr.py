@@ -194,6 +194,20 @@ class Herdr:
         """One terminal's labels."""
         return dict(self._call("hc", "get", address, "--json").get("labels") or {})
 
+    def busy(self, address: str) -> str:
+        """Name what a shell runs in front of itself (a dev server, a build, an editor).
+
+        Its foreground program's name; "" at its own prompt (the foreground is the terminal's own
+        process); "unknown" when hc doesn't say.
+        """
+        got = self._call("hc", "get", address, "--json")
+        front = got.get("foreground") or {}
+        if not front.get("pid") or not got.get("pid"):
+            return "unknown"
+        if front["pid"] == got["pid"]:
+            return ""
+        return str(front.get("name") or (front.get("argv") or ["a program"])[0])
+
     def labeled(self, label: str = "cos=1") -> Dict[str, Dict[str, str]]:
         """The live terminals carrying a label (`key=value`; by default the hub's registry, cos=1):
         address → their labels."""

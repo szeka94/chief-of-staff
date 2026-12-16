@@ -193,8 +193,10 @@ by hand after a change.
 - **Stop** closes the part's tab (`tab.close`, confirmed) or runs its `stop`. A space cos made
   closes when its last tab goes (Herdr does that). A space a stack built (`space_by`) keeps the
   stack's own tabs, shells once it is down: when a stop leaves every part stopped, cos closes that
-  space, if nothing but shells (or nothing) is left in it, never with an agent or a terminal
-  Discuss moved in it (it says why it left it open). A part below an Attention item is sent home
+  space, if nothing but shells at their prompt (or nothing) is left in it: never with an agent,
+  a terminal Discuss moved, or a shell running something someone started by hand (a dev server, a
+  build: `hc get`'s foreground is another process than the shell), and it says why it left it
+  open. `core/lib/stack_space.py`. A part below an Attention item is sent home
   first (`stop` and `restart` alike), then its tab is closed.
 - **A stack's own tab is its part's.** A command part with `up` has no tab cos opens, but a stack
   that builds its space usually names one after it (`services`): `cos status` shows it on that
