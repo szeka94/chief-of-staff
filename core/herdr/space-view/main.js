@@ -6,8 +6,9 @@
 //
 //   pane    the header Herdr draws on each pane of a tab (the layout's tab block names this mod):
 //           the agent's row on the agent's own pane, else a plain pane header (name, folder, status,
-//           split, zoom, close); also the header over a pane the chat face shows (props {pane,
-//           terminal, adopted: true}), without zoom
+//           split, zoom, close; on an agent Discuss moved here, close sends it back: paneClose); also
+//           the header over a pane the chat face shows (props {pane, terminal, adopted: true}), without
+//           zoom
 //   chat    the row over the chat, in the slot's chat child (props {role: "chat", space})
 //   viewer  the row over the viewer: the file's name and an x (props {role: "viewer"})
 //
@@ -31,8 +32,8 @@
 // Commands (keys.json, palette, `herdr-app do space-view.<command>`): toggle, chat, terminal, close, sync.
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { props, theme, spaces, agents, panes, layout, run, readTextFile, writeTextFile, setShared, appHome, home,
-  nextCommand, checking } from "herdr";
+import { props, theme, spaces, agents, panes, terminals, layout, run, readTextFile, writeTextFile, setShared, appHome,
+  home, nextCommand, checking } from "herdr";
 
 export const SHOWN = "space-view.shown";      // shared: {space, path} the viewer on screen shows, for the doc mod
 export const FACE = "space-view.face";        // shared: {space, face} on screen, for the chat's composer
@@ -105,6 +106,19 @@ export function noticed(list, agentList, all, views, before) {
     else if (now[v.space].panes > was.panes) up.push(v.space);
   }
   return { now, up };
+}
+
+// What a plain pane header's close does: [command, args, tooltip], or null for no close at all.
+// Herdr ends the terminal in a pane that closes. An agent Attention's Discuss moved into this tab (its
+// home tab, in its attention.tab label, is another) must not end so: its close is Attention's `close`,
+// which sends it back to its own tab, while an Attention pane is in this tab to take it; without one
+// it has no close here (End, or the Attention pane, does it). docs/design/attention.md.
+export function paneClose(p, terms, all) {
+  const labels = (terms.find((x) => x.address === p.terminal) || {}).labels || {};
+  const home = labels["attention.tab"];
+  if (!p.terminal || !home || home === p.tab) return ["pane.close", { pane: p.pane }, "Close"];
+  return all.some((o) => o.tab === p.tab && o.mod === "attention" && !o.terminal)
+    ? ["attention.close", undefined, "Send it back to its own tab (closing would end it)"] : null;
 }
 
 // The panes of the agent's tab the chat face shows beside the chat: its terminal panes but the agent's
@@ -363,8 +377,9 @@ export default class SpaceView extends View {
         .child(svg("mods/space-view/x.svg").size(14)));
   }
 
-  button(t, id, icon, command, args) {
+  button(t, id, icon, command, args, tip) {
     return div().id(id).p(3).rounded(4).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .when(Boolean(tip), (el) => el.tooltip(tip))
       .on_click((_e, cx) => { cx.stop_propagation(); run(command, args); })
       .child(svg(`mods/pane/${icon}.svg`).size(14));
   }
@@ -374,7 +389,9 @@ export default class SpaceView extends View {
     const pane = p.pane;
     const title = p.title && p.title !== p.terminal && !/^t\d+$/.test(p.title) ? p.title : null;
     const name = p.name || ((p.program?.agent || p.program?.shell) && p.program.name) || title || p.program?.name || p.mod || "terminal";
-    const count = panes().filter((o) => o.tab === p.tab).length;
+    const all = panes();
+    const count = all.filter((o) => o.tab === p.tab).length;
+    const shut = this.hovered ? paneClose(p, terminals(), all) : null;
     return this.bar(t)
       .on_hover((hovered, cx) => { this.hovered = hovered; cx.notify(); })
       .on_click(() => run("pane.focus", this.adopted ? { terminal: p.terminal } : { pane }))
@@ -389,6 +406,6 @@ export default class SpaceView extends View {
         .child(this.button(t, `sv-r-${pane}`, "split-right", "pane.split", { direction: "right", pane }))
         .child(this.button(t, `sv-d-${pane}`, "split-down", "pane.split", { direction: "down", pane }))
         .when(!this.adopted, (e) => e.child(this.button(t, `sv-z-${pane}`, p.zoomed ? "unzoom" : "zoom", "pane.zoom", { pane })))
-        .child(this.button(t, `sv-x-${pane}`, "close", "pane.close", { pane })));
+        .when(Boolean(shut), (el) => el.child(this.button(t, `sv-x-${pane}`, "close", shut[0], shut[1], shut[2]))));
   }
 }

@@ -567,6 +567,10 @@ folder can't tell it from its workers, which run in the initiative's folder too.
 the file times alone decide. One that was made but has not run yet (no live session ever seen, no
 outbox entry, no `HH:MM` line in its journal) is never silent. Until `initiative_back`, the initiative's signals are the manager's again.
 
+**A stack alone.** For an initiative whose stack builds its space (`space_by`), `initiative_stack`
+sends `stack_unattended` when the stack runs and its initiative manager doesn't: it was seen running
+and ended, or the stack has run 10 minutes without one. `stack_attended` when either changes.
+
 ## 13. Starting and stopping an initiative: `cos`
 
 One verb for every initiative, whatever its stack and launchers. `bin/manager` links it as

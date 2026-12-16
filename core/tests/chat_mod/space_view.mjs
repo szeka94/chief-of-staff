@@ -7,7 +7,7 @@ import { world } from "./herdr.mjs";
 
 register("./hooks.mjs", import.meta.url);
 const mod = await import(new URL("../../herdr/space-view/main.js", import.meta.url).href);
-const { where, face, wanted, leadPane, agentPane, noticed, strays, adopt, memory, default: SpaceView, SHOWN, FACE, TEAM } = mod;
+const { where, face, wanted, leadPane, agentPane, noticed, strays, adopt, paneClose, memory, default: SpaceView, SHOWN, FACE, TEAM } = mod;
 
 const M = "👑 manager";
 const IDS = { stack: "space-view", terminal: "main", viewer: "space-view-viewer" };
@@ -230,6 +230,23 @@ const hidden = () => ({ side: world.layout.children[1].hidden, viewer: world.lay
 {
   reset([space(M, "tb-m", [["tb-m", "manager"]])]);
   out.team = TEAM;
+}
+
+// A pane's close: Herdr ends what is in it, so an agent Discuss moved here is sent back instead.
+{
+  const moved = { address: "t9", labels: { "attention.tab": "tb-home", "attention.space": "sp-shop" } };
+  const own = { address: "t1", labels: {} };
+  const attention = { pane: "pa", tab: "tb-m", mod: "attention" };
+  const im = { pane: "p9", tab: "tb-m", terminal: "t9" };
+  const mine = { pane: "p1", tab: "tb-m", terminal: "t1" };
+  const home = { pane: "p9", tab: "tb-home", terminal: "t9" };
+  out.paneClose = {
+    own: paneClose(mine, [own, moved], [mine, im, attention]),
+    moved: paneClose(im, [own, moved], [mine, im, attention]),
+    movedNoAttention: paneClose(im, [own, moved], [mine, im]),
+    backHome: paneClose(home, [moved], [home]),
+    modPane: paneClose(attention, [], [attention]),
+  };
 }
 
 console.log(JSON.stringify(out));
