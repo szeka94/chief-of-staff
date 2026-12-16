@@ -18,6 +18,7 @@ from owner.prompt import instructions as owner_instructions
 
 from .agents import Agents
 from .attention_tools import AttentionTools
+from . import callbacks_tool
 from .base import CODE, HubBase, Refused
 from .bus_tools import bus_instructions, bus_listener, bus_settings
 from .initiatives import Initiatives
@@ -204,6 +205,14 @@ class Server:
                 except Exception as exc:  # never stops the delivery
                     print(f"cos-mcp: permission prompts: {exc}", file=sys.stderr)
 
+    def check_waits(self, stop: threading.Event) -> None:
+        """The session's notify_when waits, checked beside its tool calls; never by the agent."""
+        while not stop.wait(POLL):
+            try:
+                callbacks_tool.run_pass(self.hub)
+            except Exception as exc:  # one bad check must not end the others
+                print(f"cos-mcp: waits: {exc}", file=sys.stderr)
+
     def _dispatch_messages(self) -> None:
         self.hub.dispatch.run_once()
         if self.hub.durable_messages and not self.hub.messages_waiting_to_push():
@@ -242,6 +251,8 @@ class Server:
     def serve(self, lines) -> None:
         stop = threading.Event()
         threading.Thread(target=self.watch, args=(stop,), daemon=True).start()
+        if self.hub.manages:
+            threading.Thread(target=self.check_waits, args=(stop,), daemon=True).start()
         worker = None
         try:
             for line in lines:

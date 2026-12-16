@@ -15,6 +15,7 @@ from types import ModuleType
 from typing import Any, Callable, Dict, List, Optional, TypeVar
 
 import attention
+import callbacks
 import hub
 import instance
 import paths
@@ -110,6 +111,7 @@ class HubBase:
         self.prompts: Dict[str, dict] = {}       # request id -> {id: the item, blocked, clear}
         self.verdict: Callable[[str, str], None] = lambda request_id, behavior: None
         self.swept = False
+        self.waits = callbacks.Waits()  # notify_when: conditions this session's hub checks for it
         self.left: set = set()        # pending answers for an initiative manager that runs: its own
         try:                          # which prompts are relayed: none unless the session is on the channel
             self.relay = attention.relay_rules(self.manager_home) if channel else []

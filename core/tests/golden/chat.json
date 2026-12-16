@@ -16,6 +16,7 @@
    "open_agent",
    "read_agent",
    "close_agent",
+   "notify_when",
    "new_initiative"
   ],
   "manager_without_channel": [
@@ -34,6 +35,7 @@
    "open_agent",
    "read_agent",
    "close_agent",
+   "notify_when",
    "new_initiative"
   ],
   "initiative_manager": [
@@ -51,7 +53,8 @@
    "check",
    "open_agent",
    "read_agent",
-   "close_agent"
+   "close_agent",
+   "notify_when"
   ],
   "agent": [
    "send",
@@ -95,6 +98,7 @@
    "read_agent",
    "close_agent",
    "restart_agent",
+   "notify_when",
    "request_permission",
    "decide_permission"
   ],
@@ -114,7 +118,8 @@
    "open_agent",
    "read_agent",
    "close_agent",
-   "restart_agent"
+   "restart_agent",
+   "notify_when"
   ],
   "pi_permission_reviewer": [
    "send",
@@ -132,6 +137,7 @@
    "open_agent",
    "read_agent",
    "close_agent",
+   "notify_when",
    "decide_permission"
   ]
  },

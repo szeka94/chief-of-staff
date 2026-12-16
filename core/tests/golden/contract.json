@@ -448,6 +448,44 @@
        }
       },
       {
+       "name": "notify_when",
+       "description": "Be told when something happens instead of polling for it: never sleep or loop in a shell to wait. checks_done: a pull request's checks have all finished (or it was merged or closed); target owner/repo#12 or its URL; checked every minute. agent_idle: an agent you may message is idle or done, or its tab closed; target its id. stack_running: an initiative's default-profile parts all run; target its name. When it holds, or after `minutes` (default 60) when it never did, one message comes to you from the hub like any other, carrying your note (what to do then). It lasts while this session's hub runs. With cancel: drop a wait by id. With nothing: list your waits.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "when": {
+          "type": "string",
+          "enum": [
+           "checks_done",
+           "agent_idle",
+           "stack_running"
+          ]
+         },
+         "target": {
+          "type": "string",
+          "description": "owner/repo#12 or a PR URL, an agent id, or an initiative"
+         },
+         "minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440,
+          "default": 60,
+          "description": "give up after this long"
+         },
+         "note": {
+          "type": "string",
+          "description": "what to do then: it comes back in the message"
+         },
+         "cancel": {
+          "type": "string",
+          "description": "a wait's id, to drop it"
+         }
+        },
+        "required": [],
+        "additionalProperties": false
+       }
+      },
+      {
        "name": "new_initiative",
        "description": "Scaffold initiatives/<name>/ (charter, state, initiative.toml) and open its space (cos new).",
        "inputSchema": {
@@ -914,6 +952,44 @@
         "required": [
          "id"
         ],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "notify_when",
+       "description": "Be told when something happens instead of polling for it: never sleep or loop in a shell to wait. checks_done: a pull request's checks have all finished (or it was merged or closed); target owner/repo#12 or its URL; checked every minute. agent_idle: an agent you may message is idle or done, or its tab closed; target its id. stack_running: an initiative's default-profile parts all run; target its name. When it holds, or after `minutes` (default 60) when it never did, one message comes to you from the hub like any other, carrying your note (what to do then). It lasts while this session's hub runs. With cancel: drop a wait by id. With nothing: list your waits.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "when": {
+          "type": "string",
+          "enum": [
+           "checks_done",
+           "agent_idle",
+           "stack_running"
+          ]
+         },
+         "target": {
+          "type": "string",
+          "description": "owner/repo#12 or a PR URL, an agent id, or an initiative"
+         },
+         "minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440,
+          "default": 60,
+          "description": "give up after this long"
+         },
+         "note": {
+          "type": "string",
+          "description": "what to do then: it comes back in the message"
+         },
+         "cancel": {
+          "type": "string",
+          "description": "a wait's id, to drop it"
+         }
+        },
+        "required": [],
         "additionalProperties": false
        }
       },
@@ -1385,6 +1461,44 @@
         "required": [
          "id"
         ],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "notify_when",
+       "description": "Be told when something happens instead of polling for it: never sleep or loop in a shell to wait. checks_done: a pull request's checks have all finished (or it was merged or closed); target owner/repo#12 or its URL; checked every minute. agent_idle: an agent you may message is idle or done, or its tab closed; target its id. stack_running: an initiative's default-profile parts all run; target its name. When it holds, or after `minutes` (default 60) when it never did, one message comes to you from the hub like any other, carrying your note (what to do then). It lasts while this session's hub runs. With cancel: drop a wait by id. With nothing: list your waits.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "when": {
+          "type": "string",
+          "enum": [
+           "checks_done",
+           "agent_idle",
+           "stack_running"
+          ]
+         },
+         "target": {
+          "type": "string",
+          "description": "owner/repo#12 or a PR URL, an agent id, or an initiative"
+         },
+         "minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440,
+          "default": 60,
+          "description": "give up after this long"
+         },
+         "note": {
+          "type": "string",
+          "description": "what to do then: it comes back in the message"
+         },
+         "cancel": {
+          "type": "string",
+          "description": "a wait's id, to drop it"
+         }
+        },
+        "required": [],
         "additionalProperties": false
        }
       }
@@ -2585,6 +2699,44 @@
        }
       },
       {
+       "name": "notify_when",
+       "description": "Be told when something happens instead of polling for it: never sleep or loop in a shell to wait. checks_done: a pull request's checks have all finished (or it was merged or closed); target owner/repo#12 or its URL; checked every minute. agent_idle: an agent you may message is idle or done, or its tab closed; target its id. stack_running: an initiative's default-profile parts all run; target its name. When it holds, or after `minutes` (default 60) when it never did, one message comes to you from the hub like any other, carrying your note (what to do then). It lasts while this session's hub runs. With cancel: drop a wait by id. With nothing: list your waits.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "when": {
+          "type": "string",
+          "enum": [
+           "checks_done",
+           "agent_idle",
+           "stack_running"
+          ]
+         },
+         "target": {
+          "type": "string",
+          "description": "owner/repo#12 or a PR URL, an agent id, or an initiative"
+         },
+         "minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440,
+          "default": 60,
+          "description": "give up after this long"
+         },
+         "note": {
+          "type": "string",
+          "description": "what to do then: it comes back in the message"
+         },
+         "cancel": {
+          "type": "string",
+          "description": "a wait's id, to drop it"
+         }
+        },
+        "required": [],
+        "additionalProperties": false
+       }
+      },
+      {
        "name": "request_permission",
        "description": "Ask for a blocked pi tool call using its denial id. Once: this exact call once. Task: this rule for this session. Always: this rule for the role in this initiative. Carry on; the answer comes as a permission message.",
        "inputSchema": {
@@ -3119,6 +3271,44 @@
         ],
         "additionalProperties": false
        }
+      },
+      {
+       "name": "notify_when",
+       "description": "Be told when something happens instead of polling for it: never sleep or loop in a shell to wait. checks_done: a pull request's checks have all finished (or it was merged or closed); target owner/repo#12 or its URL; checked every minute. agent_idle: an agent you may message is idle or done, or its tab closed; target its id. stack_running: an initiative's default-profile parts all run; target its name. When it holds, or after `minutes` (default 60) when it never did, one message comes to you from the hub like any other, carrying your note (what to do then). It lasts while this session's hub runs. With cancel: drop a wait by id. With nothing: list your waits.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "when": {
+          "type": "string",
+          "enum": [
+           "checks_done",
+           "agent_idle",
+           "stack_running"
+          ]
+         },
+         "target": {
+          "type": "string",
+          "description": "owner/repo#12 or a PR URL, an agent id, or an initiative"
+         },
+         "minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440,
+          "default": 60,
+          "description": "give up after this long"
+         },
+         "note": {
+          "type": "string",
+          "description": "what to do then: it comes back in the message"
+         },
+         "cancel": {
+          "type": "string",
+          "description": "a wait's id, to drop it"
+         }
+        },
+        "required": [],
+        "additionalProperties": false
+       }
       }
      ]
     }
@@ -3568,6 +3758,44 @@
         "required": [
          "id"
         ],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "notify_when",
+       "description": "Be told when something happens instead of polling for it: never sleep or loop in a shell to wait. checks_done: a pull request's checks have all finished (or it was merged or closed); target owner/repo#12 or its URL; checked every minute. agent_idle: an agent you may message is idle or done, or its tab closed; target its id. stack_running: an initiative's default-profile parts all run; target its name. When it holds, or after `minutes` (default 60) when it never did, one message comes to you from the hub like any other, carrying your note (what to do then). It lasts while this session's hub runs. With cancel: drop a wait by id. With nothing: list your waits.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "when": {
+          "type": "string",
+          "enum": [
+           "checks_done",
+           "agent_idle",
+           "stack_running"
+          ]
+         },
+         "target": {
+          "type": "string",
+          "description": "owner/repo#12 or a PR URL, an agent id, or an initiative"
+         },
+         "minutes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440,
+          "default": 60,
+          "description": "give up after this long"
+         },
+         "note": {
+          "type": "string",
+          "description": "what to do then: it comes back in the message"
+         },
+         "cancel": {
+          "type": "string",
+          "description": "a wait's id, to drop it"
+         }
+        },
+        "required": [],
         "additionalProperties": false
        }
       },
