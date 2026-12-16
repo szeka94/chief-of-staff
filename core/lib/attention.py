@@ -691,6 +691,32 @@ def manager_for(home: Path, item: dict) -> Tuple[str, str]:
     return MANAGER_ROLE, ""
 
 
+_SAID = (
+    (re.compile(r"Granted by the owner"), "Allowed, once."),
+    (re.compile(r"No: the owner did not allow"), "Not allowed: the agent is told."),
+    (re.compile(r"Its hub sends it to .+?'s Claude Code"), "The waiting agent gets it now."),
+    (re.compile(r"Not sent: you are"), "Recorded."),
+    (re.compile(r"(\S+?)'s initiative manager isn't running"),
+     "{0}'s manager isn't running: it gets this when it starts."),
+    (re.compile(r"the manager isn't running"), "The manager isn't running: it gets this when it starts."),
+    (re.compile(r"Sent to \S+ \(initiative manager of (\S+?)[,)]"), "Sent to {0}'s manager."),
+    (re.compile(r"Sent to \S+ \(the manager[,)]"), "Sent to the manager."),
+)
+
+
+def said(text: str) -> str:
+    """Return the answer's result in a few plain words, for the owner's panel.
+
+    What became of it and who has it now, without file paths; the full text stays for agents and the CLI.
+    """
+    first = "Dropped." if text.startswith(DROPPED) else "Answered."
+    for pattern, words in _SAID:
+        found = pattern.search(text)
+        if found:
+            return f"{first} {words.format(*found.groups())}"
+    return first
+
+
 def whose(role: str, initiative: str) -> str:
     return f"{initiative}'s initiative manager" if role == IM_ROLE else "the manager"
 
