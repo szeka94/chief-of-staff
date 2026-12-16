@@ -72,6 +72,17 @@ def target(home: Path, thread: str, herdr: Herdr) -> hub.Agent:
     return found[0]
 
 
+def with_images(text: str, paths: list[str]) -> str:
+    """The turn as typed: the owner's words, then each image's path on a line of its own.
+
+    Claude Code takes an image path in a message as the image (as when a file is dropped on it).
+    With no words, the turn is the paths alone.
+    """
+    if not paths:
+        return text
+    return "\n\n".join(([text] if text.strip() else []) + ["\n".join(paths)])
+
+
 def say(home: Path, thread: str, text: str, token: str, *, herdr: Herdr, token_path: Path) -> str:
     """Type `text` into the thread's terminal and press Enter; the terminal's address.
 

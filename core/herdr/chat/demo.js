@@ -336,7 +336,7 @@ export class Scripted {
       cx.notify();
     };
     cx.timer.after(250, (cx) => step(0, cx));
-    this.view.follow();
+    this.view.follow(true);     // the owner's own message: to the end
     cx.notify();
   }
 

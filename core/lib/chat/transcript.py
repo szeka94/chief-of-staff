@@ -169,7 +169,7 @@ def _binding(src: BinaryIO, record: Record) -> dict[str, object]:
             yield row
 
     for _ in agent_read.claude_messages(feed(), record.cwd, record.session):
-        if spot.row.get("cwd") == record.cwd:
+        if agent_read.same_folder(spot.row.get("cwd"), record.cwd):
             return spot.row
     raise ValueError("no matching working folder in the Claude Code conversation")
 
@@ -185,6 +185,19 @@ def _aside(row: dict[str, object], session: str, timeline: Timeline, end: int) -
     elif row.get("type") == "user" and row.get("isMeta") and isinstance(message, dict):
         timeline.begin(_key(row, end), _at(row))
         timeline.hub([t for t in agent_read.text_blocks(message.get("content")) if is_hub(t)])
+    elif row.get("type") == "attachment" and _owner_queued(row.get("attachment")):
+        # The owner typed while the agent was working: Claude Code keeps it as a queued command.
+        timeline.begin(_key(row, end), _at(row))
+        timeline.message({"role": "user", "content": row["attachment"]["prompt"]})
+
+
+def _owner_queued(attachment: object) -> bool:
+    """A message the owner typed mid-turn, as Claude Code records it (not a hub push or a command)."""
+    if not isinstance(attachment, dict) or attachment.get("type") != "queued_command":
+        return False
+    origin = attachment.get("origin")
+    human = isinstance(origin, dict) and origin.get("kind") == "human"
+    return human and attachment.get("commandMode") == "prompt" and isinstance(attachment.get("prompt"), (str, list))
 
 
 def _key(row: dict[str, object], end: int) -> str:

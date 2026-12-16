@@ -77,6 +77,14 @@ def record(home: Path, herdr: Path) -> None:
     attention.make_token(Path(text) / READ_FILE)
 
 
+def window_home(home: Path) -> Path:
+    """The Herdr home install-mod recorded for the window; a ValueError when there is none."""
+    recorded = _recorded(home)
+    if recorded is None:
+        raise ValueError("this home has no Herdr home recorded for the chat window: run core/bin/chat.py install-mod")
+    return recorded
+
+
 def herdr_home(home: Path, caller: Path) -> Path:
     """The Herdr home install-mod recorded, when it is the caller's place's (`caller`) too; else a ValueError."""
     try:

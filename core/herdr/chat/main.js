@@ -19,14 +19,14 @@
 // thread. The scripted one opens with props, through openOverlay({mod: "chat", props: {source:
 // "demo"}, kind: "window", key: "chat"}). Its icons are found under mods/chat, so link it by that
 // name (core/bin/chat.py install-mod).
-import { View, div } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, ScrollHandle } from "gpui-base";
-import { props, theme, closeOverlay, checking, pickFolder, exec, window } from "herdr";
+import { View, div, image } from "gpui-kit";
+import { v_flex, h_flex, TextareaState, Textarea, ScrollHandle } from "gpui-base";
+import { props, theme, closeOverlay, checking, pickFolder, exec, window, focused, spaces, panes } from "herdr";
 import { writeFile, exists } from "fs/promises";
 import { platform } from "os";
 import { COMMANDS, SUGGESTIONS, Scripted } from "./demo.js";
 import { Live } from "./live.js";
-import { BLOCKS, icon, markdown, trace, teamGraph, trafficRow, kbd, pill, initiativeColor, decision } from "./blocks.js";
+import { BLOCKS, icon, markdown, trace, teamGraph, trafficRow, kbd, pill, initiativeColor, decision, viewFile } from "./blocks.js";
 
 const COLUMN = 760;             // the conversation's widest, so a full-screen window still reads well
 const PANEL = 330;              // the side panel's width
@@ -38,6 +38,15 @@ const KEYS = [
   ["escape", "escape"],
 ];
 const STATUS = { working: "working", blocked: "blocked", idle: "idle", done: "done", unknown: "unknown" };
+
+// True when `after` is `before` with one line break (and the indent after it) put in somewhere.
+function newline(before, after) {
+  if (after.length <= before.length) return false;
+  let p = 0;
+  while (p < before.length && before[p] === after[p]) p++;
+  const rest = before.length - p;
+  return after.slice(after.length - rest) === before.slice(p) && /^\n[ \t]*$/.test(after.slice(p, after.length - rest));
+}
 
 function clock(ms) {
   if (!ms) return "";
@@ -51,6 +60,8 @@ function ago(ms) {
   return s < 5 ? "now" : s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m` : `${Math.floor(s / 3600)}h`;
 }
 
+const END_SLACK = 24;   // px from the log's end that still count as at the end (follow)
+
 export default class Chat extends View {
   init(_props, cx) {
     const p = props() || {};
@@ -60,13 +71,38 @@ export default class Chat extends View {
     this.panel = false;         // the side panel: the team (and, live, the inbox and the traffic)
     this.width = 0;
     this.scroll = ScrollHandle.new();
-    this.input = InputState.new({ placeholder: this.source.placeholder });
-    this.input.on("submit", (_e, cx) => this.source.submit(this.input.value(), cx));
-    this.input.on("change", (_e, cx) => cx.notify());   // the Send button and the command list follow it
+    this.unseen = false;      // something came in while the owner was scrolled up (follow)
+    // The composer grows with what is typed, one line to eight, then scrolls inside.
+    this.input = TextareaState.new({ placeholder: this.source.placeholder, rows: 1 });
+    this.input.set_auto_grow(1, 8);
+    this.typed = { before: "", now: "", at: 0 };   // the last edit, so Enter can tell its own newline
+    this.input.on("submit", (e, cx) => this.pressEnter(e, cx));
+    this.input.on("change", (_e, cx) => {   // the Send button and the command list follow it
+      this.typed = { before: this.typed.now, now: this.input.value(), at: Date.now() };
+      cx.notify();
+    });
+    this.input.on("paste_other", (_e, cx) => this.source.pasteImage?.(cx));   // Ctrl+V found no text: an image?
+    this.images = [];           // what the composer will send with the text: {path, image} (chat.py image)
     if (checking()) return;
     this.bind(cx);
     cx.timer.after(0, () => this.input.focus());
     this.source.start(cx);
+  }
+
+  // Enter sends, Shift+Enter starts a new line. A textarea may put the newline in itself before it
+  // reports the key (the edit just before, within the same keypress): Enter takes it out again,
+  // Shift+Enter keeps it, and adds one when the textarea didn't.
+  pressEnter(e, cx) {
+    const now = this.input.value();
+    const t = this.typed;
+    const own = t.now === now && Date.now() - t.at < 100 && newline(t.before, now);
+    if (e?.shift) {
+      if (!own) this.input.replace("\n");
+      cx.notify();
+      return;
+    }
+    if (own) this.input.set_value(t.before);
+    this.source.submit(own ? t.before : now, cx);
   }
 
   // The shortcuts, while the keyboard is in this view. One bad chord leaves the others bound.
@@ -98,10 +134,25 @@ export default class Chat extends View {
     return window()?.visible !== false;
   }
 
-  // Keep the newest row in view.
-  follow() {
+  // Keep the newest row in view, but only while the owner is at the end of the log: scrolled up to
+  // read, their place stays and the "New messages" pill says something came. `force` (their own
+  // send, another thread picked, the pill clicked) goes to the end whatever.
+  follow(force = false) {
+    if (!force && !this.atEnd()) { this.unseen = true; return; }
+    this.unseen = false;
     const n = this.source.rows().length + this.source.cards().length;
-    if (n) this.scroll.scroll_to_item(n - 1);
+    if (n) this.scroll.scroll_to_item(n);   // the end marker log() puts after the last row
+  }
+
+  // Whether the log shows its end, give or take END_SLACK px; before its first layout it does.
+  atEnd() {
+    try {
+      const at = this.scroll.offset().y + this.scroll.viewport_size().height;
+      const all = this.scroll.content_size().height;
+      return !(all > 0) || at >= all - END_SLACK;
+    } catch {
+      return true;
+    }
   }
 
   togglePanel(cx) {
@@ -158,7 +209,25 @@ export default class Chat extends View {
 
   // --- drawing -------------------------------------------------------------------------------------
 
-  render(_cx) {
+  // A docked chat puts the keyboard in its composer each time its tab becomes the shown one.
+  // focused(), spaces() and panes() are live: reading them here re-renders on a tab switch.
+  autoFocus(cx) {
+    if (!this.pinned || checking()) return;
+    const f = focused();
+    const th = (this.source.list || []).find((x) => x.id === this.pinned);
+    const space = th ? spaces().find((sp) => sp.name === th.space) : null;
+    const shown = Boolean(f && space && (f.space === space.id || f.space === space.name)
+      && panes().some((p) => p.tab === f.tab && p.mod === "chat"
+        && (p.zoomed || !panes().some((q) => q.tab === f.tab && q.zoomed))));   // not under a zoomed terminal
+    if (shown && !this.shown) {
+      if (cx?.timer) cx.timer.after(0, () => this.input.focus());
+      else this.input.focus();
+    }
+    this.shown = shown;
+  }
+
+  render(cx) {
+    this.autoFocus(cx);
     const t = theme();
     let root = v_flex().id("chat").size_full().min_h(0).bg(t.background).text_color(t.foreground)
       .text_size(13.5).key_context(CONTEXT)
@@ -180,7 +249,7 @@ export default class Chat extends View {
     if (!this.panel || wide) {
       body.child(v_flex().flex_1().min_w(0).h_full()
         .when(many && !list, (el) => el.child(this.threadChips(t)))
-        .child(this.banner(t)).child(this.log(t)).child(this.composer(t)));
+        .child(this.banner(t)).child(this.logArea(t, cx)).child(this.composer(t)));
     }
     if (this.panel) body.child(this.sidePanel(t, wide));
     return root.child(body);
@@ -203,7 +272,8 @@ export default class Chat extends View {
         .child(div().text_size(14).font_semibold().truncate().child(s.title()))
         .child(div().text_size(11.5).text_color(t.dim).truncate().child(s.subtitle())))
       .when(Boolean(!s.demo && s.terminal?.()), (el) => el.child(this.iconButton(t, "chat-terminal", "terminal",
-        "Open terminal: the agent's own tab, for its prompts and dialogs", (cx) => s.terminal()(cx))))
+        "Terminal (Ctrl `): the agent's own tab, for its prompts and dialogs. Ctrl ` or the chat tab comes back",
+        (cx) => s.terminal()(cx))))
       .when(!s.problem, (el) => el.child(this.iconButton(t, "chat-team", "users",
         s.demo ? "The team on the hub (Alt T)" : "The team, the inbox and the hub's traffic (Alt T)",
         (cx) => this.togglePanel(cx), this.panel)))
@@ -269,7 +339,49 @@ export default class Chat extends View {
 
   // --- the timeline ----------------------------------------------------------------------------------
 
-  log(t) {
+  // Rows that arrive while the log is shown fade and slide in: drawn once at opacity 0, a few px low,
+  // then at rest on the next frame, and the native transition does the rest (no timer per frame).
+  // A thread's history, read when it is opened, is just there.
+  entering(rows, cards, cx) {
+    const ids = rows.map((m) => `msg-${m.id}`).concat(cards.map((c) => `card-${c.id}`));
+    const key = this.source.selected ?? "";
+    if (this.seenFor !== key || !this.seen) {
+      if (!this.source.loaded()) return new Set();
+      this.seen = new Set(ids);
+      this.seenFor = key;
+      return new Set();
+    }
+    const fresh = new Set(ids.filter((id) => !this.seen.has(id)));
+    if (fresh.size) {
+      for (const id of fresh) this.seen.add(id);
+      if (cx?.timer) cx.timer.after(16, (cx) => cx.notify());
+    }
+    return fresh;
+  }
+
+  enter(el, fresh) {
+    const ease = { duration: 260, easing: "ease-out" };
+    return el.relative().top(fresh ? 10 : 0).opacity(fresh ? 0 : 1)
+      .transition("opacity", ease).transition("top", ease);
+  }
+
+  // The log, and over its foot the "New messages" pill while something came in out of view; scrolled
+  // back to the end by hand, the pill goes (the wheel redraws, so the end is checked again).
+  logArea(t, cx) {
+    if (this.unseen && this.atEnd()) this.unseen = false;
+    return v_flex().relative().flex_1().min_h(0).w_full()
+      .on_scroll_wheel((_e, cx) => { if (this.unseen) cx.notify(); })
+      .child(this.log(t, cx))
+      .when(Boolean(this.unseen), (el) => el.child(h_flex().absolute().bottom(12).left(0).w_full().justify_center()
+        .child(h_flex().id("chat-new-messages").h(28).px(12).gap(6).items_center().rounded_full().cursor_pointer()
+          .bg(t.accent).text_color(t.accent_foreground).text_size(12).font_medium().shadow_md()
+          .hover((s) => s.opacity(0.9))
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click((_e, cx) => { this.follow(true); cx.notify(); })
+          .child("New messages").child(icon("chevron-down", 13)))));
+  }
+
+  log(t, cx) {
     const list = v_flex().id("chat-log").flex_1().min_h(0).w_full().px(16).py(18).gap(18).items_center()
       .overflow_y_scroll().track_scroll(this.scroll);
     const rows = this.source.rows(), cards = this.source.cards();
@@ -278,11 +390,17 @@ export default class Chat extends View {
       return list.justify_center().child(div().text_size(12.5).text_color(t.dim)
         .child(this.source.loaded() ? "Nothing in this session yet." : "Reading…"));
     }
-    for (const m of rows) list.child(this.row(m, t));
-    for (const c of cards) {
-      list.child(v_flex().id(`card-${c.id}`).w_full().max_w(COLUMN).child(decision(this, c, t, `card-${c.id}`)));
+    const fresh = this.entering(rows, cards, cx);
+    for (const m of rows) list.child(this.enter(this.row(m, t), fresh.has(`msg-${m.id}`)));
+    // An item the agent already placed in a reply (`show`) is drawn there, with its buttons, not twice.
+    const shown = new Set(rows.flatMap((m) => (m.blocks || []).filter((b) => b.type === "attention").map((b) => b.id)));
+    for (const c of cards.filter((c) => !shown.has(c.id))) {
+      list.child(this.enter(v_flex().id(`card-${c.id}`).w_full().max_w(COLUMN).child(decision(this, c, t, `card-${c.id}`)),
+        fresh.has(`card-${c.id}`)));
     }
-    return list;
+    // The end of the log, for follow(): a row that is partly on screen (a reply still growing) isn't
+    // scrolled to, so the newest content is reached through this marker below it.
+    return list.child(div().id("chat-end").w_full().h(1));
   }
 
   row(m, t) {
@@ -312,10 +430,28 @@ export default class Chat extends View {
   }
 
   mine(m, t) {
+    const pulse = (el) => el.transition("opacity", { duration: 300, easing: "ease-out" })
+      .when(m.pending && !m.lost, (e) => e.loop("opacity", { from: 0.4, to: 0.75, period: 1400 }))
+      .when(Boolean(m.lost), (e) => e.opacity(0.55));
     return v_flex().id(`msg-${m.id}`).w_full().max_w(COLUMN).gap(4).items_end()
-      .child(div().max_w("80%").px(13).py(9).rounded(14).line_height("20px").bg(t.accent).text_color(t.accent_foreground)
-        .child(m.text))
-      .child(div().text_size(10.5).text_color(t.dim).child(clock(m.at)));
+      .when(Boolean(m.images?.length), (el) => el.child(pulse(this.pictures(m, t))))
+      .when(Boolean(m.text), (el) => el.child(pulse(div().max_w("80%").px(13).py(9).rounded(14).line_height("20px")
+        .bg(t.accent).text_color(t.accent_foreground).child(m.text))))
+      .child(m.lost ? this.lost(m, t)
+        : div().text_size(10.5).text_color(t.dim).child(m.pending ? `${clock(m.at)} · waiting for the agent` : clock(m.at)));
+  }
+
+  // A sent message the agent never took in: said so, with Resend (typed in again) and a dismiss.
+  lost(m, t) {
+    const s = this.source;
+    return h_flex().gap(8).items_center().text_size(10.5)
+      .child(div().text_color(t.blocked).child(`${clock(m.at)} · not delivered`))
+      .child(h_flex().id(`resend-${m.id}`).h(20).px(8).gap(4).items_center().rounded(10).border_1().border_color(t.border)
+        .text_color(t.foreground).cursor_pointer().hover((st) => st.bg(t.hover)).tooltip("Type it into the agent's terminal again")
+        .on_click((_e, cx) => { s.resend(m, cx); cx.notify(); }).child(icon("send", 11)).child("Resend"))
+      .child(h_flex().id(`dismiss-${m.id}`).size(20).items_center().justify_center().rounded_full().text_color(t.dim)
+        .cursor_pointer().hover((st) => st.bg(t.hover).text_color(t.foreground)).tooltip("Dismiss")
+        .on_click((_e, cx) => { s.dismiss(m); cx.notify(); }).child(icon("x", 11)));
   }
 
   // A hub message that reached this agent, in its sender's initiative colour: who, what kind.
@@ -331,10 +467,14 @@ export default class Chat extends View {
           .child(div().text_color(t.dim).child(who.role))
           .when(Boolean(m.kind), (el) => el.child(pill(t, m.kind, color)))
           .when(Boolean(m.fresh), (el) => el.child(div().text_size(10.5).font_medium().text_color(color).child("new"))))
-        .child(div().max_w("85%").px(13).py(9).rounded(12).border_l(3).border_color(color)
-          .bg(m.fresh ? `${color}2e` : `${color}17`).line_height("20px").child(m.text))
+        .child(div().id(`agent-text-${m.id}`).max_w("85%").px(13).py(9).rounded(12).border_l(3).border_color(color)
+          .bg(m.fresh ? `${color}2e` : `${color}17`).line_height("20px")
+          .when(m.fold, (el) => el.cursor_pointer().on_click((_e, cx) => { m.open = !m.open; cx.notify(); })
+            .child(h_flex().gap(6).items_start().child(div().mt(4).child(icon(m.open ? "chevron-down" : "chevron-right", 12)))
+              .child(div().flex_1().min_w(0).child(m.open ? m.body : m.title))))
+          .when(!m.fold, (el) => el.child(m.text)))
         .child(h_flex().gap(10).items_center().text_size(10.5).text_color(t.dim)
-          .child(div().child(`via the hub · ${clock(m.at)}`))
+          .child(div().child(`${m.team ? "between sessions" : "via the hub"} · ${clock(m.at)}`))
           .when(this.source.demo, (el) => el.child(div().id(`reply-${m.id}`).cursor_pointer()
             .hover((s) => s.text_color(t.foreground))
             .on_click((_e, cx) => { this.input.set_value(`@${m.agent} `); this.input.focus(); cx.notify(); })
@@ -343,12 +483,12 @@ export default class Chat extends View {
 
   // A hub message this agent sent (its `send` call): one compact row, saying so when it wasn't sent.
   out(m, t) {
-    const who = this.source.describe({ agent: m.to });
+    const who = this.source.describe({ agent: m.to, team: m.team });
     return h_flex().id(`msg-${m.id}`).w_full().max_w(COLUMN).gap(7).items_center().pl(34).text_size(11.5)
       .text_color(t.dim)
       .child(icon("send", 11))
-      .child(div().flex_none().child(`to ${who.name}`))
-      .when(Boolean(m.kind), (el) => el.child(pill(t, m.kind, t.dim)))
+      .child(div().flex_none().child(m.kind === "started" ? `started ${who.name}` : `to ${who.name}`))
+      .when(Boolean(m.kind) && !m.team, (el) => el.child(pill(t, m.kind, t.dim)))
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(m.title))
       .when(Boolean(m.failed), (el) => el.child(div().flex_none().text_color(t.blocked).child(m.failed)))
       .child(div().flex_none().text_size(10.5).child(clock(m.at)));
@@ -402,6 +542,7 @@ export default class Chat extends View {
     if (s.note) {
       area.child(div().id("chat-note").text_size(12).text_color(s.note.error ? t.blocked : t.dim).child(s.note.text));
     }
+    if (this.images.length) area.child(this.attachments(t));
     area.child(s.demo && s.voice ? this.voiceBar(t) : this.inputRow(t));
     if (s.demo) {
       area.child(h_flex().justify_center().gap(14).text_size(10.5).text_color(t.dim)
@@ -413,13 +554,41 @@ export default class Chat extends View {
       area.child(div().text_center().text_size(10.5).text_color(t.dim).child(s.hint()));
     }
     return h_flex().flex_none().w_full().justify_center().px(16).pt(10).pb(10).border_t(1).border_color(t.border)
-      .bg(t.chrome).child(area);
+      .bg(t.chrome).when(Boolean(s.dropImages), (el) => el.on_drop((e, cx) => s.dropImages(e.paths, cx)))
+      .child(area);
+  }
+
+  // The images the next message carries, each with a button that takes it off.
+  attachments(t) {
+    const row = h_flex().id("chat-attachments").w_full().gap(8).flex_wrap();
+    this.images.forEach((img, n) => row.child(div().id(`chat-attached-${n}`).relative().size(64).rounded(8)
+      .overflow_hidden().border_1().border_color(t.border).bg(t.surface)
+      .child(image(img.image).size(64))
+      .child(h_flex().id(`chat-unattach-${n}`).absolute().top(3).right(3).size(18).items_center().justify_center()
+        .rounded_full().bg(t.solid).text_color(t.solid_foreground).cursor_pointer().tooltip("Remove")
+        .on_click((_e, cx) => { this.images.splice(n, 1); cx.notify(); }).child(icon("x", 11)))));
+    return row;
+  }
+
+  // Images in a message: thumbnails of those this window kept (a click shows it large, in the doc
+  // viewer beside the chat), else a chip for each.
+  pictures(m, t) {
+    const row = h_flex().gap(6).flex_wrap().justify_end();
+    m.images.forEach((img, n) => {
+      row.child(img.image ? div().id(`pic-${m.id}-${n}`).size(96).rounded(10).overflow_hidden().border_1().border_color(t.border)
+        .when(Boolean(img.path), (el) => el.cursor_pointer().tooltip("Show it large")
+          .hover((st) => st.border_color(t.accent)).on_click(() => viewFile(img.path)))
+        .child(image(img.image).size(96))
+        : h_flex().h(24).px(9).gap(5).items_center().rounded(12).bg(t.surface).border_1().border_color(t.border)
+          .text_size(11.5).text_color(t.dim).child(icon("image", 12)).child("image"));
+    });
+    return row;
   }
 
   inputRow(t) {
     const s = this.source;
     const working = s.demo && Boolean(s.working());
-    const ready = Boolean(this.input.value().trim()) && s.canSend();
+    const ready = Boolean(this.input.value().trim() || this.images.length) && s.canSend();
     const round = (id, glyph, tip, style, onClick) => style(h_flex().id(id).size(34).flex_none().items_center()
       .justify_center().rounded_full().cursor_pointer().tooltip(tip).on_click((_e, cx) => { onClick(cx); cx.notify(); })
       .child(icon(glyph, 16)));
@@ -427,11 +596,12 @@ export default class Chat extends View {
       ? round("chat-stop", "stop", "Stop the reply (Esc)", (el) => el.bg(t.solid).text_color(t.solid_foreground), (cx) => s.stop(cx))
       : round("chat-send", "send", "Send (Enter)", (el) => ready ? el.bg(t.solid).text_color(t.solid_foreground)
         : el.bg(t.hover).text_color(t.dim), (cx) => s.submit(this.input.value(), cx));
-    return h_flex().w_full().h(46).pl(s.demo ? 6 : 16).pr(6).gap(6).items_center().rounded(23).border_1().border_color(t.input)
+    return h_flex().w_full().min_h(46).pl(s.demo ? 6 : 16).pr(6).py(5).gap(6).items_end().rounded(23).border_1().border_color(t.input)
       .bg(t.background)
       .when(s.demo, (el) => el.child(round("chat-mic", "mic", "Voice mode (Alt V): a demo, nothing is recorded",
         (st) => st.text_color(t.dim).hover((h) => h.bg(t.hover).text_color(t.foreground)), (cx) => s.startVoice(cx))))
-      .child(div().flex_1().min_w(0).cursor_text().child(Input.new(this.input).w_full().text_size(13.5).text_color(t.foreground)))
+      .child(div().flex_1().min_w(0).min_h(34).py(7).flex().items_center().cursor_text()
+        .child(Textarea.new(this.input).w_full().text_size(13.5).text_color(t.foreground)))
       .child(action);
   }
 

@@ -5,7 +5,19 @@ import { element } from "../attention_mod/gpui-kit.mjs";
 
 export * from "../attention_mod/gpui-base.mjs";
 
-export const ScrollHandle = { new: () => ({ scroll_to_item() {} }) };
+// A scroll area's handle: where it is (`at`: offset, viewport and content heights; a scenario sets it,
+// all 0 is before the first layout) and every scroll_to_item asked of it (`scrolled`).
+export const ScrollHandle = {
+  new: () => {
+    const h = { at: { y: 0, view: 0, content: 0 }, scrolled: [] };
+    return Object.assign(h, {
+      scroll_to_item(n) { h.scrolled.push(n); },
+      offset: () => ({ x: 0, y: h.at.y }),
+      viewport_size: () => ({ width: 0, height: h.at.view }),
+      content_size: () => ({ width: 0, height: h.at.content }),
+    });
+  },
+};
 export const Table = { new: element };
 export const TableHeader = { new: element };
 export const TableBody = { new: element };
@@ -29,10 +41,15 @@ export const InputState = {
       handlers,
       value: () => text,
       set_value: (v) => { text = v; },
+      replace: (v) => { text += v; },        // typed at the end: the tests' cursor is always there
       on: (event, f) => { handlers[event] = f; },
+      set_auto_grow() {},
+      set_rows() {},
       focus() {},
       blur() {},
       release() {},
     };
   },
 };
+export const TextareaState = InputState;
+export const Textarea = { new: element };

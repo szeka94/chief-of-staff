@@ -36,7 +36,8 @@
   "attention": [
     {"id": "shop-12", "kind": "review", "initiative": "shop", "title": "Merge the checkout fix?",
      "about": "It stops the double charge on retry.", "decide": "Merge it now, or wait for the call?",
-     "recommendation": "Merge it", "options": ["Merge it", "Wait"], "questions": [], "relay": false},
+     "recommendation": "Merge it", "options": ["Merge it", "Wait"], "questions": [], "relay": false,
+     "file": "/srv/shop/PLAN.md"},
     {"id": "blog-3", "kind": "question", "initiative": "blog", "title": "When does the post go out?",
      "about": "The draft is ready.", "decide": "", "recommendation": "", "options": [],
      "questions": [{"id": "q1", "text": "Which day?", "options": ["Monday", "Tuesday"], "free": false}], "relay": false}

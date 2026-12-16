@@ -17,6 +17,8 @@ export const world = {
   closed: [],
   watched: [],
   visible: true,
+  focused: null,      // focused() and panes(): the shown tab and its panes, when a scenario sets them
+  panes: [],
   cli: () => ({ code: 1, stdout: "", stderr: "no CLI" }),
 };
 
@@ -62,15 +64,19 @@ export function watchFolder(path) {
 }
 
 export const appHome = () => world.real?.herdr ?? "/herdr";
+export const home = () => "/home/owner";     // the owner's home folder (the pane header shortens paths with it)
 export const props = () => world.props;
 export const theme = () => new Proxy({}, { get: (_t, key) => (key === "then" ? undefined : "#808080") });
 export const settings = () => ({});
-export const spaces = () => [];
+export const spaces = () => world.spaces ?? [];     // the chat-toggle tests set world.spaces
+export const focused = () => world.focused;
+export const panes = () => world.panes;
 export const shared = () => undefined;
 export const setShared = () => {};
 export const run = (command, args) => { world.runs.push([command, args]); };
 export const openOverlay = (spec) => { world.overlays.push(spec); return `overlay-${world.overlays.length}`; };
 export const closeOverlay = (id) => { world.closed.push(id); };
+export const notify = (n) => { (world.notified ??= []).push(n); return `toast-${world.notified.length}`; };
 export const window = () => ({ visible: world.visible });
 export const checking = () => false;
 export const pickFolder = async () => null;
