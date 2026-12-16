@@ -732,6 +732,33 @@ class StatusCheckNew(StackBase):
         self.assertEqual(self.cos.check(None), 1)
         self.assertIn("broken: 1 problem(s)", self.output())
 
+    def test_views_says_each_view_and_builds_only_when_asked(self) -> None:
+        self.stack()
+        herdr = self.home / "herdr"
+        (herdr / "layouts").mkdir(parents=True)
+        layout = herdr / "layouts" / "attention.json"
+        main = {"id": "main", "type": "block", "content": {"tab": "active"}}
+        layout.write_text(json.dumps({"id": "root", "type": "row", "children": [main]}), encoding="utf-8")
+        (self.home / "manager.toml").write_text("[chat]\nenabled = true\n", encoding="utf-8")
+        with mock.patch.dict(os.environ, {"HERDR_APP_HOME": str(herdr)}):
+            self.assertEqual(self.cos.show_views(), 0)
+            self.assertIn("views: ok · ", self.output())
+            self.assertNotIn("space-view", layout.read_text(encoding="utf-8"))  # a look writes nothing
+            self.assertEqual(self.cos.show_views(build=True), 0)
+            self.assertIn("space-view-area", layout.read_text(encoding="utf-8"))
+            self.assertTrue((herdr / "cos-views.json").is_file())
+            self.assertEqual(self.cos.show_views(build=True), 0)
+            self.assertIn("is up to date", self.output())
+            layout.unlink()
+            self.assertEqual(self.cos.show_views(build=True), 1)
+            self.assertIn("attention.py install-layout", self.output())
+
+    def test_views_on_the_command_line(self) -> None:
+        with mock.patch.object(cos.Cos, "show_views", return_value=0) as shown, \
+                mock.patch.dict(os.environ, {"MANAGER_HOME": str(self.home)}):
+            self.assertEqual(cos.main(["views", "--build"]), 0)
+        shown.assert_called_once_with(build=True)
+
     def test_new(self) -> None:
         self.assertEqual(self.cos.new("acme", str(self.folder)), 0)
         notes = self.home / "initiatives" / "acme"

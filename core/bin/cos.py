@@ -813,6 +813,27 @@ class Cos:
             self.say(f"views: ok · {shown or 'none (chat is off and nothing declares one)'}")
         return 1 if problems else 0
 
+    def show_views(self, *, build: bool = False) -> int:
+        """Say what each space's view shows; with `build`, put the views in Herdr's layout now.
+
+        Manual only: nothing runs the build by itself yet. 1 when a view or the layout has a problem.
+        """
+        bad = self.check_views()
+        if not build:
+            return bad
+        herdr = attention.herdr_home()
+        said = views.build(self.home, herdr)
+        for line in said:
+            self.say(line)
+        target = herdr / "layouts" / f"{views.LAYOUT}.json"
+        try:
+            built = views.find(json.loads(target.read_text(encoding="utf-8")), views.AREA)[0] is not None
+        except (OSError, ValueError):
+            built = False
+        if built and not said:
+            self.say(f"views: {target} is up to date")
+        return 1 if bad or not built else 0
+
     # --- new -------------------------------------------------------------------------------
 
     def new(self, name: str, folder: Optional[str]) -> int:
@@ -944,6 +965,8 @@ def main(argv=None) -> int:
     p.add_argument("--folder", help="the initiative's own folder (default: none, its notes folder)")
     p = sub.add_parser("check", help="validate initiative.toml (every initiative's when no name)")
     p.add_argument("initiative", nargs="?")
+    p = sub.add_parser("views", help="what each space's [view] shows (docs/design/views.md)")
+    p.add_argument("--build", action="store_true", help="put every view in Herdr's views layout now")
     command_discovery.register(CODE / "core" / "lib" / "commands", import_module, sub.add_parser)
     args = ap.parse_args(argv)
     home = paths.home(explicit=getattr(args, "home", None) or HOME, called=__file__)
@@ -968,7 +991,7 @@ def _run_builtin(ap: argparse.ArgumentParser, args: argparse.Namespace, home: Pa
         return cos.status(args.initiative)
     if args.cmd == "new":
         return cos.new(args.initiative, args.folder)
-    return cos.check(args.initiative)
+    return cos.show_views(build=args.build) if args.cmd == "views" else cos.check(args.initiative)
 
 
 if __name__ == "__main__":

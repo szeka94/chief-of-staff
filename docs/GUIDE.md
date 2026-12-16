@@ -574,6 +574,7 @@ cos restart --manager          # the manager's own tab (only after you say yes)
 cos status [shop]              # what runs
 cos new <i> [--folder F]       # initiatives/<i>/: charter, state, initiative.toml, and its space
 cos check [<i>]                # validate initiative.toml
+cos views [--build]            # each space's view; --build puts them in Herdr (design/views.md)
 ```
 
 Each initiative says what the words mean in `initiatives/<i>/initiative.toml`: its **parts** (a
