@@ -51,3 +51,17 @@ class HerdrPlace(unittest.TestCase):
             ambient = {"HOME": folder, "HC_SESSION": "acme", "HERDR_APP_HOME": str(root / "herdr")}
             with patch.dict("os.environ", ambient, clear=True):
                 self.assertEqual(herdr.clean_env(at=place.current(root)), herdr.clean_env())
+
+
+class Busy(unittest.TestCase):
+    def test_what_a_shell_runs_in_front_of_itself(self):
+        cases = {
+            "at its prompt": ({"pid": 7, "foreground": {"pid": 7, "name": "zsh"}}, ""),
+            "a dev server": ({"pid": 7, "foreground": {"pid": 9, "name": "npm", "argv": ["npm", "run"]}}, "npm"),
+            "no name": ({"pid": 7, "foreground": {"pid": 9, "argv": ["make"]}}, "make"),
+            "hc doesn't say": ({"pid": 7}, "unknown"),
+        }
+        for what, (got, wanted) in cases.items():
+            with self.subTest(what), patch.object(herdr.Herdr, "_call", return_value=got) as call:
+                self.assertEqual(herdr.Herdr().busy("t1"), wanted)
+                call.assert_called_once_with("hc", "get", "t1", "--json")

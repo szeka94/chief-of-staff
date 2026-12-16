@@ -8,7 +8,8 @@
                                manager so)
     cos stop <i> [word…] [--force]
                                stop them, last first (no words: the default profile); a working
-                               agent's tab only with --force
+                               agent's tab only with --force; a space its stack built (space_by)
+                               closes once every part is stopped and only shells are left
     cos restart <i> [manager]  close <i>'s initiative manager's tab and open it again on the same
                                conversation (--manager: the manager's own tab), so it has the
                                hub's new tools and the current skills; run from inside that
@@ -49,6 +50,7 @@ import initiative as ini_lib  # noqa: E402
 import instance  # noqa: E402
 import paths
 import place
+import stack_space
 import views
 import watch  # noqa: E402
 import winddown
@@ -233,9 +235,11 @@ class Cos:
         width = max(len(p) for p in ini.parts)
         for part in ini.parts.values():
             state, why = self.state(ini, part, snap)
+            if not part.in_tab and snap is not None and snap.tab(ini.space, part.tab):
+                why += f", its tab {part.tab}"
             self.say(f"  {part.name:<{width}}  {state:<8} {part.kind}, {why}")
         if snap is not None and snap.space(ini.space):
-            ours = {p.tab for p in ini.parts.values() if p.in_tab}
+            ours = {p.tab for p in ini.parts.values()}         # a stack's own tab, of its part's name, too
             others = [t.get("name") or "?" for t in snap.space(ini.space).get("tabs", [])
                       if t.get("name") not in ours]
             if others:
@@ -722,9 +726,14 @@ class Cos:
                          and self.state(ini, ini.parts[n], snap)[0] == RUNNING]
                 if still:
                     self.say(f"{name} {pname}: note: {', '.join(still)} need(s) it and still run(s)")
+            self.close_stack_space(ini)
         except HerdrError:
             pass
         return 1 if failed else 0
+
+    def close_stack_space(self, ini: Initiative) -> None:
+        """A space its stack built, once every part is stopped and only idle shells are left: closed."""
+        stack_space.close(self.herdr, ini, lambda p, snap: self.state(ini, p, snap)[0] == STOPPED, self.say)
 
     def stop_part(self, ini: Initiative, part: Part, force: bool) -> bool:
         if part.kind == "specialist":
