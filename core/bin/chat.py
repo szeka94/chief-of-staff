@@ -17,9 +17,21 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
+import instance
 import paths
 from chat import fail
 from chat.commands import _discovery
+
+
+def _manager_home(home: Path) -> Path:
+    """Return the manager's home, where the chat lives.
+
+    Run from an initiative manager, $MANAGER_HOME is the initiative's home: go to its [instance] parent.
+    """
+    if not (home / "manager.toml").is_file():
+        return home
+    inst = instance.load(home)
+    return inst.parent if inst.kind == "initiative" and inst.parent else home
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -30,7 +42,7 @@ def main(argv: list[str] | None = None) -> int:
     _discovery.register(import_module, sub.add_parser)
     args = ap.parse_args(argv)
     try:
-        home = paths.home(explicit=args.home, called=__file__)
+        home = _manager_home(paths.home(explicit=args.home, called=__file__))
         status: int = args.chat_command(args, home)
     except (OSError, ValueError, paths.NoHomeError) as exc:
         return fail(args, str(exc))

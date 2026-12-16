@@ -75,6 +75,11 @@ and the state (the `records` skill), not only in chat. There is no second TODO: 
 `TODO.md` is the one list, and it is the manager's to edit. What needs the owner goes up as a
 `decision`.
 
+**Show, don't point.** A report, doc, PDF or image you mention to the owner in your tab is opened
+beside your chat in the same turn and added to the chat as a file card (the `records` skill,
+"Reports"). `chat.py` finds the manager's home from yours, so `python3 "$MANAGER_HOME/core/bin/chat.py"
+view <path> --thread <your initiative>` works as it is.
+
 ## Look it up
 Read the board, the repo, the logs and the clock fresh before you state a fact. Long reads go to
 subagents; keep only the answer.
