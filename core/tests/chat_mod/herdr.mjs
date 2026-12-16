@@ -81,6 +81,7 @@ export const layout = () => world.layout ?? null;     // the space view tests se
 
 // The layout commands change world.layout as Herdr would change the window's layout.
 function act(command, args) {
+  if (command === "layout.set") { world.layout = JSON.parse(JSON.stringify(args.layout)); return; }
   const find = (n, id) => n?.id === id ? n : (n?.children || []).map((c) => find(c, id)).find(Boolean) || null;
   const n = world.layout && find(world.layout, args?.stack ?? args?.id);
   if (!n) return;

@@ -294,6 +294,27 @@ const SCENARIOS = {
     v.source.read("manager", asyncCx());
     await idle();
   },
+  // A slash command sent: recorded as a command notice, not the owner's words, which settles it.
+  async "say-command"(v) {
+    type(v, "/model");
+    await press(v, "chat-send");
+    world.cli = fixtureCli({ read: () => ok({ ...fixture("read-manager-after"), events: [{ id: "cmd", at: new Date().toISOString(),
+      type: "notice", kind: "command", text: "Ran /model", command: "/model" }] }) });
+    v.source.read("manager", asyncCx());
+    await idle();
+  },
+  // /clear sent: the session changes (what was waiting is "not delivered" at once), and the new
+  // conversation opens with the /clear notice, which settles it.
+  async "say-clear"(v) {
+    type(v, "Merge it");
+    await press(v, "chat-send");
+    type(v, "/clear");
+    await press(v, "chat-send");
+    world.cli = fixtureCli({ read: () => ok({ ...fixture("read-manager-reset"), events: [{ id: "clear", at: new Date().toISOString(),
+      type: "notice", kind: "command", text: "Conversation cleared", command: "/clear" }] }) });
+    v.source.read("manager", asyncCx());
+    await idle();
+  },
   // A thumbnail in an owner message: the image, large, in the same viewer beside the chat.
   async "image-view"(v) {
     world.focused = { space: "s1", tab: "t1", pane: "p1" };
@@ -395,6 +416,9 @@ const SCENARIOS = {
   },
   async team() {},
   async "team-open"(v) { await press(v, "agent-text-e-2"); },
+  async cards() {},
+  async "cards-open"(v) { await press(v, "agent-text-e-2"); await press(v, "more-e-4"); },
+  async "cards-fold"(v) { await press(v, "agent-text-e-2", 2); await press(v, "more-e-4", 2); },
   async notices() {},
   async "notices-open"(v) { await press(v, "notice-e-1"); },
   async "real-say"(v) { await press(v, "thread-shop"); type(v, "Ship it\u0007 today"); await press(v, "chat-send"); },
@@ -453,6 +477,19 @@ const TEAM_READ = { ...fixture("read-shop"), thread: "manager",
   { id: "4", at: "", type: "hub_out", via: "team", call: "c2", to: "pdf-viewer", kind: "started", title: "Build a viewer" },
   { id: "5", at: "", type: "step_result", call: "c2", status: "error", why: "" }] };
 
+// Hub messages as cards, both ways, short and long: a short task out, a long brief out, a short
+// report in, a long escalation in, and a refused question out. A long one shows its first lines
+// until it is opened (its card, or Show all).
+const LONG = (word) => Array.from({ length: 8 }, (_, n) => `${word} line ${n + 1}.`).join("\n");
+const CARDS_READ = { ...fixture("read-shop"), thread: "manager",
+  events: [{ id: "1", at: "", type: "hub_out", call: "c1", to: "t3a1", kind: "task", title: "Draft the launch post",
+    body: "Two paragraphs." },
+  { id: "2", at: "", type: "hub_out", call: "c2", to: "t9", kind: "ticket", title: "Fix the checkout", body: LONG("Brief") },
+  { id: "3", at: "", type: "hub_in", from: "t3a1", kind: "report", title: "Draft done", body: "It is in /srv/blog/post.md." },
+  { id: "4", at: "", type: "hub_in", from: "t9", kind: "escalation", title: "Prices look wrong", body: LONG("Detail") },
+  { id: "5", at: "", type: "hub_out", call: "c3", to: "t9", kind: "question", title: "Which supplier?", body: "" },
+  { id: "6", at: "", type: "step_result", call: "c3", status: "error", why: "" }] };
+
 const VOICE_ON = { ...fixture("version"), voice: { enabled: true, send: false } };
 const VOICE_CLI = (stop = { text: "send it on Friday", seconds: 2.5, latency_ms: 1240, send: false }) => ({
   version: VOICE_ON,
@@ -481,6 +518,9 @@ const SETUP = {
   "read-aloud": { replies: VOICE_CLI() },
   team: { replies: { read: () => ok(TEAM_READ) } },
   notices: { replies: { read: () => ok(NOTICES_READ) } },
+  cards: { replies: { read: () => ok(CARDS_READ) } },
+  "cards-open": { replies: { read: () => ok(CARDS_READ) } },
+  "cards-fold": { replies: { read: () => ok(CARDS_READ) } },
   "notices-open": { replies: { read: () => ok(NOTICES_READ) } },
   hidden: { readToken: false, replies: { read: () => ok({ ...fixture("read-shop"), thread: "manager", detail: "none", session: "", cursor: "",
     folder: "", events: [], attention: [] }) } },

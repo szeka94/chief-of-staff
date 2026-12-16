@@ -7,7 +7,7 @@ import { world } from "./herdr.mjs";
 
 register("./hooks.mjs", import.meta.url);
 const mod = await import(new URL("../../herdr/space-view/main.js", import.meta.url).href);
-const { where, face, wanted, leadPane, agentPane, noticed, paneClose, memory, default: SpaceView, SHOWN, FACE, TEAM } = mod;
+const { where, face, wanted, leadPane, agentPane, noticed, strays, adopt, paneClose, memory, default: SpaceView, SHOWN, FACE, TEAM } = mod;
 
 const M = "👑 manager";
 const IDS = { stack: "space-view", terminal: "main", viewer: "space-view-viewer" };
@@ -23,9 +23,17 @@ function space(name, shown, tabs, active = true) {
     tabs: tabs.map(([id, tabName, panes]) => ({ id, name: tabName, active: id === shown, panes: panes || 1, zoomed: false })) };
 }
 
+// A chat child as views/layout.py builds it: the header over a row of the chat (and what is adopted).
+function chatChild(child) {
+  return { id: child, type: "column", children: [
+    { id: `${child}-head`, type: "block" },
+    { id: `${child}-body`, type: "row", children: [{ id: `${child}-chat`, type: "block" }] },
+  ] };
+}
+
 function tree() {
   return { id: "space-view-area", type: "row", children: [
-    { id: "space-view", type: "stack", active: "main", children: [{ id: "main" }, { id: "sv-m" }, { id: "sv-s" }] },
+    { id: "space-view", type: "stack", active: "main", children: [{ id: "main" }, chatChild("sv-m"), chatChild("sv-s")] },
     { id: "sv-s-side", type: "row", hidden: true, children: [] },
     { id: "space-view-viewer", type: "column", hidden: true, children: [] },
   ] };
@@ -41,7 +49,8 @@ function reset(spaces, agents = [], panes = []) {
 // A copy as Herdr would have made it, without its timers: the cases drive its methods.
 function copy(p) {
   const v = Object.create(SpaceView.prototype);
-  Object.assign(v, { role: p.pane ? "pane" : p.role, pane: p.pane || null, space: p.space || null, hovered: false, m: memory() });
+  Object.assign(v, { role: p.pane ? "pane" : p.role, pane: p.pane || null, space: p.space || null, adopted: Boolean(p.adopted),
+    hovered: false, m: memory() });
   return v;
 }
 
@@ -76,13 +85,84 @@ const hidden = () => ({ side: world.layout.children[1].hidden, viewer: world.lay
   };
 }
 
-// What brings a terminal up by itself: the agent going blocked, a pane added to its tab.
+// What brings a terminal up by itself: the agent going blocked, a mod pane added to its tab (Attention's
+// Discuss). A terminal pane split in doesn't: the chat face shows it.
 {
-  const before = noticed([space("shop", "tb-s", [["tb-s", "im", 1]])], [{ tab: "tb-s", status: "working" }], VIEWS, {});
-  const blocked = noticed([space("shop", "tb-s", [["tb-s", "im", 1]])], [{ tab: "tb-s", status: "blocked" }], VIEWS, before.now);
-  const split = noticed([space("shop", "tb-s", [["tb-s", "im", 2]])], [{ tab: "tb-s", status: "working" }], VIEWS, before.now);
-  const still = noticed([space("shop", "tb-s", [["tb-s", "im", 1]])], [{ tab: "tb-s", status: "blocked" }], VIEWS, blocked.now);
-  out.noticed = { first: before.up, blocked: blocked.up, split: split.up, stillBlocked: still.up };
+  const shop = [space("shop", "tb-s", [["tb-s", "im", 1]])];
+  const own = [{ pane: "p-a", tab: "tb-s", terminal: "t1" }];
+  const term = [...own, { pane: "p-b", tab: "tb-s", terminal: "t2" }];
+  const discuss = [...own, { pane: "p-d", tab: "tb-s", terminal: null, mod: "attention" }];
+  const before = noticed(shop, [{ tab: "tb-s", status: "working" }], own, VIEWS, {});
+  const blocked = noticed(shop, [{ tab: "tb-s", status: "blocked" }], own, VIEWS, before.now);
+  const split = noticed(shop, [{ tab: "tb-s", status: "working" }], term, VIEWS, before.now);
+  const modPane = noticed(shop, [{ tab: "tb-s", status: "working" }], discuss, VIEWS, before.now);
+  const still = noticed(shop, [{ tab: "tb-s", status: "blocked" }], own, VIEWS, blocked.now);
+  out.noticed = { first: before.up, blocked: blocked.up, split: split.up, modPane: modPane.up, stillBlocked: still.up };
+}
+
+// The panes split into the agent's tab, beside its chat: which, and the layout that shows them.
+{
+  const all = [
+    { pane: "p-a", tab: "tb-m", terminal: "t1" }, { pane: "p-b", tab: "tb-m", terminal: "t2" },
+    { pane: "p-d", tab: "tb-m", terminal: null, mod: "doc" }, { pane: "p-x", tab: "tb-x", terminal: "t9" },
+  ];
+  const list = strays([{ tab: "tb-m", pane: "p-a" }], all, { id: "tb-m" });
+  const built = adopt(tree(), "sv-m", list);
+  const body = (t) => t.children[0].children[1].children[1];
+  const old = tree();
+  old.children[0].children[1] = { id: "sv-m", type: "column", children: [{ id: "sv-m-head" }, { id: "sv-m-chat", size: { weight: 1 } }] };
+  const wrapped = adopt(old, "sv-m", list);
+  out.adopt = {
+    strays: list,
+    body: body(built).children.map((c) => c.id),
+    pane: body(built).children[1].children.map((c) => c.content),
+    again: adopt(built, "sv-m", list),
+    gone: body(adopt(built, "sv-m", [])).children.map((c) => c.id),
+    nothing: adopt(tree(), "sv-m", []),
+    wrapped: wrapped.children[0].children[1].children[1].children.map((c) => c.id),
+    noChat: adopt(tree(), "sv-nope", list),
+  };
+}
+
+// A split by hand in the agent's tab: the face holds, and the pane is part of the view in both faces.
+{
+  const own = { pane: "p-t1", tab: "tb-m", terminal: "t1" };
+  reset([space(M, "tb-m", [["tb-m", "manager"]])], [{ tab: "tb-m", pane: "p-t1", status: "idle" }], [own]);
+  const paneHead = copy({ pane: "p-t1" }), chatHead = copy({ role: "chat", space: M });
+  await paneHead.read(cx);
+  paneHead.sync(paneHead.at());                      // the chat comes up (front)
+  chatHead.sync(chatHead.at());                      // the watch has seen the tab
+  const slotBody = () => world.layout.children[0].children[1].children[1].children.map((c) => c.id);
+  const step = (lead) => { world.runs = []; lead.sync(lead.at()); return { runs: world.runs.map(([c]) => c), active: active(), body: slotBody(), face: memory().faces[M] ?? null }; };
+  world.panes = [own, { pane: "p-s1", tab: "tb-m", terminal: "t2" }];
+  const fromChat = step(chatHead);
+  world.panes.push({ pane: "p-s2", tab: "tb-m", terminal: "t3" });     // a split of that pane
+  const ofSide = step(chatHead);
+  await chatHead.command("terminal", cx);
+  const terminal = step(chatHead);
+  world.panes.push({ pane: "p-s3", tab: "tb-m", terminal: "t4" });     // a split from Claude Code's face
+  const fromTerminal = step(paneHead);
+  paneHead.click("chat", cx);
+  const back = { active: active(), body: slotBody() };
+  world.panes = world.panes.filter((p) => p.pane !== "p-s1");        // its pane closed
+  const closed = step(chatHead);
+  const sideHead = copy({ pane: "p-s2", adopted: true });
+  out.split = { fromChat, ofSide, terminal, fromTerminal, back, closed, sideLeads: sideHead.leads() };
+}
+
+// Something re-lays the window (a views build, Herdr dropping a block) and the slot goes back to its
+// file's child: the face is selected again.
+{
+  reset([space(M, "tb-m", [["tb-m", "manager"]])], [{ tab: "tb-m", pane: "p-t1", status: "idle" }], [{ pane: "p-t1", tab: "tb-m", terminal: "t1" }]);
+  const paneHead = copy({ pane: "p-t1" }), chatHead = copy({ role: "chat", space: M });
+  await paneHead.read(cx);
+  paneHead.sync(paneHead.at());
+  chatHead.sync(chatHead.at());                      // the next poll sees the chat up
+  const first = active();
+  world.layout.children[0].active = "main";
+  world.runs = [];
+  paneHead.sync(paneHead.at());
+  out.relaid = { first, runs: world.runs.slice(), active: active() };
 }
 
 // One copy leads, the one on screen in the slot; the switch moves the slot and the keyboard.

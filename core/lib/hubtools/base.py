@@ -128,6 +128,10 @@ class HubBase:
 
     def register(self) -> None:
         session = self.claude_session
+        if hub.read_session(self.spool.root, self.me, hub.CLAUDE_SESSIONS) not in ("", session):
+            # An earlier session's record in this terminal. A Claude Code session's own SessionStart
+            # hook writes the id it starts with, its environment's, so no fresh record is lost.
+            hub.forget_session(self.spool.root, self.me)
         if session is None:
             session = hub.read_session(self.spool.root, self.me)
         hub.register(self.herdr, self.me, self.role, self.channel, self.opened_by,
@@ -138,19 +142,30 @@ class HubBase:
         self.registered_session = session
 
     def refresh_session(self) -> None:
-        if self.claude_session is not None or self.registered_session is None:
+        """Follow the terminal onto a new conversation.
+
+        pi's bridge says so on every session start, Claude Code's SessionStart hook on /clear and
+        /resume too, which don't restart this server. The label moves (the chat follows it), and so
+        does `claude_session`, which this server's environment froze at its start.
+        """
+        if self.registered_session is None:
             return
-        session = hub.read_session(self.spool.root, self.me)
+        claude = self.claude_session is not None
+        session = hub.read_session(self.spool.root, self.me, hub.CLAUDE_SESSIONS if claude else hub.PI_SESSIONS)
         with self.session_lock:
             if session and self.registered_session is not None and session != self.registered_session:
                 self.herdr.label(self.me, {"cos.session": session})
                 self.registered_session = session
+                if claude:
+                    self.claude_session = session
 
     def unregister(self) -> None:
         with self.session_lock:
             self.registered_session = None
             extra = specialist_role.LABELS if self.specialist is not None else ()
             hub.unregister(self.herdr, self.me, extra_labels=extra)
+            if self.claude_session is not None:
+                hub.forget_session(self.spool.root, self.me)
 
     # --- who is asking ------------------------------------------------------------------------
 

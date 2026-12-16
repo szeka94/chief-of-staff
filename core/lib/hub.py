@@ -351,11 +351,21 @@ def unregister(herdr: Herdr, address: str, *, extra_labels: tuple[str, ...] = ()
     herdr.label(address, dict.fromkeys((*LABELS, *extra_labels), ""))
 
 
-def read_session(root: Path, terminal: str) -> str:
-    """The bridge's UUID (one line), or no id if it hasn't written a valid one yet."""
-    if not re.fullmatch(r"[A-Za-z0-9_-]+", terminal):
+PI_SESSIONS = "sessions"          # pi's bridge writes its terminal's conversation here (cos-bridge.ts)
+CLAUDE_SESSIONS = "claude-sessions"  # Claude Code's SessionStart hook does (core/bin/cos-session.py)
+UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+TERMINAL_ID = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def read_session(root: Path, terminal: str, folder: str = PI_SESSIONS) -> str:
+    """The conversation a terminal's harness says it is on (one UUID line); "" before a valid one.
+
+    pi's bridge writes PI_SESSIONS; Claude Code's hook CLAUDE_SESSIONS, on every SessionStart (a
+    start, /clear, /resume, a compaction).
+    """
+    if not TERMINAL_ID.fullmatch(terminal):
         return ""
-    path = root / "sessions" / terminal
+    path = root / folder / terminal
     try:
         if path.is_file():
             with path.open("rb") as src:
@@ -365,6 +375,32 @@ def read_session(root: Path, terminal: str) -> str:
     except OSError:
         pass
     return ""
+
+
+def save_session(root: Path, terminal: str, session: str, folder: str = CLAUDE_SESSIONS) -> bool:
+    """Record the conversation a terminal is on, as read_session reads it.
+
+    Written whole, then renamed into place; False for an id or terminal that isn't one.
+    """
+    if not TERMINAL_ID.fullmatch(terminal) or not UUID.fullmatch(session):
+        return False
+    where = root / folder
+    where.mkdir(mode=0o700, parents=True, exist_ok=True)
+    temporary = where / f".{terminal}-{os.getpid()}"
+    try:
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w", encoding="ascii") as out:
+            out.write(session + "\n")
+        temporary.replace(where / terminal)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return True
+
+
+def forget_session(root: Path, terminal: str, folder: str = CLAUDE_SESSIONS) -> None:
+    """Drop a terminal's record (one left by an earlier session in the same terminal)."""
+    if TERMINAL_ID.fullmatch(terminal):
+        (root / folder / terminal).unlink(missing_ok=True)
 
 
 # --- the spool ------------------------------------------------------------------------------------

@@ -6,7 +6,9 @@
 //
 //   pane    the header Herdr draws on each pane of a tab (the layout's tab block names this mod):
 //           the agent's row on the agent's own pane, else a plain pane header (name, folder, status,
-//           split, zoom, close; on an agent Discuss moved here, close sends it back: paneClose)
+//           split, zoom, close; on an agent Discuss moved here, close sends it back: paneClose); also
+//           the header over a pane the chat face shows (props {pane, terminal, adopted: true}), without
+//           zoom
 //   chat    the row over the chat, in the slot's chat child (props {role: "chat", space})
 //   viewer  the row over the viewer: the file's name and an x (props {role: "viewer"})
 //
@@ -20,9 +22,13 @@
 //   a space with no view, or another tab than the agent's shown   → Claude Code's child (plain Herdr)
 //   the agent's tab                                               → its face: chat or terminal
 //
-// The terminal comes up by itself when the agent needs the owner (status "blocked") and when a pane is
-// added to its tab. Each space's face is kept while the window is open (on globalThis, which every
-// copy shares); after a restart every space starts on its [view] front.
+// The terminal comes up by itself when the agent needs the owner (status "blocked") and when a mod pane
+// is added to its tab (Attention's Discuss). A terminal pane split into the agent's tab, by hand or by
+// a key, keeps the face: the chat face shows it too, beside the chat under the chat's header, as a
+// layout block of that terminal (adopt). Herdr takes the block away when the terminal ends. Each
+// space's face is kept while the window is open (on globalThis, which every copy shares); after a
+// restart every space starts on its [view] front. Whatever re-lays the window (a views build, Herdr
+// pruning a block) and puts the slot back on its file's child, the face is selected again.
 // Commands (keys.json, palette, `herdr-app do space-view.<command>`): toggle, chat, terminal, close, sync.
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
@@ -34,6 +40,7 @@ export const FACE = "space-view.face";        // shared: {space, face} on screen
 export const TEAM = "space-view.team";        // shared: {thread, n}: the team button over a chat was pressed
 const CONFIG = "cos-views.json";
 const POLL_MS = 2000;                          // the views and overlays files are re-read this often (and on sync)
+const RETRY_MS = 1500;                         // a layout command that hasn't taken by then is run again
 
 // What every copy shares while the window is open.
 export function memory() {
@@ -82,15 +89,17 @@ export function node(tree, id) {
 }
 
 // What changed since the last look that brings a space's terminal up by itself: its agent went from
-// anything to blocked, or its tab gained a pane. `before` and the result: {space: {status, panes}}.
-export function noticed(list, agentList, views, before) {
+// anything to blocked, or its tab gained a mod pane (Attention's Discuss: the chat face can't show a
+// mod pane). A terminal pane doesn't: the chat face shows it (adopt). `before` and the result:
+// {space: {status, panes}}, panes counting the tab's mod panes.
+export function noticed(list, agentList, all, views, before) {
   const now = {}, up = [];
   for (const v of views) {
     const space = list.find((s) => s.name === v.space);
     const tab = space?.tabs.find((tb) => tb.name === v.tab);
     if (!tab) continue;
     const agent = agentList.find((a) => a.tab === tab.id);
-    now[v.space] = { status: agent?.status || null, panes: tab.panes || 0 };
+    now[v.space] = { status: agent?.status || null, panes: all.filter((p) => p.tab === tab.id && !p.terminal).length };
     const was = before[v.space];
     if (!was) continue;
     if (now[v.space].status === "blocked" && was.status !== "blocked") up.push(v.space);
@@ -112,6 +121,54 @@ export function paneClose(p, terms, all) {
     ? ["attention.close", undefined, "Send it back to its own tab (closing would end it)"] : null;
 }
 
+// The panes of the agent's tab the chat face shows beside the chat: its terminal panes but the agent's
+// own, in Herdr's order. [{pane, terminal}].
+export function strays(agentList, all, tab) {
+  if (!tab) return [];
+  const own = agentPane(agentList, all, tab);
+  return all.filter((p) => p.tab === tab.id && p.terminal && p.pane !== own).map((p) => ({ pane: p.pane, terminal: p.terminal }));
+}
+
+// The id of the node that shows terminal `t` beside the chat of chat child `child`.
+export const adoptedId = (child, t) => `${child}-pane-${t}`;
+
+// The layout with the chat child `child` showing `list` (strays()) beside its chat, or null when it
+// already does, or has no chat to put them beside. The chat goes in a row (`<child>-body`, which a
+// views build makes) if a build older than adoption left it alone under its header. The slot keeps
+// the child layout() says (its click): a file edit of `active` would win on screen while layout()
+// went on saying the click, and the copies would lead by the wrong one. A layout.set landing after
+// a layout.select undoes it; ask() runs the select again.
+export function adopt(tree, child, list) {
+  const chatId = `${child}-chat`, bodyId = `${child}-body`;
+  const body = node(tree, bodyId);
+  const shown = body ? body.children.slice(1).map((c) => c.id) : [];
+  const want = list.map((s) => adoptedId(child, s.terminal));
+  if (body ? shown.join("\n") === want.join("\n") : !want.length) return null;
+  const copy = JSON.parse(JSON.stringify(tree));
+  const holder = parent(copy, chatId);
+  if (!holder) return null;
+  const at = holder.children.findIndex((c) => c.id === chatId);
+  const chat = holder.children[at];
+  const blocks = list.map((s) => ({ id: adoptedId(child, s.terminal), type: "column", size: { weight: 1 }, children: [
+    { id: `${adoptedId(child, s.terminal)}-head`, type: "block", size: { px: 32 },
+      content: { mod: "space-view", props: { pane: s.pane, terminal: s.terminal, adopted: true } } },
+    { id: `${adoptedId(child, s.terminal)}-term`, type: "block", size: { weight: 1 }, content: { terminal: s.terminal } },
+  ] }));
+  if (holder.id === bodyId) holder.children = [chat, ...blocks];
+  else holder.children[at] = { id: bodyId, type: "row", size: chat.size || { weight: 1 }, children: [chat, ...blocks] };
+  return copy;
+}
+
+// The node whose children hold the node `id`.
+function parent(tree, id) {
+  for (const c of tree?.children || []) {
+    if (c.id === id) return tree;
+    const p = parent(c, id);
+    if (p) return p;
+  }
+  return null;
+}
+
 function folder(cwd) {
   if (!cwd) return "";
   const h = home();
@@ -127,12 +184,18 @@ export default class SpaceView extends View {
     const p = props() || {};
     this.role = p.pane ? "pane" : p.role === "chat" ? "chat" : "viewer";
     this.pane = p.pane || null;
+    this.adopted = Boolean(p.adopted);
     this.space = typeof p.space === "string" ? p.space : null;
     this.hovered = false;
     this.m = memory();
     if (checking()) return;
-    cx.spawn(async (cx) => { for (;;) { const c = await nextCommand(); if (this.leads()) await this.command(c, cx); cx.notify(); } });
-    cx.timer.every(POLL_MS, (cx) => { if (this.leads() || !this.m.config) this.read(cx); });
+    // The leader puts the layout right after each command and each poll, not only when Herdr draws it
+    // again: an idle copy isn't redrawn, so a face asked for, or a pane split in, would wait for the
+    // agent's next status change.
+    cx.spawn(async (cx) => { for (;;) { const c = await nextCommand(); if (this.leads()) { await this.command(c, cx); this.sync(this.at()); } cx.notify(); } });
+    cx.timer.every(POLL_MS, (cx) => {
+      if (this.leads() || !this.m.config) this.read(cx).then(() => this.sync(this.at()));
+    });
     cx.timer.after(0, (cx) => this.read(cx));
   }
 
@@ -156,7 +219,7 @@ export default class SpaceView extends View {
 
   // Whether this copy is the one on screen in the slot, which acts for all of them.
   leads() {
-    if (this.role === "viewer") return false;
+    if (this.role === "viewer" || this.adopted) return false;
     const { ids, views } = this.config();
     const active = node(layout(), ids.stack)?.active || ids.terminal;
     if (this.role === "chat") return active === views.find((v) => v.space === this.space)?.child;
@@ -193,10 +256,13 @@ export default class SpaceView extends View {
     this.m.text = text;
   }
 
-  // Run a layout command once for what it should be, until the layout says it is.
+  // Run a layout command once for what it should be, until the layout says it is (sync then forgets it,
+  // so it runs again if something later undoes it), or again after RETRY_MS if it hasn't taken: a
+  // layout.set landing after a layout.select puts the stack back on its own child.
   ask(key, want, command, args) {
-    if (this.m.asked[key] === want) return;
-    this.m.asked[key] = want;
+    const was = this.m.asked[key];
+    if (was && was.want === want && Date.now() - was.at < RETRY_MS) return;
+    this.m.asked[key] = { want, at: Date.now() };
     run(command, args);
   }
 
@@ -204,11 +270,18 @@ export default class SpaceView extends View {
   sync(at, force = false) {
     if (!force && !this.leads()) return;
     const { ids, views } = this.config();
-    const { now, up } = noticed(spaces(), agents(), views, this.m.watch);
+    const { now, up } = noticed(spaces(), agents(), panes(), views, this.m.watch);
     this.m.watch = now;
     for (const space of up) this.m.faces[space] = "terminal";
     const want = wanted(at, this.m.faces, this.m.overlays, ids);
-    const tree = layout();
+    let tree = layout();
+    if (at.view?.child) {                      // the panes split into the agent's tab, beside its chat
+      const list = strays(agents(), panes(), at.space.tabs.find((tb) => tb.name === at.view.tab));
+      const next = adopt(tree, at.view.child, list);
+      const key = `adopt:${at.view.space}`;
+      if (next) { this.ask(key, list.map((s) => s.terminal).join(" "), "layout.set", { layout: next }); tree = next; }
+      else delete this.m.asked[key];
+    }
     const active = node(tree, ids.stack)?.active || ids.terminal;
     if (active !== want.child) {
       this.ask("slot", want.child, "layout.select", { stack: ids.stack, child: want.child });
@@ -216,11 +289,11 @@ export default class SpaceView extends View {
       // Not in a zoomed tab: a pane.focus there would change what the zoom shows.
       const agent = at.home && want.child === ids.terminal && !at.tab.zoomed ? agents().find((a) => a.tab === at.tab.id) : null;
       if (agent?.pane) run("pane.focus", { pane: agent.pane });
-    } else this.m.asked.slot = active;
+    } else delete this.m.asked.slot;          // it holds: a later re-lay that moves it is put right again
     for (const id of [...views.map((v) => v.side).filter(Boolean), ids.viewer]) {
       const show = id === ids.viewer ? want.viewer : id === want.side;
       if (Boolean(node(tree, id)?.hidden) === show) this.ask(id, show, show ? "layout.show" : "layout.hide", { id });
-      else this.m.asked[id] = show;
+      else delete this.m.asked[id];
     }
     const f = at.view ? { space: at.view.space, face: at.home ? face(this.m.faces, at.view) : "terminal" } : null;
     this.share(FACE, f, f ? `${f.space}\n${f.face}` : "");
@@ -321,7 +394,7 @@ export default class SpaceView extends View {
     const shut = this.hovered ? paneClose(p, terminals(), all) : null;
     return this.bar(t)
       .on_hover((hovered, cx) => { this.hovered = hovered; cx.notify(); })
-      .on_click(() => run("pane.focus", { pane }))
+      .on_click(() => run("pane.focus", this.adopted ? { terminal: p.terminal } : { pane }))
       .child(div().flex_none().truncate().max_w(260).font_medium().text_color(p.focused ? t.foreground : t.muted).child(name))
       .when(p.zoomed, (el) => el.child(div().id(`sv-zoomed-${pane}`).flex_none().h(20).px(7).flex().items_center().rounded(6)
         .bg(t.accent + "24").text_size(11).font_medium().text_color(t.accent).cursor_pointer().tooltip("Show all panes")
@@ -332,7 +405,7 @@ export default class SpaceView extends View {
       .when(this.hovered, (el) => el
         .child(this.button(t, `sv-r-${pane}`, "split-right", "pane.split", { direction: "right", pane }))
         .child(this.button(t, `sv-d-${pane}`, "split-down", "pane.split", { direction: "down", pane }))
-        .child(this.button(t, `sv-z-${pane}`, p.zoomed ? "unzoom" : "zoom", "pane.zoom", { pane }))
+        .when(!this.adopted, (e) => e.child(this.button(t, `sv-z-${pane}`, p.zoomed ? "unzoom" : "zoom", "pane.zoom", { pane })))
         .when(Boolean(shut), (el) => el.child(this.button(t, `sv-x-${pane}`, "close", shut[0], shut[1], shut[2]))));
   }
 }

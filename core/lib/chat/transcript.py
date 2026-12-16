@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import BinaryIO, NamedTuple, cast
 
 import agent_read
-from chat.timeline import COMPACTED, COMPACTION, HUB_ROLE, HUMAN, Event, Timeline, is_hub, origin_kind
+from chat.timeline import CLEARED, COMPACTED, COMPACTION, HUB_ROLE, HUMAN, Event, Timeline, is_hub, origin_kind
 
 LINE_MAX = 8 * 1024 * 1024  # a longer row (a pasted image) is skipped, not read
 HEAD_MAX = 16 * 1024 * 1024  # how far from the start a Claude Code conversation must bind to its folder
@@ -96,7 +96,8 @@ def read(record: Record, after: str, *, limit: int, make: Make) -> Read:
         if record.app == "pi"
         else _claude(record, cursor, limit=limit, make=make)
     )
-    if given is not None and given.session != record.session:
+    cleared = bool(found.events) and found.events[0].get("text") == CLEARED  # says it already
+    if given is not None and given.session != record.session and not cleared:
         notice: Event = {"id": f"{record.session}:start", "at": "", "type": "notice", "text": NEW_SESSION}
         found = found._replace(events=[notice, *found.events])
     return found._replace(reset=found.reset or (bool(after) and cursor is None))
