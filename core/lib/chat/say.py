@@ -22,11 +22,10 @@ import attention
 import hub
 import instance
 from chat import settings
-from herdr import DRAFT_HOLD, Herdr, HerdrError
+from herdr import BLOCKED, DRAFT_HOLD, Herdr, HerdrError
 
 TEXT_MAX = 8000
 MANAGER = "manager"  # the manager's thread; every other thread is an initiative's name
-BLOCKED = "blocked"  # Herdr's status for an agent waiting on a prompt in its terminal
 SEND_TIMEOUT = DRAFT_HOLD + 15  # seconds: hc's longest hold for a draft, and time to type it in
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")  # every control character but tab and newline
 

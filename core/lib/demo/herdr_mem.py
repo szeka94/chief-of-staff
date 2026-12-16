@@ -179,6 +179,21 @@ class MemoryHerdr:
         """Read a copy of one terminal's labels."""
         return dict(self.labels.get(address, {}))
 
+    def get(self, address: str) -> dict[str, Any]:
+        """One terminal as `hc get` describes it: its labels, and its shell at its prompt."""
+        if address not in self.live:
+            raise import_module("herdr").HerdrError(f"no such terminal: {address}")
+        return {"address": address, "labels": self.labels_of(address), "pid": 1, "foreground": {"pid": 1}}
+
+    def panes(self, tab_id: str) -> list[dict[str, Any]]:
+        """One tab's panes in layout order: its terminals (the memory window has no mods)."""
+        try:
+            _, tab = self._tab(tab_id)
+        except import_module("herdr").HerdrError:
+            return []
+        return [{"pane": f"p{t['terminal']}", "terminal": t["terminal"], "mod": None, "props": {}}
+                for t in tab["terminals"]]
+
     def labeled(self, label: str = "cos=1") -> dict[str, dict[str, str]]:
         """Return live terminals carrying a label."""
         key, value = label.split("=", 1)

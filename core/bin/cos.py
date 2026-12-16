@@ -52,6 +52,7 @@ import instance  # noqa: E402
 import manager_start
 import paths
 import place
+import space_status
 import stack_space
 import views
 import watch  # noqa: E402
@@ -219,7 +220,8 @@ class Cos:
                 continue
             states = {p.name: self.state(ini, p, snap)[0] for p in ini.parts.values()}
             running = [p for p, s in states.items() if s == RUNNING]
-            space = "" if snap is None else (" · space open" if snap.space(ini.space) else "")
+            count = "" if snap is None else space_status.count(snap, ini.space)
+            space = f" · space open ({count})" if count else ""
             self.say(f"{n:<{width}}  {len(running)}/{len(states)} running"
                      + (f" ({', '.join(running)})" if running else "") + space)
         return 0
@@ -242,12 +244,9 @@ class Cos:
             if not part.in_tab and snap is not None and snap.tab(ini.space, part.tab):
                 why += f", its tab {part.tab}"
             self.say(f"  {part.name:<{width}}  {state:<8} {part.kind}, {why}")
-        if snap is not None and snap.space(ini.space):
-            ours = {p.tab for p in ini.parts.values()}         # a stack's own tab, of its part's name, too
-            others = [t.get("name") or "?" for t in snap.space(ini.space).get("tabs", [])
-                      if t.get("name") not in ours]
-            if others:
-                self.say(f"  other tabs (not parts; cos leaves them alone): {', '.join(others)}")
+        for line in space_status.read(self.herdr, self.home, ini, now=time.time,
+                                          user=paths.user_home(os.environ)).lines:
+            self.say(line)
         return 0
 
     # --- run -------------------------------------------------------------------------------

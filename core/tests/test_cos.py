@@ -56,6 +56,8 @@ class FakeHerdr:
         self.shell = set()           # tab ids whose program exited back to the tab's shell
         self.statuses = {}           # terminal → its status, over working/idle ("blocked": on a prompt)
         self.running = {}            # terminal → what its shell runs in front (hc get's foreground)
+        self.since = {}              # terminal → since when (ms) it has had its status (hc get's status_ms)
+        self.mods = {}               # tab id → its mod panes ({"mod", "props"}), after its terminals
 
     def available(self) -> bool:
         return True
@@ -132,6 +134,19 @@ class FakeHerdr:
 
     def busy(self, address):
         return self.running.get(address, "")
+
+    def get(self, address):
+        running = self.running.get(address, "")
+        return {"labels": self.labels_of(address), "pid": 1, "status_ms": self.since.get(address),
+                "foreground": {"pid": 2 if running else 1, "name": running}}
+
+    def panes(self, tab_id):
+        tab = next((t for s in self.spaces for t in s["tabs"] if t["id"] == tab_id), None)
+        if tab is None:
+            return []
+        return ([{"pane": f"p{t['terminal']}", "terminal": t["terminal"], "mod": None, "props": {}}
+                 for t in tab["terminals"]]
+                + [{"pane": f"p{tab_id}-{i}", "terminal": None, **m} for i, m in enumerate(self.mods.get(tab_id, []))])
 
     def labels_of(self, address):
         return dict(self.labels.get(address, {}))
@@ -791,12 +806,14 @@ class StatusCheckNew(StackBase):
         self.assertRegex(out, r"services\s+running")
         self.assertRegex(out, r"worker\s+running\s+command, tab worker")
         self.assertRegex(out, r"agent\s+stopped\s+agent, no tab agent")
-        self.assertIn("other tabs (not parts; cos leaves them alone): aside", out)
+        self.assertIn("  space shop · not on screen\n    tab worker\n"
+                      "      t1 claude-code · agent · idle · part worker\n"
+                      "    tab aside\n      t2 shell ? · at prompt\n", out)
         self.out.truncate(0)
         self.out.seek(0)
         self.assertEqual(self.cos.status(None), 0)
         self.assertIn("broken  1 problem(s)", self.output())
-        self.assertIn("shop    2/3 running (services, worker) · space open", self.output())
+        self.assertIn("shop    2/3 running (services, worker) · space open (2 tabs)", self.output())
 
     def test_status_shows_a_stacks_own_tab_as_its_part(self) -> None:
         self.manager_toml()
@@ -813,7 +830,7 @@ class StatusCheckNew(StackBase):
         self.assertEqual(self.cos.status("shop"), 0)
         out = self.output()
         self.assertRegex(out, r"services\s+running\s+command, its up check, its tab services")
-        self.assertIn("other tabs (not parts; cos leaves them alone): aside\n", out)
+        self.assertIn("    tab services\n      t1 shell ? · at prompt · part services\n    tab aside\n", out)
 
     def test_check(self) -> None:
         self.stack()

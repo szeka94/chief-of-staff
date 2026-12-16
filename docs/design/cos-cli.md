@@ -26,6 +26,7 @@ cos restart <i> [manager]   close <i>'s initiative manager's tab, open it again 
 cos restart --manager   the same for the manager's own tab (👑 manager); with no tab, a fresh start
 cos start --manager [--status]   a fresh manager session in the background, when none runs
 cos status [<i>]        what runs: every initiative, one line each, or one initiative part by part
+                        and pane by pane
 cos new <i> [--folder F] scaffold initiatives/<i>/ (charter, state, initiative.toml) and its space
 cos check [<i>]         validate initiative.toml (every initiative when no name)
 cos views [--build]     what each space's [view] shows; --build puts the views in Herdr (views.md)
@@ -50,6 +51,8 @@ cos spaces [--json]     which initiative each Herdr space belongs to (the window
   `--resume=<session id>`, and a first message that says it was restarted. It takes only the
   `manager` part, or `--manager`; other parts restart with `stop` and `run`. Below.
 - **`status` reads, never changes anything.** Exit 0 always; `check` is the one that fails.
+- **`status <i>` says what runs where in its spaces** (below), so an agent knows what a stop, a
+  restart or a cleanup would touch before it acts.
 - **No `cos add …` grammar.** The manager edits `initiative.toml` directly; `new` scaffolds it and
   `check` validates it.
 
@@ -201,8 +204,8 @@ by hand after a change.
   open. `core/lib/stack_space.py`. A part below an Attention item is sent home
   first (`stop` and `restart` alike), then its tab is closed.
 - **A stack's own tab is its part's.** A command part with `up` has no tab cos opens, but a stack
-  that builds its space usually names one after it (`services`): `cos status` shows it on that
-  part's line, not under "other tabs", and a wind-down's sweep leaves it while the part runs.
+  that builds its space usually names one after it (`services`): `cos status` marks that tab's
+  terminals as the part's (`· part services`), and a wind-down's sweep leaves it while the part runs.
 - A tab whose program ended is closed and opened again by `run` (it is the part's, by name).
 - Every `herdr-app` and `hc` call runs without the caller's Claude Code and Herdr markers, as
   `bin/manager` does, so an agent cos opens never thinks it is nested.
@@ -249,6 +252,46 @@ The template `core/templates/initiative.toml` is what `cos new` writes.
   would have started a second one. `stop` and `restart` send it home first rather than refuse: the
   owner asked for them, and restart reopens it in its own tab either way. When Herdr can't be asked
   whether it was moved, `run` starts nothing and says so.
+
+## What runs where: `status <i>`'s space section (2026-12-16)
+
+`cos status <i>` and the hub's `status` for one initiative end with its spaces, one line per pane,
+grouped by tab: the initiative's own space, then every other space the hub counts as its (a ticket
+run's or a worktree's, by its agents' labels or its folder: `hub.space_owners`, the rule `cos
+spaces` and the sidebar use too).
+
+```
+  space shop · on screen · tab web shown
+    viewer: docs/plan.md
+    tab im
+      t2 claude-code · initiative manager · idle 4m · session 0f3c9a2e-… · part manager
+    tab web
+      t3 shell ~/work/shop · runs node · part web
+      t4 shell ~/work/shop · at prompt
+    tab notes
+      chat
+  space ticket 42 (~/work/shop/wt/t42) · not on screen · tab 1 shown
+    tab 1
+      t6 claude-code · ticket run · needs you 2m
+  elsewhere: t5 claude-code · worker, opened by t2 · idle · in 👑 manager / review
+```
+
+- **An agent**: its harness, its role (initiative manager, worker, ticket run), its status and for
+  how long (`hc get`'s `status_ms`), and its session id when known. "needs you" is Herdr's
+  `blocked`: waiting on a prompt in its terminal, the same signal the sidebar and the chip use.
+- **A shell**: its folder and what runs in front of it (`herdr.in_front`, which `stack_space`
+  uses to keep a space open), or "at prompt".
+- **A mod**: `viewer: <file>` for the doc viewer, `chat`, `Attention`, else `mod <name>`. A space
+  with its own view (design/views.md) says what its viewer shows first.
+- `· part <name>` marks a part's tab (by name, a stack's own tab too). An agent of the initiative
+  outside these spaces (Discuss moved it) is listed last, with where it is.
+- Only terminal ids are shown: they are what `read_agent`, `close_agent` and `send` take.
+- **Read-only and bounded.** It is read in a thread given 8 s (`SPACE_TIMEOUT`): a Herdr that
+  isn't running, errors, or doesn't answer in time makes the section one line, `space: unknown (…)`,
+  and `status` still answers. `core/lib/space_status.py`.
+
+Without an initiative, each line adds a count from the window it already read:
+`space: 3 tabs, 1 needs you` (the hub), `space open (3 tabs, 1 needs you)` (`cos status`).
 
 ## `cos start --manager`
 
