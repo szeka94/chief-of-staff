@@ -2207,3 +2207,28 @@ class CosParked(SplitBase):
         self.assertEqual((im.id, im.space, im.tab), ("t2", hub.MANAGER_SPACE, "desk"))
         self.herdr.labels["t2"]["cos.initiative"] = "shop"               # as cos-mcp registers it today
         self.assertEqual(hub.discover(self.herdr, self.home).initiative_manager("shop").id, "t2")
+
+
+class Said(unittest.TestCase):
+    """The panel shows what became of an answer in plain words: no file paths, no internals."""
+
+    def test_each_outcome_in_plain_words(self) -> None:
+        cases = {
+            "answered: /h/attention/closed/shop.k-1.md. shop's initiative manager isn't running (neither shop's "
+            "initiative manager nor the manager is running): the answer waits in /h/attention/pending/1-shop.k.json, "
+            "and the first of shop's initiative manager and the manager to start gets it":
+                "Answered. shop's manager isn't running: it gets this when it starts.",
+            "dropped: /h/attention/closed/shop.k-1.md. Sent to t2 (initiative manager of shop), which relays it to t3":
+                "Dropped. Sent to shop's manager.",
+            "answered: /h/attention/closed/k-1.md. Sent to t1 (the manager)": "Answered. Sent to the manager.",
+            "/h/attention/closed/k-1.md: Granted by the owner for this exact call once, until 12:00: run it again.":
+                "Answered. Allowed, once.",
+            "answered: /h/x.md. Not sent: you are shop's initiative manager and recorded it": "Answered. Recorded.",
+            "allow: /h/x.md. Its hub sends it to t4's Claude Code as the prompt's answer":
+                "Answered. The waiting agent gets it now.",
+            "answered: /h/x.md. something new": "Answered.",
+        }
+        for text, words in cases.items():
+            with self.subTest(text=text[:40]):
+                self.assertEqual(attention.said(text), words)
+                self.assertNotIn("/h/", attention.said(text))

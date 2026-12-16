@@ -687,7 +687,7 @@ export default class Attention extends View {
         this.flash = { text: `${label}…`, error: false };
         cx.notify();
         const out = await this.cli_json(await args());
-        this.flash = { text: out.ok || "done", error: false };
+        this.flash = { text: out.said || out.ok || "done", error: false };   // said: plain words for the owner
         if (after) after(out, cx);
       } catch (e) {
         this.flash = { text: String(e?.message ?? e), error: true };
