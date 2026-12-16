@@ -1,7 +1,10 @@
 # core/tests
 
-- All: `env -u MANAGER_HOME python3 -m pytest -q core/tests` (unset `MANAGER_HOME`: some scripts
-  write into the home it names). One file: `python3 -m pytest -q core/tests/test_<x>.py`.
+- All: `python3 -m pytest -q core/tests`. One file: `python3 -m pytest -q core/tests/test_<x>.py`.
+- `conftest.py` isolates every run: `HERDR_APP_HOME`, `XDG_STATE_HOME` and `XDG_RUNTIME_DIR` point
+  into a temporary folder, the session's own variables (`MANAGER_HOME`, `CLAUDE*`, `COS_*`, `HC_*`,
+  `HERDR_*`) are dropped, and an audit hook fails a test that writes under the live ones. A test that
+  needs one of them sets it itself. `test__isolation.py` does the same for `unittest discover`.
 - `e2e.py` drives real Claude sessions and costs money: only when asked.
 - `chat_mod/` and `attention_mod/` are node harnesses for the Herdr mods (fake gpui and herdr);
   the `test_*_mod.py` files skip without `node`.
