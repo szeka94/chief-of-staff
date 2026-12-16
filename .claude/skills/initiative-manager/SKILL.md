@@ -203,7 +203,9 @@ an item doesn't get the owner's answer from the hub: it comes to you, and you re
 a worker that waits on one is waiting on you.
 
 ## Git in the home
-The home is inside the manager's git repo. Commit only paths inside it, each staged by name:
+The home is inside the manager's git repo. The hub's `journal` tool commits your records for you:
+name the files you changed with an entry in its `files`. When you commit by hand, commit only
+paths inside the home, each staged by name:
 
 ```bash
 git -C "$MANAGER_HOME" add -- <path>…
