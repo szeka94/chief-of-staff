@@ -9,6 +9,16 @@
   "hooks": {
     "SessionStart": [
       {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR/core/bin/cos-session.py\" hook --home \"$CLAUDE_PROJECT_DIR\"",
+            "timeout": 10,
+            "async": true
+          }
+        ]
+      },
+      {
         "matcher": "compact",
         "hooks": [
           {

@@ -47,7 +47,7 @@ class Relay(HubBase):
         me = self.me_or_role()
         raiser = {"raised_by": me.id, "raised_by_desc": me.describe(), "role": me.role,
                   "initiative": "" if me.role == MANAGER else me.initiative, "folder": os.getcwd(),
-                  "session": os.environ.get("CLAUDE_CODE_SESSION_ID", ""), "hub_home": str(self.inst.home),
+                  "session": self.claude_session or "", "hub_home": str(self.inst.home),
                   "opened_by": me.opened_by}
         id, _ = attention.raise_relay(attention.queue_dir(self.manager_home), params, raiser, self.pid)
         self.prompts[params["request_id"]] = {"id": id, "blocked": False, "clear": 0}

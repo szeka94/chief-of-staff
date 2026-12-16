@@ -459,6 +459,16 @@ class Cos:
 
     # --- restart ---------------------------------------------------------------------------
 
+    def live_session(self, term: str) -> str:
+        """The conversation a terminal is on now, after a /clear or /resume too.
+
+        What its Claude Code hook last recorded (at once), else its hub's label (pi's, or a hub
+        without the hook). Not this process's environment: the hub running a restart has the id its
+        session started with.
+        """
+        return (hub.read_session(instance.hub_dir(self.place), term, hub.CLAUDE_SESSIONS)
+                or self.herdr.labeled().get(term, {}).get("cos.session", ""))
+
     def restart(self, name: Optional[str], words: List[str], session: str = "", when_idle: bool = False,
                 force: bool = False) -> int:
         """Resume a manager's conversation (detach if self), or start a new standing job."""
@@ -486,7 +496,7 @@ class Cos:
                      "exit it and run `manager --resume <its session id>` there")
             return 1
         if term and term == self.place.terminal(self.me, os.environ) and not when_idle:
-            session = session or os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+            session = session or self.live_session(term) or os.environ.get("CLAUDE_CODE_SESSION_ID", "")
             if not session:
                 self.say(f"{label}: no session id (CLAUDE_CODE_SESSION_ID) to resume; nothing done")
                 return 1
@@ -505,7 +515,7 @@ class Cos:
                          f"turn. Log: {log}")
             return 0
         if term and not session:
-            session = self.herdr.labeled().get(term, {}).get("cos.session", "")
+            session = self.live_session(term)
         if term and not session:              # its hub started before it registered one
             session, why = place.session_from_proc(term, self.proc, home, self.place)
             if not session:

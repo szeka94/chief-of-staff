@@ -294,6 +294,27 @@ const SCENARIOS = {
     v.source.read("manager", asyncCx());
     await idle();
   },
+  // A slash command sent: recorded as a command notice, not the owner's words, which settles it.
+  async "say-command"(v) {
+    type(v, "/model");
+    await press(v, "chat-send");
+    world.cli = fixtureCli({ read: () => ok({ ...fixture("read-manager-after"), events: [{ id: "cmd", at: new Date().toISOString(),
+      type: "notice", kind: "command", text: "Ran /model", command: "/model" }] }) });
+    v.source.read("manager", asyncCx());
+    await idle();
+  },
+  // /clear sent: the session changes (what was waiting is "not delivered" at once), and the new
+  // conversation opens with the /clear notice, which settles it.
+  async "say-clear"(v) {
+    type(v, "Merge it");
+    await press(v, "chat-send");
+    type(v, "/clear");
+    await press(v, "chat-send");
+    world.cli = fixtureCli({ read: () => ok({ ...fixture("read-manager-reset"), events: [{ id: "clear", at: new Date().toISOString(),
+      type: "notice", kind: "command", text: "Conversation cleared", command: "/clear" }] }) });
+    v.source.read("manager", asyncCx());
+    await idle();
+  },
   // A thumbnail in an owner message: the image, large, in the same viewer beside the chat.
   async "image-view"(v) {
     world.focused = { space: "s1", tab: "t1", pane: "p1" };
