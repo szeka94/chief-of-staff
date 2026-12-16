@@ -24,7 +24,7 @@ import { v_flex, h_flex, TextareaState, Textarea, ScrollHandle } from "gpui-base
 import { props, theme, closeOverlay, checking, pickFolder, exec, window, focused, spaces, panes, shared } from "herdr";
 import { writeFile, exists } from "fs/promises";
 import { platform } from "os";
-import { COMMANDS, SUGGESTIONS, Scripted } from "./demo.js";
+import { SUGGESTIONS, Scripted } from "./demo.js";
 import { Live } from "./live.js";
 import { BLOCKS, icon, markdown, trace, teamGraph, trafficRow, kbd, pill, initiativeColor, decision, viewFile } from "./blocks.js";
 
@@ -39,6 +39,12 @@ const KEYS = [
   ["alt-v", "voice"], ["alt-t", "team"], ["ctrl-e", "traces"], ["ctrl-l", "clear"], ["ctrl-/", "keys"],
   ["escape", "escape"],
 ];
+// The composer's list of what the thread's agent can run (its commands and skills, from chat.py
+// slash): its keys are bound only inside the box while the list is open, so they win over the
+// box's own (a later binding at the same depth wins) and leave them alone otherwise.
+const PICKER = "ChatPicker";
+const PICK_KEYS = [["up", "up"], ["down", "down"], ["tab", "complete"], ["escape", "close"]];
+const PICK_SHOWN = 8;           // rows of the list shown at once
 const STATUS = { working: "working", blocked: "blocked", idle: "idle", done: "done", unknown: "unknown" };
 
 // True when `after` is `before` with one line break (and the indent after it) put in somewhere.
@@ -92,8 +98,10 @@ export default class Chat extends View {
     this.input.on("submit", (e, cx) => this.pressEnter(e, cx));
     this.input.on("change", (_e, cx) => {   // the Send button and the command list follow it
       this.typed = { before: this.typed.now, now: this.input.value(), at: Date.now() };
+      this.typing(cx);
       cx.notify();
     });
+    this.pick = { n: 0, closed: null };   // the list's highlighted row, and the text Esc closed it at
     this.input.on("paste_other", (_e, cx) => this.source.pasteImage?.(cx));   // Ctrl+V found no text: an image?
     this.images = [];           // what the composer will send with the text: {path, image} (chat.py image)
     if (checking()) return;
@@ -115,13 +123,95 @@ export default class Chat extends View {
       return;
     }
     if (own) this.input.set_value(t.before);
-    this.source.submit(own ? t.before : now, cx);
+    const text = own ? t.before : now;
+    // With the list open, Enter completes the highlighted name; on a name already complete it sends.
+    const hits = this.picks(text);
+    const c = hits?.[Math.min(this.pick.n, hits.length - 1)];
+    if (c && c.name !== text.trim()) {
+      this.complete(c);
+      cx.notify();
+      return;
+    }
+    this.source.submit(text, cx);
   }
 
-  // The shortcuts, while the keyboard is in this view. One bad chord leaves the others bound.
+  // --- the list of commands and skills ("/" in the composer) -----------------------------------------
+
+  // A box that starts holding "/" asks the source again for the list (the last one shows meanwhile);
+  // an edit moves the highlight back to the top.
+  typing(cx) {
+    const { before, now } = this.typed;
+    if (now.startsWith("/") && !before.startsWith("/")) this.source.loadSlash?.(cx);
+    if (!now.startsWith("/")) this.pick.closed = null;
+    if (now !== before) this.pick.n = 0;
+  }
+
+  // The list's rows while the box holds only "/" and a name being typed, until Esc: names that start
+  // with what was typed, then names that hold it (a plugin's skill by its own name). Null: closed.
+  picks(text = this.input.value()) {
+    const typed = /^\/(\S*)$/.exec(text);
+    if (!typed || this.source.voice || text === this.pick.closed) return null;
+    const q = typed[1].toLowerCase();
+    const starts = [], holds = [];
+    for (const c of this.source.slashList?.() || []) {
+      const name = c.name.slice(1).toLowerCase();
+      if (name.startsWith(q)) starts.push(c);
+      else if (q && name.includes(q)) holds.push(c);
+    }
+    const hits = starts.concat(holds);
+    return hits.length ? hits : null;
+  }
+
+  // The name in the box with a space after it, for an argument or Enter; the list closes. The box's
+  // text is selected and replaced, as typing would, so the cursor ends after it (set_value leaves
+  // it at the start).
+  complete(c) {
+    const text = `${c.name} `;
+    this.input.set_selected_range({ start: 0, end: this.input.value().length });
+    this.input.replace(text);
+    this.typed = { before: this.typed.now, now: this.input.value(), at: Date.now() };
+    this.pick.n = 0;
+    this.input.focus();
+  }
+
+  pickKey(name, cx) {
+    const hits = this.picks();
+    if (!hits) return;
+    const n = Math.min(this.pick.n, hits.length - 1);
+    if (name === "up") this.pick.n = (n - 1 + hits.length) % hits.length;
+    else if (name === "down") this.pick.n = (n + 1) % hits.length;
+    else if (name === "complete") this.complete(hits[n]);
+    else if (name === "close") this.pick.closed = this.input.value();
+    cx.notify();
+  }
+
+  pickList(hits, t) {
+    const n = Math.min(this.pick.n, hits.length - 1);
+    const first = Math.max(0, Math.min(n - PICK_SHOWN + 1, hits.length - PICK_SHOWN));
+    const menu = v_flex().id("chat-picker").p(4).rounded(10).border_1().border_color(t.border).bg(t.surface);
+    hits.slice(first, first + PICK_SHOWN).forEach((c, k) => {
+      const on = first + k === n;
+      menu.child(h_flex().id(`pick-${c.name}`).h(30).px(10).gap(10).items_center().rounded(6).cursor_pointer()
+        .when(on, (el) => el.bg(t.hover)).hover((st) => st.bg(t.hover))
+        .on_click((_e, cx) => { this.complete(c); cx.notify(); })
+        .child(div().flex_none().max_w(280).truncate().text_size(12.5).font_medium()
+          .text_color(on ? t.foreground : t.accent).child(c.name))
+        .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(c.about))
+        .when(c.kind === "skill", (el) => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child("skill"))));
+    });
+    const more = hits.length - PICK_SHOWN;
+    return menu.child(h_flex().px(10).pt(4).pb(2).gap(12).text_size(10.5).text_color(t.dim)
+      .child(div().flex_1().child("↑ ↓ move · Tab or Enter completes · Esc closes"))
+      .when(more > 0, (el) => el.child(div().child(`${more} more: keep typing`))));
+  }
+
+  // The shortcuts, while the keyboard is in this view, and the list's, in the box while it is open.
+  // One bad chord leaves the others bound.
   bind(cx) {
-    for (const [keystroke, name] of KEYS) {
-      try { cx.bind_keys([{ keystroke, action: `chat_${name}`, context: CONTEXT }]); } catch { /* skipped */ }
+    const keys = [...KEYS.map(([keystroke, name]) => ({ keystroke, action: `chat_${name}`, context: CONTEXT })),
+      ...PICK_KEYS.map(([keystroke, name]) => ({ keystroke, action: `chat_pick_${name}`, context: `${PICKER} > Input` }))];
+    for (const key of keys) {
+      try { cx.bind_keys([key]); } catch { /* skipped */ }
     }
   }
 
@@ -256,6 +346,7 @@ export default class Chat extends View {
       .when(!this.face, (el) => el.child(this.header(t)));   // in a view, the row over it is the header
     this.teamPressed(cx);
     for (const [, name] of KEYS) root = root.on_action(`chat_${name}`, (_e, cx) => this.action(name, cx));
+    for (const [, name] of PICK_KEYS) root = root.on_action(`chat_pick_${name}`, (_e, cx) => this.pickKey(name, cx));
     const s = this.source;
     if (s.problem || (!s.demo && s.connecting)) {
       return root.child(v_flex().flex_1().min_h(0).items_center().justify_center().px(32)
@@ -579,23 +670,13 @@ export default class Chat extends View {
   composer(t) {
     const s = this.source;
     const area = v_flex().w_full().max_w(COLUMN).gap(8);
-    const typed = this.input.value();
-    if (s.demo && !s.voice && /^\/\S*$/.test(typed)) {
-      const hits = COMMANDS.filter((c) => c.cmd.startsWith(typed.toLowerCase()));
-      if (hits.length) {
-        const menu = v_flex().p(4).rounded(10).border_1().border_color(t.border).bg(t.surface);
-        hits.forEach((c) => menu.child(h_flex().id(`cmd-${c.cmd}`).h(30).px(10).gap(10).items_center().rounded(6)
-          .cursor_pointer().hover((st) => st.bg(t.hover)).on_click((_e, cx) => { s.submit(c.cmd, cx); cx.notify(); })
-          .child(div().w(64).flex_none().text_size(12.5).font_medium().text_color(t.accent).child(c.cmd))
-          .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(c.about))));
-        area.child(menu);
-      }
-    }
+    const hits = this.picks();
+    if (hits) area.child(this.pickList(hits, t));
     if (s.note) {
       area.child(div().id("chat-note").text_size(12).text_color(s.note.error ? t.blocked : t.dim).child(s.note.text));
     }
     if (this.images.length) area.child(this.attachments(t));
-    area.child(!s.voice ? this.inputRow(t) : s.demo ? this.voiceBar(t) : this.recordingBar(t));
+    area.child(!s.voice ? this.inputRow(t, Boolean(hits)) : s.demo ? this.voiceBar(t) : this.recordingBar(t));
     if (s.demo) {
       area.child(h_flex().justify_center().gap(14).text_size(10.5).text_color(t.dim)
         .child(h_flex().gap(5).items_center().child(kbd(t, "Enter")).child("send"))
@@ -637,7 +718,7 @@ export default class Chat extends View {
     return row;
   }
 
-  inputRow(t) {
+  inputRow(t, picking) {
     const s = this.source;
     const working = s.demo && Boolean(s.working());
     const ready = Boolean(this.input.value().trim() || this.images.length) && s.canSend();
@@ -658,6 +739,7 @@ export default class Chat extends View {
         : "Read short replies aloud", (st) => s.readAloud() ? st.text_color(t.accent).bg(t.hover) : quiet(st),
         (cx) => s.toggleReadAloud(cx))))
       .child(div().flex_1().min_w(0).min_h(34).py(7).flex().items_center().cursor_text()
+        .when(picking, (el) => el.key_context(PICKER))
         .child(Textarea.new(this.input).w_full().text_size(13.5).text_color(t.foreground)))
       .child(action);
   }

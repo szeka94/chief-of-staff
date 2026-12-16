@@ -49,7 +49,7 @@ function asyncCx() {
     },
     stop_propagation() {},
     write_to_clipboard(text) { world.clipboard = text; },
-    bind_keys() { return 1; },
+    bind_keys(keys) { world.bindings.push(...keys); return 1; },
   };
   return cx;
 }
@@ -132,6 +132,7 @@ function fixtureCli(replies = {}) {
         return ok(fixture(args.includes("--after") ? `read-${thread}-after` : `read-${thread}`));
       }
       if (cmd === "say") return ok({ sent: true });
+      if (cmd === "slash") return ok(fixture(`slash-${thread}`));
       return { code: 2, stdout: "", stderr: `unknown command ${cmd}` };
     }
     if (script === "attention.py") {
@@ -173,8 +174,10 @@ async function press(view, id, times = 1) {
   await idle();
 }
 
+// Typed into the box: the text, and the cursor after it.
 function type(view, text) {
   view.input.set_value(text);
+  view.input.set_selected_range({ start: text.length, end: text.length });
 }
 
 // "Merge it", sent, and waiting past the longest the window waits for the agent to take it in.
@@ -187,7 +190,7 @@ async function lostRow(view) {
 
 // Typed as a person would: the textarea reports the change.
 function edit(view, text) {
-  view.input.set_value(text);
+  type(view, text);
   oneCall((cx) => view.input.handlers.change({}, cx));
 }
 
@@ -428,6 +431,37 @@ const SCENARIOS = {
     v.source.read("manager", asyncCx());
     await idle();
   },
+  // The composer's list: "/" opens it with the thread's commands and skills (asked of `slash`), typing
+  // filters it, the keys move and complete, Enter completes then sends, Esc closes it, a click
+  // completes, and a name it doesn't know is sent as typed.
+  async "pick-open"(v) { edit(v, "/"); await idle(); },
+  async "pick-filter"(v) { edit(v, "/"); await idle(); edit(v, "/re"); },
+  async "pick-keys"(v) {
+    edit(v, "/"); await idle();
+    for (const k of ["down", "down", "up", "down"]) oneCall((cx) => v.pickKey(k, cx));
+    world.mid = { ids: drawn(draw(v)).ids.filter((i) => i.startsWith("pick-")) };
+    oneCall((cx) => v.pickKey("complete", cx));
+    await idle();
+  },
+  async "pick-wrap"(v) { edit(v, "/"); await idle(); oneCall((cx) => v.pickKey("up", cx)); oneCall((cx) => v.pickKey("complete", cx)); },
+  async "pick-enter"(v) {
+    edit(v, "/"); await idle(); edit(v, "/cl");
+    oneCall((cx) => v.input.handlers.submit({}, cx)); await idle();
+    world.mid = { input: v.input.value(), calls: world.calls.length };
+    oneCall((cx) => v.input.handlers.submit({}, cx)); await idle();
+  },
+  async "pick-esc"(v) {
+    edit(v, "/"); await idle(); edit(v, "/r");
+    oneCall((cx) => v.pickKey("close", cx));
+    world.mid = { ids: drawn(draw(v)).ids.filter((i) => i.startsWith("pick-") || i === "chat-picker") };
+    edit(v, "/re");
+  },
+  async "pick-click"(v) { edit(v, "/"); await idle(); await press(v, "pick-/compact"); },
+  async "pick-unknown"(v) {
+    edit(v, "/"); await idle(); edit(v, "/nosuch");
+    oneCall((cx) => v.input.handlers.submit({}, cx)); await idle();
+  },
+  async "pick-stopped"(v) { await press(v, "thread-blog"); edit(v, "/"); await idle(); },
   async team() {},
   async "team-open"(v) { await press(v, "agent-text-e-2"); },
   async cards() {},
@@ -547,8 +581,8 @@ const SETUP = {
     reason: "the owner has an unfinished draft in that terminal: nothing was typed" }) } },
   "answer-action": { replies: { "attention show": { ...fixture("show-shop-12"), action: { command: "gh pr merge 7" } } } },
   "traffic-off": { replies: { traffic: { available: false, reason: "this home has no bus log", cursor: 0, messages: [] } } },
-  off: { replies: { version: { version: 1, enabled: false } } },
-  "old-cli": { replies: { version: { version: 2, enabled: true } } },
+  off: { replies: { version: { version: 2, enabled: false } } },
+  "old-cli": { replies: { version: { version: 1, enabled: true } } },
   demo: { props: { source: "demo" } },
   docked: { props: { thread: "shop" } },
   face: { props: { thread: "shop", face: true } },
@@ -592,10 +626,12 @@ console.log(JSON.stringify({
   piped: world.piped,
   runs: world.runs,
   watched: world.watched,
+  bindings: world.bindings,
   clipboard: world.clipboard ?? null,
   problem: view.source.problem,
   note: view.source.note ?? null,
   input: view.input.value(),
+  selection: view.input.selected_range(),
   rows: view.source.rows().length,
   selected: view.source.selected ?? null,
   scrolled: view.scroll.scrolled,

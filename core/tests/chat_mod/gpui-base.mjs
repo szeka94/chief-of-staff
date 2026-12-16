@@ -36,12 +36,23 @@ export const TextView = {
 export const InputState = {
   new() {
     let text = "";
+    let selection = { start: 0, end: 0 };
     const handlers = {};
     return {
       handlers,
       value: () => text,
-      set_value: (v) => { text = v; },
-      replace: (v) => { text += v; },        // typed at the end: the tests' cursor is always there
+      // As Herdr's: set_value leaves the cursor at the start; replace puts text over the selection
+      // and the cursor after it, as typing does.
+      set_value: (v) => { text = v; selection = { start: 0, end: 0 }; },
+      set_selected_range: (r) => {
+        const at = (n) => Math.max(0, Math.min(text.length, n));
+        selection = { start: at(r.start), end: at(r.end) };
+      },
+      selected_range: () => ({ ...selection }),
+      replace: (v) => {
+        text = text.slice(0, selection.start) + v + text.slice(selection.end);
+        selection = { start: selection.start + v.length, end: selection.start + v.length };
+      },
       on: (event, f) => { handlers[event] = f; },
       set_auto_grow() {},
       set_rows() {},

@@ -8,6 +8,7 @@
 //   read <thread> --json [--after C]    the thread's events since cursor C, and its open items
 //   traffic --json [--after S]          the hub's message log
 //   say <thread> --text=T --json        the owner's message, typed into that thread's terminal
+//   slash <thread> --json               what that thread's agent can run with "/": commands, skills
 // and the Attention CLI (core/bin/attention.py) for the inbox and for answering a card. Two secrets
 // in Herdr's home show the CLI it is the owner's window (core/lib/chat/owner.py): the read token goes
 // with read and traffic, which run all the time, on the CLI's stdin and never on a command line; the
@@ -19,7 +20,7 @@
 import { exec, appHome, readTextFile, watchFolder, run, checking, spaces, panes, notify } from "herdr";
 import { Voice } from "./voice.js";
 
-export const VERSION = 1;          // what this window needs of chat.py `version`, raised together
+export const VERSION = 2;          // what this window needs of chat.py `version`, raised together
 const POLL_MS = 5000;              // the shown thread is read this often while nothing watches it
 const SLOW_TICKS = 6;              // …and every this many ticks even then; threads, inbox and traffic too
 const LIMIT = 200;                 // events per read
@@ -265,6 +266,7 @@ export class Live {
     this.team = [];
     this.selected = null;       // a thread id
     this.reads = {};            // thread id → what was read of it
+    this.slash = {};            // thread id → {list, asking}: what its agent can run with "/"
     this.cardsById = {};        // item id → the card drawn for it (what was clicked stays on it)
     this.inbox = null;          // the open Attention items, from attention.py list
     this.inboxError = null;
@@ -514,6 +516,31 @@ export class Live {
 
   threads() {
     return this.list;
+  }
+
+  // What the shown thread's agent can run with "/" (chat.py slash): its commands and skills.
+  slashList() {
+    return this.slash[this.selected]?.list || [];
+  }
+
+  // Asked again each time the composer's list opens; the last answer shows meanwhile. A failure
+  // keeps it as it was: a name typed is sent as typed all the same.
+  loadSlash(cx) {
+    const id = this.selected;
+    if (!id || !this.thread()?.running) return;
+    const held = (this.slash[id] ||= { list: [], asking: false });
+    if (held.asking) return;
+    held.asking = true;
+    cx.spawn(async (cx) => {
+      try {
+        const out = await this.chat(["slash", id, "--json"]);
+        held.list = (Array.isArray(out.commands) ? out.commands : [])
+          .filter((c) => typeof c?.name === "string" && /^\/\S+$/.test(c.name))
+          .map((c) => ({ name: c.name, about: String(c.about ?? ""), kind: c.kind === "skill" ? "skill" : "command" }));
+      } catch { /* kept */ }
+      held.asking = false;
+      cx.notify();
+    });
   }
 
   select(id, cx) {
