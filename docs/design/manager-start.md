@@ -52,7 +52,11 @@ and why).
 
 `core/herdr/manager-chip/`, a block at the right end of the top bar: `attention.py install-layout`
 puts the tab bar and the chip in a row, in the bar's place, once; `attention.py install-mod` links
-the mod. Both run on every `manager`.
+the mod. Both run on every `manager`. The same mod with props `{part: "sidebar"}` is the
+**Manager** block at the top of the sidebar (`manager-block`, over the Initiatives:
+[attention.md](attention.md), "The sidebar"), with the same faces drawn as a row of the sidebar,
+and in a folded sidebar the crown and a dot (a click shows the manager, or starts it when it has
+gone).
 
 | The manager | The chip shows | A click |
 |---|---|---|

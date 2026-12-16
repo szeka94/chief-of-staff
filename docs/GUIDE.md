@@ -59,8 +59,9 @@ The [Herdr](https://herdr.dev) GUI is required; `/install` installs it with Herd
 installer (macOS on Apple silicon, or Linux).
 - **`manager`** (or the Manager launcher) opens the window on the 👑 manager space, starting the
   manager there if it isn't running (`cos start --manager`), and only brings it to the front if it
-  is. In the window, the **manager chip** at the right end of the top bar shows the manager's
-  status; when it has gone, it offers **Start manager** (a fresh session that picks up from its
+  is. In the window, the **manager chip** at the right end of the top bar, and the **Manager**
+  block at the top of the sidebar, show the manager's status; when it has gone, they offer
+  **Start manager** (a fresh session that picks up from its
   records). It never starts one by itself. `manager <claude
   args>` runs it in the current terminal instead (`manager -c`, `manager -p "…"`).
 - **Two tools drive it:** `herdr-app do …` for the window (make a space or a tab, select, rename,
@@ -447,7 +448,8 @@ for a small or dormant one. A no is recorded in the charter, and the manager cov
 **The rule: starting an initiative starts its initiative manager as the first tab** of the
 initiative's space. Workers it opens come after it, started in the initiative's own folder. A
 ticket run may instead have a space of its own, on its worktree: it is still the initiative's
-(section 14 says how the hub knows), and Herdr's sidebar nests it under the initiative's space.
+(section 14 says how the hub knows), and the sidebar's Initiatives list nests it under the
+initiative's space.
 
 **Its home is the initiative's folder**, `initiatives/<i>/`, the one that already holds
 `charter.md` and `state.md`. An initiative without an initiative manager is the same folder
@@ -770,14 +772,15 @@ a question. **Attention** is one list of them, in Herdr. The design record is
 
 ```
 ┌ sidebar ─────────────────┬ your tab ──────────────┬ Attention  2 of 3  ‹ › × ┐
-│ Spaces                   │                        │ approve · shop · 2h      │
-│ ● Attention 3            │  the initiative        │ Pricing page: ship the   │
-│  ● shop               ⌄  │  manager you are       │ new tiers?               │
-│   approve Ship tiers? 2h │  talking to            │ [Ship it] [Wait a week]  │
-│   error   Crashes     5m │                        │ Submit · End · Drop      │
-│  ● blog               ⌄  │                        ├──────────────────────────┤
-│   question Publish?   1h │                        │ the agent that raised    │
-│ Agents                   │                        │ it, while you Discuss    │
+│ Manager                  │                        │ approve · shop · 2h      │
+│  👑 manager      working │  the initiative        │ Pricing page: ship the   │
+│ Initiatives              │  manager you are       │ new tiers?               │
+│  ■ shop        needs you │  talking to            │ [Ship it] [Wait a week]  │
+│  ■ blog                  │                        │ Submit · End · Drop      │
+│ ● Attention 3            │                        ├──────────────────────────┤
+│  ● shop               ⌄  │                        │ the agent that raised    │
+│   approve Ship tiers? 2h │                        │ it, while you Discuss    │
+│   error   Crashes     5m │                        │                          │
 └──────────────────────────┴────────────────────────┴──────────────────────────┘
 ```
 
@@ -787,12 +790,16 @@ a question. **Attention** is one list of them, in Herdr. The design record is
   to show, a Markdown body. The hub checks it, refuses what is wrong (saying why), writes
   `attention/<initiative>.<key>.md` and records who raised it, where, and its session. The same key
   again updates the item. An agent never writes the file itself.
+- **An agent stopped at a dialog in its terminal raises one by itself**: a question, or a
+  permission prompt nothing relays, for a minute. Its hub raises "<agent> is waiting on you in its
+  terminal" with what the screen shows; Discuss puts the terminal below it, and the item goes once
+  the agent moves on. The window has no Agents list: this is how you hear an agent is stuck.
 - **A decision an initiative manager sends you is an item too**, made by the `attention_decisions`
   source from the log message (or its outbox entry in mailbox mode), once. Its answer goes back
   to that initiative manager.
 - **You see it** always, in the `attention` layout (`python3 core/bin/attention.py install-layout
   --switch` makes it from Herdr's main, once; `layout.switch main` goes back): a section of the
-  sidebar between Spaces and Agents, "Attention" and how many are open, red while any are, with
+  sidebar under the Initiatives, "Attention" and how many are open, red while any are, with
   the items grouped by initiative (in its space's sidebar colour; a click on a group folds it),
   each row its kind, title and age. It shows every item, in every space.
 - **A click on an item opens it beside what you are doing**: a split right of the focused pane, in

@@ -110,6 +110,11 @@ class HubBase:
         self.prompts: Dict[str, dict] = {}       # request id -> {id: the item, blocked, clear}
         self.verdict: Callable[[str, str], None] = lambda request_id, behavior: None
         self.swept = False
+        # an agent stopped at a dialog nothing relays (relay.py waiting_pass): since when (monotonic
+        # s, None: not blocked), its item, passes clear since, when it last looked, and whether the
+        # owner already closed this spell's item
+        self.waiting: dict = {"since": None, "id": "", "clear": 0, "looked": None, "closed": False,
+                              "swept": False}
         self.left: set = set()        # pending answers for an initiative manager that runs: its own
         try:                          # which prompts are relayed: none unless the session is on the channel
             self.relay = attention.relay_rules(self.manager_home) if channel else []
@@ -176,6 +181,10 @@ class HubBase:
             return hub.discover(self.herdr, self.manager_home)
         except HerdrError as exc:
             raise Refused(f"Herdr: {exc}") from None
+
+    def me_or_role(self) -> Agent:
+        """This session as an agent; AttentionTools has it, before this in the Hub's bases."""
+        raise NotImplementedError
 
     def whoami(self, d: Directory) -> Agent:
         found = d.get(self.me) if self.me else None

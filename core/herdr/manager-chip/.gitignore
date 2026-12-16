@@ -1,0 +1,3 @@
+# Herdr writes these into every mod folder it loads (this one is linked from ~/.config/herdr-app/mods)
+jsconfig.json
+*.d.ts

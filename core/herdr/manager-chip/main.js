@@ -1,5 +1,8 @@
 // The manager chip: the right end of the top bar (the `attention` layout's `manager-chip` block,
-// core/bin/attention.py install-layout; docs/design/manager-start.md).
+// core/bin/attention.py install-layout; docs/design/manager-start.md). With props {part: "sidebar"}
+// it is the Manager block at the top of the sidebar (`manager-block`), over the Initiatives: the
+// manager stands apart from the initiatives' spaces, which leave its space out. Same faces, drawn as a
+// row of the sidebar; folded to a rail, the crown and a dot.
 //
 //   the manager runs     "👑 manager" and its status (working, idle, needs you); a click shows its tab
 //   it has gone a while  Start manager: `cos start --manager` (core/lib/manager_start.py), a fresh
@@ -16,7 +19,7 @@
 // it), or by this mod's link.
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { exec, agents, terminals, run, appHome, readTextFile, theme, checking } from "herdr";
+import { exec, agents, terminals, run, appHome, readTextFile, theme, checking, props, layout } from "herdr";
 
 const NAME = "manager-chip";             // this mod's folder in mods/
 const SPACE = "👑 manager";               // where cos starts the manager (core/lib/hub.py MANAGER_SPACE)
@@ -25,6 +28,16 @@ export const TICK_MS = 2000;              // Herdr read, and cos asked while no 
 export const GRACE_MS = 10000;            // gone this long before Start manager shows
 export const START_MS = 120000;           // a start that shows no manager by then has failed
 const WORDS = { working: "working", blocked: "needs you", done: "idle", idle: "idle" };
+const RAIL = 160;                         // px: a sidebar narrower is a rail (Herdr's own threshold)
+
+function sidebarWidth(node = layout()) {
+  if (node?.id === "sidebar") return node.size?.px;
+  for (const child of node?.children ?? []) {
+    const found = sidebarWidth(child);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
 
 // The manager's agent as Herdr lists it: in its tab, or a live terminal its hub labelled.
 export function managerAgent(list = agents(), terms = terminals()) {
@@ -77,6 +90,7 @@ async function chipHome() {
 
 export default class ManagerChip extends View {
   init(_props, cx) {
+    this.part = props()?.part === "sidebar" ? "sidebar" : "bar";
     this.goneSince = null;        // when the manager was first seen gone (Date.now ms)
     this.clicked = null;          // when Start was clicked, until a manager shows or a failure is told
     this.cli = null;              // the last `cos start --manager --status`
@@ -153,9 +167,67 @@ export default class ManagerChip extends View {
     cx.notify();
   }
 
+  // The Manager block: a heading and one row, as the sidebar's lists draw theirs.
+  sidebar(t, f) {
+    const width = sidebarWidth();
+    const narrow = typeof width === "number" && width < RAIL;
+    const color = f.kind === "alive"
+      ? (f.status === "working" ? t.working : f.status === "blocked" ? t.blocked : t.idle) : t.dim;
+    const show = () => f.kind === "alive" && run("agent.focus", { terminal: f.terminal });
+    const words = {
+      alive: WORDS[f.status] || f.status || "",
+      waiting: "…",
+      starting: "starting…",
+      failed: "not started",
+      unknown: "?",
+    }[f.kind] ?? "";
+    const tip = f.kind === "alive" ? "Show the manager's tab" : f.kind === "starting" ? (f.line || "Starting a fresh manager session")
+      : f.kind === "failed" ? (f.why || "The start failed") : f.kind === "unknown" ? f.why : "";
+    const block = (el) => div().id(`${NAME}-block`).size_full().flex().flex_col().bg(t.chrome).text_size(13).child(el);
+    const button = (id, label, tip, action, c) => div().id(id).h(22).px(7).flex_none().flex().items_center()
+      .rounded(6).text_size(12).text_color(c).cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(tip)
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .on_click((_e, cx) => action(cx)).child(label);
+    if (narrow) {
+      const cell = h_flex().id(`${NAME}-show`).relative().w(32).h(26).rounded(6).items_center().justify_center()
+        .hover((s) => s.bg(t.hover)).cursor_pointer()
+        .tooltip(f.kind === "start" ? "Start manager" : `Manager: ${words}`)
+        .on_click((_e, cx) => (f.kind === "start" || f.kind === "failed") ? this.start(cx) : show())
+        .child(div().text_size(14).child("👑"))
+        .child(div().absolute().top(3).right(3).size(6).rounded_full().bg(f.kind === "start" ? t.accent : color));
+      return block(h_flex().mt(6).justify_center().child(cell));
+    }
+    const heading = h_flex().h(30).flex_none().mx(8).px(8).items_center().text_size(11.5).font_medium()
+      .text_color(t.dim).child("Manager");
+    let row;
+    if (f.kind === "start") {
+      row = h_flex().gap(9).items_center().child(div().w(15).flex_none().child("👑"))
+        .child(button(`${NAME}-start`, "Start manager",
+          "No manager runs: start a fresh one in its space (it picks up from its records)", (cx) => this.start(cx), t.accent));
+    } else {
+      row = h_flex().id(`${NAME}-show`).h(30).flex_1().min_w(0).gap(9).items_center()
+        .child(div().w(15).flex_none().child("👑"))
+        .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child("manager"))
+        .when(f.kind === "alive", (el) => el.child(div().flex_none().size(7).rounded_full().bg(color)))
+        .child(div().flex_none().text_size(11.5).text_color(f.kind === "failed" || f.status === "blocked" ? t.blocked : t.dim)
+          .child(words))
+        .when(f.kind === "failed", (el) => el
+          .child(button(`${NAME}-retry`, "Retry", "Start a fresh manager again", (cx) => this.start(cx), t.accent))
+          .when(Boolean(f.log), (el) => el.child(button(`${NAME}-log`, "Log", `Open ${f.log}`,
+            () => { exec("xdg-open", [f.log]).catch(() => {}); }, t.dim))));
+    }
+    return block(div().flex().flex_col()
+      .child(heading)
+      .child(h_flex().id(`${NAME}-row`).mx(8).px(8).h(30).rounded(7).items_center()
+        .when(f.kind === "alive", (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click(show))
+        .when(Boolean(tip), (el) => el.tooltip(tip))
+        .child(row)));
+  }
+
   render(_cx) {
     const t = theme();
     const f = this.face();
+    if (this.part === "sidebar") return this.sidebar(t, f);
     const chip = h_flex().id(NAME).size_full().pt(8).px(10).gap(6).items_center().justify_end().bg(t.chrome)
       .text_size(12).text_color(t.muted);
     const button = (id, label, tip, action, color) => div().id(id).h(24).px(8).flex_none().flex().items_center()

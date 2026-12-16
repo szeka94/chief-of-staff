@@ -29,6 +29,7 @@ cos status [<i>]        what runs: every initiative, one line each, or one initi
 cos new <i> [--folder F] scaffold initiatives/<i>/ (charter, state, initiative.toml) and its space
 cos check [<i>]         validate initiative.toml (every initiative when no name)
 cos views [--build]     what each space's [view] shows; --build puts the views in Herdr (views.md)
+cos spaces [--json]     which initiative each Herdr space belongs to (the window's Initiatives list)
 ```
 
 - **Words** after the name are part names or profile names, mixed freely: `cos run shop`,
@@ -409,7 +410,7 @@ channel, or typed through Herdr.
 ### Which initiative a space is
 
 A ticket run may have a space of its own, named after its ticket and opened on its git worktree,
-which Herdr's sidebar nests under the main checkout's space. Its name then says nothing about its
+which the window's Initiatives list nests under the initiative's own space. Its name then says nothing about its
 initiative, and an agent a loop started carries no `cos.initiative` label, so `discover` places
 the space by where it is (`hub.Folders`):
 
@@ -425,6 +426,10 @@ the space by where it is (`hub.Folders`):
    in a subfolder of it); or whose common dir is the common dir of the checkout the initiative's
    folder is (that folder being the top of a checkout, possibly a linked worktree itself). When
    folders overlap, the deepest wins.
+
+`cos spaces` places every space the same way (`hub.space_owners`), with an agent's
+`cos.initiative` label in it before its folder, and says whether it is the initiative's own: the
+window's Initiatives list nests the others under it (attention.md, "The sidebar").
 
 An agent placed by folder is a ticket agent of that initiative (or what its labels say), never its
 initiative manager. Git runs at most once per folder in one `discover`, with a 5 s timeout and no

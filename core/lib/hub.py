@@ -288,6 +288,46 @@ class Folders:
         return ""
 
 
+def own_spaces(home: Path, inis: dict[str, ini_lib.Initiative] | None = None) -> dict[str, str]:
+    """Map each initiative's own space's name to the initiative.
+
+    The space is `space` in initiative.toml, or the initiative's name for an initiative manager
+    with no initiative.toml.
+    """
+    inis = initiatives(home) if inis is None else inis
+    by_space = {ini.space: name for name, ini in inis.items()}
+    for name in instance.initiative_managers(home):
+        if name not in inis:
+            by_space.setdefault(name, name)
+    return by_space
+
+
+def space_owners(herdr: Herdr, home: Path, git: Callable[[Path], GitInfo] = git_info) -> list[dict]:
+    """List every space in Herdr's order with the initiative it belongs to, as discover() places agents.
+
+    Each is {id, name, initiative, own}; `own`: it is that initiative's own space. Else an agent's
+    `cos.initiative` label in it, else its folder (an initiative's folder or repo, or a worktree of
+    one) says whose it is: a ticket run's space, or another one opened for that initiative. The
+    manager's space, and a space nobody's, have initiative "".
+    """
+    snap = herdr.snapshot()
+    registered = herdr.labeled()
+    inis = initiatives(home)
+    by_space = own_spaces(home, inis)
+    folders = Folders({name: [ini.folder, *ini.repos] for name, ini in inis.items()}, git)
+    out = []
+    for space in snap.spaces:
+        name = space.get("name") or ""
+        ini, own = by_space.get(name, ""), name in by_space
+        if not ini and name != MANAGER_SPACE:
+            labels = [registered.get(t.get("terminal") or "", {}) for tab in space.get("tabs", [])
+                      for t in snap.live_terminals(tab)]
+            ini = next((lab["cos.initiative"] for lab in labels if lab.get("cos.initiative")), "") \
+                or folders.initiative(snap.folders(space))
+        out.append({"id": space.get("id") or "", "name": name, "initiative": ini, "own": own})
+    return out
+
+
 def discover(herdr, home: Path, git: Callable[[Path], GitInfo] = git_info) -> Directory:
     """The live agents: the registry's labels where an agent has the hub, its place where not. An
     agent Discuss moved below an Attention item is placed by the home on its labels (its space's and
@@ -295,10 +335,7 @@ def discover(herdr, home: Path, git: Callable[[Path], GitInfo] = git_info) -> Di
     snap = herdr.snapshot()
     registered = herdr.labeled()
     inis = initiatives(home)
-    by_space = {ini.space: name for name, ini in inis.items()}
-    for name in instance.initiative_managers(home):           # no initiative.toml: its space is its name
-        if name not in inis:
-            by_space.setdefault(name, name)
+    by_space = own_spaces(home, inis)
     im_tab = {name: ini.parts[ini_lib.MANAGER].tab for name, ini in inis.items() if ini_lib.MANAGER in ini.parts}
     folders = Folders({name: [ini.folder] + ini.repos for name, ini in inis.items()}, git)
     found: List[Agent] = []

@@ -101,7 +101,8 @@ const MANAGER = { space_name: "👑 manager", tab_name: "manager", address: "t1"
 
 async function begin(setup = {}) {
   Object.assign(world, { agents: [], terminals: [], files: {}, link: "/cos/core/herdr/manager-chip\n",
-    runs: [], execs: [], cli: cos({ status: { state: "down", failed: false } }) }, setup);
+    runs: [], execs: [], cli: cos({ status: { state: "down", failed: false } }), props: {},
+    layout: { id: "root", children: [{ id: "sidebar", size: { px: 268 } }] } }, setup);
   const chip = new ManagerChip();
   chip.init({}, asyncCx());
   await idle();
@@ -172,6 +173,26 @@ const SCENARIOS = {
     const chip = await begin({ files: { "/herdr/cos-home": "/srv/ann-manager\n" } });
     await tick(chip);
     return { cos: world.execs.filter((e) => e[0] === "python3").map((e) => e[1])[0] };
+  },
+  async "sidebar-alive"() {      // the Manager block at the top of the sidebar
+    const chip = await begin({ agents: [{ ...MANAGER, status: "blocked" }], props: { part: "sidebar" } });
+    const shown = seen(chip);
+    await press(chip, "manager-chip-row");
+    return { ...shown, runs: world.runs };
+  },
+  async "sidebar-start"() {
+    const chip = await begin({ props: { part: "sidebar" } });
+    await tick(chip, GRACE_MS);
+    const shown = seen(chip);
+    await press(chip, "manager-chip-start");
+    return { ...shown, starts: starts() };
+  },
+  async "sidebar-rail"() {       // the sidebar folded: the crown, a click shows the manager
+    const chip = await begin({ agents: [MANAGER], props: { part: "sidebar" },
+      layout: { id: "root", children: [{ id: "sidebar", size: { px: 44 } }] } });
+    const shown = seen(chip);
+    await press(chip, "manager-chip-show");
+    return { ...shown, runs: world.runs };
   },
   async unlinked() {             // neither a pointer nor a link to a chief-of-staff home
     const chip = await begin({ link: "/somewhere/else\n" });

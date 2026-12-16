@@ -200,7 +200,7 @@ class Server:
                     self._dispatch_messages()
             except Exception as exc:  # one bad message must not end the delivery
                 print(f"cos-mcp: delivering: {exc}", file=sys.stderr)
-            if self.hub.channel:
+            if self.hub.channel or self.hub.me:     # a dialog nothing relays: on the channel or not
                 try:
                     with self.hub.lock:
                         self.hub.relay_pass()
@@ -267,7 +267,7 @@ class Server:
             elif worker is not None:
                 with self.signal_delivery:
                     pass  # Finish saving a written batch without waiting for a source poll.
-            if self.hub.channel:
+            if self.hub.channel or self.hub.me:
                 try:
                     with self.hub.lock:
                         self.hub.withdraw_all("Its session ended before it was answered.")

@@ -68,8 +68,8 @@ git remote add origin <your-private-repo> && git push -u origin main
 ```
 
 It asks three questions and sets itself up. From then on `manager` opens the window with the
-manager in it; if the manager ever stops, the chip at the right end of the top bar starts a fresh
-one. Everything else, including what it keeps track of and
+manager in it; if the manager ever stops, the chip at the right end of the top bar (or the Manager
+block at the top of the sidebar) starts a fresh one. Everything else, including what it keeps track of and
 how it changes itself when you tell it how you work: [docs/GUIDE.md](docs/GUIDE.md).
 
 ## Try the demo

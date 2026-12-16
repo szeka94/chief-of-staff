@@ -1,6 +1,6 @@
-// A stand-in for Herdr's "herdr" module, for the manager chip: the agents and terminals Herdr would
-// list, and a cos the harness answers for (world.cli). Every call resolves on a later turn, as
-// Herdr's do.
+// A stand-in for Herdr's "herdr" module, for the manager chip and the Initiatives list (sidebar.mjs):
+// the agents, terminals and spaces Herdr would list, the block's props, the layout, and a cos the
+// harness answers for (world.cli). Every call resolves on a later turn, as Herdr's do.
 
 export const world = {
   agents: [],
@@ -10,6 +10,11 @@ export const world = {
   runs: [],                                        // run(command, args)
   execs: [],                                       // every exec: [command, ...args]
   cli: () => ({ code: 1, stdout: "", stderr: "no cos" }),
+  props: {},                                       // the block's props
+  layout: { id: "root", children: [{ id: "sidebar", size: { px: 268 } }] },
+  spaces: [],
+  shared: {},                                      // shared(key)
+  overlays: [],                                    // openOverlay(spec)
 };
 
 const later = (value) => new Promise((resolve) => setTimeout(() => resolve(value), 0));
@@ -28,3 +33,10 @@ export const appHome = () => "/herdr";
 export const readTextFile = (path) => later(world.files[path] ?? null);
 export const theme = () => new Proxy({}, { get: (_t, key) => (key === "then" ? undefined : "#808080") });
 export const checking = () => false;
+export const props = () => world.props;
+export const layout = () => world.layout;
+export const spaces = () => world.spaces;
+export const shared = (key) => world.shared[key];
+export const layoutOptions = () => ({});
+export const openOverlay = (spec) => { world.overlays.push(spec); return "o1"; };
+export const window = () => ({ platform: "linux", fullscreen: false });
