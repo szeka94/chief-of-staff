@@ -6,7 +6,7 @@ decisions behind them. The guide (section 18) says how an owner switches it on.
 ## Status
 
 Built, off by default. The switch, the `show` tool, the chat CLI (`version`, `threads`, `dock`, `read`,
-`traffic`, `say`, `voice`, `install-mod`) and the window are in the code, and this file says what they do.
+`traffic`, `say`, `slash`, `voice`, `install-mod`) and the window are in the code, and this file says what they do.
 The window is tested under Node stand-ins for Herdr, including one end-to-end test that runs the
 real CLI over real session records (see "Verifying it"). In a real Herdr it has been opened only in
 the demo's own window, with chat switched on in the demo home: the thread list, a thread read from
@@ -164,11 +164,11 @@ checks those rules. Commands marked *token* refuse, or return less, without thei
 
 ### `version`
 
-`python3 core/bin/chat.py version --json` gives `{"version": 1, "enabled": true, "voice": {"enabled":
+`python3 core/bin/chat.py version --json` gives `{"version": 2, "enabled": true, "voice": {"enabled":
 false, "send": false}}` (`enabled` is `false` with chat off; a `[chat] enabled` that is not a boolean
 is an error). The window shows a microphone only when `voice.enabled` is true, so an older CLI
 without `voice` means no microphone, not an error. The window checks
-`version` against its own and stops with one sentence when they differ.
+`version` against its own and stops with one sentence when they differ. Version 2 added `slash`.
 
 With chat off, `threads` answers `{"enabled": false, "threads": [], "team": []}` without asking
 Herdr, `traffic` is unavailable with that reason, and `read`, `say` and `install-mod --check` say
@@ -304,6 +304,32 @@ read as an option. It:
 - never sends keys and never answers a terminal dialog;
 - takes its target from this home's hub directory, never from the caller beyond the thread id.
 
+### `slash`
+
+`slash <thread> --json` gives `{"thread", "app", "source", "commands": [{"name", "about", "kind"}]}`:
+what that thread's agent can run with a slash command, for the composer's list. `kind` is
+`command` (the harness's own) or `skill`. A thread that isn't running has `"source": "none"` and no
+commands. No token: of the session record it reads only the skill list, never the conversation.
+
+- **Skills.** Claude Code writes the skills it gave a session into the record as `skill_listing`
+  rows: the first one whole, later ones adding (a skill made mid-session), and a whole one again
+  after a compaction. The last whole list and what was added after it are the skills
+  (`"source": "session"`). That list already counts every plugin that is on, from the owner's,
+  the project's or the launcher's settings, and the skills of the account, so nothing here works
+  out which plugins are enabled. A record without one (a session that hasn't had a turn yet) and a
+  pi session give the skills in the folders the harness reads (`"source": "folders"`): the agent's
+  folder's `.claude/skills`, the home's for an initiative manager (it is started with
+  `--add-dir <home>`), and the owner's `~/.claude/skills` (for pi only with `[pi] user_skills`,
+  as the stand-in passes them). The description is the skill's own, on one line, cut at 200
+  characters. Claude Code runs a skill as `/<name>` (a plugin's as `/<plugin>:<name>`), pi as
+  `/skill:<name>`. The agent's own skills come first, then the plugins', each by name.
+- **Commands.** A fixed list for each harness, of the commands that do their work without a dialog
+  in the terminal, since the window never answers one: `/clear`, `/compact`, `/model`, `/context`,
+  `/cost`, `/btw` and `/add-dir` for Claude Code; `/new`, `/compact`, `/model`, `/thinking`, `/name`,
+  `/session` and `/reload` for pi. Any other command still runs when typed: the list only offers.
+- It costs one pass over the record that parses only the lines holding `"skill_listing"` (about
+  30 ms on a 40 MB record), so it keeps no cache: the window asks each time its list opens.
+
 ### `voice`
 
 A Herdr mod can't use a microphone or a speaker, so the CLI does both (`core/lib/chat/voice.py`):
@@ -406,7 +432,7 @@ props.
 The live view has the thread list (Manager and the initiative managers, each with status and open
 count), the timeline, the tool trace built from `step` and `step_result`, `hub_in` and `hub_out` as
 message cards, the blocks, Attention cards with the item's buttons, the composer (which calls `say`
-once and never retries), the team rail, the inbox rail (clicking an item opens its thread) and the
+once and never retries, and offers the agent's commands and skills on "/"), the team rail, the inbox rail (clicking an item opens its thread) and the
 traffic rail (hidden with its reason when unavailable).
 
 - **Cards.** An option is answered through `attention.py show`, then `attention.py answer <id>
@@ -425,6 +451,22 @@ traffic rail (hidden with its reason when unavailable).
   initial filled in, a sent one its recipient's in outline. A `send` the hub refused is drawn as
   "not sent: the hub refused it" (or "denied"); the blocks of a refused `show` leave the reply for a
   failed step in its trace.
+- **Commands and skills.** When the box holds only "/" and a name being typed, a list opens over it:
+  the thread's commands and skills from `slash`, with what each does. The window asks `slash`
+  again each time the box starts with "/", showing the last answer meanwhile (and nothing for a
+  thread that isn't running). Typing filters it: names that start with what was typed, then names
+  that hold it, so `/pdf` finds a plugin's `/acme-tools:pdf`. Up and Down move the highlight (it
+  wraps), Tab or Enter completes the name with a space after it, Enter on a complete name sends
+  it, Esc closes the list until the text changes, and a click completes. Eight rows show at once,
+  with how many more there are. Those four keys are bound only inside the box while the list is
+  open (context `ChatPicker > Input`, over the box's own bindings), so the box keeps them
+  otherwise. Sent, a command is typed into the agent's terminal like any message (`say`), and the
+  record turns it into the quiet command notice; a name the list doesn't know is sent as typed.
+  The demo offers its own commands the same way. Tried in a scratch window (a home with its own
+  `[machine]` key, so its own Herdr, core and hub) on a throwaway Claude Code session: the list
+  opened on "/" from the session's folders before its first turn and from its record after,
+  Down moved the highlight past the box's own binding, Esc closed it, Tab and Enter completed with
+  the cursor after the name, and Enter sent a trial skill, which ran and showed as "Ran /<name>".
 - **Files.** A file block offers **Copy path** and **Open folder** (its folder, never the file), so a
   click never runs a file an agent named.
 - **Refresh.** The window watches the read's `folder` and the Attention queue's folder. A change
@@ -477,7 +519,7 @@ without opening a window. Nothing here starts an agent or touches a live Herdr w
   absent with chat off and present with it on (`core/tests/golden/chat.json`), and every command
   file is listed by `chat.py --help`. `git diff --stat <base> -- core/tests/golden/hub-tools.json`
   prints nothing. `python3 core/bin/chat.py --home <a home with [chat] enabled = true> version --json`
-  prints `{"version": 1, "enabled": true, "voice": {"enabled": false, "send": false}}`.
+  prints `{"version": 2, "enabled": true, "voice": {"enabled": false, "send": false}}`.
 - **Read side** (`threads`, `read`, `traffic`): `T core/tests/test_chat_read.py
   core/tests/test_chat_threads.py`. The reader runs over a Claude Code record and a pi record in
   `core/tests/chat_read/` and the events match the expected JSON there (the Claude Code record
@@ -521,7 +563,7 @@ without opening a window. Nothing here starts an agent or touches a live Herdr w
   discards it, errors show in the note, and read-aloud reads only a reply that came after it was
   turned on; with it off there is no microphone and no `voice` call.
 - **Docs**: `python3 core/bin/chat.py --help` lists every command this file describes (`version`,
-  `threads`, `read`, `traffic`, `say`, `voice`, `install-mod`).
+  `threads`, `read`, `traffic`, `say`, `slash`, `voice`, `install-mod`).
 - **Integration**: `T core/tests/test_chat_e2e.py` builds a fixture home (chat on, a manager on
   Claude Code and shop's initiative manager on pi, with the records above, two Attention items and a
   bus log) and a stand-in `hc` and `herdr-app` that only answer from a file and log every call. The

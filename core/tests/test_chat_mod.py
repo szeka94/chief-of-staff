@@ -325,6 +325,58 @@ class Window(unittest.TestCase):
         folded = self.scenario("cards-fold")  # a second click folds each again
         self.assertEqual(folded["texts"], out["texts"])
 
+    def picks(self, out: dict) -> list[str]:
+        return [i.removeprefix("pick-") for i in out["ids"] if i.startswith("pick-")]
+
+    def test_slash_opens_the_threads_commands_and_skills_asked_of_the_cli(self) -> None:
+        out = self.scenario("pick-open")
+        self.assertIn(chat("slash", "manager", "--json"), out["calls"])
+        self.assertEqual(
+            self.picks(out),
+            ["/clear", "/compact", "/model", "/records", "/route-work", "/signals", "/acme-tools:release-notes"],
+        )
+        self.assertIn("How the manager keeps its records", out["texts"])
+        self.assertNotIn("no slash", out["texts"])  # not a command: dropped
+        self.assertIn("↑ ↓ move · Tab or Enter completes · Esc closes", out["texts"])
+        # its keys are bound in the box only while the list is open, over the box's own
+        picker = [b for b in out["bindings"] if b["action"].startswith("chat_pick_")]
+        self.assertEqual(
+            {(b["keystroke"], b["action"], b["context"]) for b in picker},
+            {(k, f"chat_pick_{a}", "ChatPicker > Input") for k, a in
+             (("up", "up"), ("down", "down"), ("tab", "complete"), ("escape", "close"))},
+        )
+        stopped = self.scenario("pick-stopped")  # a thread that isn't running isn't asked, and has no list
+        self.assertFalse([c for c in stopped["calls"] if "slash" in c])
+        self.assertEqual(self.picks(stopped), [])
+
+    def test_typing_filters_names_that_start_with_it_then_names_that_hold_it(self) -> None:
+        self.assertEqual(self.picks(self.scenario("pick-filter")), ["/records", "/acme-tools:release-notes"])
+
+    def test_the_keys_move_and_complete_and_the_list_wraps(self) -> None:
+        out = self.scenario("pick-keys")  # down, down, up, down: the third; Tab completes it
+        self.assertEqual(out["input"], "/model ")
+        self.assertEqual(out["selection"], {"start": 7, "end": 7})  # the cursor after it, for an argument
+        self.assertEqual(self.picks(out), [])  # completed: the list closes
+        self.assertEqual(self.scenario("pick-wrap")["input"], "/acme-tools:release-notes ")  # up from the top
+        self.assertEqual(self.scenario("pick-click")["input"], "/compact ")
+
+    def test_enter_completes_first_and_then_sends(self) -> None:
+        out = self.scenario("pick-enter")
+        self.assertEqual(out["mid"]["input"], "/clear ")
+        said = [c for c in out["calls"] if c[3:4] == ["say"]]
+        self.assertEqual(said, [chat("say", "manager", "--text=/clear", "--json", "--panel-token=tok")])
+        self.assertEqual(out["input"], "")
+
+    def test_escape_closes_the_list_until_the_text_changes(self) -> None:
+        out = self.scenario("pick-esc")
+        self.assertEqual(out["mid"]["ids"], [])
+        self.assertEqual(self.picks(out), ["/records", "/acme-tools:release-notes"])
+
+    def test_a_name_the_list_does_not_know_is_sent_as_typed(self) -> None:
+        out = self.scenario("pick-unknown")
+        self.assertEqual(self.picks(out), [])
+        self.assertIn(chat("say", "manager", "--text=/nosuch", "--json", "--panel-token=tok"), out["calls"])
+
     def test_harness_notices_are_quiet_lines_never_the_owners(self) -> None:
         out = self.scenario("notices")
         self.assert_drawn(
@@ -651,7 +703,7 @@ class Window(unittest.TestCase):
             "off": "Chat is off in /srv/cos-home: set [chat] enabled = true in its manager.toml.",
             "no-home": "No chief-of-staff home is linked to this Herdr: "
             "run core/bin/chat.py install-mod in your manager home.",
-            "old-cli": "This window and /srv/cos-home are different releases (window v1, CLI v2): pull /srv/cos-home, "
+            "old-cli": "This window and /srv/cos-home are different releases (window v2, CLI v1): pull /srv/cos-home, "
             "then reload the mod.",
         }
         for scenario, sentence in cases.items():

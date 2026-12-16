@@ -17,6 +17,7 @@ export const world = {
   overlays: [],
   closed: [],
   watched: [],
+  bindings: [],       // what the mod asked cx.bind_keys for
   visible: true,
   focused: null,      // focused() and panes(): the shown tab and its panes, when a scenario sets them
   panes: [],
