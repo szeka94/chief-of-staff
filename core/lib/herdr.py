@@ -41,6 +41,9 @@ def clean_env(extra: dict[str, str] | None = None, *, at: Place | None = None) -
     return env
 
 
+CALL_TIMEOUT = 30  # seconds an hc or herdr-app command may take
+DRAFT_HOLD = 60    # the longest hc holds a send for a person's draft, after their last key (terminal.send)
+
 class HerdrError(Exception):
     pass
 
@@ -101,10 +104,10 @@ class Herdr:
     def available(self) -> bool:
         return bool(shutil.which("herdr-app") and shutil.which("hc"))
 
-    def _call(self, *args: str) -> dict:
+    def _call(self, *args: str, timeout: float = CALL_TIMEOUT) -> dict:
         try:
             proc = subprocess.run(
-                list(args), capture_output=True, text=True, timeout=30, env=clean_env(at=self.place), check=False,
+                list(args), capture_output=True, text=True, timeout=timeout, env=clean_env(at=self.place), check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise HerdrError(f"{' '.join(args[:3])}: {exc}") from None
@@ -179,9 +182,14 @@ class Herdr:
             raise HerdrError(f"herdr-app shot: {proc.stderr.strip() or proc.stdout.strip()}")
         return proc.stdout.strip().splitlines()[-1] if proc.stdout.strip() else path
 
-    def send(self, address: str, text: str) -> dict:
-        """Paste `text` into the terminal and press Enter (hc waits for a person's unfinished draft)."""
-        return self._call("hc", "send", address, text, "--json")
+    def send(self, address: str, text: str, *, timeout: float = CALL_TIMEOUT) -> dict:
+        """Paste `text` into the terminal and press Enter.
+
+        hc holds it while a person has an unsent draft there, until they send or clear it, and at
+        most DRAFT_HOLD seconds after their last key; then it goes in after the draft. A send that
+        must outlast that hold gives a longer `timeout`.
+        """
+        return self._call("hc", "send", address, text, "--json", timeout=timeout)
 
     def keys(self, address: str, *keys: str) -> dict:
         return self._call("hc", "keys", address, *keys, "--json")

@@ -71,6 +71,11 @@ function loose(text) {
   return String(text).replace(/\s+/g, " ").trim();
 }
 
+// `say` may take over a minute: hc holds a send while someone has unsent text in that terminal, at
+// most a minute after their last key (chat/say.py SEND_TIMEOUT, 75 s, is how long the CLI waits).
+// An agent at work takes it in at once. A send still going after HELD_MS is being held, and says so.
+const SAY_TIMEOUT_MS = 90000;
+const HELD_MS = 5000;
 const SETTLE_SLACK_MS = 5000;      // an owner message recorded this soon before a sent one was sent may still be it
 
 // What an owner message says and shows: its words without image paths or tags, and its images
@@ -269,6 +274,7 @@ export class Live {
     this.trafficReason = "";
     this.note = null;           // the composer's {text, error}: a refused message's reason
     this.sending = false;
+    this.attempt = null;        // the send in flight, while `say` runs
     this.mic = new Voice(this);  // the microphone and read-aloud, when [chat] voice is on
     this.ticks = 0;
   }
@@ -321,12 +327,12 @@ export class Live {
 
   // --- the CLIs ------------------------------------------------------------------------------------
 
-  async call(cli, args) {
-    return parsed(await exec("python3", [cli, ...args], { timeout: 60000 }));
+  async call(cli, args, timeout = 60000) {
+    return parsed(await exec("python3", [cli, ...args], { timeout }));
   }
 
-  chat(args) {
-    return this.call(`${this.home}/core/bin/chat.py`, ["--home", this.home, ...args]);
+  chat(args, timeout) {
+    return this.call(`${this.home}/core/bin/chat.py`, ["--home", this.home, ...args], timeout);
   }
 
   // A file in this thread's viewer, beside the chat (blocks.js viewFile): chat.py view --overlay. A failure is a toast.
@@ -654,10 +660,19 @@ export class Live {
     if ((!text && !images.length) || !th || !this.canSend()) return;
     this.sending = true;
     this.note = { text: `Sending to ${th.title}…`, error: false };
+    const attempt = {};
+    this.attempt = attempt;
+    // Still going: hc is holding it for someone's unsent text in that terminal (not the agent being busy).
+    cx.timer.after(HELD_MS, (cx) => {
+      if (this.attempt !== attempt) return;
+      this.note = { text: `Held: there is unsent text in ${th.title}'s terminal (someone typing there). Yours goes in `
+        + "once it is sent or cleared, within a minute.", error: false };
+      cx.notify();
+    });
     cx.spawn(async (cx) => {
       try {
         const out = await this.chat(await this.withToken(["say", th.id, `--text=${text}`,
-          ...images.map((img) => `--image=${img.path}`), "--json"]));
+          ...images.map((img) => `--image=${img.path}`), "--json"]), SAY_TIMEOUT_MS);
         if (out.sent !== true) throw new Error(out.reason || "it wasn't sent");
         onSent();
         this.readOf(th.id).timeline.sent(text, images);
@@ -669,6 +684,7 @@ export class Live {
         this.note = { text: `Not sent: ${why(e)}`, error: true };
       } finally {
         this.sending = false;
+        this.attempt = null;
         cx.notify();
       }
     });

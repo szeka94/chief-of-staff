@@ -11,6 +11,7 @@ export const world = {
   props: {},
   files: {},
   calls: [],
+  timeouts: [],       // [command, timeout] of every CLI call the window makes
   piped: [],          // the file each `sh … < file` call gave its program as stdin
   runs: [],
   overlays: [],
@@ -28,7 +29,7 @@ const later = (value) => new Promise((resolve) => setTimeout(() => resolve(value
 // stdin. It is recorded as the program's own call, with the file in `piped`; no other script runs.
 const STDIN_FROM = 'exec "$@" < "$0"';
 
-export function exec(cmd, args = []) {
+export function exec(cmd, args = [], options = {}) {
   let program = cmd, argv = args, stdin = null;
   if (cmd === "sh") {
     if (args[0] !== "-c" || args[1] !== STDIN_FROM || args.length < 4) throw new Error(`unexpected sh call: ${JSON.stringify(args)}`);
@@ -50,6 +51,7 @@ export function exec(cmd, args = []) {
   }
   const [script, ...rest] = argv;
   world.calls.push([script.split("/").pop(), ...rest]);
+  world.timeouts.push([rest[2] ?? rest[0], options.timeout ?? null]);
   if (stdin !== null) world.piped.push(stdin);
   if (world.real) {
     const r = spawnSync(cmd, args, { encoding: "utf8" });

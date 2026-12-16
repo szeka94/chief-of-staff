@@ -50,6 +50,8 @@ class FakeHerdr:
         self.sent = []               # (terminal, text) for every send()
         self.labels = {}             # terminal → its labels (the hub's registry)
         self.blocked = set()         # terminals whose agent waits on a dialog: send() fails
+        self.held = set()            # terminals where a person's draft holds send() past its timeout
+        self.send_timeouts = []      # the timeout each send() was given
         self.cwd = {}                # terminal → its working folder (hc ls reports it)
         self.shell = set()           # tab ids whose program exited back to the tab's shell
         self.statuses = {}           # terminal → its status, over working/idle ("blocked": on a prompt)
@@ -110,10 +112,13 @@ class FakeHerdr:
         self.keyed.append((address, keys))
         return {"ok": True}
 
-    def send(self, address, text):
+    def send(self, address, text, *, timeout=30):
         if address in self.blocked:
             raise HerdrError(f"hc send {address}: blocked")
+        if address in self.held:          # a person's draft there outlasts the caller's timeout
+            raise HerdrError(f"hc send {address}: Command '['hc', 'send']' timed out after {timeout} seconds")
         self.sent.append((address, text))
+        self.send_timeouts.append(timeout)
         return {"ok": True}
 
     def label(self, address, labels):

@@ -291,8 +291,16 @@ read as an option. It:
   terminal is waiting on a prompt (Herdr's `blocked`), so the text can never land in a dialog;
 - strips control characters, keeping newlines and tabs, and trims the text; a text that starts
   with `-` goes in after one space, so `hc` can't read it as an option;
-- on a Herdr refusal (a dialog is open, or the owner has an unfinished draft in that terminal)
-  does not retry or queue: it reports the reason, and the window tells the owner;
+- goes in whether the agent is idle or at work: Claude Code takes text typed mid-turn in, so a
+  busy agent never fails a send;
+- waits while someone has unsent text in that terminal: `hc send` holds the text until they send
+  or clear it, at most a minute after their last key, then types it in after it. `say` gives hc
+  75 s for that (`SEND_TIMEOUT`, past hc's 60 s hold; every other Herdr call gets 30 s) and the
+  window gives `say` 90 s, so the hold never turns into a failure;
+- on a Herdr refusal does not retry or queue: it reports the reason, and the window tells the
+  owner. Each cause has its own: a dialog that opened before the text went in ("answer it there,
+  then send again"), someone still typing there past the hold ("send or clear it there, then send
+  again"), or hc's own words for anything else;
 - never sends keys and never answers a terminal dialog;
 - takes its target from this home's hub directory, never from the caller beyond the thread id.
 
@@ -433,6 +441,7 @@ traffic rail (hidden with its reason when unavailable).
 | Thread not running | "not running: start it from its space" |
 | Thread `blocked` | "waiting on a prompt in its terminal", with an **Open terminal** button that runs `tab.select` on its `tab_id` and does nothing else |
 | Docked | its thread only, and **Open terminal** in the header whenever the thread runs |
+| `say` still going after 5 s | "Held: there is unsent text in <thread>'s terminal (someone typing there)…": hc is holding it, not failing; it goes in within a minute |
 | `say` refused | The reason, and the draft stays in the composer |
 | No readable record | "Running, but its conversation can't be read: no transcript was found." |
 | Traffic unavailable | The traffic rail is hidden, with its reason |
