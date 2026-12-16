@@ -200,7 +200,9 @@ ticket agents your loop starts, message you through the hub (`<channel source="c
 sender="<id>">`, or typed in starting `[cos hub]`); answer with `send` to that id. A ticket agent
 reaches only you, so what the manager must hear from it goes up through you. A worker that `raise`s
 an item doesn't get the owner's answer from the hub: it comes to you, and you relay it (above), so
-a worker that waits on one is waiting on you.
+a worker that waits on one is waiting on you. A worker whose work changes a process (how something
+ships, releases or deploys) updates every skill and doc that describes it in the same PR: name them
+in its brief, and check them before you merge.
 
 ## Git in the home
 The home is inside the manager's git repo. The hub's `journal` tool commits your records for you:

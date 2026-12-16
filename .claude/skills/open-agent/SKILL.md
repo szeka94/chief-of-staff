@@ -19,7 +19,9 @@ From `core/templates/brief.md`. `<topic>` is short and lowercase (`checkout`, `p
 also the tab's name. Write it for the owner too: plain words, outcomes first. When the agent is to
 look into something (an issue, a failure, a question), "How it ships" says: research first, then a
 report from `core/templates/report.md` in the initiative's `reports/`, and the Answer section sent
-back to you.
+back to you. When the work changes a process (how something ships, releases or deploys), "How it
+ships" lists every skill and doc that describes it: all of them change in the same pull request,
+not only the one the task named.
 
 ## 3. Open the tab
 
