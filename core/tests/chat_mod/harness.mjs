@@ -315,6 +315,20 @@ const SCENARIOS = {
     v.source.read("manager", asyncCx());
     await idle();
   },
+  // A send hc holds for someone's unsent text in the terminal: after HELD_MS it says so, then it
+  // goes in and waits for the agent like any other.
+  async "say-held"(v) {
+    let release;
+    world.cli = fixtureCli({ say: () => new Promise((resolve) => { release = () => resolve(ok({ sent: true })); }) });
+    type(v, "Merge it");
+    await press(v, "chat-send");
+    world.mid = { note: v.source.note?.text ?? null, before: true };
+    await tick();
+    world.mid = { note: v.source.note?.text ?? null, error: v.source.note?.error ?? null,
+      texts: drawn(draw(v)).texts };
+    release();
+    await idle();
+  },
   // A thumbnail in an owner message: the image, large, in the same viewer beside the chat.
   async "image-view"(v) {
     world.focused = { space: "s1", tab: "t1", pane: "p1" };
@@ -586,5 +600,6 @@ console.log(JSON.stringify({
   selected: view.source.selected ?? null,
   scrolled: view.scroll.scrolled,
   mid: world.mid ?? null,
+  timeouts: world.timeouts,
   errors,
 }));

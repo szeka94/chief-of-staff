@@ -517,6 +517,22 @@ class Window(unittest.TestCase):
         self.assertEqual(sum(i.startswith("msg-p-") for i in out["ids"]), 1)   # the waiting row became the recorded one
         self.assertNotIn("waiting for the agent", " ".join(out["texts"]))
 
+    def test_a_send_held_for_unsent_text_in_the_terminal_says_so_then_waits_for_the_agent(self) -> None:
+        out = self.scenario("say-held")
+        held = out["mid"]["note"]
+        self.assertTrue(held.startswith("Held: there is unsent text in Manager's terminal"), held)
+        self.assertIn(held, out["mid"]["texts"])
+        self.assertFalse(out["mid"]["error"])                       # not a failure: it is on its way
+        self.assertIsNone(out["note"])                              # sent: the note is gone
+        self.assertTrue([x for x in out["texts"] if x.endswith("waiting for the agent")])
+        self.assertEqual(out["input"], "")
+
+    def test_say_outlasts_hcs_hold_for_a_draft_and_other_calls_keep_their_minute(self) -> None:
+        out = self.scenario("say")
+        waits = dict(out["timeouts"])
+        self.assertEqual(waits["say"], 90000)                       # past chat/say.py SEND_TIMEOUT (75 s)
+        self.assertEqual(waits["threads"], 60000)
+
     def test_a_refused_message_keeps_the_draft_and_says_why(self) -> None:
         out = self.scenario("say-refused")
         self.assertEqual(len(out["calls"]), 1)
