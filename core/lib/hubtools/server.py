@@ -125,6 +125,9 @@ class Server:
         elif not log_only and self.hub.role == INITIATIVE_MANAGER:
             text += (" A message with a record file from the manager is that initiative_inbox entry (the "
                      "signal skips what was delivered here).")
+        if self.hub.manages:
+            text += (" To show the owner a file or a mod in Herdr, or arrange and close what you opened, use the "
+                     "herdr_ tools (herdr_space first), not herdr-app from the shell: they act in your own space only.")
         if self.hub_signals:
             text += (" Your signal watch runs in the hub: handle messages from signals (kind signals) as "
                      "wakes; do not start or re-arm signals.py --wait.")

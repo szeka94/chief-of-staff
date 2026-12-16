@@ -1,0 +1,236 @@
+"""The managers' own-space Herdr tools (core/lib/hubtools/space_tools.py): every id is looked up in
+the caller's own space, nothing makes a space, a terminal is never closed, and nothing takes the
+screen while another space is shown."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from test_cos_mcp import Base, cos_mcp
+
+TOOLS = ["herdr_space", "herdr_open", "herdr_arrange", "herdr_close", "herdr_shot"]
+
+
+class PaneHerdr:
+    """Adds panes, the shown space and tab, splits and closes to the test hub's stand-in."""
+
+    def __init__(self, herdr) -> None:
+        self.herdr = herdr
+        self.mods: dict[str, list[dict]] = {}     # tab id → its mod panes
+        self.n = 0
+        self.shots: list[str] = []
+        herdr.panes = self.panes
+        herdr.shot = self.shot
+        plain = herdr.do
+
+        def do(command, args):
+            if command == "pane.split":
+                self.n += 1
+                tab = self.tab_of(args["pane"])
+                pane = {"pane": f"pm{self.n}", "terminal": None, "mod": args["mod"], "props": args["props"]}
+                self.mods.setdefault(tab, []).append(pane)
+                herdr.calls.append((command, args))
+                return {"pane": pane["pane"]}
+            if command == "pane.close":
+                for panes in self.mods.values():
+                    panes[:] = [p for p in panes if p["pane"] != args["pane"]]
+                herdr.calls.append((command, args))
+                return {"ok": True}
+            if command == "tab.new" and args.get("mod"):
+                out = plain(command, args)
+                space = next(s for s in herdr.spaces if s["id"] == args["space"])
+                tab = space["tabs"][-1]
+                tab["terminals"] = []
+                self.n += 1
+                self.mods[tab["id"]] = [{"pane": f"pm{self.n}", "terminal": None, "mod": args["mod"],
+                                         "props": args["props"]}]
+                return out
+            return plain(command, args)
+
+        herdr.do = do
+
+    def tab_of(self, pane: str) -> str:
+        for space in self.herdr.spaces:
+            for tab in space["tabs"]:
+                if any(p["pane"] == pane for p in self.panes(tab["id"])):
+                    return tab["id"]
+        raise AssertionError(f"no pane {pane}")
+
+    def panes(self, tab_id: str) -> list[dict]:
+        tab = next((t for s in self.herdr.spaces for t in s["tabs"] if t["id"] == tab_id), None)
+        if tab is None:
+            return []
+        terms = [{"pane": f"p-{t['terminal']}", "terminal": t["terminal"], "mod": None, "props": {}}
+                 for t in tab["terminals"]]
+        return terms + self.mods.get(tab_id, [])
+
+    def shot(self, path: str) -> str:
+        Path(path).write_bytes(b"png")
+        self.shots.append(path)
+        return path
+
+    def show(self, space: str) -> None:
+        for s in self.herdr.spaces:
+            s["active"] = s["name"] == space
+
+
+class SpaceTools(Base):
+    def setUp(self) -> None:
+        super().setUp()
+        self.window = PaneHerdr(self.herdr)
+        self.window.show("shop")
+        self.im = self.hub(self.shop, "t2")
+        self.manager = self.hub(self.home, "t1")
+        self.file = Path(self.tmp.name) / "plan.md"
+        self.file.write_text("# plan\n", encoding="utf-8")
+
+    def commands(self) -> list[str]:
+        return [c for c, _ in self.herdr.calls]
+
+    def test_only_the_managers_have_them(self) -> None:
+        for session in (self.im, self.manager):
+            names = [t["name"] for t in session.tools()]
+            self.assertEqual([n for n in names if n.startswith("herdr_")], TOOLS)
+            for tool in session.tools():
+                if tool["name"] in TOOLS:
+                    self.assertIn("own space", tool["description"])
+                    self.assertNotIn("space", tool["inputSchema"]["properties"])
+                    self.assertFalse(tool["inputSchema"]["additionalProperties"])
+        worker = self.hub(self.shop, "t3", agent=True, opened_by="t2")
+        self.assertFalse([t for t in worker.tools() if t["name"] in TOOLS])
+
+    def test_the_read_shows_only_its_own_space(self) -> None:
+        seen = json.loads(self.im.call("herdr_space", {}))
+        self.assertEqual(seen["space"], "shop")
+        self.assertTrue(seen["on_screen"])
+        self.assertEqual([t["name"] for t in seen["tabs"]], ["im", "review", "web"])
+        self.assertTrue(seen["tabs"][0]["yours"])
+        self.assertEqual(seen["tabs"][0]["panes"][0]["terminal"], "t2")
+        self.assertTrue(seen["tabs"][0]["panes"][0]["you"])
+        self.assertNotIn("t1", json.dumps(seen))
+        self.assertFalse(json.loads(self.manager.call("herdr_space", {}))["on_screen"])
+
+    def test_another_spaces_tab_or_pane_is_refused(self) -> None:
+        manager_tab = self.tab_id("manager")
+        for name, args in (("herdr_close", {"tab": manager_tab}), ("herdr_close", {"pane": "p-t1"}),
+                           ("herdr_arrange", {"action": "select", "tab": manager_tab}),
+                           ("herdr_arrange", {"action": "zoom", "pane": "p-t5"}),
+                           ("herdr_arrange", {"action": "rename", "tab": manager_tab, "name": "x"})):
+            with self.assertRaisesRegex(cos_mcp.Refused, "in your space \\(shop\\)"):
+                self.im.call(name, args)
+        self.assertEqual(self.herdr.calls, [])
+
+    def test_a_space_argument_is_not_taken_and_no_space_is_made(self) -> None:
+        with self.assertRaisesRegex(TypeError, "space"):     # the server answers "bad arguments"
+            self.im.call("herdr_open", {"path": str(self.file), "where": "new_tab", "space": "sp-blog"})
+        self.im.call("herdr_open", {"path": str(self.file), "where": "new_tab"})
+        self.assertNotIn("space.new", self.commands())
+        command, args = self.herdr.calls[-1]
+        self.assertEqual((command, args["space"], args["name"], args["mod"]), ("tab.new", "sp-shop", "plan.md", "doc"))
+        self.assertEqual(args["props"], {"path": str(self.file.resolve())})
+        self.assertTrue(args["focus"])
+
+    def test_a_new_tab_off_screen_does_not_take_the_screen(self) -> None:
+        said = self.manager.call("herdr_open", {"path": str(self.file), "where": "new_tab"})
+        self.assertFalse(self.herdr.calls[-1][1]["focus"])
+        self.assertIn("isn't on screen", said)
+        self.assertEqual(self.herdr.calls[-1][1]["space"], f"sp-{cos_mcp.hub.MANAGER_SPACE}")
+
+    def test_here_splits_beside_its_own_terminal_and_replace_swaps_the_viewer(self) -> None:
+        self.im.call("herdr_open", {"path": str(self.file)})
+        self.assertEqual(self.herdr.calls[-1], ("pane.split", {"direction": "right", "pane": "p-t2", "mod": "doc",
+                                                               "props": {"path": str(self.file.resolve())}}))
+        other = Path(self.tmp.name) / "b.pdf"
+        other.write_bytes(b"%PDF")
+        self.im.call("herdr_open", {"path": str(other), "where": "replace"})
+        self.assertEqual(self.commands()[-2:], ["pane.close", "pane.split"])
+        viewers = [p for p in self.window.panes(self.tab_id("im")) if p["mod"] == "doc"]
+        self.assertEqual([p["props"]["path"] for p in viewers], [str(other.resolve())])
+
+    def test_beside_the_chat_when_the_tab_has_one(self) -> None:
+        self.window.mods[self.tab_id("im")] = [{"pane": "pc", "terminal": None, "mod": "chat",
+                                                "props": {"thread": "shop"}}]
+        self.im.call("herdr_open", {"path": str(self.file)})
+        self.assertEqual(self.herdr.calls[-1][1]["pane"], "pc")
+
+    def test_bad_files_and_mods_are_refused(self) -> None:
+        for args, why in (({"path": str(Path(self.tmp.name) / "gone.md")}, "no file"),
+                          ({"mod": "files"}, "no mod"),
+                          ({"mod": "doc"}, "needs a path"),
+                          ({"mod": "attention", "where": "new_tab"}, "never a tab"),
+                          ({"mod": "chat"}, "chat is off")):
+            with self.assertRaisesRegex(cos_mcp.Refused, why):
+                self.im.call("herdr_open", args)
+        secret = Path(self.tmp.name) / "cos-panel-token"
+        secret.write_text("x", encoding="utf-8")
+        with self.assertRaisesRegex(cos_mcp.Refused, "secret"):
+            self.im.call("herdr_open", {"path": str(secret)})
+        self.assertEqual(self.herdr.calls, [])
+
+    def test_its_own_chat_only(self) -> None:
+        with (self.home / "manager.toml").open("a", encoding="utf-8") as config:
+            config.write("[chat]\nenabled = true\n")
+        self.im.call("herdr_open", {"mod": "chat"})
+        self.assertEqual(self.herdr.calls[-1][1]["props"], {"thread": "shop"})
+        with self.assertRaisesRegex(cos_mcp.Refused, "open in your tab already"):
+            self.im.call("herdr_open", {"mod": "chat"})
+
+    def test_a_terminal_is_never_closed(self) -> None:
+        for args in ({"tab": self.tab_id("review")}, {"tab": self.tab_id("im")}, {"pane": "p-t2"},
+                     {"pane": "p-t3"}):
+            with self.assertRaisesRegex(cos_mcp.Refused, "terminal"):
+                self.im.call("herdr_close", args)
+        self.assertEqual(self.herdr.calls, [])
+
+    def test_what_it_opened_closes(self) -> None:
+        self.im.call("herdr_open", {"path": str(self.file), "where": "new_tab", "name": "plan"})
+        tab = next(t["id"] for s in self.herdr.spaces for t in s["tabs"] if t["name"] == "plan")
+        self.assertIn("closed", self.im.call("herdr_close", {"tab": tab}))
+        self.assertEqual(self.herdr.calls[-1], ("tab.close", {"id": tab, "confirmed": True}))
+        said = self.im.call("herdr_open", {"path": str(self.file)})
+        pane = said.split("(pane ")[1].rstrip(")")
+        self.im.call("herdr_close", {"pane": pane})
+        self.assertEqual(self.herdr.calls[-1], ("pane.close", {"pane": pane}))
+
+    def test_the_chat_is_the_owners_to_close(self) -> None:
+        self.window.mods[self.tab_id("im")] = [{"pane": "pc", "terminal": None, "mod": "chat", "props": {}}]
+        with self.assertRaisesRegex(cos_mcp.Refused, "owner's chat"):
+            self.im.call("herdr_close", {"pane": "pc"})
+
+    def test_select_only_while_its_space_is_on_screen(self) -> None:
+        self.im.call("herdr_arrange", {"action": "select", "tab": self.tab_id("review")})
+        self.assertEqual(self.herdr.calls[-1], ("tab.select", {"id": self.tab_id("review")}))
+        with self.assertRaisesRegex(cos_mcp.Refused, "isn't on screen"):
+            self.manager.call("herdr_arrange", {"action": "select", "tab": self.tab_id("manager")})
+
+    def test_rename_only_a_tab_without_a_terminal_and_never_to_a_taken_name(self) -> None:
+        with self.assertRaisesRegex(cos_mcp.Refused, "terminal"):
+            self.im.call("herdr_arrange", {"action": "rename", "tab": self.tab_id("review"), "name": "x"})
+        self.im.call("herdr_open", {"path": str(self.file), "where": "new_tab", "name": "plan"})
+        tab = next(t["id"] for s in self.herdr.spaces for t in s["tabs"] if t["name"] == "plan")
+        for name, why in (("im", "already has a tab"), ("chat", "docked chat")):
+            with self.assertRaisesRegex(cos_mcp.Refused, why):
+                self.im.call("herdr_arrange", {"action": "rename", "tab": tab, "name": name})
+        self.im.call("herdr_arrange", {"action": "rename", "tab": tab, "name": "the plan"})
+        self.assertEqual(self.herdr.calls[-1], ("tab.rename", {"id": tab, "name": "the plan"}))
+
+    def test_zoom_any_pane_of_its_own(self) -> None:
+        self.im.call("herdr_arrange", {"action": "zoom", "pane": "p-t3"})
+        self.assertEqual(self.herdr.calls[-1], ("pane.zoom", {"pane": "p-t3"}))
+
+    def test_a_screenshot_only_while_on_screen(self) -> None:
+        said = self.im.call("herdr_shot", {})
+        self.assertEqual(len(self.window.shots), 1)
+        self.assertIn(self.window.shots[0], said)
+        with self.assertRaisesRegex(cos_mcp.Refused, "isn't on screen"):
+            self.manager.call("herdr_shot", {})
+        self.assertEqual(len(self.window.shots), 1)
+
+    def test_a_session_outside_herdr_is_refused(self) -> None:
+        lost = self.hub(self.shop, "t99")
+        with self.assertRaisesRegex(cos_mcp.Refused, "isn't in any space"):
+            lost.call("herdr_space", {})
+        nobody = self.hub(self.shop, "")
+        with self.assertRaisesRegex(cos_mcp.Refused, "HC_TERMINAL_ID"):
+            nobody.call("herdr_space", {})

@@ -22,6 +22,7 @@ CHANGED: list[str] = [
     "read_messages", "resolve",  # B7 (bus), H6 and H7 (read_messages in both), H8 (read_messages in log)
     "check",  # H8 (absent in log)
     "stop", "ready_to_stop",  # L1 (opt-in)
+    "herdr_space", "herdr_open", "herdr_arrange", "herdr_close", "herdr_shot",  # own-space Herdr tools (managers)
 ]
 
 
