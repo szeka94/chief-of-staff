@@ -11,6 +11,9 @@ what's new. Each signal says how long it may wait.
 The watch wakes you when the first one is due, and flushes **everything** waiting with it. While
 it's quiet it costs nothing.
 
+When the hub's instructions say it delivers or queues signals from the bus, `BUS.md` beside this
+file replaces the watch steps below.
+
 ## Arm it
 
 If the hub's instructions say it is watching signals, treat messages from `signals` (kind `signals`) as wakes and skip arming and re-arming below.

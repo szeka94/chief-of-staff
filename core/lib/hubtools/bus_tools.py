@@ -123,6 +123,7 @@ def bus_instructions(session: _Session, *, mailbox: bool = True) -> str:
     records = "waiting work and mailbox entries" if mailbox else "waiting work"
     return (
         f" {delivery}Use read_messages for {records}, and resolve for owned events. "
+        "signals lists your sources' health and what waits without taking it; signals(flush) takes it. "
         "Do not start or re-arm signals.py --wait."
     )
 
