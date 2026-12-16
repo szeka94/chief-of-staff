@@ -26,6 +26,8 @@ that has one is someone's installed manager). How the system works: [GUIDE.md](G
 - `core/tests/e2e.py` is the end-to-end test: it runs the setup and talks to the manager in real
   Claude sessions. It costs a few dollars and takes minutes: run it only when asked.
 - `DEBUG=1 ./bin/manager` rehearses the setup in a throwaway sandbox outside your HOME.
+- To see what agents and Herdr did at run time: [DEBUGGING.md](DEBUGGING.md) (`cos logs`). `core/herdr/`,
+  `core/lib/` and `core/tests/` each have a short `CLAUDE.md` with their tests and docs.
 
 ## The quality bar
 
