@@ -643,9 +643,9 @@ agents are listed: the shells and servers in a space (`term`, `services`) are no
 | `read_agent` | the managers | A live agent's harness, state and recent conversation, by id. |
 | `close_agent` | the managers | Close an agent's tab by id when its work has landed (never a manager's, never a part's). Closing a run's last tab closes its space. |
 | `herdr_space` | the managers | Its own Herdr space: the tabs (which is shown, which is its own), what each pane holds (agent, terminal, or a mod and its file), and whether the space is on screen. |
-| `herdr_open` | the managers | A file in the doc viewer (markdown, PDF, image, text), its own chat, or the Attention pane: `here` (a split beside it in its tab), `new_tab` (in its space; shown only when the space is on screen) or `replace` (the viewer in its tab). |
+| `herdr_open` | the managers | A file in the doc viewer (markdown, PDF, image, text), its own chat, or the Attention pane: `here` (a split beside it in its tab), `overlay` (over its tab until closed), `new_tab` (in its space; shown only when the space is on screen) or `replace` (the viewer in its tab). A split is refused while another space is on screen. |
 | `herdr_arrange` | the managers | `select` a tab (refused while another space is on screen), `zoom` a pane, `rename` a tab that holds no terminal. |
-| `herdr_close` | the managers | A mod pane, or a tab of mods. Never a terminal, never the owner's chat. |
+| `herdr_close` | the managers | A mod pane, or a tab of mods, and what it covered is shown again (the pane zoomed before an overlay, the tab shown before a new tab). Never a terminal, never the owner's chat. |
 | `herdr_shot` | the managers | A PNG of the window, only while its own space is the one on screen. |
 
 The `herdr_` tools act only in the caller's own space, the one its terminal is in, read from Herdr on

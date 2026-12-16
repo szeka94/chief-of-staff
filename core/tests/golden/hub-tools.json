@@ -239,11 +239,12 @@
       "type": "string",
       "enum": [
        "here",
+       "overlay",
        "new_tab",
        "replace"
       ],
       "default": "here",
-      "description": "here: a split beside you in your tab; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab"
+      "description": "here: a split beside you in your tab; overlay: over your tab until closed, then the tab is back as it was; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here, overlay and replace only while your space is on screen"
      },
      "name": {
       "type": "string",
@@ -294,7 +295,7 @@
   },
   {
    "name": "herdr_close",
-   "description": "Close a pane or a tab you opened in your space: mods only. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "description": "Close a pane or a tab you opened in your space: mods only; what it covered is shown again. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -797,11 +798,12 @@
       "type": "string",
       "enum": [
        "here",
+       "overlay",
        "new_tab",
        "replace"
       ],
       "default": "here",
-      "description": "here: a split beside you in your tab; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab"
+      "description": "here: a split beside you in your tab; overlay: over your tab until closed, then the tab is back as it was; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here, overlay and replace only while your space is on screen"
      },
      "name": {
       "type": "string",
@@ -852,7 +854,7 @@
   },
   {
    "name": "herdr_close",
-   "description": "Close a pane or a tab you opened in your space: mods only. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "description": "Close a pane or a tab you opened in your space: mods only; what it covered is shown again. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -1355,11 +1357,12 @@
       "type": "string",
       "enum": [
        "here",
+       "overlay",
        "new_tab",
        "replace"
       ],
       "default": "here",
-      "description": "here: a split beside you in your tab; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab"
+      "description": "here: a split beside you in your tab; overlay: over your tab until closed, then the tab is back as it was; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here, overlay and replace only while your space is on screen"
      },
      "name": {
       "type": "string",
@@ -1410,7 +1413,7 @@
   },
   {
    "name": "herdr_close",
-   "description": "Close a pane or a tab you opened in your space: mods only. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "description": "Close a pane or a tab you opened in your space: mods only; what it covered is shown again. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -2543,11 +2546,12 @@
       "type": "string",
       "enum": [
        "here",
+       "overlay",
        "new_tab",
        "replace"
       ],
       "default": "here",
-      "description": "here: a split beside you in your tab; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab"
+      "description": "here: a split beside you in your tab; overlay: over your tab until closed, then the tab is back as it was; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here, overlay and replace only while your space is on screen"
      },
      "name": {
       "type": "string",
@@ -2598,7 +2602,7 @@
   },
   {
    "name": "herdr_close",
-   "description": "Close a pane or a tab you opened in your space: mods only. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "description": "Close a pane or a tab you opened in your space: mods only; what it covered is shown again. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -3166,11 +3170,12 @@
       "type": "string",
       "enum": [
        "here",
+       "overlay",
        "new_tab",
        "replace"
       ],
       "default": "here",
-      "description": "here: a split beside you in your tab; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab"
+      "description": "here: a split beside you in your tab; overlay: over your tab until closed, then the tab is back as it was; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here, overlay and replace only while your space is on screen"
      },
      "name": {
       "type": "string",
@@ -3221,7 +3226,7 @@
   },
   {
    "name": "herdr_close",
-   "description": "Close a pane or a tab you opened in your space: mods only. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "description": "Close a pane or a tab you opened in your space: mods only; what it covered is shown again. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -3721,11 +3726,12 @@
       "type": "string",
       "enum": [
        "here",
+       "overlay",
        "new_tab",
        "replace"
       ],
       "default": "here",
-      "description": "here: a split beside you in your tab; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab"
+      "description": "here: a split beside you in your tab; overlay: over your tab until closed, then the tab is back as it was; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here, overlay and replace only while your space is on screen"
      },
      "name": {
       "type": "string",
@@ -3776,7 +3782,7 @@
   },
   {
    "name": "herdr_close",
-   "description": "Close a pane or a tab you opened in your space: mods only. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "description": "Close a pane or a tab you opened in your space: mods only; what it covered is shown again. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
    "inputSchema": {
     "type": "object",
     "properties": {

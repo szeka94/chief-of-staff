@@ -20,8 +20,10 @@ class PaneHerdr:
         self.mods: dict[str, list[dict]] = {}     # tab id → its mod panes
         self.n = 0
         self.shots: list[str] = []
+        self.zoom: dict[str, str] = {}             # tab id → the pane zoomed over it
         herdr.panes = self.panes
         herdr.shot = self.shot
+        herdr.zoomed = lambda tab: self.zoom.get(tab, "")
         plain = herdr.do
 
         def do(command, args):
@@ -35,6 +37,19 @@ class PaneHerdr:
             if command == "pane.close":
                 for panes in self.mods.values():
                     panes[:] = [p for p in panes if p["pane"] != args["pane"]]
+                self.zoom = {t: z for t, z in self.zoom.items() if z != args["pane"]}
+                herdr.calls.append((command, args))
+                return {"ok": True}
+            if command == "pane.zoom":
+                tab = self.tab_of(args["pane"])
+                self.zoom[tab] = "" if self.zoom.get(tab) == args["pane"] else args["pane"]
+                herdr.calls.append((command, args))
+                return {"ok": True}
+            if command == "tab.select":
+                for space in herdr.spaces:
+                    if any(t["id"] == args["id"] for t in space["tabs"]):
+                        for t in space["tabs"]:
+                            t["active"] = t["id"] == args["id"]
                 herdr.calls.append((command, args))
                 return {"ok": True}
             if command == "tab.new" and args.get("mod"):
@@ -73,6 +88,8 @@ class PaneHerdr:
     def show(self, space: str) -> None:
         for s in self.herdr.spaces:
             s["active"] = s["name"] == space
+            for i, t in enumerate(s["tabs"]):
+                t["active"] = i == 0
 
 
 class SpaceTools(Base):
@@ -128,7 +145,7 @@ class SpaceTools(Base):
         self.assertNotIn("space.new", self.commands())
         command, args = self.herdr.calls[-1]
         self.assertEqual((command, args["space"], args["name"], args["mod"]), ("tab.new", "sp-shop", "plan.md", "doc"))
-        self.assertEqual(args["props"], {"path": str(self.file.resolve())})
+        self.assertEqual(args["props"], {"path": str(self.file.resolve()), "cos_back": {"tab": self.tab_id("im")}})
         self.assertTrue(args["focus"])
 
     def test_a_new_tab_off_screen_does_not_take_the_screen(self) -> None:
@@ -234,3 +251,45 @@ class SpaceTools(Base):
         nobody = self.hub(self.shop, "")
         with self.assertRaisesRegex(cos_mcp.Refused, "HC_TERMINAL_ID"):
             nobody.call("herdr_space", {})
+
+    def test_a_split_is_refused_while_its_space_is_off_screen(self) -> None:
+        for where in ("here", "overlay", "replace"):
+            with self.assertRaisesRegex(cos_mcp.Refused, "use where new_tab"):
+                self.manager.call("herdr_open", {"path": str(self.file), "where": where})
+        self.assertEqual(self.herdr.calls, [])
+
+    def test_an_overlay_covers_the_tab_and_its_close_brings_back_what_it_covered(self) -> None:
+        im = self.tab_id("im")
+        self.window.mods[im] = [{"pane": "pc", "terminal": None, "mod": "chat", "props": {"thread": "shop"}}]
+        self.window.zoom[im] = "pc"                     # the chat docked over the terminal
+        said = self.im.call("herdr_open", {"path": str(self.file), "where": "overlay"})
+        pane = said.split("(pane ")[1].split(")")[0]
+        self.assertEqual(self.herdr.calls[-2][1]["props"]["cos_back"], {"zoom": "pc"})
+        self.assertEqual(self.herdr.calls[-1], ("pane.zoom", {"pane": pane}))
+        self.assertEqual(self.window.zoom[im], pane)
+        self.assertIn("shown again", self.im.call("herdr_close", {"pane": pane}))
+        self.assertEqual(self.window.zoom[im], "pc")
+
+    def test_an_overlay_over_an_unzoomed_tab_leaves_it_unzoomed(self) -> None:
+        said = self.im.call("herdr_open", {"path": str(self.file), "where": "overlay"})
+        pane = said.split("(pane ")[1].split(")")[0]
+        self.im.call("herdr_close", {"pane": pane})
+        self.assertEqual(self.commands()[-1], "pane.close")
+        self.assertEqual(self.window.zoom.get(self.tab_id("im"), ""), "")
+
+    def test_replacing_an_overlay_keeps_what_it_covered(self) -> None:
+        im = self.tab_id("im")
+        self.window.zoom[im] = "p-t2"
+        self.im.call("herdr_open", {"path": str(self.file), "where": "overlay"})
+        other = Path(self.tmp.name) / "c.md"
+        other.write_text("c", encoding="utf-8")
+        self.im.call("herdr_open", {"path": str(other), "where": "replace"})
+        self.assertEqual(self.herdr.calls[-1][1]["props"]["cos_back"], {"zoom": "p-t2"})
+
+    def test_closing_a_shown_new_tab_shows_the_tab_it_covered(self) -> None:
+        self.im.call("herdr_arrange", {"action": "select", "tab": self.tab_id("review")})
+        self.im.call("herdr_open", {"path": str(self.file), "where": "new_tab", "name": "plan"})
+        plan = self.tab_id("plan")
+        self.window.herdr.do("tab.select", {"id": plan})    # Herdr shows a new tab made with focus
+        self.assertIn("shown again", self.im.call("herdr_close", {"tab": plan}))
+        self.assertEqual(self.herdr.calls[-1], ("tab.select", {"id": self.tab_id("review")}))

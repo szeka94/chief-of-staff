@@ -5,8 +5,14 @@ The scope is the caller's own space, the one its terminal (HC_TERMINAL_ID) is in
 on every call. No tool takes a space: every tab and pane id given is looked up in that space and
 refused when it isn't there, every command names its target by id (never Herdr's default, the
 focused or selected one), and nothing makes a space. A terminal is never closed: a tab or pane
-with one is refused. Showing a tab is refused while another space is on screen, so an agent never
-takes the screen from the owner.
+with one is refused. Showing a tab, or splitting a pane (Herdr may show the split's space), is
+refused while another space is on screen, so an agent never takes the screen from the owner.
+
+Everything opened carries, in its props under BACK, the view it covered: the pane zoomed before an
+overlay, the tab shown before a new tab. herdr_close puts that view back. This is the shape of the
+coming base/overlay model (each space's own base panes under a stack of what agents show):
+`overlay` is a split zoomed over the tab today and becomes the overlay child of the space's stack
+later, and the default once it does.
 """
 
 from __future__ import annotations
@@ -28,7 +34,8 @@ from .catalog import ToolSpec
 
 DOC, CHAT, ATTENTION = "doc", "chat", "attention"   # mods in core/herdr/, linked by their name
 MODS = (DOC, CHAT, ATTENTION)
-WHERE = ("here", "new_tab", "replace")
+WHERE = ("here", "overlay", "new_tab", "replace")
+BACK = "cos_back"                                   # in an opened item's props: the view it covered
 CHAT_TAB = "chat"                                    # chat/dock.py finds a space's chat tab by this name
 SHOTS_KEPT = 3600                                    # seconds a screenshot is kept
 
@@ -182,6 +189,9 @@ def open_view(session: HubBase, mod: str = DOC, path: Optional[str] = None, wher
         title = name or (Path(props["path"]).name if mod == DOC else CHAT_TAB)
         _free_name(m, title)
         focus = bool(show and m.shown)
+        shown = next((t.get("id") for t in m.tabs() if t.get("active")), None)
+        if focus and shown:
+            props[BACK] = {"tab": shown}
         made = _do(session, "tab.new", {"space": m.space["id"], "name": title, "mod": mod, "props": props,
                                         "focus": focus})
         tab_id = made.get("tab") or made.get("id") or _new_tab(session, m, title)
@@ -189,12 +199,21 @@ def open_view(session: HubBase, mod: str = DOC, path: Optional[str] = None, wher
         return f"opened {what} in a new tab {title!r} (tab {tab_id}), {seen}"
     if name:
         raise Refused("name is for new_tab")
-    panes = m.panes.get(str(m.tab.get("id")), [])
+    if not m.shown:
+        raise Refused("your space isn't on screen, and a split could show it: use where new_tab "
+                      "(it opens without switching)")
+    tab_id = str(m.tab.get("id"))
+    panes = m.panes.get(tab_id, [])
     same = [p for p in panes if p.get("mod") == mod]
     if mod in (CHAT, ATTENTION) and same:
         raise Refused(f"{what} is open in your tab already (pane {same[0].get('pane')})")
+    if where == "overlay":
+        props[BACK] = {"zoom": session.herdr.zoomed(tab_id)}
     if where == "replace":
         for pane in same:
+            back = (pane.get("props") or {}).get(BACK)
+            if back:          # the one replaced covered a view: the new one goes back to it
+                props[BACK] = back
             _do(session, "pane.close", {"pane": pane["pane"]})
     anchor = next((p for p in panes if p.get("mod") == CHAT), None) \
         or next((p for p in panes if p.get("terminal") == session.me), None) \
@@ -202,8 +221,12 @@ def open_view(session: HubBase, mod: str = DOC, path: Optional[str] = None, wher
     if anchor is None:
         raise Refused("no pane of yours to open it beside")
     made = _do(session, "pane.split", {"direction": "right", "pane": anchor["pane"], "mod": mod, "props": props})
+    pane = made.get("pane") or "?"
+    if where == "overlay" and made.get("pane"):
+        _do(session, "pane.zoom", {"pane": made["pane"]})
+        return f"opened {what} over your tab (pane {pane}); herdr_close on it brings back what it covered"
     replaced = f", replacing {len(same)}" if where == "replace" and same else ""
-    return f"opened {what} beside you in your tab (pane {made.get('pane') or '?'}{replaced})"
+    return f"opened {what} beside you in your tab (pane {pane}{replaced})"
 
 
 def _new_tab(session: HubBase, m: Mine, name: str) -> str:
@@ -264,12 +287,19 @@ def close(session: HubBase, tab: Optional[str] = None, pane: Optional[str] = Non
         raise Refused("give exactly one of tab and pane")
     m = mine(session)
     if pane:
-        _, target = m.find_pane(pane)
+        holder, target = m.find_pane(pane)
         if target.get("terminal") or not target.get("mod"):
             raise Refused(f"pane {pane} is a terminal: never closed here")
         if target.get("mod") == CHAT:
             raise Refused("that is the owner's chat with you: they close it themselves")
+        tab_id = str(holder.get("id"))
         _do(session, "pane.close", {"pane": target["pane"]})
+        back = (target.get("props") or {}).get(BACK) or {}
+        zoom = back.get("zoom") if isinstance(back, dict) else ""
+        if zoom and any(p.get("pane") == zoom for p in session.herdr.panes(tab_id)) \
+                and session.herdr.zoomed(tab_id) != zoom:
+            _do(session, "pane.zoom", {"pane": zoom})
+            return f"pane {pane} ({target.get('mod')}) closed; pane {zoom} shown again as before"
         return f"pane {pane} ({target.get('mod')}) closed"
     target = m.find_tab(str(tab))
     panes = m.panes.get(str(target.get("id")), [])
@@ -278,7 +308,12 @@ def close(session: HubBase, tab: Optional[str] = None, pane: Optional[str] = Non
         raise Refused(why)
     if any(p.get("mod") == CHAT for p in panes) or target.get("name") == CHAT_TAB:
         raise Refused("that tab holds the owner's chat with you: they close it themselves")
+    back = next(((p.get("props") or {}).get(BACK) for p in panes if (p.get("props") or {}).get(BACK)), None) or {}
+    before = back.get("tab") if isinstance(back, dict) else None
     _do(session, "tab.close", {"id": target["id"], "confirmed": True})
+    if before and target.get("active") and m.shown and any(t.get("id") == before for t in m.tabs()):
+        _do(session, "tab.select", {"id": before})
+        return f"tab {target.get('name')!r} closed; the tab it covered is shown again"
     return f"tab {target.get('name')!r} closed"
 
 
@@ -312,8 +347,10 @@ OPEN_SCHEMA = _schema({
                            "attention: the owner's Attention pane"},
     "path": {**S, "description": "the file, for doc"},
     "where": {**S, "enum": list(WHERE), "default": "here",
-              "description": "here: a split beside you in your tab; new_tab: a new tab in your space; "
-                             "replace: in place of the same mod's pane in your tab"},
+              "description": "here: a split beside you in your tab; overlay: over your tab until closed, "
+                             "then the tab is back as it was; new_tab: a new tab in your space; replace: in "
+                             "place of the same mod's pane in your tab. here, overlay and replace only while "
+                             "your space is on screen"},
     "name": {**S, "description": "new_tab: the tab's name (default: the file's name)"},
     "show": {"type": "boolean", "default": True,
              "description": "new_tab: show it at once; only when your space is on screen"},
@@ -342,8 +379,8 @@ def specs(session: HubBase) -> dict[str, ToolSpec]:
             _schema({"action": {**S, "enum": ["select", "zoom", "rename"]}, "tab": ID_TAB, "pane": ID_PANE,
                      "name": {**S, "description": "rename: the new name; empty: back to its number"}},
                     ["action"]), partial(arrange, session)),
-        ("herdr_close", "Close a pane or a tab you opened in your space: mods only. A terminal (an agent's or "
-            "a shell's) and the owner's chat are never closed here." + RULE,
+        ("herdr_close", "Close a pane or a tab you opened in your space: mods only; what it covered is shown "
+            "again. A terminal (an agent's or a shell's) and the owner's chat are never closed here." + RULE,
             _schema({"tab": ID_TAB, "pane": ID_PANE}, []), partial(close, session)),
         ("herdr_shot", "A screenshot of the Herdr window, to check what you opened looks right; only while "
             "your space is the one on screen, else refused. Returns a PNG path to read." + RULE,

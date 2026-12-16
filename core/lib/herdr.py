@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import subprocess
+from pathlib import Path
 from typing import Dict, List, Optional
 
 from place import Place, keyed_env
@@ -153,6 +154,17 @@ class Herdr:
                 if tab.get("id") == tab_id:
                     return blocks(tab.get("root") or {})
         return []
+
+    def zoomed(self, tab_id: str) -> str:
+        """The pane zoomed over its tab on this screen, or "" (Herdr keeps zoom per screen, in view.json)."""
+        folder = self.place.herdr_home if self.place is not None else Path(
+            os.environ.get("HERDR_APP_HOME") or Path.home() / ".config" / "herdr-app")
+        try:
+            view = json.loads((Path(folder) / "view.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return ""
+        tab = ((view.get("tabs") or {}).get(tab_id) or {}) if isinstance(view, dict) else {}
+        return str(tab.get("zoomed") or "") if isinstance(tab, dict) else ""
 
     def shot(self, path: str) -> str:
         """Save the window as it is now as a PNG at `path` (`herdr-app shot`); the path it wrote."""
