@@ -133,6 +133,24 @@ fi
 if [ "${CHIEF_OF_STAFF_DEBUG:-}" != 1 ] && [ -n "${MANAGER_HOME:-}" ]; then
     ROOT_DIR="$(cd "$ROOT_DIR" && pwd -P)"
     HOME_DIR="$(cd "$MANAGER_HOME" && pwd)"
+    # In an initiative manager's shell MANAGER_HOME is that initiative's home (its settings set it).
+    # The manager is its parent's, as cos.py's manager_home() says: started in the initiative's
+    # home, `manager` would open that initiative's manager, with its settings, as the 👑 manager.
+    parent="$(python3 -c '
+import sys
+from pathlib import Path
+sys.path[:] = [sys.argv[1] + "/core/lib"] + [p for p in sys.path if p]
+import instance
+try:
+    inst = instance.load(Path(sys.argv[2]))
+except (OSError, ValueError):
+    sys.exit(0)
+if inst.kind == "initiative" and inst.parent:
+    print(inst.parent)' "$ROOT_DIR" "$HOME_DIR" 2>/dev/null || true)"
+    if [ -n "$parent" ] && [ -d "$parent" ]; then
+        echo "manager: $HOME_DIR is an initiative manager's home; starting the manager of $parent"
+        HOME_DIR="$(cd "$parent" && pwd)"
+    fi
     export MANAGER_HOME="$HOME_DIR"
 fi
 
