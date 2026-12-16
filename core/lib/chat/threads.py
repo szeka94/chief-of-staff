@@ -19,7 +19,7 @@ from herdr import HerdrError
 from hub import Agent, Directory
 
 MANAGER = "manager"
-ITEM_TEXT = ("id", "kind", "initiative", "title", "about", "decide", "recommendation")
+ITEM_TEXT = ("id", "kind", "initiative", "title", "about", "decide", "recommendation", "file")
 ITEM_LISTS = ("options", "questions")
 
 

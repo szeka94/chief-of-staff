@@ -390,13 +390,14 @@ class Cos:
         return True
 
     def dock_chat(self, ini: Initiative, label: str) -> None:
-        """Its chat as a tab beside its own, when chat is on (docs/design/chat.md). A failure is
-        said and changes nothing else: the agent runs either way."""
+        """Its chat docked in its space, when chat is on: a tab beside its own, or a pane in it
+        (manager.toml [chat] dock; docs/design/chat.md). A failure is said and changes nothing else:
+        the agent runs either way."""
         try:
             if chat_dock.dock(self.home, self.herdr, chat_dock.thread_of(ini.name)):
-                self.say(f"{label}: its chat is in tab {chat_dock.TAB}")
+                self.say(f"{label}: its chat is docked")
         except (OSError, ValueError, HerdrError) as exc:
-            self.say(f"{label}: its chat tab was not made: {exc}")
+            self.say(f"{label}: its chat was not docked: {exc}")
 
     def twin_space(self, ini: Initiative, snap: Snapshot) -> Optional[dict]:
         """A space open on the initiative's folder under another name: most likely a stack CLI

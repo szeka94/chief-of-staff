@@ -4,3 +4,4 @@ import { element } from "../attention_mod/gpui-kit.mjs";
 
 export * from "../attention_mod/gpui-kit.mjs";
 export const PathBuilder = { stroke: element, fill: element };
+export const image = element;

@@ -261,6 +261,7 @@ class Read(Home):
                 "about": "Mugs sell out.",
                 "decide": "Raise it or keep it.",
                 "recommendation": "",
+                "file": "",
                 "options": ["Raise", "Keep"],
                 "questions": [],
                 "relay": False,

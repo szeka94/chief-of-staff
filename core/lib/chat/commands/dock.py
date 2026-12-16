@@ -18,6 +18,7 @@ def arguments(parser: ArgumentParser) -> None:
     """The thread, whether to show it, and the output format."""
     parser.add_argument("thread", help="manager, or an initiative's name")
     parser.add_argument("--focus", action="store_true", help="show the chat tab")
+    parser.add_argument("--mode", choices=("tab", "pane"), help="where it docks (default: manager.toml [chat] dock)")
     parser.add_argument("--json", action="store_true", help="print a JSON record")
 
 
@@ -25,7 +26,7 @@ def run(args: Namespace, home: Path) -> int:
     """{"docked": tab id}, or {"docked": null} with chat off."""
     attention.check_home(home)
     try:
-        tab = dock.dock(home, Herdr(instance.place_for(home)), args.thread, focus=args.focus)
+        tab = dock.dock(home, Herdr(instance.place_for(home)), args.thread, focus=args.focus, mode=args.mode)
     except HerdrError as exc:
         raise ValueError(f"Herdr: {exc}") from None
     reply(args, {"docked": tab}, f"chat docked for {args.thread} ({tab})" if tab else "chat is off: nothing docked")
