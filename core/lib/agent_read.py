@@ -33,9 +33,14 @@ def record_path(home: Path, app: str, cwd: str, session: str) -> Optional[Path]:
     if not isinstance(session, str) or not UUID.fullmatch(session) or not isinstance(cwd, str) or not cwd.startswith("/"):
         return None
     if app == "claude-code":
-        # Claude replaces punctuation (including path separators and underscores) with dashes.
-        key = re.sub(r"[^a-zA-Z0-9-]", "-", cwd)
-        path = home / ".claude" / "projects" / key / f"{session}.jsonl"
+        # Claude replaces punctuation (including path separators and underscores) with dashes, and
+        # keys the folder by the real path: a cwd reached through a symlink is stored under its target.
+        path = None
+        for folder in dict.fromkeys((cwd, os.path.realpath(cwd))):
+            key = re.sub(r"[^a-zA-Z0-9-]", "-", folder)
+            path = home / ".claude" / "projects" / key / f"{session}.jsonl"
+            if path.is_file():
+                break
     elif app == "pi":
         key = "--" + re.sub(r"[/\\:]", "-", cwd[1:]) + "--"
         folder = home / ".pi" / "agent" / "sessions" / key
@@ -74,7 +79,7 @@ def records(path: Path) -> Iterator[dict]:
 
 def pi_messages(rows: Iterator[dict], cwd: str, session: str) -> Iterator[dict]:
     head = next(rows, {})
-    if head.get("type") != "session" or head.get("id") != session or head.get("cwd") != cwd:
+    if head.get("type") != "session" or head.get("id") != session or not same_folder(head.get("cwd"), cwd):
         raise ValueError("not this pi session")
     entries = {}
     leaf = None
@@ -94,6 +99,11 @@ def pi_messages(rows: Iterator[dict], cwd: str, session: str) -> Iterator[dict]:
     yield from reversed(messages)
 
 
+def same_folder(a: object, b: object) -> bool:
+    """One working folder, a symlink to it included: Claude Code records the real path."""
+    return a == b or (isinstance(a, str) and isinstance(b, str) and os.path.realpath(a) == os.path.realpath(b))
+
+
 def claude_messages(rows: Iterator[dict], cwd: str, session: str) -> Iterator[dict]:
     """Require an exact cwd on the main conversation, not on every row: it can change."""
     bound = False
@@ -105,7 +115,7 @@ def claude_messages(rows: Iterator[dict], cwd: str, session: str) -> Iterator[di
             raise ValueError("not this Claude Code session")
         message = row.get("message")
         if not row.get("isMeta") and not row.get("isCompactSummary") and isinstance(message, dict):
-            bound = bound or row.get("cwd") == cwd
+            bound = bound or same_folder(row.get("cwd"), cwd)
             yield {**message, "role": role}
     if not bound:
         raise ValueError("no matching working folder in the Claude Code conversation")

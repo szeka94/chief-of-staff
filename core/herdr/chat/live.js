@@ -16,7 +16,8 @@
 // It never falls back to made-up data: no home, a CLI of another release, or chat switched off is
 // one plain sentence in the window. Nothing is retried on its own: a refused message stays in the
 // box with the reason.
-import { exec, appHome, readTextFile, watchFolder, run, checking, spaces } from "herdr";
+import { exec, appHome, readTextFile, watchFolder, run, checking, spaces, panes } from "herdr";
+import { Voice } from "./voice.js";
 
 export const VERSION = 1;          // what this window needs of chat.py `version`, raised together
 const POLL_MS = 5000;              // the shown thread is read this often while nothing watches it
@@ -25,9 +26,23 @@ const LIMIT = 200;                 // events per read
 const MAX_ROWS = 400;              // rows kept per thread: older ones leave the top
 const TRAFFIC_KEEP = 50;
 const BODY_MAX = 4000;             // a hub message's body shown, at most
+const MAX_IMAGES = 5;              // images with one message, as `say` takes them
 const WATCH_PAUSE_MS = 1000;       // after a watched folder changes, this long before reading again
+const LOST_MS = 60000;             // a sent message the agent hasn't taken in after this long: "not delivered"
+const LOST_WORKING_MS = 300000;    // …or this long while it is working (it takes messages in between steps)
 const READ_TOKEN = "cos-chat-read-token";   // chat/owner.py READ_FILE, made by chat.py install-mod
 const CHAT_TAB = "chat";                     // a thread's chat tab in its space (core/lib/chat/dock.py TAB)
+
+// Show a thread's terminal. Docked as a pane (core/lib/chat/dock.py, [chat] dock = "pane"), the chat
+// and the terminal share the agent's tab and the terminal pane is zoomed over the chat; docked as a
+// tab, the agent's tab is selected.
+export function showTerminal(th) {
+  const here = panes().filter((p) => p.tab === th.tab_id);
+  const term = here.find((p) => p.terminal && p.terminal === th.agent) || here.find((p) => p.terminal);
+  if (term && here.some((p) => p.mod === "chat")) run("pane.zoom", { pane: term.pane });
+  else run("tab.select", { id: th.tab_id });
+}
+
 const STDIN_FROM = 'exec "$@" < "$0"';      // sh -c STDIN_FROM <file> <program> <args…>: the file is its stdin
 
 function plain(message) {
@@ -36,6 +51,45 @@ function plain(message) {
 
 function why(e) {
   return String(e?.message ?? e);
+}
+
+// An image the window kept (chat.py image) is a file in IMAGES under Herdr's home; `say` types its
+// path after the words. Claude Code may record such a path as "[Image #1]" (and the image) instead.
+const IMAGES = "cache/chat/";
+const IMAGE_TAG = /\[Image #\d+\]/g;
+const IMAGE_FILE = /\.(png|jpe?g|gif|webp)$/i;
+
+// Pasted text, as Claude Code records it in the owner's message: `<pasted_content id="…">` before it
+// and `</pasted_content id="…">` (or `</pasted_content>`) after, the id random. The owner never saw
+// the tags: the window shows what is inside, in place, beside anything typed around it.
+const PASTED = /<pasted_content(?:\s+id="[^"]*")?\s*>\n?([\s\S]*?)\n?<\/pasted_content(?:\s+id="[^"]*")?\s*>/g;
+
+export function unwrapPasted(text) {
+  return String(text).replace(PASTED, (_all, inner) => inner);
+}
+
+// Text compared loosely: the same words, whatever the spacing or line breaks (a terminal may fold
+// what was typed in).
+function loose(text) {
+  return String(text).replace(/\s+/g, " ").trim();
+}
+
+const SETTLE_SLACK_MS = 5000;      // an owner message recorded this soon before a sent one was sent may still be it
+
+// What an owner message says and shows: its words without image paths or tags, and its images
+// ({image, path} for one of the window's own, drawn as a thumbnail; {} for one known only by count).
+function owned(text, count) {
+  const images = [];
+  const words = [];
+  for (const line of unwrapPasted(text).split("\n")) {
+    const at = line.trim().indexOf(`/${IMAGES}`);
+    if (at > 0 && IMAGE_FILE.test(line.trim()) && !/\s/.test(line.trim())) {
+      images.push({ image: line.trim().slice(at + 1), path: line.trim() });
+    } else words.push(line);
+  }
+  const tags = (words.join("\n").match(IMAGE_TAG) || []).length;
+  for (let n = images.length; n < Math.max(count || 0, tags); n++) images.push({});
+  return { text: words.join("\n").replace(IMAGE_TAG, "").trim(), images };
 }
 
 function stamp(at) {
@@ -60,6 +114,25 @@ class Timeline {
     this.rows = [];
     this.turn = null;           // the reply being added to
     this.calls = new Map();     // call id → what it drew ({step}, {out}, or {turn, blocks}), until its result comes
+    this.pending = [];          // the owner's sent messages the agent hasn't taken in yet (shown dimmed)
+  }
+
+  // A message `say` typed in: shown at once, until the agent's record has it (Claude Code writes a
+  // message typed mid-turn only when the agent takes it in, between its steps).
+  sent(text, images = []) {
+    this.pending.push({ id: `p-${Date.now()}-${this.pending.length}`, from: "you", text, images, at: Date.now(),
+      pending: true });
+  }
+
+  // Sent messages still not in the record after `wait` ms (or all of them, `wait` 0: the session
+  // changed) are "not delivered": typed into a terminal that wasn't taking them (a suspended Claude
+  // Code, say). They stay until the owner resends or dismisses them; one that lands still settles.
+  lose(wait, now = Date.now()) {
+    for (const p of this.pending) if (!p.lost && now - p.at >= wait) p.lost = true;
+  }
+
+  drop(row) {
+    this.pending = this.pending.filter((p) => p !== row);
   }
 
   add(events) {
@@ -86,7 +159,18 @@ class Timeline {
   one(e) {
     if (!e || typeof e !== "object") return;
     const id = `e-${e.id}`, at = stamp(e.at);
-    if (e.type === "owner") this.push({ id, from: "you", text: String(e.text ?? ""), at });
+    if (e.type === "owner") {
+      const said = owned(e.text ?? "", e.images);
+      // The row it was waiting in keeps its id, so it settles in place instead of appearing again,
+      // and its thumbnails where the record has only "[Image #1]".
+      const words = loose(said.text);
+      const n = this.pending.findIndex((p) => loose(unwrapPasted(p.text)) === words && p.images.length === said.images.length);
+      const was = n >= 0 ? this.pending.splice(n, 1)[0] : null;
+      // The agent takes sent messages in, in order, together when they queued: any still waiting that
+      // was sent before this one was recorded came in with it (or as part of it), and waits no more.
+      if (at) this.pending = this.pending.filter((p) => p.at > at + SETTLE_SLACK_MS);
+      this.push({ id: was?.id || id, from: "you", text: said.text, images: was?.images.length ? was.images : said.images, at });
+    }
     else if (e.type === "assistant") {
       const m = this.reply(e);
       m.blocks.push({ type: "md", text: String(e.text ?? "") });
@@ -106,11 +190,14 @@ class Timeline {
       this.calls.set(e.call, { turn, blocks: e.blocks });
     } else if (e.type === "hub_in") {
       const body = typeof e.body === "string" ? e.body.slice(0, BODY_MAX) : "";
+      // via "team": a message from another session of Claude Code's team, not the hub; a folded one
+      // (a session's "finished") shows its title until it is opened.
       this.push({ id, from: "agent", agent: String(e.from ?? ""), kind: String(e.kind ?? ""), title: String(e.title ?? ""),
-        text: body ? `${e.title}\n\n${body}` : String(e.title ?? ""), at });
+        text: body ? `${e.title}\n\n${body}` : String(e.title ?? ""), at, team: e.via === "team", fold: e.fold === true,
+        body, open: false });
     } else if (e.type === "hub_out") {
       const out = { id, from: "out", to: String(e.to ?? ""), kind: String(e.kind ?? ""), title: String(e.title ?? ""), at,
-        failed: "" };
+        failed: "", team: e.via === "team" };
       this.push(out);
       this.calls.set(e.call, { out });
     } else if (e.type === "notice") {
@@ -130,7 +217,8 @@ class Timeline {
     if (drawn.step) {
       Object.assign(drawn.step, { done: true, status: e.status, result: ended });
     } else if (drawn.out && e.status !== "ok") {
-      drawn.out.failed = `not sent: ${e.status === "denied" ? "denied" : "the hub refused it"}${reason}`;
+      const refused = drawn.out.team ? "it failed" : "the hub refused it";
+      drawn.out.failed = `${drawn.out.kind === "started" ? "not started" : "not sent"}: ${e.status === "denied" ? "denied" : refused}${reason}`;
     } else if (drawn.turn && e.status !== "ok") {
       const turn = drawn.turn;
       turn.blocks = turn.blocks.filter((b) => !drawn.blocks.includes(b));
@@ -172,6 +260,7 @@ export class Live {
     this.trafficReason = "";
     this.note = null;           // the composer's {text, error}: a refused message's reason
     this.sending = false;
+    this.mic = new Voice(this);  // the microphone and read-aloud, when [chat] voice is on
     this.ticks = 0;
   }
 
@@ -193,6 +282,7 @@ export class Live {
           + `pull ${this.home}, then reload the mod.`);
       }
       if (v.enabled !== true) throw plain(`Chat is off in ${this.home}: set [chat] enabled = true in its manager.toml.`);
+      this.mic.configure(v.voice);
       await this.loadThreads();
       this.loadInbox(cx);
       if (this.selected) this.read(this.selected, cx);
@@ -282,7 +372,7 @@ export class Live {
 
   readOf(id) {
     this.reads[id] ??= { timeline: new Timeline(), cursor: "", state: "", detail: "", attention: [], error: null,
-      loaded: false, reading: false, again: false, watching: null };
+      loaded: false, reading: false, again: false, watching: null, session: "" };
     return this.reads[id];
   }
 
@@ -296,8 +386,19 @@ export class Live {
         const args = ["read", id, "--json", "--limit", String(LIMIT)];
         if (r.cursor) args.push("--after", r.cursor);
         const out = await this.reading(args);
-        if (out.reset) r.timeline = new Timeline();
+        // A new session (a restart): what was sent to the old one won't come.
+        if (typeof out.session === "string" && out.session) {
+          if (r.session && out.session !== r.session) r.timeline.lose(0);
+          r.session = out.session;
+        }
+        if (out.reset) {
+          const waiting = r.timeline.pending;
+          r.timeline = new Timeline();
+          r.timeline.pending = waiting;
+        }
+        const first = !r.loaded;
         r.timeline.add(Array.isArray(out.events) ? out.events : []);
+        this.mic.heard(id, first, cx);
         r.cursor = typeof out.cursor === "string" ? out.cursor : "";
         r.state = out.state;
         r.detail = out.detail;
@@ -407,7 +508,7 @@ export class Live {
     this.note = null;
     try { localStorage.setItem("chat.thread", id); } catch { /* not remembered */ }
     this.read(id, cx);
-    this.view.follow();
+    this.view.follow(true);
   }
 
   rows() {
@@ -420,7 +521,9 @@ export class Live {
       const busy = this.thread()?.status === "working" && last.trace.steps.some((s) => !s.done);
       last.status = busy ? "working" : "done";
     }
-    return rows;
+    if (!r.timeline.pending.length) return rows;
+    r.timeline.lose(this.thread()?.status === "working" ? LOST_WORKING_MS : LOST_MS);
+    return rows.concat(r.timeline.pending);
   }
 
   loaded() {
@@ -450,7 +553,8 @@ export class Live {
   item(id) {
     const found = (this.reads[this.selected]?.attention || []).find((i) => i.id === id)
       || (this.inbox || []).find((i) => i.id === id);
-    return found ? this.cardOf(found) : null;
+    if (found) return this.cardOf(found);
+    return this.cardsById[id]?.answered ? this.cardsById[id] : null;   // answered here: it says what was sent
   }
 
   // What the owner must be able to read about the thread shown, first things first.
@@ -461,7 +565,7 @@ export class Live {
     if (!th.running || r?.state === "stopped") return { text: "Not running: start it from its space." };
     if (th.status === "blocked") {
       return { text: "Waiting on a prompt in its terminal.", button: th.tab_id ? { id: "chat-open-terminal", label: "Open terminal",
-        click: () => run("tab.select", { id: th.tab_id }) } : undefined };
+        click: () => showTerminal(th) } : undefined };
     }
     if (r?.state === "no-transcript") return { text: "Running, but its conversation can't be read: no transcript was found." };
     if (r?.detail === "none") {
@@ -470,16 +574,25 @@ export class Live {
     return null;
   }
 
-  // Open terminal, docked: select the agent's own tab. Null while it has none.
+  // Open terminal, docked: the agent's terminal (showTerminal). Null while it has none.
   terminal() {
     const th = this.thread();
-    return this.view.pinned && th?.running && th.tab_id ? () => run("tab.select", { id: th.tab_id }) : null;
+    return this.view.pinned && th?.running && th.tab_id ? () => showTerminal(th) : null;
   }
 
   hint() {
     const th = this.thread();
-    return th ? `Enter sends to ${th.title}: typed into its terminal as your message` : null;
+    return th ? `Enter sends to ${th.title}: typed into its terminal as your message · Shift+Enter: new line`
+      + (this.mic.on ? " · Alt+V: talk" : "") : null;
   }
+
+  // Voice (voice.js): the same calls the scripted source answers, so the view drives both alike.
+  get voice() { return this.mic.state; }
+  voiceOn() { return this.mic.on; }
+  startVoice(cx) { this.mic.start(cx); }
+  endVoice(send, cx) { this.mic.stop(send, cx); }
+  readAloud() { return this.mic.aloud; }
+  toggleReadAloud(cx) { this.mic.toggleAloud(cx); }
 
   canSend() {
     return Boolean(this.thread()?.running) && !this.sending;
@@ -487,6 +600,7 @@ export class Live {
 
   // Who an agent id on the hub is, from the directory: {name, initiative, role} in plain words.
   describe(m) {
+    if (m.team) return { name: m.agent || "?", initiative: "", role: "teammate" };
     const a = this.team.find((x) => x.id === m.agent);
     if (!a) return { name: m.agent || "?", initiative: "", role: "on the hub" };
     if (a.role === "manager") return { name: "manager", initiative: "", role: "the manager" };
@@ -500,23 +614,81 @@ export class Live {
   // refusal keeps the draft and says why.
   submit(raw, cx) {
     const text = raw.trim();
+    const images = this.view.images.slice();
+    this.deliver(text, images, cx, () => {
+      if (this.view.input.value().trim() === text) this.view.input.set_value("");
+      this.view.images = this.view.images.filter((img) => !images.includes(img));
+    });
+  }
+
+  // A "not delivered" message, typed in again: it waits as a new one.
+  resend(row, cx) {
+    const tl = this.reads[this.selected]?.timeline;
+    if (tl) this.deliver(row.text, (row.images || []).filter((img) => img.path), cx, () => tl.drop(row));
+  }
+
+  dismiss(row) {
+    this.reads[this.selected]?.timeline.drop(row);
+  }
+
+  deliver(text, images, cx, onSent) {
     const th = this.thread();
-    if (!text || !th || !this.canSend()) return;
+    if ((!text && !images.length) || !th || !this.canSend()) return;
     this.sending = true;
     this.note = { text: `Sending to ${th.title}…`, error: false };
     cx.spawn(async (cx) => {
       try {
-        const out = await this.chat(await this.withToken(["say", th.id, `--text=${text}`, "--json"]));
+        const out = await this.chat(await this.withToken(["say", th.id, `--text=${text}`,
+          ...images.map((img) => `--image=${img.path}`), "--json"]));
         if (out.sent !== true) throw new Error(out.reason || "it wasn't sent");
-        if (this.view.input.value().trim() === text) this.view.input.set_value("");
+        onSent();
+        this.readOf(th.id).timeline.sent(text, images);
+        if (th.id === this.selected) this.view.follow(true);
         this.note = null;
         cx.timer.after(1000, (cx) => this.read(th.id, cx));
+        cx.timer.after(LOST_MS + 1000, (cx) => cx.notify());   // say "not delivered" even when nothing else redraws
       } catch (e) {
         this.note = { text: `Not sent: ${why(e)}`, error: true };
       } finally {
         this.sending = false;
         cx.notify();
       }
+    });
+  }
+
+  // Ctrl+V with an image on the clipboard: the CLI keeps it where the window can draw it.
+  pasteImage(cx) {
+    this.keepImages([["image", "clip", "--json"]], cx);
+  }
+
+  // Files dropped on the composer: the images among them, copied the same way.
+  dropImages(paths, cx) {
+    const files = (paths || []).filter((p) => IMAGE_FILE.test(p));
+    if (!files.length) {
+      this.note = { text: "Only images (png, jpg, gif, webp) can be sent here.", error: true };
+      cx.notify();
+      return;
+    }
+    this.keepImages(files.map((p) => ["image", "add", p, "--json"]), cx);
+  }
+
+  keepImages(calls, cx) {
+    cx.spawn(async (cx) => {
+      for (const args of calls) {
+        if (this.view.images.length >= MAX_IMAGES) {
+          this.note = { text: `At most ${MAX_IMAGES} images go with one message.`, error: true };
+          break;
+        }
+        try {
+          const out = await this.chat(args);
+          if (typeof out.path !== "string" || typeof out.image !== "string") throw new Error("the CLI kept no image");
+          this.view.images.push({ path: out.path, image: out.image });
+          this.note = null;
+        } catch (e) {
+          this.note = { text: `No image: ${why(e)}`, error: true };
+        }
+      }
+      cx.notify();
     });
   }
 

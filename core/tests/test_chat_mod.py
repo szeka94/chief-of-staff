@@ -26,7 +26,9 @@ HARNESS = ROOT / "core/tests/chat_mod/harness.mjs"
 GOLDEN = ROOT / "core/tests/golden/hub-tools.json"
 NODE = shutil.which("node")
 HOME = "/srv/cos-home"
-ALLOWED_IMPORTS = {"gpui-kit", "gpui-base", "herdr", "fs/promises", "os", "./demo.js", "./blocks.js", "./live.js"}
+ALLOWED_IMPORTS = {
+    "gpui-kit", "gpui-base", "herdr", "fs/promises", "os", "./demo.js", "./blocks.js", "./live.js", "./voice.js",
+}
 
 # Every reply the scripted source can give: each command, each suggestion, a plain message and a reply to an agent.
 REPLIES = """
@@ -78,7 +80,8 @@ class Shape(unittest.TestCase):
 
     def test_imports_and_programs(self) -> None:
         texts = {
-            name: (MOD / name).read_text(encoding="utf-8") for name in ("main.js", "blocks.js", "demo.js", "live.js")
+            name: (MOD / name).read_text(encoding="utf-8")
+            for name in ("main.js", "blocks.js", "demo.js", "live.js", "voice.js")
         }
         for name, text in texts.items():
             imports = set(re.findall(r'^import .* from "([^"]+)";', text, re.MULTILINE))
@@ -94,6 +97,7 @@ class Shape(unittest.TestCase):
                 "blocks.js": [],
                 "demo.js": [],
                 "live.js": ['"python3"', '"sh"'],
+                "voice.js": [],         # it asks the chat CLI, through the live source
             },
         )
         self.assertIn("""const STDIN_FROM = 'exec "$@" < "$0"';""", texts["live.js"])
@@ -186,6 +190,46 @@ class Window(unittest.TestCase):
         for text in texts:
             self.assertIn(text, out["texts"])
 
+    def test_pasted_text_shows_without_its_tags(self) -> None:
+        out = self.scenario("pasted")
+        self.assertFalse([x for x in out["texts"] if "pasted_content" in x])
+        self.assertTrue([x for x in out["texts"] if "line one\n\nline two" in x and x.startswith("Look:")])
+        self.assertTrue([x for x in out["texts"] if x.endswith("and this")])
+
+    def test_a_sent_paste_settles_when_recorded_in_tags_with_other_spacing(self) -> None:
+        out = self.scenario("say-pasted-settles")
+        self.assertFalse([x for x in out["texts"] if "waiting for the agent" in x])
+        self.assertFalse([x for x in out["texts"] if "pasted_content" in x])
+
+    def test_a_sent_message_stops_waiting_once_a_later_owner_message_is_recorded(self) -> None:
+        out = self.scenario("say-settled-by-later")
+        self.assertFalse([x for x in out["texts"] if "waiting for the agent" in x])
+        self.assertIn("Merge it, and the other one too", out["texts"])
+
+    def test_new_events_follow_the_end_only_while_the_owner_is_at_it(self) -> None:
+        out = self.scenario("follow-at-end")
+        self.assertEqual(out["mid"], {"ids": [], "scrolled": [out["rows"]]})
+
+    def test_scrolled_up_the_place_stays_and_the_new_messages_pill_shows(self) -> None:
+        out = self.scenario("follow-scrolled-up")
+        self.assertEqual(out["scrolled"], [])
+        self.assertIn("chat-new-messages", out["ids"])
+
+    def test_the_pill_goes_to_the_end_and_goes_away(self) -> None:
+        out = self.scenario("follow-pill")
+        self.assertEqual(out["mid"], {"ids": ["chat-new-messages"], "scrolled": []})
+        self.assertEqual(out["scrolled"], [out["rows"]])
+        self.assertNotIn("chat-new-messages", out["ids"])
+
+    def test_scrolled_back_to_the_end_by_hand_the_pill_goes(self) -> None:
+        self.assertNotIn("chat-new-messages", self.scenario("follow-scrolled-back")["ids"])
+
+    def test_the_owners_own_send_goes_to_the_end_even_scrolled_up(self) -> None:
+        out = self.scenario("follow-say")
+        self.assertEqual(out["mid"]["scrolled"], [])
+        self.assertEqual(out["scrolled"], [out["rows"]])
+        self.assertNotIn("chat-new-messages", out["ids"])
+
     def test_opening_reads_the_version_the_threads_the_inbox_and_the_shown_thread(self) -> None:
         out = self.scenario("live")
         self.assertEqual(
@@ -231,6 +275,26 @@ class Window(unittest.TestCase):
         self.assertEqual(out["rows"], 5)  # notice, owner, one reply (text, trace, blocks), hub_out, hub_in
         self.assertEqual(out["texts"].count("How is shop doing this week?"), 1)
 
+    def test_team_messages_are_the_agents_rows_never_the_owners(self) -> None:
+        out = self.scenario("team")
+        self.assert_drawn(
+            out,
+            "Item 1 done\n\nRows fade in now.",
+            "teammate",
+            "All done here",  # the session's "finished", folded to its title
+            "to chat-polish",
+            "Go on item 2",
+            "started pdf-viewer",
+            "Build a viewer",
+            "not started: it failed",
+        )
+        self.assertNotIn("All done here\nMARKER-FOLDED", out["texts"])
+        self.assertTrue(any(x.startswith("between sessions") for x in out["texts"]))
+        self.assertFalse(any(x.startswith("via the hub") for x in out["texts"]))
+        self.assertFalse(any(i.startswith("msg-p-") for i in out["ids"]))
+        opened = self.scenario("team-open")
+        self.assert_drawn(opened, "All done here\nMARKER-FOLDED")
+
     def test_every_block_type_draws(self) -> None:
         out = self.scenario("live")
         self.assert_drawn(
@@ -254,7 +318,9 @@ class Window(unittest.TestCase):
 
     def test_the_threads_open_items_are_cards_and_one_that_asks_questions_points_to_the_panel(self) -> None:
         out = self.scenario("live")
-        self.assertIn("card-shop-12-o-1", out["ids"])
+        self.assertIn("b-e-3-6-o-1", out["ids"])  # shop-12 is drawn where the reply showed it, with its buttons
+        self.assertFalse([i for i in out["ids"] if i.startswith("card-shop-12")])  # and not again below
+        self.assertEqual(out["texts"].count("Merge it now, or wait for the call?"), 1)
         self.assert_drawn(
             out,
             "Merge it now, or wait for the call?",
@@ -280,7 +346,7 @@ class Window(unittest.TestCase):
         self.assertFalse([i for i in out["ids"] if re.search(r"-o-\d+$", i)])  # no Allow, Deny, Allow once
         self.assertEqual(
             out["texts"].count("It is a permission prompt: answer it in the Attention panel, where the call is shown."),
-            2,  # its card, and the same item placed in the reply with `show`
+            1,  # placed in the reply with `show`: drawn there only, not again as the thread's open item
         )
         self.assert_drawn(out, "It approves a call: answer it in the Attention panel, where the call is shown.")  # pi
         self.assertEqual(out["calls"], [])
@@ -334,6 +400,42 @@ class Window(unittest.TestCase):
             self.assertEqual(out["input"], "", scenario)
             self.assertIsNone(out["note"], scenario)
 
+    def test_shift_enter_starts_a_new_line_and_enter_sends_without_its_own_newline(self) -> None:
+        for scenario, text in (("say-shift-enter", "Merge it\nplease"), ("say-enter-own-newline", "Merge it")):
+            out = self.scenario(scenario)
+            self.assertEqual(
+                out["calls"], [chat("say", "manager", f"--text={text}", "--json", "--panel-token=tok")], scenario
+            )
+            self.assertEqual(out["input"], "", scenario)
+
+    def test_a_message_the_agent_never_took_in_is_not_delivered_with_resend_and_dismiss(self) -> None:
+        say = chat("say", "manager", "--text=Merge it", "--json", "--panel-token=tok")
+        out = self.scenario("say-lost")
+        self.assertEqual(out["calls"], [say, say])       # Resend typed it in again
+        self.assertTrue([x for x in out["texts"] if x.endswith("waiting for the agent")])
+        self.assertFalse([x for x in out["texts"] if x.endswith("not delivered")])  # the lost row became the new one
+        out = self.scenario("say-lost-dismiss")
+        self.assertEqual(out["calls"], [say])
+        self.assertFalse([x for x in out["texts"] if x.endswith(("not delivered", "waiting for the agent"))])
+        out = self.scenario("say-restart")             # the session changed: not delivered at once
+        self.assertTrue([x for x in out["texts"] if x.endswith("not delivered")])
+        self.assertIn("Merge it", out["texts"])
+
+    def test_a_pasted_image_goes_with_the_message_and_settles_into_the_recorded_one(self) -> None:
+        out = self.scenario("say-image")
+        self.assertEqual(
+            out["calls"][:3],
+            [
+                chat("image", "clip", "--json"),
+                chat("image", "add", "/pics/b.jpg", "--json"),   # the text file was never copied
+                chat("say", "manager", "--text=", "--image=/herdr/cache/chat/1-aa.png", "--json", "--panel-token=tok"),
+            ],
+        )
+        self.assertNotIn("chat-attachments", out["ids"])          # sent: the composer is empty again
+        self.assertNotIn("[Image #1]", out["texts"])
+        self.assertEqual(sum(i.startswith("msg-p-") for i in out["ids"]), 1)   # the waiting row became the recorded one
+        self.assertNotIn("waiting for the agent", " ".join(out["texts"]))
+
     def test_a_refused_message_keeps_the_draft_and_says_why(self) -> None:
         out = self.scenario("say-refused")
         self.assertEqual(len(out["calls"]), 1)
@@ -364,6 +466,51 @@ class Window(unittest.TestCase):
         out = self.scenario("answer-no-token")
         self.assertNotIn("answer", [c[1] for c in out["calls"]])
 
+    def test_no_microphone_unless_the_cli_says_voice_is_on(self) -> None:
+        out = self.scenario("live")
+        self.assertNotIn("chat-mic", out["ids"])
+        self.assertNotIn("chat-read-aloud", out["ids"])
+        self.assertFalse([c for c in out["setup"] + out["calls"] if "voice" in c])
+
+    def test_the_microphone_records_until_the_check_and_the_words_land_in_the_box(self) -> None:
+        out = self.scenario("voice")
+        self.assertEqual(out["calls"], [chat("voice", "start", "--json"), chat("voice", "stop", "--json")])
+        self.assertEqual(out["mid"], {"recording": ["Recording 0:00"]})
+        self.assertEqual(out["input"], "About the invoice: send it on Friday")   # after the draft, not sent
+        self.assertEqual(out["note"], {"text": "Heard 2.5 s, transcribed in 1.2 s: Enter sends it.", "error": False})
+        self.assertNotIn("chat-recording", out["ids"])
+        self.assertIn("chat-read-aloud", out["ids"])
+
+    def test_with_voice_send_the_words_are_sent_at_once(self) -> None:
+        out = self.scenario("voice-send")
+        said = chat("say", "manager", "--text=send it on Friday", "--json", "--panel-token=tok")
+        self.assertEqual(out["calls"][-1], said)
+        self.assertEqual(out["input"], "")
+
+    def test_alt_v_starts_and_ends_it_and_escape_discards_it(self) -> None:
+        out = self.scenario("voice-keys")
+        self.assertEqual(out["calls"], [chat("voice", a, "--json") for a in ("start", "stop", "start", "cancel")])
+        self.assertEqual(out["input"], "send it on Friday")
+        out = self.scenario("voice-early")      # ended while the microphone was opening
+        self.assertEqual(out["calls"], [chat("voice", "start", "--json"), chat("voice", "stop", "--json")])
+
+    def test_voice_errors_are_said_in_the_composer(self) -> None:
+        out = self.scenario("voice-refused")
+        self.assertEqual(out["note"]["text"], "No recording: no voice key: create COS_VOICE_OPENAI_API_KEY (an OpenAI "
+                         "API key) in your secrets manager, folder /")
+        self.assertTrue(out["note"]["error"])
+        self.assertNotIn("chat-recording", out["ids"])
+        out = self.scenario("voice-failed")
+        down = "Not transcribed: OpenAI's API is down (HTTP 503): try again in a moment"
+        self.assertEqual(out["note"], {"text": down, "error": True})
+        self.assertEqual(out["input"], "")
+
+    def test_read_aloud_is_a_kept_toggle_and_reads_only_new_replies(self) -> None:
+        out = self.scenario("read-aloud")
+        self.assertEqual(out["mid"], {"stored": "on", "on": True})
+        spoken = [c for c in out["calls"] if c[3:5] == ["voice", "speak"]]
+        self.assertEqual(spoken, [chat("voice", "speak", "--text=One more thing: blog is waiting on you.", "--json")])
+
     def test_a_thread_not_running_says_so_and_sends_nothing(self) -> None:
         out = self.scenario("not-running")
         self.assert_drawn(out, "Not running: start it from its space.")
@@ -375,6 +522,10 @@ class Window(unittest.TestCase):
         self.assert_drawn(out, "Waiting on a prompt in its terminal.", "Open terminal")
         self.assertEqual(out["runs"], [["tab.select", {"id": "tab-shop"}]])
         self.assertEqual([c[3] for c in out["calls"]], ["read"])
+
+    def test_docked_as_a_pane_its_terminal_button_zooms_the_terminal_in_the_same_tab(self) -> None:
+        out = self.scenario("docked-pane")
+        self.assertEqual(out["runs"], [["pane.zoom", {"pane": "p-t2b4"}]])
 
     def test_docked_it_shows_its_own_thread_and_opens_its_terminal(self) -> None:
         out = self.scenario("docked")
@@ -420,6 +571,24 @@ class Window(unittest.TestCase):
         out = self.scenario("file-folder")
         self.assertIn(out["calls"], ([["xdg-open", "/srv/reports"]], [["open", "/srv/reports"]]))
         self.assertEqual(out["clipboard"], "/srv/reports/weekly.md")
+
+    def test_a_file_and_an_items_file_open_in_the_doc_viewer_beside_the_chat(self) -> None:
+        out = self.scenario("file-view")  # View, the file's name, then the Attention card's file line
+        # Each one closes the viewer in the shown tab and splits this chat's own pane, never the other tab's.
+        split = {"direction": "right", "mod": "doc", "pane": "p1"}
+        close = ["pane.close", {"pane": "p2"}]
+        self.assertEqual(out["runs"],
+                         [close, ["pane.split", {**split, "props": {"path": "/srv/reports/weekly.md"}}]] * 2
+                         + [close, ["pane.split", {**split, "props": {"path": "/srv/shop/PLAN.md"}}]])
+        self.assertEqual(out["calls"], [])  # nothing runs the file
+
+    def test_an_image_in_a_message_opens_large_in_the_doc_viewer_beside_the_chat(self) -> None:
+        out = self.scenario("image-view")
+        self.assertEqual(
+            out["runs"],
+            [["pane.split", {"direction": "right", "mod": "doc", "pane": "p1",
+                             "props": {"path": "/herdr/cache/chat/1-aa.png"}}]],
+        )
 
     def test_the_records_folder_is_watched_when_the_cli_names_it(self) -> None:
         self.assertIn("/srv/sessions/manager", self.scenario("live")["watched"])  # read's `folder`

@@ -117,6 +117,7 @@ class BusDocsTests(unittest.TestCase):
             (releases / src.name).write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
             rec_src.home = home
             rec_src.releases = releases
+            rec_src.root = tmp   # no core/migrations: only the signals-bus file is shipped
             self.assertEqual(rec_src.poll({}), [])
             self.assertEqual(asks.open_asks(home), [])
             self.assertFalse(asks.exists(home, "signals-bus"))

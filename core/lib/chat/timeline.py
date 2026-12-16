@@ -33,6 +33,11 @@ CHANNEL = re.compile(r"<channel\b([^>]*)>\n?(.*?)\n?(?:</channel>|\Z)", re.DOTAL
 ATTRIBUTE = re.compile(r'([A-Za-z_][\w.-]*)="([^"]*)"')
 HEAD = re.compile(r"(?P<kind>\S+) from (?P<sender>\S+)(?: \(.*?\))?(?:: (?P<title>.*))?")
 ANSWER_HINT = re.compile(r"\n\nAnswer, if it needs one: [^\n]*\Z")
+# Claude Code's own messages between sessions of one team (its SendMessage and Agent tools), not the
+# hub's: they come in as a user row of these, and go out as those two tools' calls.
+TEAMMATE = re.compile(r"<teammate-message\b([^>]*)>\n?(.*?)\n?</teammate-message>", re.DOTALL)
+TEAMMATE_INTRO = "Another Claude session sent a message:"
+TEAM_TOOLS = {"claude-code": {"SendMessage": "send", "Agent": "start", "Task": "start"}}
 COMPACTION = "The conversation was compacted: what came before is summarised for the agent."
 
 
@@ -40,6 +45,47 @@ def is_hub(text: str) -> bool:
     """A hub message: pushed in on a channel, or typed in (agent_read.render's test)."""
     text = agent_read.clean_text(text).lstrip()
     return text.startswith("[cos hub]") or re.match(r"<channel\b", text) is not None
+
+
+def is_team(text: str) -> bool:
+    """A message from another session of Claude Code's team: never the owner's words."""
+    text = agent_read.clean_text(text).lstrip()
+    return text.startswith((TEAMMATE_INTRO, "<teammate-message"))
+
+
+def team_messages(text: str) -> list[dict[str, str]]:
+    """{from, kind, title, body, fold?} of each teammate message in a row, in hub_in's shape.
+
+    A session that went idle reports it as JSON ({"type": "idle_notification", "result"}): a
+    "finished" row whose result is folded, since it mostly repeats what the session last sent.
+    """
+    found = []
+    for match in TEAMMATE.finditer(agent_read.clean_text(text)):
+        attrs = {k: html.unescape(v) for k, v in ATTRIBUTE.findall(match[1])}
+        sender, body = attrs.get("teammate_id", ""), match[2].strip()
+        title, kind, fold = attrs.get("summary", ""), "message", False
+        try:
+            data = json.loads(body) if body.startswith("{") else None
+        except ValueError:
+            data = None
+        if isinstance(data, dict) and isinstance(data.get("type"), str):
+            kind = "finished" if data["type"] == "idle_notification" else data["type"].replace("_", " ")
+            sender = sender or str(data.get("from") or "")
+            result = data.get("result") or data.get("reason") or data.get("content") or ""
+            body = result if isinstance(result, str) else ""
+            title, fold = (body.strip().partition("\n")[0] or kind), bool(body)
+        elif not title:
+            title, _, body = body.partition("\n")
+        found.append(
+            {
+                "from": one_line(sender, 80),
+                "kind": one_line(kind, 40),
+                "title": one_line(title, 120),
+                "body": body.strip()[:BODY_MAX],
+                **({"fold": True} if fold else {}),
+            }
+        )
+    return found
 
 
 def one_line(value: object, limit: int) -> str:
@@ -96,6 +142,7 @@ class Timeline:
     def __init__(self, app: str, *, check_item: Callable[[str], None]) -> None:
         self.check_item = check_item
         self.hub_tools = HUB_TOOLS.get(app, {})
+        self.team_tools = TEAM_TOOLS.get(app, {})
         self.events: list[Event] = []
         self._key, self._at, self._n = "", "", 0
 
@@ -137,13 +184,24 @@ class Timeline:
         if any(is_hub(t) for t in texts):
             self.hub([t for t in texts if is_hub(t)])
             return  # like render: nothing else of such a message
+        if any(is_team(t) for t in texts):
+            for text in texts:
+                for found in team_messages(text):
+                    self.add("hub_in", via="team", **found)
+            return
+        # A pasted image is a block of its own beside "[Image #1]" in the text: the first owner event
+        # of the message says how many came with it.
+        images = sum(1 for b in blocks if b.get("type") == "image")
         for block in blocks:
             if block.get("type") == "text" and isinstance(block.get("text"), str):
                 text = prose(str(block["text"]))
                 if text:
-                    self.add("owner", text=text)
+                    self.add("owner", text=text, **({"images": images} if images else {}))
+                    images = 0
             elif block.get("type") == "tool_result":
                 self.result(block.get("tool_use_id"), error=block.get("is_error") is True, content=block.get("content"))
+        if images:
+            self.add("owner", text="", images=images)
 
     def _assistant(self, blocks: list[dict[str, object]]) -> None:
         for block in blocks:
@@ -162,6 +220,10 @@ class Timeline:
         call = one_line(block.get("id"), 200)
         args = block.get("input", block.get("arguments"))
         hub = self.hub_tools.get(name) if isinstance(args, dict) else None
+        team = self.team_tools.get(name) if isinstance(args, dict) else None
+        if team and isinstance(args, dict):
+            self.team_call(call, team, args)
+            return
         if hub == "send" and isinstance(args, dict):
             self.add(
                 "hub_out",
@@ -182,6 +244,33 @@ class Timeline:
                 self.add("blocks", call=call, blocks=shown)
                 return
         self.add("step", call=call, tool=name, summary=summary(args))
+
+    def team_call(self, call: str, team: str, args: dict[str, object]) -> None:
+        """A message to another session of the team, or a session started: a hub_out row of its own kind."""
+        if team == "start":
+            to = args.get("name") or args.get("subagent_type") or "an agent"
+            self.add(
+                "hub_out",
+                call=call,
+                via="team",
+                to=one_line(to, 80),
+                kind="started",
+                title=one_line(args.get("description"), 120),
+            )
+            return
+        message = args.get("message")
+        if isinstance(message, dict):
+            title = str(message.get("type") or "").replace("_", " ")
+        else:
+            title = args.get("summary") or (message.strip().partition("\n")[0] if isinstance(message, str) else "")
+        self.add(
+            "hub_out",
+            call=call,
+            via="team",
+            to=one_line(args.get("to"), 80),
+            kind="message",
+            title=one_line(title, 120),
+        )
 
     def result(self, call: object, *, error: bool, content: object) -> None:
         """How a call ended; a denial says why as agent_read.denial does, and no output is copied."""

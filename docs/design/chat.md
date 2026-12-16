@@ -6,12 +6,13 @@ decisions behind them. The guide (section 18) says how an owner switches it on.
 ## Status
 
 Built, off by default. The switch, the `show` tool, the chat CLI (`version`, `threads`, `dock`, `read`,
-`traffic`, `say`, `install-mod`) and the window are in the code, and this file says what they do.
+`traffic`, `say`, `voice`, `install-mod`) and the window are in the code, and this file says what they do.
 The window is tested under Node stand-ins for Herdr, including one end-to-end test that runs the
 real CLI over real session records (see "Verifying it"). In a real Herdr it has been opened only in
 the demo's own window, with chat switched on in the demo home: the thread list, a thread read from
 its session record, the off sentence and the scripted source were seen there. Sending from the
-composer and answering a card have not been tried in a real window: those wait for the owner.
+composer and answering a card have not been tried in a real window: those wait for the owner. Voice
+has been tried only with stand-in recorders and a mocked API: never with a microphone or a real key.
 
 ## Why
 
@@ -61,6 +62,16 @@ enabled = true
 
 A missing file or key means off. A value that is not a boolean raises an error that names
 `manager.toml`. The hub, on a bad value, leaves `show` off and the chat CLI reports the error.
+
+Voice in the composer has switches of its own, all off by default (`settings.voice(home)`):
+
+```toml
+[chat]
+voice = true                  # the microphone and read-aloud; needs chat on too
+voice_send = false            # true: what was heard is sent at once, not left in the box
+voice_key_path = "/"          # the secrets manager's folder holding COS_VOICE_OPENAI_API_KEY
+voice_key_fallback = ""       # another key to try, "/folder/NAME", when that one is missing
+```
 
 ## The `show` tool
 
@@ -153,8 +164,10 @@ checks those rules. Commands marked *token* refuse, or return less, without thei
 
 ### `version`
 
-`python3 core/bin/chat.py version --json` gives `{"version": 1, "enabled": true}` (`enabled` is
-`false` with chat off; a `[chat] enabled` that is not a boolean is an error). The window checks
+`python3 core/bin/chat.py version --json` gives `{"version": 1, "enabled": true, "voice": {"enabled":
+false, "send": false}}` (`enabled` is `false` with chat off; a `[chat] enabled` that is not a boolean
+is an error). The window shows a microphone only when `voice.enabled` is true, so an older CLI
+without `voice` means no microphone, not an error. The window checks
 `version` against its own and stops with one sentence when they differ.
 
 With chat off, `threads` answers `{"enabled": false, "threads": [], "team": []}` without asking
@@ -274,6 +287,40 @@ read as an option. It:
 - never sends keys and never answers a terminal dialog;
 - takes its target from this home's hub directory, never from the caller beyond the thread id.
 
+### `voice`
+
+A Herdr mod can't use a microphone or a speaker, so the CLI does both (`core/lib/chat/voice.py`):
+
+- `voice start --json` starts the first recorder that opens a microphone (`pw-record`, `parecord`,
+  `arecord`, then `ffmpeg`; one that dies at once is skipped, with its reason kept for the error)
+  and answers `{"recording", "already", "recorder", "max_seconds"}`. The recorder writes 16 kHz mono
+  WAV into a folder of the owner's runtime directory (mode 0700) and outlives the call; a reaper
+  started with it stops it at `max_seconds` (180) and deletes it two minutes later if nobody
+  collected it. It reads the key once it records, so a missing key stops it at once.
+- `voice stop --json` ends it, reads the audio, deletes the folder, then sends the audio to
+  OpenAI's transcription (`gpt-4o-transcribe`, the language detected) and answers `{"text",
+  "seconds", "latency_ms", "send"}`. Under 0.3 s is refused before anything is sent.
+- `voice cancel --json` ends it and deletes it, sending nothing.
+- `voice speak --text=T --json` reads a reply aloud (`gpt-4o-mini-tts`, played with `paplay`,
+  `pw-play`, `aplay`, `mpv` or `ffplay`) when its speakable text is at most 600 characters, and
+  returns when it ends; `voice hush --json` stops it, and so does `voice start`.
+
+All but `cancel` and `hush` refuse unless `[chat] enabled` and `voice` are both on. The key is read
+from the owner's secrets manager only (`secret.get`), into the CLI's memory and from there into the
+request's header: never an argument, a file or a log. Errors are plain words: no recorder, no
+microphone (with the recorder's reason), no key (naming the key to create), no login session (the
+manager has been told), OpenAI refusing the key, out of credit, down, or unreachable. A refused
+key's message from OpenAI is never shown: it quotes part of the key. Audio is deleted on every path,
+and nothing heard or said is logged.
+
+The window (`core/herdr/chat/voice.js`) records only when the owner clicks the microphone or presses
+Alt+V; Alt+V or the check ends it and the text is added to the box, or sent with `voice_send`. Esc
+or the x discards it. The bar shows the phase and a clock (opening the microphone, recording,
+transcribing), the note under it how long was heard and how long the transcription took, or the
+error. Read-aloud is the speaker button beside the microphone, off until the owner turns it on and
+kept by the window: it reads a new reply of the thread shown once it has not changed for 4 seconds
+and has no tool call still out, never what was there before.
+
 ### `install-mod`
 
 `install-mod [--check] [--json]` links `<herdr home>/mods/chat` to `<home>/core/herdr/chat`, with
@@ -327,7 +374,20 @@ Docked, the view shows its own thread only: no thread list. **Open terminal** in
 thread's own chat tab, or its agent's tab when it has none, and leaves this one as it is. Without
 a `thread` prop the view lists every thread, as before.
 
-Why a tab and not a pane in the agent's tab: Attention opens discussion panes beside an agent's
+**Docked as a pane** (`[chat] dock = "pane"` in manager.toml, the default; `"tab"` docks the chat as a tab of its own): the space shows one
+tab for the agent and what shows is the chat. `dock` splits the agent's terminal pane with the chat
+mod and zooms the chat pane over it (`pane.split {mod}`, `pane.zoom`), then closes the space's old
+chat tab (a tab named `chat` with no terminal). Claude Code keeps running in the hidden pane. The
+chat's terminal button (and the banner's Open terminal) zoom the terminal pane instead of selecting
+a tab; the chat-toggle mod (`mod.open chat-toggle`, the owner's key) zooms one or the other, and from
+another tab of the space selects the agent's tab with the chat in front. Herdr keeps the zoom per
+screen (view.json); a new pane in the tab (Attention's discussion, the file viewer) ends it, and
+`pane.focus` on the terminal (an agent needing the owner, from Attention) zooms the terminal. A
+restart makes a new agent tab, and its start docks again. `chat.py dock <thread> --mode pane|tab`
+overrides the setting once. `Herdr.panes(tab)` reads a tab's panes, mod panes too, from the core's
+layout document (`herdr-app ls` lists only terminals).
+
+Why a tab and not a pane in the agent's tab (the default): Attention opens discussion panes beside an agent's
 terminal and moves terminals between tabs. A chat pane zoomed over the terminal would hide those,
 and a restart closes and reopens the agent's tab. A tab of its own stays out of both.
 
@@ -376,7 +436,7 @@ traffic rail (hidden with its reason when unavailable).
 
 - Starting a stopped initiative manager from the window.
 - Browsing earlier sessions.
-- Voice.
+- Hold-to-talk: the microphone is pressed once to start and once to end.
 - Token-by-token streaming: the window shows what the transcript holds.
 - Blocks inside `raise`.
 - Threads for worker agents.
@@ -402,7 +462,7 @@ without opening a window. Nothing here starts an agent or touches a live Herdr w
   absent with chat off and present with it on (`core/tests/golden/chat.json`), and every command
   file is listed by `chat.py --help`. `git diff --stat <base> -- core/tests/golden/hub-tools.json`
   prints nothing. `python3 core/bin/chat.py --home <a home with [chat] enabled = true> version --json`
-  prints `{"version": 1, "enabled": true}`.
+  prints `{"version": 1, "enabled": true, "voice": {"enabled": false, "send": false}}`.
 - **Read side** (`threads`, `read`, `traffic`): `T core/tests/test_chat_read.py
   core/tests/test_chat_threads.py`. The reader runs over a Claude Code record and a pi record in
   `core/tests/chat_read/` and the events match the expected JSON there (the Claude Code record
@@ -425,6 +485,13 @@ without opening a window. Nothing here starts an agent or touches a live Herdr w
   idempotent and leaves a foreign link or folder alone; `--check` names an `owner_problem`. Run for
   another Herdr home than the recorded one it refuses, and the record, both tokens, the link and
   the other folder are as they were; after the owner deletes the record it installs there.
+- **Voice** (`voice`): `T core/tests/test_chat_voice.py`. Stand-in recorders and players on a PATH of
+  their own, OpenAI mocked, a stand-in secrets manager: start then stop gives the text with the key
+  only in the request's header; the next recorder is tried when one has no microphone; no recorder,
+  no microphone, no key, no login session, too short and each API failure say so in plain words;
+  the audio folder is empty after every one of them; cancel sends nothing; a reply is read aloud
+  and `hush` or a new recording stops it; the reaper stops a recording at its limit and deletes it
+  after the grace; a reused pid is never signalled. No call leaves the machine.
 - **Window**: `herdr-app check core/herdr/chat`, `herdr-app check core/demo/herdr/tour`, then
   `T core/tests/test_chat_mod.py core/tests/test_demo_window.py`. The window runs under Node
   (`core/tests/chat_mod/harness.mjs`) against CLI answers in `core/tests/chat_mod/fixtures/`: it
@@ -434,9 +501,12 @@ without opening a window. Nothing here starts an agent or touches a live Herdr w
   read token's file as their stdin; neither token is on their command line. A relayed prompt and a pi request get no buttons, as a card or
   placed with `show`, and a click on a card that turns out to be one is refused after
   `attention.py show`. A refused `send` is drawn "not sent" and a refused `show` draws no blocks.
-  The scripted source and the tour's button still work.
+  The scripted source and the tour's button still work. With `voice` on, the microphone records
+  until the check or Alt+V and adds the text to the box (or sends it with `voice_send`), Esc
+  discards it, errors show in the note, and read-aloud reads only a reply that came after it was
+  turned on; with it off there is no microphone and no `voice` call.
 - **Docs**: `python3 core/bin/chat.py --help` lists every command this file describes (`version`,
-  `threads`, `read`, `traffic`, `say`, `install-mod`).
+  `threads`, `read`, `traffic`, `say`, `voice`, `install-mod`).
 - **Integration**: `T core/tests/test_chat_e2e.py` builds a fixture home (chat on, a manager on
   Claude Code and shop's initiative manager on pi, with the records above, two Attention items and a
   bus log) and a stand-in `hc` and `herdr-app` that only answer from a file and log every call. The

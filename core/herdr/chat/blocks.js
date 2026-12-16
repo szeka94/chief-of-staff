@@ -5,7 +5,7 @@
 // anything outside the window itself.
 import { div, svg, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, TextView, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "gpui-base";
-import { settings, spaces, shared } from "herdr";
+import { settings, spaces, shared, run, panes, focused } from "herdr";
 import { TEAM, LINKS, TRAFFIC, KIND_COLOR, SHORTCUTS, DEMO_COLORS, stateColor } from "./demo.js";
 
 const ICONS = "mods/chat/icons";
@@ -101,7 +101,8 @@ export function markdown(id, text, t) {
 export function trace(v, m, t) {
   const tr = m.trace;
   const working = m.status === "working";
-  const open = working || tr.open;
+  // Live while it works unless the owner folded it then (tr.folded); after, folded unless opened.
+  const open = working ? !tr.folded : tr.open;
   const tools = tr.steps.filter((s) => s.kind === "tool").length;
   const calls = `${tools} tool call${tools === 1 ? "" : "s"}`;
   const secs = tr.started ? ((tr.ended || Date.now()) - tr.started) / 1000 : null;
@@ -110,11 +111,15 @@ export function trace(v, m, t) {
     : secs !== null ? `Worked for ${secs.toFixed(1)}s · ${calls}` : calls;
   const head = h_flex().id(`trace-${m.id}`).gap(7).items_center().h(24).cursor_pointer().text_size(12)
     .text_color(t.dim).hover((s) => s.text_color(t.foreground))
-    .on_click((_e, cx) => { tr.open = !tr.open; cx.notify(); })
+    .on_click((_e, cx) => {
+      if (working) tr.folded = !tr.folded;
+      else tr.open = !tr.open;
+      cx.notify();
+    })
     .child(working ? div().w(14).text_color(t.accent).frames(SPINNER, 80)
       : div().text_color(t.accent).child(icon("spark", 13)))
     .child(div().child(label))
-    .when(!working, (el) => el.child(icon(open ? "chevron-down" : "chevron-right", 13)));
+    .child(icon(open ? "chevron-down" : "chevron-right", 13));
   if (!open || !tr.shown) return v_flex().w_full().child(head);
   const steps = v_flex().ml(6).pl(14).py(2).gap(8).border_l(1).border_color(t.border);
   tr.steps.slice(0, tr.shown).forEach((s, n) => {
@@ -261,15 +266,29 @@ export function file(v, b, t, key) {
   return card(t).child(row);
 }
 
+// A file shown by the doc mod (core/herdr/doc) in a split to the right of this chat's own pane, in the
+// tab shown (never a pane focused elsewhere): markdown rendered, a PDF's pages, an image, other text
+// as written. One viewer per tab: the next View replaces it. It only reads the file.
+export function viewFile(path) {
+  const tab = focused()?.tab;
+  if (!tab) return;
+  const here = panes().filter((p) => p.tab === tab);
+  for (const p of here) if (p.mod === "doc") run("pane.close", { pane: p.pane });
+  const chats = here.filter((p) => p.mod === "chat");
+  const chat = chats.find((p) => p.focused) || chats[0];
+  run("pane.split", { direction: "right", mod: "doc", props: { path }, ...(chat ? { pane: chat.pane } : {}) });
+}
+
 function pathFile(v, b, t, key) {
   const name = b.path.split("/").pop() || b.path;
   const row = h_flex().p(12).gap(12).items_center()
     .child(div().flex_none().size(36).rounded(8).bg(t.hover).flex().items_center().justify_center()
       .text_color(t.accent).child(icon("file", 18)))
-    .child(v_flex().flex_1().min_w(0)
-      .child(div().truncate().text_size(13).font_medium().child(name))
+    .child(v_flex().id(`${key}-name`).flex_1().min_w(0).cursor_pointer().on_click(() => viewFile(b.path))
+      .child(div().truncate().text_size(13).font_medium().hover((s) => s.text_color(t.accent)).child(name))
       .when(Boolean(b.note), (el) => el.child(div().text_size(12).text_color(t.muted).child(b.note)))
       .child(div().truncate().font_family(mono()).text_size(11).text_color(t.dim).child(b.path)))
+    .child(button(t, `${key}-view`, "View", "file", () => viewFile(b.path), true))
     .child(button(t, `${key}-copy`, b.copied ? "Copied" : "Copy path", b.copied ? "check" : "copy", (cx) => v.copy(b, cx)))
     .child(button(t, `${key}-folder`, "Open folder", "file", () => v.openFolder(b.path)));
   return card(t).child(row);
@@ -345,7 +364,11 @@ export function decision(v, b, t, key) {
     .when(Boolean(b.about), (el) => el.child(div().text_size(12.5).line_height("19px").text_color(t.muted).child(b.about)))
     .when(Boolean(b.decide), (el) => el.child(div().text_size(12.5).line_height("19px").child(b.decide)))
     .when(Boolean(b.recommendation), (el) => el.child(div().text_size(12).text_color(t.dim)
-      .child(`Recommended: ${b.recommendation}`)));
+      .child(`Recommended: ${b.recommendation}`)))
+    .when(Boolean(b.file), (el) => el.child(h_flex().id(`${key}-file`).gap(7).items_center().cursor_pointer()
+      .text_size(12).text_color(t.muted).hover((s) => s.text_color(t.accent)).on_click(() => viewFile(b.file))
+      .child(icon("file", 13)).child(div().truncate().font_family(mono()).child(b.file))
+      .child(div().flex_none().text_color(t.accent).child("View"))));
   if (b.answered) {
     body.child(h_flex().gap(7).items_center().pt(2).text_size(12.5)
       .child(div().text_color(t.ansi2).child(icon("check", 14)))
