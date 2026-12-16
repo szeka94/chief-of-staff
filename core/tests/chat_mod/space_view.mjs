@@ -3,7 +3,7 @@
 // (test_space_view.py). world.layout is the slot, the side panes and the viewer as views/layout.py
 // builds them; the stand-in's layout commands change it as Herdr would.
 import { register } from "node:module";
-import { world } from "./herdr.mjs";
+import { world, nesting } from "./herdr.mjs";
 
 register("./hooks.mjs", import.meta.url);
 const mod = await import(new URL("../../herdr/space-view/main.js", import.meta.url).href);
@@ -148,6 +148,31 @@ const hidden = () => ({ side: world.layout.children[1].hidden, viewer: world.lay
   const closed = step(chatHead);
   const sideHead = copy({ pane: "p-s2", adopted: true });
   out.split = { fromChat, ofSide, terminal, fromTerminal, back, closed, sideLeads: sideHead.leads() };
+}
+
+// The owner's window: the views sit four nodes down (the work column, its body, the sheet), the
+// manager's view, its viewer open. A layout that deep is more than run() takes, so a pane split in
+// from the chat face is put beside the chat through the CLI.
+{
+  const own = { pane: "p-t1", tab: "tb-m", terminal: "t1" };
+  reset([space(M, "tb-m", [["tb-m", "manager"]])], [{ tab: "tb-m", pane: "p-t1", status: "idle" }], [own]);
+  world.layout = { id: "root", type: "row", children: [
+    { id: "sidebar", type: "column", children: [{ id: "spaces", type: "block" }] },
+    { id: "work", type: "column", children: [{ id: "tabs", type: "block" },
+      { id: "work-body", type: "row", children: [{ id: "sheet", type: "row", children: [tree()] }] }] }] };
+  world.files["/herdr/cos-overlays.json"] = JSON.stringify({ [M]: { path: "/srv/notes/today.md", title: "today.md", at: 5 } });
+  const find = (n, id) => n?.id === id ? n : (n?.children || []).map((c) => find(c, id)).find(Boolean) || null;
+  const paneHead = copy({ pane: "p-t1" }), chatHead = copy({ role: "chat", space: M });
+  await paneHead.read(cx);
+  paneHead.sync(paneHead.at());                      // the chat comes up, the viewer beside it
+  chatHead.sync(chatHead.at());
+  world.panes = [own, { pane: "p-s1", tab: "tb-m", terminal: "t2" }];     // ctrl+a % on the chat face
+  Object.assign(world, { calls: [], runs: [] });
+  let error = null;
+  try { chatHead.sync(chatHead.at()); } catch (e) { error = e.message; }
+  out.deep = { error, cli: world.calls.map((c) => c.slice(0, 5)), runs: world.runs.map(([c]) => c),
+    active: find(world.layout, "space-view").active, viewer: find(world.layout, "space-view-viewer").hidden,
+    body: find(world.layout, "sv-m-body").children.map((c) => c.id), tooDeep: nesting({ layout: world.layout }) > 16 };
 }
 
 // Something re-lays the window (a views build, Herdr dropping a block) and the slot goes back to its

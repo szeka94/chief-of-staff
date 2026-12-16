@@ -35,6 +35,15 @@ export function exec(cmd, args = []) {
     [stdin, program] = args.slice(2, 4);
     argv = args.slice(4);
   }
+  const cli = argv.indexOf("herdr-app");
+  if (program === "env" && cli >= 0 && argv[cli + 1] === "do") {     // the CLI: Herdr's commands, any depth
+    world.calls.push([program, ...argv]);
+    const [command, json] = argv.slice(cli + 2);
+    const parsed = JSON.parse(json ?? "{}");
+    world.runs.push([command, parsed]);
+    act(command, parsed);
+    return later({ code: 0, stdout: '{"ok": true}', stderr: "" });
+  }
   if (program !== "python3") {
     world.calls.push([program, ...argv]);
     return later({ code: 0, stdout: "", stderr: "" });
@@ -76,7 +85,15 @@ export const setShared = (key, value) => { (world.shared ??= {})[key] = value; }
 export const agents = () => world.agents ?? [];
 export const terminals = () => world.terminals ?? [];     // hc ls, with labels: the space view reads Discuss's
 export const nextCommand = () => new Promise(() => {});     // no command comes
-export const run = (command, args) => { world.runs.push([command, args]); act(command, args); };
+// Herdr refuses a run() argument nested deeper than this (objects and arrays, the argument counted):
+// "a host argument may not nest more than 16 levels deep", in the window's log only.
+const NEST = 16;
+export const nesting = (v) => (v && typeof v === "object" ? 1 + Math.max(0, ...Object.values(v).map(nesting)) : 0);
+export const run = (command, args) => {
+  if (nesting(args) > NEST) throw new Error(`a host argument may not nest more than ${NEST} levels deep`);
+  world.runs.push([command, args]);
+  act(command, args);
+};
 export const layout = () => world.layout ?? null;     // the space view tests set world.layout
 
 // The layout commands change world.layout as Herdr would change the window's layout.

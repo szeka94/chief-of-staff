@@ -32,8 +32,8 @@
 // Commands (keys.json, palette, `herdr-app do space-view.<command>`): toggle, chat, terminal, close, sync.
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { props, theme, spaces, agents, panes, terminals, layout, run, readTextFile, writeTextFile, setShared, appHome,
-  home, nextCommand, checking } from "herdr";
+import { props, theme, spaces, agents, panes, terminals, layout, run, exec, readTextFile, writeTextFile, setShared,
+  appHome, home, nextCommand, checking } from "herdr";
 
 export const SHOWN = "space-view.shown";      // shared: {space, path} the viewer on screen shows, for the doc mod
 export const FACE = "space-view.face";        // shared: {space, face} on screen, for the chat's composer
@@ -169,6 +169,17 @@ function parent(tree, id) {
   return null;
 }
 
+// layout.set goes through the CLI, to this window (its home named, as a window started with its own
+// HERDR_APP_HOME has one): run() refuses an argument nested more than 16 levels, and a real
+// window's tree is deeper than that (a terminal beside a chat sits ten nodes down), so from run()
+// the set never happened, with only a line in the window's log to say so.
+export function setLayout(tree) {
+  const args = [`HERDR_APP_HOME=${appHome()}`, "herdr-app", "do", "layout.set", JSON.stringify({ layout: tree })];
+  return exec("env", args).then(
+    (r) => { if (r.code !== 0) console.log(`space-view: layout.set failed: ${(r.stdout || r.stderr).slice(0, 300)}`); },
+    (e) => console.log(`space-view: layout.set failed: ${e}`));
+}
+
 function folder(cwd) {
   if (!cwd) return "";
   const h = home();
@@ -263,7 +274,8 @@ export default class SpaceView extends View {
     const was = this.m.asked[key];
     if (was && was.want === want && Date.now() - was.at < RETRY_MS) return;
     this.m.asked[key] = { want, at: Date.now() };
-    run(command, args);
+    if (command === "layout.set") setLayout(args.layout);
+    else run(command, args);
   }
 
   // The leader (or the copy the owner just clicked) keeps the slot, the side panes and the viewer right.

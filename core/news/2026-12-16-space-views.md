@@ -12,7 +12,9 @@ the views when a manager starts; `cos views` says what each space's view shows, 
 
 **What changes for you:** the chat is no longer a tab or a pane docked beside your terminal: don't
 run `chat.py dock` for it. `herdr_open` with `viewer` (its default) puts a file in your viewer,
-beside your chat in both faces; `herdr_close` with nothing named closes it.
+beside your chat in both faces; `herdr_close` with nothing named closes it. A terminal split into
+your agent's tab (the split key, or a pane's split button) keeps the face you are on: in the chat
+face it shows beside the chat, under the same header, until you close it.
 
 **How to start:** nothing to do. To give your space side panes, add a `[view]` to your
 `initiative.toml` (docs/design/views.md), run `cos check`, then `cos views --build`.

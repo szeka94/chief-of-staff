@@ -26,7 +26,7 @@ def select(child: str) -> list[object]:
 
 
 class Shape(unittest.TestCase):
-    def test_it_is_put_only_where_the_layout_puts_it_and_runs_no_program(self) -> None:
+    def test_it_is_put_only_where_the_layout_puts_it_and_runs_only_herdrs_cli(self) -> None:
         mod = json.loads((MOD / "mod.json").read_text(encoding="utf-8"))
         self.assertEqual(mod["place"], "none")
         self.assertEqual(
@@ -34,7 +34,9 @@ class Shape(unittest.TestCase):
             {"space-view.toggle", "space-view.chat", "space-view.terminal", "space-view.close"},
         )
         text = (MOD / "main.js").read_text(encoding="utf-8")
-        self.assertNotIn("exec(", text)
+        # One program: Herdr's own CLI, for a layout.set too deep for run().
+        self.assertEqual(re.findall(r"exec\((.*?)\)", text), ['"env", args'])
+        self.assertIn('[`HERDR_APP_HOME=${appHome()}`, "herdr-app", "do", "layout.set",', text)
         self.assertLessEqual(
             set(re.findall(r'^import .* from "([^"]+)";', text, re.MULTILINE)), {"gpui-kit", "gpui-base", "herdr"}
         )
@@ -115,6 +117,14 @@ class Header(unittest.TestCase):
         self.assertEqual((closed["active"], closed["face"]), ("sv-m", "chat"))  # closing it leaves the view as it was
         self.assertEqual(closed["body"], ["sv-m-chat", "sv-m-pane-t3", "sv-m-pane-t4"])
         self.assertFalse(split["sideLeads"])  # the header over a pane beside the chat never leads
+
+    def test_in_a_layout_too_deep_for_a_mod_the_split_pane_still_goes_beside_the_chat(self):
+        deep = self.out["deep"]
+        self.assertTrue(deep["tooDeep"])                     # run() would refuse this tree
+        self.assertIsNone(deep["error"])
+        self.assertEqual(deep["cli"], [["env", "HERDR_APP_HOME=/herdr", "herdr-app", "do", "layout.set"]])
+        self.assertEqual((deep["runs"], deep["active"], deep["viewer"]), (["layout.set"], "sv-m", False))
+        self.assertEqual(deep["body"], ["sv-m-chat", "sv-m-pane-t2"])
 
     def test_after_a_re_layout_the_face_is_selected_again(self) -> None:
         relaid = self.out["relaid"]

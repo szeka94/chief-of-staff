@@ -86,12 +86,15 @@ mod's commands (toggle, chat, terminal, close, sync). The views reach the mod th
 The panes split into the agent's tab are shown beside the chat by the header that leads: for the
 shown space it lists the tab's terminal panes but the agent's own, and when the chat's row doesn't
 hold exactly those, it puts one column per pane there (`<child>-pane-<terminal>`: a `space-view`
-pane row over a `{terminal}` block) with `layout.set`. Herdr takes a `{terminal}` block away itself
-when its terminal ends; the next look takes away what is left. A build keeps those columns. The
-`layout.set` tree keeps the stack's `active` as `layout()` reports it. If a re-lay (that set landing
-late, a build, Herdr dropping a block) puts the slot back on another child, the leader selects the
-face again. It does that after each command and each 2 s poll, not only when it is drawn again: an
-idle copy isn't redrawn.
+pane row over a `{terminal}` block) with `layout.set`, sent through the CLI (`herdr-app do`, the
+window's home named): a mod's `run()` refuses an argument nested more than 16 levels, and the
+owner's whole layout is deeper than that, so from `run()` the set never happened, with only a line in
+the window's log (which a window started from the desktop sends nowhere). Herdr takes a
+`{terminal}` block away itself when its terminal ends; the next look takes away what is left. A
+build keeps those columns. The `layout.set` tree keeps the stack's `active` as `layout()` reports
+it. If a re-lay (that set landing late, a build, Herdr dropping a block) puts the slot back on
+another child, the leader selects the face again. It does that after each command and each 2 s
+poll, not only when it is drawn again: an idle copy isn't redrawn.
 
 Building doesn't need the agent's tab to exist: the header finds the tab by name (the manager's is
 `manager`, hub.py `MANAGER_TAB`; an initiative manager's is its part's `tab`) when it is shown.
