@@ -52,7 +52,6 @@ import place
 import views
 import watch  # noqa: E402
 import winddown
-from chat import dock as chat_dock
 from checks import _discovery
 from commands import _discovery as command_discovery
 from herdr import Herdr, HerdrError, Snapshot, clean_env, pass_channels_warning  # noqa: E402
@@ -79,6 +78,15 @@ RESUMED = ("cos restart: this session was closed and opened again on the same co
 RESUMED_PLAIN = "cos restart: this session was closed and opened again on the same conversation. Carry on."
 MANAGER_TASK = "Load the session-start skill and follow it."     # as bin/manager starts it
 RUNNING, STOPPED, UNKNOWN = "running", "stopped", "unknown"
+
+
+def not_running(label: str, part: Part, *, pi: bool) -> str:
+    """What a start says when the tab opened but its program never ran: a manager's builds no views."""
+    program = "pi" if pi else "its program"
+    views_not_built = ("; the views were not built (cos views --build once it runs)"
+                       if part.name == ini_lib.MANAGER else "")
+    return (f"{label}: tab {part.tab} opened, but {program} isn't running "
+            f"after {TAB_TIMEOUT} s (look at the tab){views_not_built}")
 
 
 class Cos:
@@ -373,9 +381,7 @@ class Cos:
                                  for t in snap.live_terminals(tab)):
                     break
             if self.clock() >= deadline:
-                program = "pi" if pi else "its program"
-                self.say(f"{label}: tab {part.tab} opened, but {program} isn't running "
-                         f"after {TAB_TIMEOUT} s (look at the tab)")
+                self.say(not_running(label, part, pi=pi))
                 return False
             self.sleep(self.poll)
         if not pi and hub.CHANNELS in spec["argv"]:           # pass Claude Code's channel warning
@@ -387,19 +393,16 @@ class Cos:
             self.keep_first(ini, tab["id"], label)
         self.say(f"{label}: running (tab {part.tab})")
         if part.name == ini_lib.MANAGER:
-            self.dock_chat(ini, label)
+            self.build_views(label)
         return True
 
-    def dock_chat(self, ini: Initiative, label: str) -> None:
-        """Its chat docked in its space, when chat is on: a tab beside its own (docs/design/chat.md).
+    def build_views(self, label: str) -> None:
+        """Every space's view in Herdr's views layout, once its manager's tab runs (docs/design/views.md).
 
-        A failure is said and changes nothing else: the agent runs either way.
+        Herdr follows the rewritten file by itself; a failure is said, and the agent runs either way.
         """
-        try:
-            if chat_dock.dock(self.home, self.herdr, chat_dock.thread_of(ini.name)):
-                self.say(f"{label}: its chat is docked")
-        except (OSError, ValueError, HerdrError) as exc:
-            self.say(f"{label}: its chat was not docked: {exc}")
+        for line in views.build_said(self.home, attention.herdr_home())[0]:
+            self.say(f"{label}: views: {line}")
 
     def twin_space(self, ini: Initiative, snap: Snapshot) -> Optional[dict]:
         """A space open on the initiative's folder under another name: most likely a stack CLI
@@ -805,33 +808,22 @@ class Cos:
 
     def check_views(self) -> int:
         """Say what each space's [view] shows (core/lib/views/), or what is wrong; 1 when something is."""
-        found, problems = views.collect(self.home, attention.herdr_home() / "mods")
-        for p in problems:
-            self.say(f"view: {p}")
-        if not problems:
-            shown = "; ".join(f"{v.space}: {' + '.join([v.front, *(p.name for p in v.side)])}" for v in found)
-            self.say(f"views: ok · {shown or 'none (chat is off and nothing declares one)'}")
-        return 1 if problems else 0
+        said, ok = views.summary(self.home, attention.herdr_home())
+        for line in said:
+            self.say(line)
+        return 0 if ok else 1
 
     def show_views(self, *, build: bool = False) -> int:
         """Say what each space's view shows; with `build`, put the views in Herdr's layout now.
 
-        Manual only: nothing runs the build by itself yet. 1 when a view or the layout has a problem.
+        1 when a view or the layout has a problem.
         """
         bad = self.check_views()
         if not build:
             return bad
-        herdr = attention.herdr_home()
-        said = views.build(self.home, herdr)
-        for line in said:
+        said, built = views.build_said(self.home, attention.herdr_home())
+        for line in said or (["views: the layout is up to date"] if built else []):
             self.say(line)
-        target = herdr / "layouts" / f"{views.LAYOUT}.json"
-        try:
-            built = views.find(json.loads(target.read_text(encoding="utf-8")), views.AREA)[0] is not None
-        except (OSError, ValueError):
-            built = False
-        if built and not said:
-            self.say(f"views: {target} is up to date")
         return 1 if bad or not built else 0
 
     # --- new -------------------------------------------------------------------------------

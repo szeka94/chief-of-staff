@@ -3,17 +3,16 @@ thread, beside the agent's own tab (Herdr's `tab.new {mod, props}`). The termina
 one click away; the chat's Open terminal selects it.
 
 One chat tab per space, found by its name: the manager's space holds the manager's, an initiative's
-space its initiative manager's. Docking again finds it, so every start can dock.
+space its initiative manager's. Docking again finds it, so a space gets one.
 
-A space with a view (core/lib/views/) has its chat in the view instead, and starts no longer dock
-one: `undock` takes away what an earlier release docked, the chat tab and a chat pane in the agent's
+Starts don't dock: they build the views (core/lib/views/), which hold each space's chat. Docking is
+by hand (`chat.py dock`), and `undock` takes away what an earlier release docked, the chat tab and a chat pane in the agent's
 own tab (docked as a pane, zoomed over its terminal), so the terminal face shows the terminal.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional
 
 from chat import settings, threads
 from herdr import Herdr
@@ -22,13 +21,7 @@ TAB = "chat"  # the chat tab's name in a thread's space
 MOD = "chat"  # the mod's folder under Herdr's mods/ (chat.py install-mod links it by this name)
 
 
-def thread_of(initiative: str) -> str:
-    """The thread an agent's start docks: the manager's ("👑" is how cos names the manager's home), or
-    the initiative's."""
-    return threads.MANAGER if initiative in ("", "👑") else initiative
-
-
-def dock(home: Path, herdr: Herdr, thread: str, *, focus: bool = False) -> Optional[str]:
+def dock(home: Path, herdr: Herdr, thread: str, *, focus: bool = False) -> str | None:
     """Make the thread's chat tab when its space has none, right after the agent's tab.
 
     With focus, show it. The tab id; None when chat is off. A ValueError when the thread or its space

@@ -242,22 +242,28 @@ gui() {
     addr="$(running_manager)"
     if [ -n "$addr" ]; then
         clean_env herdr-app do agent.focus "{\"terminal\": \"$addr\"}" >/dev/null
-        dock_chat
+        build_views
         echo "manager: shown in the Herdr window ($addr)"
         return 0
     fi
     spec="$(python3 -c 'import json, sys; print(json.dumps({"name": "👑 manager", "folder": sys.argv[1], "tab": "manager", "argv": ["claude"] + sys.argv[2:], "task": "Load the session-start skill and follow it."}))' "$HOME_DIR" "${HUB[@]}")"
     addr="$(clean_env herdr-app do space.new "$spec" | python3 -c 'import json, sys; print(json.load(sys.stdin).get("terminal", ""))' 2>/dev/null)"
     # the hub's channel shows a warning at startup; one Enter passes it (its default goes on)
-    [ -n "$addr" ] && (clean_env python3 "$ROOT_DIR/core/lib/hub.py" confirm "$addr" >/dev/null 2>&1 &)
-    dock_chat
+    if [ -n "$addr" ]; then
+        (clean_env python3 "$ROOT_DIR/core/lib/hub.py" confirm "$addr" >/dev/null 2>&1 &)
+    else
+        echo "manager: the Herdr window didn't say which terminal it started (herdr-app status says why)" >&2
+    fi
+    build_views   # needs no tab: the header finds the manager's tab by name when it is shown
     echo "manager: started in the Herdr window, in the 👑 manager space"
 }
 
-# With chat on, the manager's chat is a tab of its space and is what shows; its terminal stays
-# in the tab beside it. Nothing when chat is off; a failure leaves the terminal shown.
-dock_chat() {
-    clean_env python3 "$ROOT_DIR/core/bin/chat.py" --home "$HOME_DIR" dock manager --focus >/dev/null 2>&1 || true
+# Every space's view (docs/design/views.md): its agent's chat and terminal in one slot. Herdr
+# follows the rewritten layout by itself. What it did or what is wrong is said; the manager runs
+# either way.
+build_views() {
+    clean_env env MANAGER_HOME="$HOME_DIR" python3 "$ROOT_DIR/core/bin/cos.py" views --build 2>&1 \
+        | sed 's/^/manager: /' || true
 }
 
 cd "$HOME_DIR"

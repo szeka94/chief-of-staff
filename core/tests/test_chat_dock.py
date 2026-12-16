@@ -73,7 +73,7 @@ class Dock(unittest.TestCase):
         self.assertNotIn("tab.select", [command for command, _ in self.window.done])
 
     def test_the_manager_shows_its_chat_when_asked(self) -> None:
-        tab = dock.dock(self.home, self.window, dock.thread_of("👑"), focus=True)
+        tab = dock.dock(self.home, self.window, "manager", focus=True)
         self.assertEqual(self.window.names(hub.MANAGER_SPACE), [hub.MANAGER_TAB, "chat"])
         self.assertEqual(self.window.done[-1], ("tab.select", {"id": tab}))
 

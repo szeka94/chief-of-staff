@@ -582,6 +582,8 @@ command part calls the initiative's own stack CLI; an agent part opens a tab wit
 the initiative's launcher, which must be set: plain `claude` is fine, but cos never assumes it; `manager` is the initiative manager, always tab 1)
 and its **profiles** (`default` and any others). The manager edits the file directly and runs
 `cos check` after. The schema and the reasons are in [design/cos-cli.md](design/cos-cli.md).
+An initiative's `[view]` says what its space shows beside the agent's chat and terminal (side panes,
+and which of the two shows first; section 18); `cos views --build` puts a changed one in Herdr.
 `cos stop` touches only the parts it names: never a tab no part names, and an agent that is
 working only with `--force`.
 
@@ -1060,10 +1062,14 @@ it on; the design is `docs/design/chat.md`.
    window's, once, and a later run from another Herdr home is refused. It also makes the window's
    read token beside the panel's. `--check` does not look at your Claude Code settings: step 1 is
    yours to verify.
-4. **Use it.** The next time the manager or an initiative manager starts, its space gets a `chat`
-   tab beside the agent's tab, and the manager's is shown. For agents already running, run
-   `python3 core/bin/chat.py dock manager --focus` (or `dock <initiative>`) once. **Open terminal**
-   in the chat's header goes to the agent's tab, for its prompts and dialogs.
+4. **Use it.** Show the `attention` layout (Ctrl+Shift+L; `attention.py install-layout` makes it).
+   Each space then has one view: the agent's chat and its Claude Code terminal take turns in one
+   slot, with **Chat | Terminal** in the header above it (or Ctrl+`), and a file an agent shows
+   opens in a viewer beside it. Starts build the views (`cos run`, `bin/manager`); for agents
+   already running, run `cos views --build` once. Chats docked by an earlier release, as a `chat`
+   tab or a pane over the terminal, go with `python3 core/bin/chat.py dock <thread> --undock`
+   (`manager`, or an initiative's name). To go back, show the `main` layout. Design:
+   [design/views.md](design/views.md).
 
 What you will see: a thread that is not running says so ("start it from its space"); a thread
 waiting on a prompt in its terminal says so and has an **Open terminal** button; if a message

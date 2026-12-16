@@ -51,7 +51,9 @@ class MigrationRecommendationsTests(unittest.TestCase):
                 "mailbox-retirement",
             ],
         )
-        self.assertEqual(actual, expected)
+        self.assertEqual(actual[: len(expected)], expected)
+        # then the ask steps of later releases, from core/migrations
+        self.assertEqual([ask["id"] for ask in actual[len(expected) :]], ["space-views"])
 
     def test_only_asks_reach_recommend(self) -> None:
         with TemporaryDirectory() as directory:
