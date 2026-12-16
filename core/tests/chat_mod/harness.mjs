@@ -313,9 +313,14 @@ const SCENARIOS = {
     await tick(40);
   },
   async docked(v) { await press(v, "chat-terminal"); },
-  // A base pane of its space's view (core/herdr/space-view): the terminal is the view's other face, and
-  // a file goes on top of the view.
-  async face(v) { await press(v, "chat-terminal"); },
+  // The chat face of its space's view (core/herdr/space-view): no header of its own (the row over it has
+  // the switch and the team button), a press of that team button opens its panel, and a file goes in
+  // the view's viewer.
+  async face(v) {
+    (world.shared ??= {})["space-view.team"] = { thread: "shop", n: 1 };
+    draw(v);
+    await idle();
+  },
   async "face-file"(v) {
     world.focused = { space: "s1", tab: "t1", pane: "p1" };
     world.panes = [{ pane: "p1", tab: "t1", terminal: "t2b4", focused: true }];

@@ -474,11 +474,14 @@ class Window(unittest.TestCase):
         self.assertEqual(out["runs"], [["tab.select", {"id": "tab-shop"}]])
         self.assertEqual([c[3] for c in out["calls"]], ["read"])
 
-    def test_in_a_view_its_terminal_button_asks_the_views_header_for_the_terminal(self) -> None:
+    def test_in_a_view_the_row_over_it_is_its_header_and_its_team_button_opens_the_panel(self) -> None:
         out = self.scenario("face")
-        self.assertEqual(out["runs"], [["space-view.terminal", None]])
+        self.assertNotIn("chat-terminal", out["ids"])
+        self.assertNotIn("chat-team", out["ids"])
+        self.assertIn("team-close", out["ids"])  # the panel, opened by the team button over the chat
+        self.assertEqual(out["runs"], [])
 
-    def test_in_a_view_a_file_goes_on_top_of_the_view_and_no_pane_is_split(self) -> None:
+    def test_in_a_view_a_file_goes_in_the_views_viewer_and_no_pane_is_split(self) -> None:
         out = self.scenario("face-file")
         self.assertEqual(out["runs"], [])
         self.assertEqual([c for c in out["calls"] if c[3] == "view"], [

@@ -282,38 +282,25 @@ class SpaceTools(Window):
             nobody.call("herdr_space", {})
 
     def test_a_split_is_refused_while_its_space_is_off_screen(self) -> None:
-        for where in ("here", "overlay", "replace"):
+        for where in ("here", "viewer", "replace"):
             with self.assertRaisesRegex(cos_mcp.Refused, "use where new_tab"):
                 self.manager.call("herdr_open", {"path": str(self.file), "where": where})
         self.assertEqual(self.herdr.calls, [])
 
-    def test_an_overlay_covers_the_tab_and_its_close_brings_back_what_it_covered(self) -> None:
-        im = self.tab_id("im")
-        self.window.mods[im] = [{"pane": "pc", "terminal": None, "mod": "chat", "props": {"thread": "shop"}}]
-        self.window.zoom[im] = "pc"  # the chat docked over the terminal
-        said = self.im.call("herdr_open", {"path": str(self.file), "where": "overlay"})
+    def test_without_a_view_the_viewer_is_a_split_beside_and_nothing_is_zoomed(self) -> None:
+        said = self.im.call("herdr_open", {"path": str(self.file)})
+        self.assertIn("beside you in your tab", said)
         pane = said.split("(pane ")[1].split(")")[0]
-        self.assertEqual(self.herdr.calls[-2][1]["props"]["cos_back"], {"zoom": "pc"})
-        self.assertEqual(self.herdr.calls[-1], ("pane.zoom", {"pane": pane}))
-        self.assertEqual(self.window.zoom[im], pane)
-        self.assertIn("shown again", self.im.call("herdr_close", {"pane": pane}))
-        self.assertEqual(self.window.zoom[im], "pc")
-
-    def test_an_overlay_over_an_unzoomed_tab_leaves_it_unzoomed(self) -> None:
-        said = self.im.call("herdr_open", {"path": str(self.file), "where": "overlay"})
-        pane = said.split("(pane ")[1].split(")")[0]
-        self.im.call("herdr_close", {"pane": pane})
+        self.assertNotIn("pane.zoom", self.commands())
+        self.assertNotIn("cos_back", self.herdr.calls[-1][1]["props"])
+        self.assertEqual(self.im.call("herdr_close", {"pane": pane}), f"pane {pane} (doc) closed")
         self.assertEqual(self.commands()[-1], "pane.close")
         self.assertEqual(self.window.zoom.get(self.tab_id("im"), ""), "")
 
-    def test_replacing_an_overlay_keeps_what_it_covered(self) -> None:
-        im = self.tab_id("im")
-        self.window.zoom[im] = "p-t2"
-        self.im.call("herdr_open", {"path": str(self.file), "where": "overlay"})
-        other = Path(self.tmp.name) / "c.md"
-        other.write_text("c", encoding="utf-8")
-        self.im.call("herdr_open", {"path": str(other), "where": "replace"})
-        self.assertEqual(self.herdr.calls[-1][1]["props"]["cos_back"], {"zoom": "p-t2"})
+    def test_a_pane_id_not_in_its_space_is_refused_before_herdr_hears_of_it(self) -> None:
+        with self.assertRaises(cos_mcp.Refused):
+            self.im.call("herdr_close", {"pane": "p9eab0f88e"})
+        self.assertNotIn("pane.close", self.commands())
 
     def test_closing_a_shown_new_tab_shows_the_tab_it_covered(self) -> None:
         self.im.call("herdr_arrange", {"action": "select", "tab": self.tab_id("review")})
@@ -324,35 +311,29 @@ class SpaceTools(Window):
         self.assertEqual(self.herdr.calls[-1], ("tab.select", {"id": self.tab_id("review")}))
 
 
-class OnTopOfTheView(Window):
-    """A space with its own view (core/lib/views/) gets a file on top of it: no split, off screen too."""
+class InTheViewer(Window):
+    """A space with its own view (core/lib/views/) shows a file in its viewer, beside the slot.
+
+    No split, and off screen too.
+    """
 
     def setUp(self) -> None:
         super().setUp()
-        layout = {
-            "id": "root",
-            "type": "row",
-            "children": [
-                {
-                    "id": "space-view-header",
-                    "type": "block",
-                    "content": {"mod": "space-view", "props": {"views": [{"space": "shop"}]}},
-                }
-            ],
-        }
+        layout = {"id": "root", "type": "row", "children": [{"id": "space-view-area", "type": "row", "children": []}]}
         (self.herdr_home / "layouts" / "attention.json").write_text(json.dumps(layout), encoding="utf-8")
+        (self.herdr_home / "cos-views.json").write_text(json.dumps({"views": [{"space": "shop"}]}), encoding="utf-8")
         (self.herdr_home / "shared.json").write_text('{"layout": "attention"}', encoding="utf-8")
 
-    def on_top(self) -> dict:
+    def shown(self) -> dict:
         path = self.herdr_home / "cos-overlays.json"
         return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
-    def test_the_default_puts_it_on_top_and_tells_the_header(self) -> None:
+    def test_the_default_puts_it_in_the_viewer_and_tells_the_header(self) -> None:
         said = self.im.call("herdr_open", {"path": str(self.file)})
-        self.assertIn("on top of your space's view (on screen now)", said)
-        self.assertEqual(self.on_top()["shop"]["path"], str(self.file.resolve()))
+        self.assertIn("in your space's viewer, beside the chat (on screen now)", said)
+        self.assertEqual(self.shown()["shop"]["path"], str(self.file.resolve()))
         self.assertEqual(self.herdr.calls, [("space-view.sync", {})])
-        self.assertEqual(json.loads(self.im.call("herdr_space", {}))["view"], {"on_top": str(self.file.resolve())})
+        self.assertEqual(json.loads(self.im.call("herdr_space", {}))["view"], {"viewer": str(self.file.resolve())})
 
     def test_off_screen_it_waits_for_the_owner_and_takes_nothing(self) -> None:
         self.window.show("blog")
@@ -361,13 +342,14 @@ class OnTopOfTheView(Window):
         self.assertNotIn("pane.split", self.commands())
         self.assertNotIn("tab.select", self.commands())
 
-    def test_close_with_nothing_named_takes_it_away(self) -> None:
+    def test_close_with_nothing_named_closes_the_viewer(self) -> None:
         self.im.call("herdr_open", {"path": str(self.file)})
-        self.assertIn("shows its view again", self.im.call("herdr_close", {}))
-        self.assertEqual(self.on_top(), {})
-        self.assertIn("nothing was on top", self.im.call("herdr_close", {}))
+        self.assertIn("your space's viewer is gone", self.im.call("herdr_close", {}))
+        self.assertEqual(self.shown(), {})
+        self.assertIn("viewer showed nothing", self.im.call("herdr_close", {}))
+        self.assertNotIn("pane.close", self.commands())
 
     def test_another_space_without_a_view_keeps_the_split(self) -> None:
         with self.assertRaisesRegex(cos_mcp.Refused, "use where new_tab"):
             self.manager.call("herdr_open", {"path": str(self.file)})
-        self.assertEqual(self.on_top(), {})
+        self.assertEqual(self.shown(), {})

@@ -217,7 +217,7 @@
   },
   {
    "name": "herdr_open",
-   "description": "Show the owner a file in the doc viewer (markdown, PDF, image, text), or open your chat or the Attention pane, in your space: beside you in your tab, in a new tab, or in place of the viewer already in your tab. Use it, not herdr-app or chat.py, when asked to open or show something here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "description": "Show the owner a file in the doc viewer (markdown, PDF, image, text), or open your chat or the Attention pane, in your space: in your view's viewer, beside you in your tab, in a new tab, or in place of the viewer already in your tab. Use it, not herdr-app or chat.py, when asked to open or show something here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -239,12 +239,12 @@
       "type": "string",
       "enum": [
        "here",
-       "overlay",
+       "viewer",
        "new_tab",
        "replace"
       ],
-      "default": "overlay",
-      "description": "overlay: on top of your space's view until closed, then the view is back as it was (shown when the owner opens your space; a space with no view: over your tab, only while on screen); here: a split beside you in your tab; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here and replace only while your space is on screen"
+      "default": "viewer",
+      "description": "viewer: your space's viewer, beside your chat or Claude Code, until closed (shown when the owner opens your space; a space with no view: a split beside you, only while on screen); here: a split beside you in your tab; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here and replace only while your space is on screen"
      },
      "name": {
       "type": "string",
@@ -295,7 +295,7 @@
   },
   {
    "name": "herdr_close",
-   "description": "Close a pane or a tab you opened in your space: mods only; what it covered is shown again. With neither tab nor pane: what you showed on top of your space's view. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "description": "Close a pane or a tab you opened in your space: mods only; a tab's close shows the tab it covered again. With neither tab nor pane: what your space's viewer shows. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -776,7 +776,7 @@
   },
   {
    "name": "herdr_open",
-   "description": "Show the owner a file in the doc viewer (markdown, PDF, image, text), or open your chat or the Attention pane, in your space: beside you in your tab, in a new tab, or in place of the viewer already in your tab. Use it, not herdr-app or chat.py, when asked to open or show something here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "description": "Show the owner a file in the doc viewer (markdown, PDF, image, text), or open your chat or the Attention pane, in your space: in your view's viewer, beside you in your tab, in a new tab, or in place of the viewer already in your tab. Use it, not herdr-app or chat.py, when asked to open or show something here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -798,12 +798,12 @@
       "type": "string",
       "enum": [
        "here",
-       "overlay",
+       "viewer",
        "new_tab",
        "replace"
       ],
-      "default": "overlay",
-      "description": "overlay: on top of your space's view until closed, then the view is back as it was (shown when the owner opens your space; a space with no view: over your tab, only while on screen); here: a split beside you in your tab; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here and replace only while your space is on screen"
+      "default": "viewer",
+      "description": "viewer: your space's viewer, beside your chat or Claude Code, until closed (shown when the owner opens your space; a space with no view: a split beside you, only while on screen); here: a split beside you in your tab; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here and replace only while your space is on screen"
      },
      "name": {
       "type": "string",
@@ -854,7 +854,7 @@
   },
   {
    "name": "herdr_close",
-   "description": "Close a pane or a tab you opened in your space: mods only; what it covered is shown again. With neither tab nor pane: what you showed on top of your space's view. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "description": "Close a pane or a tab you opened in your space: mods only; a tab's close shows the tab it covered again. With neither tab nor pane: what your space's viewer shows. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -1335,7 +1335,7 @@
   },
   {
    "name": "herdr_open",
-   "description": "Show the owner a file in the doc viewer (markdown, PDF, image, text), or open your chat or the Attention pane, in your space: beside you in your tab, in a new tab, or in place of the viewer already in your tab. Use it, not herdr-app or chat.py, when asked to open or show something here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "description": "Show the owner a file in the doc viewer (markdown, PDF, image, text), or open your chat or the Attention pane, in your space: in your view's viewer, beside you in your tab, in a new tab, or in place of the viewer already in your tab. Use it, not herdr-app or chat.py, when asked to open or show something here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -1357,12 +1357,12 @@
       "type": "string",
       "enum": [
        "here",
-       "overlay",
+       "viewer",
        "new_tab",
        "replace"
       ],
-      "default": "overlay",
-      "description": "overlay: on top of your space's view until closed, then the view is back as it was (shown when the owner opens your space; a space with no view: over your tab, only while on screen); here: a split beside you in your tab; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here and replace only while your space is on screen"
+      "default": "viewer",
+      "description": "viewer: your space's viewer, beside your chat or Claude Code, until closed (shown when the owner opens your space; a space with no view: a split beside you, only while on screen); here: a split beside you in your tab; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here and replace only while your space is on screen"
      },
      "name": {
       "type": "string",
@@ -1413,7 +1413,7 @@
   },
   {
    "name": "herdr_close",
-   "description": "Close a pane or a tab you opened in your space: mods only; what it covered is shown again. With neither tab nor pane: what you showed on top of your space's view. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "description": "Close a pane or a tab you opened in your space: mods only; a tab's close shows the tab it covered again. With neither tab nor pane: what your space's viewer shows. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -2524,7 +2524,7 @@
   },
   {
    "name": "herdr_open",
-   "description": "Show the owner a file in the doc viewer (markdown, PDF, image, text), or open your chat or the Attention pane, in your space: beside you in your tab, in a new tab, or in place of the viewer already in your tab. Use it, not herdr-app or chat.py, when asked to open or show something here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "description": "Show the owner a file in the doc viewer (markdown, PDF, image, text), or open your chat or the Attention pane, in your space: in your view's viewer, beside you in your tab, in a new tab, or in place of the viewer already in your tab. Use it, not herdr-app or chat.py, when asked to open or show something here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -2546,12 +2546,12 @@
       "type": "string",
       "enum": [
        "here",
-       "overlay",
+       "viewer",
        "new_tab",
        "replace"
       ],
-      "default": "overlay",
-      "description": "overlay: on top of your space's view until closed, then the view is back as it was (shown when the owner opens your space; a space with no view: over your tab, only while on screen); here: a split beside you in your tab; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here and replace only while your space is on screen"
+      "default": "viewer",
+      "description": "viewer: your space's viewer, beside your chat or Claude Code, until closed (shown when the owner opens your space; a space with no view: a split beside you, only while on screen); here: a split beside you in your tab; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here and replace only while your space is on screen"
      },
      "name": {
       "type": "string",
@@ -2602,7 +2602,7 @@
   },
   {
    "name": "herdr_close",
-   "description": "Close a pane or a tab you opened in your space: mods only; what it covered is shown again. With neither tab nor pane: what you showed on top of your space's view. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "description": "Close a pane or a tab you opened in your space: mods only; a tab's close shows the tab it covered again. With neither tab nor pane: what your space's viewer shows. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -3148,7 +3148,7 @@
   },
   {
    "name": "herdr_open",
-   "description": "Show the owner a file in the doc viewer (markdown, PDF, image, text), or open your chat or the Attention pane, in your space: beside you in your tab, in a new tab, or in place of the viewer already in your tab. Use it, not herdr-app or chat.py, when asked to open or show something here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "description": "Show the owner a file in the doc viewer (markdown, PDF, image, text), or open your chat or the Attention pane, in your space: in your view's viewer, beside you in your tab, in a new tab, or in place of the viewer already in your tab. Use it, not herdr-app or chat.py, when asked to open or show something here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -3170,12 +3170,12 @@
       "type": "string",
       "enum": [
        "here",
-       "overlay",
+       "viewer",
        "new_tab",
        "replace"
       ],
-      "default": "overlay",
-      "description": "overlay: on top of your space's view until closed, then the view is back as it was (shown when the owner opens your space; a space with no view: over your tab, only while on screen); here: a split beside you in your tab; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here and replace only while your space is on screen"
+      "default": "viewer",
+      "description": "viewer: your space's viewer, beside your chat or Claude Code, until closed (shown when the owner opens your space; a space with no view: a split beside you, only while on screen); here: a split beside you in your tab; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here and replace only while your space is on screen"
      },
      "name": {
       "type": "string",
@@ -3226,7 +3226,7 @@
   },
   {
    "name": "herdr_close",
-   "description": "Close a pane or a tab you opened in your space: mods only; what it covered is shown again. With neither tab nor pane: what you showed on top of your space's view. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "description": "Close a pane or a tab you opened in your space: mods only; a tab's close shows the tab it covered again. With neither tab nor pane: what your space's viewer shows. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -3704,7 +3704,7 @@
   },
   {
    "name": "herdr_open",
-   "description": "Show the owner a file in the doc viewer (markdown, PDF, image, text), or open your chat or the Attention pane, in your space: beside you in your tab, in a new tab, or in place of the viewer already in your tab. Use it, not herdr-app or chat.py, when asked to open or show something here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "description": "Show the owner a file in the doc viewer (markdown, PDF, image, text), or open your chat or the Attention pane, in your space: in your view's viewer, beside you in your tab, in a new tab, or in place of the viewer already in your tab. Use it, not herdr-app or chat.py, when asked to open or show something here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -3726,12 +3726,12 @@
       "type": "string",
       "enum": [
        "here",
-       "overlay",
+       "viewer",
        "new_tab",
        "replace"
       ],
-      "default": "overlay",
-      "description": "overlay: on top of your space's view until closed, then the view is back as it was (shown when the owner opens your space; a space with no view: over your tab, only while on screen); here: a split beside you in your tab; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here and replace only while your space is on screen"
+      "default": "viewer",
+      "description": "viewer: your space's viewer, beside your chat or Claude Code, until closed (shown when the owner opens your space; a space with no view: a split beside you, only while on screen); here: a split beside you in your tab; new_tab: a new tab in your space; replace: in place of the same mod's pane in your tab. here and replace only while your space is on screen"
      },
      "name": {
       "type": "string",
@@ -3782,7 +3782,7 @@
   },
   {
    "name": "herdr_close",
-   "description": "Close a pane or a tab you opened in your space: mods only; what it covered is shown again. With neither tab nor pane: what you showed on top of your space's view. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
+   "description": "Close a pane or a tab you opened in your space: mods only; a tab's close shows the tab it covered again. With neither tab nor pane: what your space's viewer shows. A terminal (an agent's or a shell's) and the owner's chat are never closed here. Only in your own space (the one your terminal is in): ids from another space are refused, and no tool makes a space.",
    "inputSchema": {
     "type": "object",
     "properties": {

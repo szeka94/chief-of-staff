@@ -6,8 +6,8 @@ title: Herdr tools for your own space
 ---
 The hub has five new tools for the Herdr window, each acting only in your own space (the one your
 terminal is in): `herdr_space` (its tabs and what each pane shows), `herdr_open` (a file in the
-doc viewer, your chat or the Attention pane: `here`, `overlay`, `new_tab` or `replace`; closing
-it with `herdr_close` shows again what it covered), `herdr_arrange`
+doc viewer, your chat or the Attention pane: `viewer`, `here`, `new_tab` or `replace`; with a
+view, `viewer` shows it beside your chat until `herdr_close` with nothing named), `herdr_arrange`
 (select a tab, zoom a pane, rename a tab), `herdr_close` (a mod pane or a tab of mods; never a
 terminal or the owner's chat) and `herdr_shot` (a screenshot, only while your space is on screen).
 

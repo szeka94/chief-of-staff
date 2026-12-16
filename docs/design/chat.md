@@ -327,17 +327,19 @@ Docked, the view shows its own thread only: no thread list. **Open terminal** in
 thread's own chat tab, or its agent's tab when it has none, and leaves this one as it is. Without
 a `thread` prop the view lists every thread, as before.
 
-**In a view** (docs/design/views.md): a space with a view shows its chat as a base pane, with
-props `{"thread": "<id>", "face": true}`. Its terminal button asks the view's header for the
-terminal (`space-view.terminal`) instead of selecting a tab, and a file it shows (View, an image)
-goes on top of the view (`chat.py view --overlay`) instead of splitting a pane. `chat.py dock
-<thread> --undock` takes away what an earlier release docked: the chat tab, and a chat pane zoomed
-over the agent's terminal. `Herdr.panes(tab)` reads a tab's panes, mod panes too, from the core's
-layout document (`herdr-app ls` lists only terminals).
+**In a view** (docs/design/views.md): a space with a view shows its chat as the slot's chat face, a
+layout block with props `{"thread": "<id>", "face": true}`. It draws no header of its own: the row
+over it (core/herdr/space-view) has the agent's name, its status, [Chat | Terminal] and the team
+button, which opens the chat's panel through the shared `space-view.team`. A file it shows (View, an
+image) goes in the view's viewer, beside the slot (`chat.py view --overlay`), instead of splitting a
+pane. `chat.py dock <thread> --undock` takes away what an earlier release docked: the chat tab, and a
+chat pane zoomed over the agent's terminal. `Herdr.panes(tab)` reads a tab's panes, mod panes too,
+from the core's layout document (`herdr-app ls` lists only terminals).
 
 Why not a pane in the agent's tab: Attention opens discussion panes beside an agent's terminal and
 moves terminals between tabs. A chat pane zoomed over the terminal would hide those, and a restart
-closes and reopens the agent's tab. A view sits above the tab, so it stays out of both.
+closes and reopens the agent's tab. The slot holds the chat beside Herdr's drawing of the tab, so it
+stays out of both, and the agent's tab keeps one pane, its terminal.
 
 There is no palette entry and no `mod.open` window: `mod.json` declares neither. The demo tour's
 **Chat (demo)** button still opens the scripted one as a window through `openOverlay`, with its

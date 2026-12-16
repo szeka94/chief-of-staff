@@ -10,9 +10,8 @@ never closed: a tab or pane with one is refused. Showing a tab, or splitting a p
 the split's space), is refused while another space is on screen, so an agent never takes the screen
 from the owner.
 
-Everything opened carries, in its props under BACK, the view it covered: the pane zoomed before an
-overlay, the tab shown before a new tab. herdr_close puts that view back. herdr_open is in
-space_open.py; with no tab or pane, herdr_close takes away what is on top of the space's view.
+A new tab carries, in its props under BACK, the tab shown before it: herdr_close puts that tab back.
+herdr_open is in space_open.py; with no tab or pane, herdr_close closes what the space's viewer shows.
 """
 
 from __future__ import annotations
@@ -70,9 +69,9 @@ def space(session: HubBase) -> str:
         tabs.append(entry)
     name = str(m.space.get("name"))
     out: Json = {"space": name, "on_screen": m.shown, "tabs": tabs}
-    if m.has_view():  # its own view (core/lib/views/): what is on top of it, if anything
-        on_top = views.overlays(herdr_home()).get(name)
-        out["view"] = {"on_top": on_top.get("path") if isinstance(on_top, dict) else None}
+    if m.has_view():  # its own view (core/lib/views/): what its viewer shows, if anything
+        shown = views.overlays(herdr_home()).get(name)
+        out["view"] = {"viewer": shown.get("path") if isinstance(shown, dict) else None}
     return json.dumps(out, ensure_ascii=False, indent=1)
 
 
@@ -132,35 +131,28 @@ def arrange(
 def close(session: HubBase, tab: str | None = None, pane: str | None = None) -> str:
     """Close a mod pane or a tab of mods in the caller's space, never a terminal, never the chat.
 
-    With neither tab nor pane: what is on top of its view.
+    With neither tab nor pane: what its view's viewer shows.
     """
     if tab and pane:
-        raise Refused("give one of tab and pane (neither: what is on top of your view)")
+        raise Refused("give one of tab and pane (neither: your view's viewer)")
     m = mine(session)
     if pane:
         return _close_pane(session, m, pane)
     if tab:
         return _close_tab(session, m, tab)
     if not views.close(herdr_home(), m.name):
-        return "nothing was on top of your space's view"
+        return "your space's viewer showed nothing"
     sync(session)
-    return "closed: your space shows its view again"
+    return "closed: your space's viewer is gone"
 
 
 def _close_pane(session: HubBase, m: Mine, pane: str) -> str:
-    holder, target = m.find_pane(pane)
+    _, target = m.find_pane(pane)
     if target.get("terminal") or not target.get("mod"):
         raise Refused(f"pane {pane} is a terminal: never closed here")
     if target.get("mod") == CHAT:
         raise Refused("that is the owner's chat with you: they close it themselves")
-    tab_id = str(holder.get("id"))
     do(session, "pane.close", {"pane": target["pane"]})
-    back = (target.get("props") or {}).get(BACK) or {}
-    zoom = back.get("zoom") if isinstance(back, dict) else ""
-    still = zoom and any(p.get("pane") == zoom for p in session.herdr.panes(tab_id))
-    if still and session.herdr.zoomed(tab_id) != zoom:
-        do(session, "pane.zoom", {"pane": zoom})
-        return f"pane {pane} ({target.get('mod')}) closed; pane {zoom} shown again as before"
     return f"pane {pane} ({target.get('mod')}) closed"
 
 
@@ -216,12 +208,12 @@ OPEN_SCHEMA = _schema(
         "where": {
             **S,
             "enum": list(WHERE),
-            "default": "overlay",
-            "description": "overlay: on top of your space's view until closed, then the view is back as it "
-            "was (shown when the owner opens your space; a space with no view: over your tab, "
-            "only while on screen); here: a split beside you in your tab; new_tab: a new tab "
-            "in your space; replace: in place of the same mod's pane in your tab. here and "
-            "replace only while your space is on screen",
+            "default": "viewer",
+            "description": "viewer: your space's viewer, beside your chat or Claude Code, until closed "
+            "(shown when the owner opens your space; a space with no view: a split beside you, only "
+            "while on screen); here: a split beside you in your tab; new_tab: a new tab in your "
+            "space; replace: in place of the same mod's pane in your tab. here and replace only "
+            "while your space is on screen",
         },
         "name": {**S, "description": "new_tab: the tab's name (default: the file's name)"},
         "show": {
@@ -248,14 +240,14 @@ SAID = {
     "holds (an agent, a terminal, or a mod and its file), and whether the space is on screen. "
     "Use it for the ids the other herdr_ tools take.",
     "herdr_open": "Show the owner a file in the doc viewer (markdown, PDF, image, text), or open your "
-    "chat or the Attention pane, in your space: beside you in your tab, in a new tab, or in place of "
-    "the viewer already in your tab. Use it, not herdr-app or chat.py, when asked to open or show "
-    "something here.",
+    "chat or the Attention pane, in your space: in your view's viewer, beside you in your tab, in a "
+    "new tab, or in place of the viewer already in your tab. Use it, not herdr-app or chat.py, when "
+    "asked to open or show something here.",
     "herdr_arrange": "In your space: select shows a tab (refused while another space is on screen: "
     "never take the owner's screen), zoom shows one pane over its tab (or all again), rename "
     "names a tab that holds no terminal.",
-    "herdr_close": "Close a pane or a tab you opened in your space: mods only; what it covered is shown "
-    "again. With neither tab nor pane: what you showed on top of your space's view. A terminal (an "
+    "herdr_close": "Close a pane or a tab you opened in your space: mods only; a tab's close shows the "
+    "tab it covered again. With neither tab nor pane: what your space's viewer shows. A terminal (an "
     "agent's or a shell's) and the owner's chat are never closed here.",
     "herdr_shot": "A screenshot of the Herdr window, to check what you opened looks right; only while "
     "your space is the one on screen, else refused. Returns a PNG path to read.",

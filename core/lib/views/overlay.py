@@ -1,4 +1,4 @@
-"""What each space shows on top of its view: a file an agent showed, until someone closes it.
+"""What each space shows in its viewer, beside its slot: a file an agent showed, until someone closes it.
 
 It is kept in Herdr's home (`cos-overlays.json`, by space name) so it waits for a space that isn't
 on screen; the header mod reads it and shows it the next time the space is.
@@ -14,7 +14,7 @@ OVERLAYS = "cos-overlays.json"
 
 
 def overlays(herdr_home: Path) -> dict[str, Any]:
-    """What each space shows on top, by space name: {"path", "title", "at"}."""
+    """What each space's viewer shows, by space name: {"path", "title", "at"}."""
     try:
         data = json.loads((herdr_home / OVERLAYS).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -30,14 +30,14 @@ def write_json(target: Path, data: object) -> None:
 
 
 def show(herdr_home: Path, space: str, path: str, at: float) -> None:
-    """Put a file on top of a space's view: at once when the space is on screen, else the next time it is."""
+    """Show a file in a space's viewer: at once when the space is on screen, else the next time it is."""
     data = overlays(herdr_home)
     data[space] = {"path": path, "title": Path(path).name, "at": at}
     write_json(herdr_home / OVERLAYS, data)
 
 
 def close(herdr_home: Path, space: str) -> bool:
-    """Take a space's overlay away; whether there was one."""
+    """Take what a space's viewer shows away; whether it showed something."""
     data = overlays(herdr_home)
     if data.pop(space, None) is None:
         return False

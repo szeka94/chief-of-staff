@@ -269,9 +269,9 @@ export function file(v, b, t, key) {
 // A file shown by the doc mod (core/herdr/doc) in a split to the right of this chat's own pane, in the
 // tab shown (never a pane focused elsewhere): markdown rendered, a PDF's pages, an image, other text
 // as written. One viewer per tab: the next View replaces it. It only reads the file.
-// Show a file to the owner. A chat that is a base pane of a space's view (core/herdr/space-view, props
-// {face: true}) puts it on top of that view (`chat.py view --overlay`); elsewhere it opens in the viewer
-// split beside the chat, replacing the one in that tab.
+// Show a file to the owner. The chat face of a space's view (core/herdr/space-view, props {face: true})
+// puts it in that view's viewer, beside the slot (`chat.py view --overlay`); elsewhere it opens in the
+// viewer split beside the chat, replacing the one in that tab.
 export function viewFile(path, v) {
   if (v?.face && v.source?.overlay) return v.source.overlay(path);
   const tab = focused()?.tab;

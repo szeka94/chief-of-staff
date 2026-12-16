@@ -1,6 +1,6 @@
 """Show the owner a file, as the chat's View button does.
 
-With --overlay it goes on top of the thread's space view (core/lib/views/), until closed; else it
+With --overlay it goes in the viewer of the thread's space view (core/lib/views/), until closed; else it
 opens in the viewer split right of the thread's chat, replacing that tab's viewer.
 """
 
@@ -19,7 +19,7 @@ from chat import dock, reply, threads
 from herdr import Herdr, HerdrError
 
 NAME = "view"
-HELP = "show a file (markdown, PDF, image, text) on top of a thread's view, or beside its chat"
+HELP = "show a file (markdown, PDF, image, text) in a thread's view, or beside its chat"
 
 
 def arguments(parser: ArgumentParser) -> None:
@@ -27,8 +27,10 @@ def arguments(parser: ArgumentParser) -> None:
     parser.add_argument("path", nargs="?", default="", help="the file to show")
     parser.add_argument("--thread", default=threads.MANAGER, help="manager (default), or an initiative's name")
     parser.add_argument("--focus", action="store_true", help="also show the chat's tab")
-    parser.add_argument("--overlay", action="store_true", help="on top of the thread's space view, until closed")
-    parser.add_argument("--close", action="store_true", help="with --overlay: take the thread's overlay away (no path)")
+    parser.add_argument("--overlay", action="store_true", help="in the viewer of the thread's space view, until closed")
+    parser.add_argument(
+        "--close", action="store_true", help="with --overlay: close what the thread's viewer shows (no path)"
+    )
     parser.add_argument("--json", action="store_true", help="print a JSON record")
 
 
@@ -61,7 +63,7 @@ def _overlay(args: Namespace, home: Path) -> int:
         reply(
             args,
             {"space": space, "closed": closed},
-            f"{space}: " + ("back to its view" if closed else "had nothing on top"),
+            f"{space}: " + ("its viewer is closed" if closed else "its viewer showed nothing"),
         )
         return 0
     if not args.path:
@@ -73,7 +75,7 @@ def _overlay(args: Namespace, home: Path) -> int:
         raise ValueError(f"no file at {path}")
     views.show(attention.herdr_home(), space, str(path), clock.now())
     _sync(herdr)
-    reply(args, {"space": space, "path": str(path)}, f"{path} shown on top of {space}'s view")
+    reply(args, {"space": space, "path": str(path)}, f"{path} shown in {space}'s viewer")
     return 0
 
 

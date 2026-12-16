@@ -1,58 +1,79 @@
 // Runs the space view's header (core/herdr/space-view/main.js) under Node with the stand-ins for
 // Herdr's modules (hooks.mjs), case by case, and prints what it chose and asked of Herdr as JSON
-// (test_space_view.py).
+// (test_space_view.py). world.layout is the slot, the side panes and the viewer as views/layout.py
+// builds them; the stand-in's layout commands change it as Herdr would.
 import { register } from "node:module";
 import { world } from "./herdr.mjs";
 
 register("./hooks.mjs", import.meta.url);
 const mod = await import(new URL("../../herdr/space-view/main.js", import.meta.url).href);
-const { where, face, child, noticed, default: SpaceView, SHOWN, FACE } = mod;
+const { where, face, wanted, leadPane, agentPane, noticed, memory, default: SpaceView, SHOWN, FACE, TEAM } = mod;
 
-const IDS = { stack: "space-view", terminal: "main", overlay: "space-view-overlay" };
+const M = "👑 manager";
+const IDS = { stack: "space-view", terminal: "main", viewer: "space-view-viewer" };
 const VIEWS = [
-  { space: "👑 manager", tab: "manager", child: "sv-m", front: "chat" },
-  { space: "shop", tab: "im", child: "sv-s", front: "terminal" },
+  { space: M, tab: "manager", thread: "manager", child: "sv-m", front: "chat", side: null },
+  { space: "shop", tab: "im", thread: "shop", child: "sv-s", front: "terminal", side: "sv-s-side" },
+  { space: "blog", tab: "im", thread: "blog", child: null, front: "terminal", side: null },   // chat off
 ];
+const CONFIG = { ...IDS, overlays: "/herdr/cos-overlays.json", views: VIEWS };
 
 function space(name, shown, tabs, active = true) {
   return { id: `sp-${name}`, name, active,
     tabs: tabs.map(([id, tabName, panes]) => ({ id, name: tabName, active: id === shown, panes: panes || 1, zoomed: false })) };
 }
 
-// A header as Herdr would have made it, without its timers: the cases drive its methods.
-function header() {
-  const v = Object.create(SpaceView.prototype);
-  Object.assign(v, { ids: IDS, views: VIEWS, file: "/herdr/cos-overlays.json", faces: {}, under: {}, overlays: {},
-    seen: {}, text: null, watch: {}, selected: null });
-  return v;
+function tree() {
+  return { id: "space-view-area", type: "row", children: [
+    { id: "space-view", type: "stack", active: "main", children: [{ id: "main" }, { id: "sv-m" }, { id: "sv-s" }] },
+    { id: "sv-s-side", type: "row", hidden: true, children: [] },
+    { id: "space-view-viewer", type: "column", hidden: true, children: [] },
+  ] };
 }
 
-function reset(spaces, agents = []) {
-  world.spaces = spaces;
-  world.agents = agents;
-  world.runs = [];
-  world.shared = {};
+// A fresh window: no faces kept, the layout as built, the views file written.
+function reset(spaces, agents = [], panes = []) {
+  delete globalThis.cosSpaceView;
+  Object.assign(world, { spaces, agents, panes, runs: [], shared: {}, layout: tree(), written: {},
+    files: { "/herdr/cos-views.json": JSON.stringify(CONFIG) } });
+}
+
+// A copy as Herdr would have made it, without its timers: the cases drive its methods.
+function copy(p) {
+  const v = Object.create(SpaceView.prototype);
+  Object.assign(v, { role: p.pane ? "pane" : p.role, pane: p.pane || null, space: p.space || null, hovered: false, m: memory() });
+  return v;
 }
 
 const out = {};
 const cx = { notify() {} };
+const active = () => world.layout.children[0].active;
+const hidden = () => ({ side: world.layout.children[1].hidden, viewer: world.layout.children[2].hidden });
 
-// Where we are, and the child for it.
+// What each place wants: the slot's child, the side panes, the viewer.
 {
-  const m = space("👑 manager", "tb-m", [["tb-m", "manager"], ["tb-x", "other"]]);
-  const other = space("👑 manager", "tb-x", [["tb-m", "manager"], ["tb-x", "other"]]);
-  const blog = space("blog", "tb-b", [["tb-b", "main"]]);
+  const at = (s) => where([s], VIEWS);
+  const m = space(M, "tb-m", [["tb-m", "manager"], ["tb-x", "other"]]);
+  const other = space(M, "tb-x", [["tb-m", "manager"], ["tb-x", "other"]]);
   const shop = space("shop", "tb-s", [["tb-s", "im"]]);
-  out.children = {
-    managerFront: child(where([m], VIEWS), {}, {}, IDS),
-    managerTerminal: child(where([m], VIEWS), { "👑 manager": "terminal" }, {}, IDS),
-    anotherTab: child(where([other], VIEWS), {}, {}, IDS),
-    noView: child(where([blog], VIEWS), {}, {}, IDS),
-    shopFront: child(where([shop], VIEWS), {}, {}, IDS),
-    overlay: child(where([m], VIEWS), { "👑 manager": "overlay" }, { "👑 manager": { path: "/a.md" } }, IDS),
-    overlayGone: child(where([m], VIEWS), { "👑 manager": "overlay" }, {}, IDS),
+  out.wanted = {
+    managerFront: wanted(at(m), {}, {}, IDS),
+    managerTerminal: wanted(at(m), { [M]: "terminal" }, {}, IDS),
+    anotherTab: wanted(at(other), {}, { [M]: { path: "/a.md" } }, IDS),
+    noView: wanted(at(space("x", "tb-b", [["tb-b", "main"]])), {}, {}, IDS),
+    shopFront: wanted(at(shop), {}, { shop: { path: "/a.md" } }, IDS),
+    chatOff: wanted(at(space("blog", "tb-b", [["tb-b", "im"]])), { blog: "chat" }, {}, IDS),
   };
-  out.faceDefault = face({}, VIEWS[0], {});
+  out.faceDefault = face({}, VIEWS[0]);
+  out.leadPane = {
+    first: leadPane([{ pane: "p1", tab: "t" }, { pane: "p2", tab: "t" }, { pane: "p0", tab: "u" }], { id: "t" }),
+    zoomed: leadPane([{ pane: "p1", tab: "t" }, { pane: "p2", tab: "t", zoomed: true }], { id: "t" }),
+  };
+  const all = [{ pane: "pd", tab: "t", mod: "doc" }, { pane: "p1", tab: "t", terminal: "t1" }, { pane: "p2", tab: "t", terminal: "t2" }];
+  out.agentPane = {
+    agent: agentPane([{ tab: "t", pane: "p2" }], all, { id: "t" }),
+    exited: agentPane([], all, { id: "t" }),     // no agent reports there: the tab's first terminal
+  };
 }
 
 // What brings a terminal up by itself: the agent going blocked, a pane added to its tab.
@@ -64,47 +85,71 @@ const cx = { notify() {} };
   out.noticed = { first: before.up, blocked: blocked.up, split: split.up, stillBlocked: still.up };
 }
 
-// The header's commands and its sync.
+// One copy leads, the one on screen in the slot; the switch moves the slot and the keyboard.
 {
-  const v = header();
-  reset([space("👑 manager", "tb-m", [["tb-m", "manager"]])], [{ tab: "tb-m", pane: "p-t1", status: "idle" }]);
-  v.sync(v.at());
-  const first = world.runs.slice();
-  await v.command("toggle", cx);
+  reset([space(M, "tb-m", [["tb-m", "manager"]])], [{ tab: "tb-m", pane: "p-t1", status: "idle" }], [{ pane: "p-t1", tab: "tb-m" }]);
+  const paneHead = copy({ pane: "p-t1" }), chatHead = copy({ role: "chat", space: M }), viewerHead = copy({ role: "viewer" });
+  const shopHead = copy({ role: "chat", space: "shop" });
+  await paneHead.read(cx);
+  const before = { pane: paneHead.leads(), chat: chatHead.leads(), viewer: viewerHead.leads(), shop: shopHead.leads() };
+  paneHead.sync(paneHead.at());
+  const first = { runs: world.runs.slice(), active: active() };
+  const after = { pane: paneHead.leads(), chat: chatHead.leads() };
   world.runs = [];
-  v.sync(v.at());
-  const toTerminal = world.runs.slice();
-  const shared = { face: world.shared[FACE] };
-  await v.command("toggle", cx);
+  chatHead.sync(chatHead.at());      // nothing more to do
+  const settled = world.runs.slice();
+  await chatHead.command("toggle", cx);   // the leader takes it (init's loop asks leads() first)
+  chatHead.sync(chatHead.at());
+  const toTerminal = { runs: world.runs.slice(), active: active(), face: world.shared[FACE] };
   world.runs = [];
-  v.sync(v.at());
-  out.commands = { first, toTerminal, back: world.runs.slice(), shared };
+  paneHead.click("chat", cx);
+  out.lead = { before, after, first, settled, toTerminal, back: { runs: world.runs.slice(), active: active() } };
 }
 
 // From another tab of the space: its agent's tab first, then the face.
 {
-  const v = header();
-  reset([space("👑 manager", "tb-x", [["tb-m", "manager"], ["tb-x", "other"]])]);
-  await v.command("terminal", cx);
-  out.fromAnotherTab = { runs: world.runs.slice(), face: v.faces["👑 manager"] };
+  reset([space(M, "tb-x", [["tb-m", "manager"], ["tb-x", "other"]])], [], [{ pane: "p-x", tab: "tb-x" }]);
+  const head = copy({ pane: "p-x" });
+  await head.read(cx);
+  await head.command("terminal", cx);
+  out.fromAnotherTab = { runs: world.runs.slice(), face: memory().faces[M] };
 }
 
-// An overlay: read from the file, on top until closed, then the face it covered; the doc viewer told.
+// The side panes: the shown space's, on its agent's tab only.
 {
-  const v = header();
-  reset([space("👑 manager", "tb-m", [["tb-m", "manager"]])]);
-  v.faces["👑 manager"] = "terminal";
-  world.files = { "/herdr/cos-overlays.json": JSON.stringify({ "👑 manager": { path: "/srv/plan.md", title: "plan.md", at: 5 } }) };
-  await v.read(cx);
-  v.sync(v.at());
-  const shown = { runs: world.runs.slice(), doc: world.shared[SHOWN], face: v.faces["👑 manager"] };
+  reset([space("shop", "tb-s", [["tb-s", "im"], ["tb-w", "worker"]])], [], [{ pane: "p-s", tab: "tb-s" }]);
+  const head = copy({ pane: "p-s" });
+  await head.read(cx);
+  head.sync(head.at());
+  const shown = { runs: world.runs.slice(), hidden: hidden() };
   world.runs = [];
-  await v.command("close", cx);
-  v.sync(v.at());
-  out.overlay = { shown, closed: { runs: world.runs.slice(), doc: world.shared[SHOWN], face: v.faces["👑 manager"],
-    file: world.written?.["/herdr/cos-overlays.json"] ?? null } };
-  await v.read(cx);       // the same overlay read again doesn't come back up
-  out.overlay.again = v.faces["👑 manager"];
+  world.spaces = [space("shop", "tb-w", [["tb-s", "im"], ["tb-w", "worker"]])];
+  world.panes = [{ pane: "p-w", tab: "tb-w" }];
+  const worker = copy({ pane: "p-w" });
+  worker.sync(worker.at());
+  out.side = { shown, worker: { runs: world.runs.slice(), hidden: hidden() } };
+}
+
+// A file in the viewer: read from the file, shown beside the slot in both faces, closed by its x.
+{
+  reset([space(M, "tb-m", [["tb-m", "manager"]])], [], [{ pane: "p-t1", tab: "tb-m" }]);
+  memory().faces[M] = "terminal";
+  world.files["/herdr/cos-overlays.json"] = JSON.stringify({ [M]: { path: "/srv/plan.md", title: "plan.md", at: 5 } });
+  const head = copy({ pane: "p-t1" }), viewerHead = copy({ role: "viewer" });
+  await head.read(cx);
+  head.sync(head.at());
+  const shown = { runs: world.runs.slice(), doc: world.shared[SHOWN], hidden: hidden(), active: active() };
+  world.runs = [];
+  await viewerHead.close(M, cx);
+  head.sync(head.at());
+  out.viewer = { shown, closed: { runs: world.runs.slice(), doc: world.shared[SHOWN], hidden: hidden(),
+    file: world.written["/herdr/cos-overlays.json"] ?? null } };
+}
+
+// The team button over a chat tells that chat.
+{
+  reset([space(M, "tb-m", [["tb-m", "manager"]])]);
+  out.team = TEAM;
 }
 
 console.log(JSON.stringify(out));

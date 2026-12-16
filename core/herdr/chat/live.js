@@ -314,7 +314,7 @@ export class Live {
     return this.call(`${this.home}/core/bin/chat.py`, ["--home", this.home, ...args]);
   }
 
-  // A file on top of this thread's view (blocks.js viewFile): chat.py view --overlay. A failure is a toast.
+  // A file in this thread's viewer, beside the chat (blocks.js viewFile): chat.py view --overlay. A failure is a toast.
   async overlay(path) {
     try {
       await this.chat(["view", path, "--thread", this.view.pinned, "--overlay", "--json"]);

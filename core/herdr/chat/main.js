@@ -61,6 +61,7 @@ function ago(ms) {
 }
 
 const FACE = "space-view.face";   // core/herdr/space-view: {space, face} of the space on screen
+const TEAM = "space-view.team";   // core/herdr/space-view: {thread, n}, its team button over this chat
 const END_SLACK = 24;   // px from the log's end that still count as at the end (follow)
 
 export default class Chat extends View {
@@ -68,7 +69,8 @@ export default class Chat extends View {
     const p = props() || {};
     this.overlay = p.overlay || null;      // set when it is a floating window (the demo's)
     this.pinned = typeof p.thread === "string" && p.thread ? p.thread : null;   // docked: this thread only
-    this.face = Boolean(p.face && this.pinned);   // a base pane of its space's view (core/herdr/space-view)
+    this.face = Boolean(p.face && this.pinned);   // the chat face of its space's view (core/herdr/space-view)
+    this.teamN = this.face ? shared(TEAM)?.n : undefined;   // a press before this copy started isn't for it
     this.source = p.source === "demo" ? new Scripted(this) : new Live(this);
     this.panel = false;         // the side panel: the team (and, live, the inbox and the traffic)
     this.width = 0;
@@ -230,13 +232,22 @@ export default class Chat extends View {
     this.shown = shown;
   }
 
+  // In a view the team button is in the row over the chat (core/herdr/space-view): a press opens the panel.
+  teamPressed(cx) {
+    const press = this.face ? shared(TEAM) : null;
+    if (!press || press.thread !== this.pinned || press.n === this.teamN) return;
+    this.teamN = press.n;
+    this.togglePanel(cx);
+  }
+
   render(cx) {
     this.autoFocus(cx);
     const t = theme();
     let root = v_flex().id("chat").size_full().min_h(0).bg(t.background).text_color(t.foreground)
       .text_size(13.5).key_context(CONTEXT)
       .on_size_change((size) => { this.width = size.width; })
-      .child(this.header(t));
+      .when(!this.face, (el) => el.child(this.header(t)));   // in a view, the row over it is the header
+    this.teamPressed(cx);
     for (const [, name] of KEYS) root = root.on_action(`chat_${name}`, (_e, cx) => this.action(name, cx));
     const s = this.source;
     if (s.problem || (!s.demo && s.connecting)) {

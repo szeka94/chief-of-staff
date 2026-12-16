@@ -809,7 +809,7 @@ class Cos:
         for p in problems:
             self.say(f"view: {p}")
         if not problems:
-            shown = "; ".join(f"{v.space}: {', '.join(p.name for p in v.panes)}" for v in found)
+            shown = "; ".join(f"{v.space}: {' + '.join([v.front, *(p.name for p in v.side)])}" for v in found)
             self.say(f"views: ok · {shown or 'none (chat is off and nothing declares one)'}")
         return 1 if problems else 0
 

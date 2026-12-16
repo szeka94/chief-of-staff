@@ -1,5 +1,5 @@
 // Doc: one file, shown the way a person reads it, in a pane. Markdown rendered (YAML front matter
-// shown dimmed above it), a PDF's pages, an image, any other text in monospace. Props {path}, or {follow: "space-view"}: the file the shown space has on top (the overlay of core/herdr/space-view).
+// shown dimmed above it), a PDF's pages, an image, any other text in monospace. Props {path}, or {follow: "space-view"}: the file the shown space's viewer shows (core/herdr/space-view).
 // The chat opens it beside itself (blocks.js viewFile: pane.split {direction: "right", mod: "doc",
 // props: {path}, pane: <the chat's pane>}); the X in its header closes its pane.
 //
@@ -109,7 +109,7 @@ export default class Doc extends View {
     this.name = this.path.split("/").pop() || "File";
     this.kind = PDF.test(this.path) ? "pdf" : IMAGE.test(this.path) ? "image" : MARKDOWN.test(this.path) ? "markdown" : "text";
     this.doc = null;            // pdf/image: {title, pages, images}; text: {text, front, cut}
-    this.error = this.path ? null : this.follow ? "Nothing is shown on top here." : "No file given (props.path).";
+    this.error = this.path ? null : this.follow ? "Nothing is shown here." : "No file given (props.path).";
     // Element state (scroll offset, text selection) is keyed by id: a new viewer starts at the top.
     this.key = `doc-${this.pane || Date.now()}`;
     if (checking() || !this.path) return;
@@ -232,7 +232,7 @@ export default class Doc extends View {
       .on_size_change((size, cx) => {
         if (Math.round(size.width) !== Math.round(this.width)) { this.width = size.width; cx.notify(); }
       })
-      .child(this.header(t))
+      .when(!this.follow, (el) => el.child(this.header(t)))   // in a view, the row over it is the header
       .child(this.body(t));
   }
 }

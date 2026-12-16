@@ -1,27 +1,45 @@
-// The header row of an agent space's one view (core/lib/views/, docs/design/views.md): the agent's
-// name and status, a [Chat | Terminal] switch at the right end, and, while an agent shows a file on
-// top, that file's name (click: show it again) with an x (close it).
+// The header of an agent space's one view (core/lib/views/, docs/design/views.md). The view is one
+// slot, a layout stack showing either the agent's chat or Claude Code (Herdr's own drawing of the
+// agent's tab), with the space's side panes and the viewer beside it. Every header in it is this mod,
+// so the row looks the same whatever is up: the agent's name, its status and [Chat | Terminal] at the
+// right end, 32 px like Herdr's pane headers. A copy is one of three:
 //
-// Under it is the layout's stack, window-wide. Its children are the tab block ("terminal": Herdr's
-// own view of the shown tab, the agent's terminal and anything split beside it), the overlay (the doc
-// viewer following this header) and one child per declared view, each holding a space's base panes.
-// This mod selects the child for the shown space and remembers each space's face while the window is
-// open; after a restart every space opens on its front face (its [view] front, the chat by default).
+//   pane    the header Herdr draws on each pane of a tab (the layout's tab block names this mod):
+//           the agent's row on the agent's own pane, else a plain pane header (name, folder, status,
+//           split, zoom, close)
+//   chat    the row over the chat, in the slot's chat child (props {role: "chat", space})
+//   viewer  the row over the viewer: the file's name and an x (props {role: "viewer"})
 //
-//   a space with no view, or another tab than the agent's shown   → the terminal (plain Herdr)
-//   the agent's tab                                               → its face: chat, terminal or overlay
+// The views come from cos-views.json in Herdr's home (views/layout.py build writes it); what each
+// viewer shows from the overlays file it names (chat.py view --overlay and the hub's herdr_open write
+// it). One copy at a time leads: the one on screen in the slot (the chat row while the chat is up,
+// else the header of the shown tab's first pane, its zoomed one if any). It selects the slot's child
+// for the shown space, shows that space's side panes and its viewer, hides the others, and takes the
+// commands:
 //
-// The terminal comes up by itself when the agent needs the owner (status "blocked": a permission
-// prompt, a question), and when a pane is added to its tab (Attention's discussion beside it).
-// Commands (keys.json, palette, `herdr-app do space-view.<command>`, other mods): toggle, chat,
-// terminal, overlay, close, sync (re-read the overlays file, which chat.py view --overlay writes).
+//   a space with no view, or another tab than the agent's shown   → Claude Code's child (plain Herdr)
+//   the agent's tab                                               → its face: chat or terminal
+//
+// The terminal comes up by itself when the agent needs the owner (status "blocked") and when a pane is
+// added to its tab. Each space's face is kept while the window is open (on globalThis, which every
+// copy shares); after a restart every space starts on its [view] front.
+// Commands (keys.json, palette, `herdr-app do space-view.<command>`): toggle, chat, terminal, close, sync.
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { props, theme, spaces, agents, run, readTextFile, writeTextFile, setShared, nextCommand, checking } from "herdr";
+import { props, theme, spaces, agents, panes, layout, run, readTextFile, writeTextFile, setShared, appHome, home,
+  nextCommand, checking } from "herdr";
 
-export const SHOWN = "space-view.shown";      // shared: {space, path} of the overlay on screen, for the doc viewer
+export const SHOWN = "space-view.shown";      // shared: {space, path} the viewer on screen shows, for the doc mod
 export const FACE = "space-view.face";        // shared: {space, face} on screen, for the chat's composer
-const POLL_MS = 2000;                          // the overlays file is re-read this often (and on `sync`)
+export const TEAM = "space-view.team";        // shared: {thread, n}: the team button over a chat was pressed
+const CONFIG = "cos-views.json";
+const POLL_MS = 2000;                          // the views and overlays files are re-read this often (and on sync)
+
+// What every copy shares while the window is open.
+export function memory() {
+  globalThis.cosSpaceView ??= { faces: {}, overlays: {}, text: null, config: null, watch: {}, asked: {} };
+  return globalThis.cosSpaceView;
+}
 
 // The view of the shown space, the shown tab, and whether that tab is the agent's: {space, tab, view, home}.
 export function where(list, views) {
@@ -31,17 +49,36 @@ export function where(list, views) {
   return { space, tab, view, home: Boolean(view && tab && tab.name === view.tab) };
 }
 
-// The face a space shows: what the owner chose last, else its front; an overlay only while there is one.
-export function face(faces, view, overlays) {
-  const f = faces[view.space] || view.front || "chat";
-  return f === "overlay" && !overlays[view.space] ? (view.front || "chat") : f;
+// The face a space shows: what the owner chose last, else its front; Claude Code when it has no chat.
+export function face(faces, view) {
+  if (!view.child) return "terminal";
+  return faces[view.space] || view.front || "chat";
 }
 
-// The stack child to show for where we are.
-export function child(at, faces, overlays, ids) {
-  if (!at.home) return ids.terminal;
-  const f = face(faces, at.view, overlays);
-  return f === "overlay" ? ids.overlay : f === "chat" ? at.view.child : ids.terminal;
+// What the leader wants on screen: the slot's child, the side panes to show, whether the viewer is up.
+export function wanted(at, faces, overlays, ids) {
+  if (!at.home) return { child: ids.terminal, side: null, viewer: false };
+  const f = face(faces, at.view);
+  return { child: f === "chat" ? at.view.child : ids.terminal, side: at.view.side || null, viewer: Boolean(overlays[at.view.space]) };
+}
+
+// The pane whose header leads while Claude Code is in the slot: the shown tab's zoomed pane, else its first.
+export function leadPane(all, tab) {
+  const mine = all.filter((p) => p.tab === tab?.id);
+  return (mine.find((p) => p.zoomed) || mine[0])?.pane || null;
+}
+
+// The agent's own pane in its tab: its agent's, else (the agent has exited) the tab's first terminal.
+export function agentPane(agentList, all, tab) {
+  return agentList.find((a) => a.tab === tab?.id)?.pane || all.find((p) => p.tab === tab?.id && p.terminal)?.pane || null;
+}
+
+// The node `id` in a layout tree.
+export function node(tree, id) {
+  if (!tree || typeof tree !== "object") return null;
+  if (tree.id === id) return tree;
+  for (const c of tree.children || []) { const n = node(c, id); if (n) return n; }
+  return null;
 }
 
 // What changed since the last look that brings a space's terminal up by itself: its agent went from
@@ -62,141 +99,224 @@ export function noticed(list, agentList, views, before) {
   return { now, up };
 }
 
+function folder(cwd) {
+  if (!cwd) return "";
+  const h = home();
+  return cwd === h ? "~" : cwd.startsWith(h + "/") ? "~" + cwd.slice(h.length) : cwd;
+}
+
+function parse(text) {
+  try { const d = text ? JSON.parse(text) : {}; return d && typeof d === "object" ? d : {}; } catch { return {}; }
+}
+
 export default class SpaceView extends View {
   init(_props, cx) {
     const p = props() || {};
-    this.ids = { stack: p.stack || "space-view", terminal: p.terminal || "main", overlay: p.overlay || "space-view-overlay" };
-    this.views = Array.isArray(p.views) ? p.views : [];
-    this.file = typeof p.overlays === "string" ? p.overlays : "";
-    this.faces = {};          // space name -> "chat" | "terminal" | "overlay", while the window is open
-    this.under = {};          // space name -> the face an overlay covers, to go back to
-    this.overlays = {};       // space name -> {path, title, at}, as the file says
-    this.seen = {};           // space name -> the overlay's `at` already brought up
-    this.text = null;         // the overlays file as last read (writeTextFile's expected)
-    this.watch = {};          // noticed()'s memory
-    this.selected = null;
+    this.role = p.pane ? "pane" : p.role === "chat" ? "chat" : "viewer";
+    this.pane = p.pane || null;
+    this.space = typeof p.space === "string" ? p.space : null;
+    this.hovered = false;
+    this.m = memory();
     if (checking()) return;
-    cx.spawn(async (cx) => { for (;;) { const c = await nextCommand(); await this.command(c, cx); cx.notify(); } });
-    cx.timer.every(POLL_MS, (cx) => this.read(cx));
+    cx.spawn(async (cx) => { for (;;) { const c = await nextCommand(); if (this.leads()) await this.command(c, cx); cx.notify(); } });
+    cx.timer.every(POLL_MS, (cx) => { if (this.leads() || !this.m.config) this.read(cx); });
     cx.timer.after(0, (cx) => this.read(cx));
   }
 
+  config() {
+    const c = this.m.config || {};
+    return { ids: { stack: c.stack || "space-view", terminal: c.terminal || "main", viewer: c.viewer || "space-view-viewer" },
+      views: Array.isArray(c.views) ? c.views : [], file: typeof c.overlays === "string" ? c.overlays : "" };
+  }
+
   async read(cx) {
-    if (!this.file) return;
-    const text = await readTextFile(this.file);
-    this.text = text;
-    let data = {};
-    try { data = text ? JSON.parse(text) : {}; } catch { data = {}; }
-    this.overlays = data && typeof data === "object" ? data : {};
-    for (const [space, o] of Object.entries(this.overlays)) {
-      if (this.seen[space] === o.at) continue;
-      this.seen[space] = o.at;                 // a new one comes up on top (now, or when its space is shown)
-      if (this.faces[space] !== "overlay") this.under[space] = this.faces[space];
-      this.faces[space] = "overlay";
-    }
-    for (const space of Object.keys(this.faces)) {   // closed elsewhere (chat.py view --overlay --close)
-      if (this.faces[space] === "overlay" && !this.overlays[space]) {
-        this.faces[space] = this.under[space] || null;
-        delete this.under[space];
-      }
+    this.m.config = parse(await readTextFile(`${appHome()}/${CONFIG}`));
+    const file = this.config().file;
+    if (file) {
+      this.m.text = await readTextFile(file);
+      this.m.overlays = parse(this.m.text);
     }
     cx.notify();
   }
 
-  at() { return where(spaces(), this.views); }
+  at() { return where(spaces(), this.config().views); }
 
-  set(space, f) {
-    if (f === "overlay" && this.faces[space] !== "overlay") this.under[space] = this.faces[space];
-    this.faces[space] = f;
+  // Whether this copy is the one on screen in the slot, which acts for all of them.
+  leads() {
+    if (this.role === "viewer") return false;
+    const { ids, views } = this.config();
+    const active = node(layout(), ids.stack)?.active || ids.terminal;
+    if (this.role === "chat") return active === views.find((v) => v.space === this.space)?.child;
+    const tab = spaces().find((s) => s.active)?.tabs.find((tb) => tb.active);
+    return active === ids.terminal && this.pane === leadPane(panes(), tab);
   }
 
   async command(c, cx) {
     const at = this.at();
     if (c === "sync") return this.read(cx);
-    if (!at.view) return;
-    const space = at.view.space;
+    if (c === "close") return at.view ? this.close(at.view.space, cx) : undefined;
+    if (!at.view || !at.view.child) return;
     if (!at.home) {                            // from another tab of the space: its agent's tab, then the face
       const tab = at.space.tabs.find((tb) => tb.name === at.view.tab);
       if (tab) run("tab.select", { id: tab.id });
     }
-    const now = face(this.faces, at.view, this.overlays);
-    if (c === "toggle") this.set(space, now === "chat" ? "terminal" : now === "terminal" ? "chat" : (this.under[space] === "chat" ? "terminal" : "chat"));
-    else if (c === "chat" || c === "terminal") this.set(space, c);
-    else if (c === "overlay" && this.overlays[space]) this.set(space, "overlay");
-    else if (c === "close") await this.close(space, cx);
+    const now = at.home ? face(this.m.faces, at.view) : "terminal";
+    if (c === "toggle") this.m.faces[at.view.space] = now === "chat" ? "terminal" : "chat";
+    else if (c === "chat" || c === "terminal") this.m.faces[at.view.space] = c;
   }
 
-  // Take the space's overlay away (the file too, so it doesn't come back) and show what it covered.
-  async close(space, cx) {
-    const rest = { ...this.overlays };
+  // Take what a space's viewer shows away, from the file too so it doesn't come back.
+  async close(space, cx, again = true) {
+    const { file } = this.config();
+    if (!file || !this.m.overlays[space]) return;
+    const rest = { ...this.m.overlays };
     delete rest[space];
-    try {
-      if (this.file && this.overlays[space]) await writeTextFile(this.file, JSON.stringify(rest, null, 2) + "\n", this.text);
-    } catch { await this.read(cx); return this.close(space, cx); }   // changed meanwhile: read it again, once more
-    this.overlays = rest;
-    this.text = JSON.stringify(rest, null, 2) + "\n";
-    this.faces[space] = this.under[space] || null;
-    delete this.under[space];
+    const text = JSON.stringify(rest, null, 2) + "\n";
+    try { await writeTextFile(file, text, this.m.text); } catch {
+      await this.read(cx);                     // changed meanwhile: read it again, and try once more
+      return again ? this.close(space, cx, false) : undefined;
+    }
+    this.m.overlays = rest;
+    this.m.text = text;
   }
 
-  // Keep the stack on the child for where we are, and the doc viewer on this space's overlay.
-  sync(at) {
-    const { now, up } = noticed(spaces(), agents(), this.views, this.watch);
-    this.watch = now;
-    for (const space of up) if (this.faces[space] !== "terminal") this.set(space, "terminal");
-    const want = child(at, this.faces, this.overlays, this.ids);
-    if (want !== this.selected) {
-      this.selected = want;
-      run("layout.select", { stack: this.ids.stack, child: want });
-      // The keyboard goes with the face: Claude Code's pane on the terminal (the chat's composer takes
-      // it by itself when the chat comes up).
+  // Run a layout command once for what it should be, until the layout says it is.
+  ask(key, want, command, args) {
+    if (this.m.asked[key] === want) return;
+    this.m.asked[key] = want;
+    run(command, args);
+  }
+
+  // The leader (or the copy the owner just clicked) keeps the slot, the side panes and the viewer right.
+  sync(at, force = false) {
+    if (!force && !this.leads()) return;
+    const { ids, views } = this.config();
+    const { now, up } = noticed(spaces(), agents(), views, this.m.watch);
+    this.m.watch = now;
+    for (const space of up) this.m.faces[space] = "terminal";
+    const want = wanted(at, this.m.faces, this.m.overlays, ids);
+    const tree = layout();
+    const active = node(tree, ids.stack)?.active || ids.terminal;
+    if (active !== want.child) {
+      this.ask("slot", want.child, "layout.select", { stack: ids.stack, child: want.child });
+      // The keyboard goes with the face: Claude Code's pane (the chat's composer takes it by itself).
       // Not in a zoomed tab: a pane.focus there would change what the zoom shows.
-      const agent = at.home && want === this.ids.terminal && !at.tab.zoomed ? agents().find((a) => a.tab === at.tab.id) : null;
+      const agent = at.home && want.child === ids.terminal && !at.tab.zoomed ? agents().find((a) => a.tab === at.tab.id) : null;
       if (agent?.pane) run("pane.focus", { pane: agent.pane });
+    } else this.m.asked.slot = active;
+    for (const id of [...views.map((v) => v.side).filter(Boolean), ids.viewer]) {
+      const show = id === ids.viewer ? want.viewer : id === want.side;
+      if (Boolean(node(tree, id)?.hidden) === show) this.ask(id, show, show ? "layout.show" : "layout.hide", { id });
+      else this.m.asked[id] = show;
     }
-    const f = at.view ? { space: at.view.space, face: at.home ? face(this.faces, at.view, this.overlays) : "terminal" } : null;
-    const fk = f ? `${f.space}\n${f.face}` : "";
-    if (fk !== this.faceKey) {
-      this.faceKey = fk;
-      setShared(FACE, f);
-    }
-    const o = at.view ? this.overlays[at.view.space] : null;
-    const shown = o ? `${at.view.space}\n${o.path}` : "";
-    if (shown !== this.shownKey) {
-      this.shownKey = shown;
-      setShared(SHOWN, o ? { space: at.view.space, path: o.path } : null);
-    }
+    const f = at.view ? { space: at.view.space, face: at.home ? face(this.m.faces, at.view) : "terminal" } : null;
+    this.share(FACE, f, f ? `${f.space}\n${f.face}` : "");
+    const o = at.home ? this.m.overlays[at.view.space] : null;
+    this.share(SHOWN, o ? { space: at.view.space, path: o.path } : null, o ? `${at.view.space}\n${o.path}` : "");
+  }
+
+  share(key, value, text) {
+    if (this.m[key] === text) return;
+    this.m[key] = text;
+    setShared(key, value);
+  }
+
+  // A click on the switch: this copy is on screen, so it acts even when another copy leads.
+  click(id, cx) {
+    const at = this.at();
+    if (!at.view || !at.view.child) return;
+    this.m.faces[at.view.space] = id;
+    this.sync(at, true);
+    cx.notify();
   }
 
   render(cx) {
     const t = theme();
     const at = this.at();
     if (!checking()) cx.timer.after(0, () => this.sync(at));
-    const bar = h_flex().id("space-view").size_full().px(14).gap(10).items_center().bg(t.background)
-      .border_b_1().border_color(t.border);
-    if (!at.view) return bar.child(div().text_color(t.dim).child(at.space?.name || ""));
-    const agent = agents().find((a) => a.tab === at.space.tabs.find((tb) => tb.name === at.view.tab)?.id);
-    const now = at.home ? face(this.faces, at.view, this.overlays) : "terminal";
-    const o = this.overlays[at.view.space];
+    if (this.role === "viewer") return this.viewerRow(t, at);
+    const views = this.config().views;
+    if (this.role === "chat") {
+      const v = views.find((x) => x.space === this.space);
+      return v ? this.agentRow(t, v, "chat") : this.bar(t);
+    }
+    const p = panes().find((x) => x.pane === this.pane);
+    if (!p) return div();
+    const v = at.home && at.tab.id === p.tab && p.pane === agentPane(agents(), panes(), at.tab) ? at.view : null;
+    return v ? this.agentRow(t, v, "terminal") : this.paneRow(t, p);
+  }
+
+  bar(t) {
+    return h_flex().id(`sv-row-${this.pane || this.role}`).size_full().px(14).gap(8).items_center().bg(t.background).text_size(12.5);
+  }
+
+  status(t, status) {
+    if (status === "working") return svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900);
+    if (status === "blocked") return div().flex_none().px(6).h(18).flex().items_center().rounded(5).bg(t.blocked + "26")
+      .text_size(10.5).font_semibold().text_color(t.blocked).child("Needs you");
+    return div().flex_none().text_color(t.dim).child(status || "not running");
+  }
+
+  // The agent's row: the same over Claude Code and over the chat.
+  agentRow(t, v, shown) {
+    const tab = spaces().find((s) => s.name === v.space)?.tabs.find((tb) => tb.name === v.tab);
+    const agent = tab ? agents().find((a) => a.tab === tab.id) : null;
     const seg = (id, label, tip) => div().id(`sv-${id}`).px(10).h(22).flex().items_center().rounded(5)
       .text_size(12).cursor_pointer().tooltip(tip)
-      .bg(now === id ? t.selected : t.chrome).text_color(now === id ? t.foreground : t.muted)
-      .on_click((_e, cx) => { cx.stop_propagation(); this.command(id, cx).then(() => cx.notify()); })
+      .bg(shown === id ? t.selected : t.chrome).text_color(shown === id ? t.foreground : t.muted)
+      .on_click((_e, cx) => { cx.stop_propagation(); this.click(id, cx); })
       .child(label);
-    return bar
-      .child(div().font_medium().text_color(t.foreground).child(at.space.name))
-      .child(div().text_color(agent?.status === "blocked" ? t.warning || t.accent : t.dim)
-        .child(agent ? (agent.status === "blocked" ? "needs you" : agent.status) : "not running"))
+    return this.bar(t)
+      .child(div().flex_none().font_medium().text_color(t.foreground).child(v.space))
+      .child(this.status(t, agent?.status))
       .child(div().flex_1())
-      .when(Boolean(o), (el) => el.child(h_flex().id("sv-overlay").gap(6).px(8).h(22).items_center().rounded(5)
-        .bg(now === "overlay" ? t.selected : t.chrome).cursor_pointer().tooltip("Show it again")
-        .on_click((_e, cx) => { cx.stop_propagation(); this.command("overlay", cx).then(() => cx.notify()); })
-        .child(div().text_size(12).text_color(t.foreground).truncate().max_w(260).child(o.title || o.path))
-        .child(div().id("sv-close").cursor_pointer().tooltip("Close it: back to the view under it")
-          .on_click((_e, cx) => { cx.stop_propagation(); this.command("close", cx).then(() => cx.notify()); })
-          .child(svg("mods/space-view/x.svg").size(12).text_color(t.muted)))))
-      .child(h_flex().gap(2).p(2).rounded(7).bg(t.chrome)
+      .when(shown === "chat", (el) => el.child(div().id("sv-team").p(3).rounded(4).cursor_pointer().text_color(t.dim)
+        .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("The team (Alt T)")
+        .on_click((_e, cx) => { cx.stop_propagation(); setShared(TEAM, { thread: v.thread, n: Date.now() }); })
+        .child(svg("mods/chat/icons/users.svg").size(14))))
+      .when(Boolean(v.child), (el) => el.child(h_flex().gap(2).p(2).rounded(7).bg(t.chrome)
         .child(seg("chat", "Chat", "The chat (Ctrl `)"))
-        .child(seg("terminal", "Terminal", "Claude Code, as it runs (Ctrl `)")));
+        .child(seg("terminal", "Terminal", "Claude Code, as it runs (Ctrl `)"))));
+  }
+
+  viewerRow(t, at) {
+    const o = at.view ? this.m.overlays[at.view.space] : null;
+    return this.bar(t)
+      .child(svg("mods/doc/icons/file.svg").size(14).flex_none().text_color(t.dim))
+      .child(div().flex_none().truncate().max_w(320).font_medium().text_color(t.foreground).child(o ? o.title || o.path : ""))
+      .child(div().flex_1().truncate().text_color(t.dim).child(o ? folder(o.path.slice(0, o.path.lastIndexOf("/"))) : ""))
+      .child(div().id("sv-close").p(3).rounded(4).cursor_pointer().text_color(t.dim).tooltip("Close it")
+        .hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .on_click((_e, cx) => { cx.stop_propagation(); if (at.view) this.close(at.view.space, cx).then(() => cx.notify()); })
+        .child(svg("mods/space-view/x.svg").size(14)));
+  }
+
+  button(t, id, icon, command, args) {
+    return div().id(id).p(3).rounded(4).text_color(t.dim).hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .on_click((_e, cx) => { cx.stop_propagation(); run(command, args); })
+      .child(svg(`mods/pane/${icon}.svg`).size(14));
+  }
+
+  // Any other pane: its name, folder and branch, status, and (on hover) split, zoom and close.
+  paneRow(t, p) {
+    const pane = p.pane;
+    const title = p.title && p.title !== p.terminal && !/^t\d+$/.test(p.title) ? p.title : null;
+    const name = p.name || ((p.program?.agent || p.program?.shell) && p.program.name) || title || p.program?.name || p.mod || "terminal";
+    const count = panes().filter((o) => o.tab === p.tab).length;
+    return this.bar(t)
+      .on_hover((hovered, cx) => { this.hovered = hovered; cx.notify(); })
+      .on_click(() => run("pane.focus", { pane }))
+      .child(div().flex_none().truncate().max_w(260).font_medium().text_color(p.focused ? t.foreground : t.muted).child(name))
+      .when(p.zoomed, (el) => el.child(div().id(`sv-zoomed-${pane}`).flex_none().h(20).px(7).flex().items_center().rounded(6)
+        .bg(t.accent + "24").text_size(11).font_medium().text_color(t.accent).cursor_pointer().tooltip("Show all panes")
+        .on_click((_e, cx) => { cx.stop_propagation(); run("pane.zoom", { pane }); })
+        .child(`Zoomed · ${count} panes`)))
+      .child(div().flex_1().truncate().text_color(t.dim).child(p.branch ? `${folder(p.cwd)} · ${p.branch}` : folder(p.cwd)))
+      .when(Boolean(p.status), (el) => el.child(this.status(t, p.status)))
+      .when(this.hovered, (el) => el
+        .child(this.button(t, `sv-r-${pane}`, "split-right", "pane.split", { direction: "right", pane }))
+        .child(this.button(t, `sv-d-${pane}`, "split-down", "pane.split", { direction: "down", pane }))
+        .child(this.button(t, `sv-z-${pane}`, p.zoomed ? "unzoom" : "zoom", "pane.zoom", { pane }))
+        .child(this.button(t, `sv-x-${pane}`, "close", "pane.close", { pane })));
   }
 }

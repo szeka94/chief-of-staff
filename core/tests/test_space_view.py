@@ -1,6 +1,6 @@
-"""The space view's header mod (core/herdr/space-view): which child of the layout's stack it shows for
-the shown space and tab, the Chat/Terminal switch, the terminal coming up by itself, and a file on
-top until closed.
+"""The space view's header mod (core/herdr/space-view): which copy leads, the slot's child it shows for
+the shown space and tab, the Chat/Terminal switch, the terminal coming up by itself, the side panes,
+and a file in the viewer until closed.
 
 Skipped without node. Run: python3 -m pytest -q core/tests/test_space_view.py"""
 
@@ -52,44 +52,59 @@ class Header(unittest.TestCase):
             raise AssertionError(r.stderr)
         cls.out = json.loads(r.stdout)
 
-    def test_the_agents_tab_shows_its_face_and_anything_else_the_terminal(self) -> None:
+    def test_the_agents_tab_shows_its_face_and_anything_else_claude_codes_child(self) -> None:
+        def want(child: str, side: str | None = None, viewer: bool = False) -> dict[str, object]:
+            return {"child": child, "side": side, "viewer": viewer}
+
         self.assertEqual(
-            self.out["children"],
+            self.out["wanted"],
             {
-                "managerFront": "sv-m",  # the front face, the chat by default
-                "managerTerminal": "main",
-                "anotherTab": "main",  # a worker's tab of the same space: plain Herdr
-                "noView": "main",  # a space nobody declared a view for
-                "shopFront": "main",  # front = "terminal"
-                "overlay": "space-view-overlay",
-                "overlayGone": "sv-m",  # closed elsewhere: back to the front
+                "managerFront": want("sv-m"),  # the front face, the chat by default
+                "managerTerminal": want("main"),
+                "anotherTab": want("main"),  # a worker's tab of the same space: plain Herdr, no viewer
+                "noView": want("main"),  # a space nobody declared a view for
+                "shopFront": want("main", "sv-s-side", viewer=True),  # front = "terminal"; side and viewer stay
+                "chatOff": want("main"),  # no chat face: Claude Code, whatever was asked
             },
         )
         self.assertEqual(self.out["faceDefault"], "chat")
+        self.assertEqual(self.out["leadPane"], {"first": "p1", "zoomed": "p2"})
+        self.assertEqual(self.out["agentPane"], {"agent": "p2", "exited": "p1"})  # where the agent's row goes
 
     def test_the_terminal_comes_up_when_the_agent_needs_the_owner_or_its_tab_gains_a_pane(self) -> None:
         self.assertEqual(self.out["noticed"], {"first": [], "blocked": ["shop"], "split": ["shop"], "stillBlocked": []})
 
-    def test_the_switch_selects_the_child_and_the_keyboard_goes_with_the_terminal(self) -> None:
-        commands = self.out["commands"]
-        self.assertEqual(commands["first"], [select("sv-m")])
-        self.assertEqual(commands["toTerminal"], [select("main"), ["pane.focus", {"pane": "p-t1"}]])
-        self.assertEqual(commands["back"], [select("sv-m")])
-        self.assertEqual(commands["shared"]["face"], {"space": MANAGER, "face": "terminal"})
+    def test_one_copy_leads_the_one_on_screen_in_the_slot(self) -> None:
+        lead = self.out["lead"]
+        self.assertEqual(lead["before"], {"pane": True, "chat": False, "viewer": False, "shop": False})
+        self.assertEqual(lead["after"], {"pane": False, "chat": True})  # the chat came up: its row leads
+        self.assertEqual(lead["settled"], [])  # nothing asked twice
+
+    def test_the_switch_moves_the_slot_and_the_keyboard_goes_with_claude_code(self) -> None:
+        lead = self.out["lead"]
+        self.assertEqual(lead["first"], {"runs": [select("sv-m")], "active": "sv-m"})
+        self.assertEqual(lead["toTerminal"]["runs"], [select("main"), ["pane.focus", {"pane": "p-t1"}]])
+        self.assertEqual(lead["toTerminal"]["face"], {"space": MANAGER, "face": "terminal"})
+        self.assertEqual(lead["back"], {"runs": [select("sv-m")], "active": "sv-m"})  # a click on its row
 
     def test_from_another_tab_the_agents_tab_comes_first(self) -> None:
         self.assertEqual(self.out["fromAnotherTab"], {"runs": [["tab.select", {"id": "tb-m"}]], "face": "terminal"})
 
-    def test_a_file_on_top_until_closed_then_the_face_it_covered(self) -> None:
-        overlay = self.out["overlay"]
-        self.assertEqual(
-            overlay["shown"]["runs"], [["layout.select", {"stack": "space-view", "child": "space-view-overlay"}]]
-        )
-        self.assertEqual(overlay["shown"]["doc"], {"space": MANAGER, "path": "/srv/plan.md"})
-        self.assertEqual(overlay["closed"]["face"], "terminal")
-        self.assertIsNone(overlay["closed"]["doc"])
-        self.assertEqual(json.loads(overlay["closed"]["file"]), {})  # gone from the file too
-        self.assertEqual(overlay["again"], "terminal")  # the same one doesn't come back
+    def test_the_side_panes_show_on_the_agents_tab_only(self) -> None:
+        side = self.out["side"]
+        self.assertEqual(side["shown"]["runs"], [["layout.show", {"id": "sv-s-side"}]])
+        self.assertEqual(side["shown"]["hidden"], {"side": False, "viewer": True})
+        self.assertEqual(side["worker"]["runs"], [["layout.hide", {"id": "sv-s-side"}]])
+
+    def test_a_file_in_the_viewer_beside_the_slot_until_its_x(self) -> None:
+        viewer = self.out["viewer"]
+        shown = viewer["shown"]
+        self.assertEqual(shown["runs"], [["layout.show", {"id": "space-view-viewer"}]])
+        self.assertEqual((shown["doc"], shown["active"]), ({"space": MANAGER, "path": "/srv/plan.md"}, "main"))
+        closed = viewer["closed"]
+        self.assertEqual(closed["runs"], [["layout.hide", {"id": "space-view-viewer"}]])  # no pane to close
+        self.assertIsNone(closed["doc"])
+        self.assertEqual(json.loads(closed["file"]), {})  # gone from the file too, so it doesn't come back
 
 
 if __name__ == "__main__":

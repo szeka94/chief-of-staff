@@ -13,39 +13,38 @@ import hub
 import initiative as ini_lib
 from chat import settings
 
-SHIPPED = {"chat": "chat", "attention": "attention"}  # pane name -> the mod in core/herdr
+SHIPPED = {"attention": "attention"}  # side pane name -> the mod in core/herdr
 FRONTS = ("chat", "terminal")
-ARRANGES = ("row", "column")
-VIEW_KEYS = ("front", "panes", "arrange")
-SIZES = {"row": "width", "column": "height"}
+VIEW_KEYS = ("front", "side")
+SIDE_PX = 360  # a side pane's width when it gives none
 NAME = re.compile(r"[A-Za-z0-9_-]+")
 
 
 @dataclass
 class Pane:
-    """One base pane: the mod it shows, its props and its fixed size, if any."""
+    """One side pane: the mod it shows, its props and its width."""
 
     name: str
     mod: str  # its folder name in Herdr's mods/
     props: dict[str, Any] = field(default_factory=dict)
-    px: int | None = None
+    px: int = SIDE_PX
     folder: Path | None = None  # an initiative's own mod, linked as mods/<mod>
 
 
 @dataclass
 class View:
-    """A space's base panes, shown while its agent's tab is the shown tab."""
+    """A space's view: its slot (the chat or Claude Code) and the side panes beside it."""
 
     space: str  # the Herdr space's name
     tab: str  # the agent's tab
     thread: str  # the chat thread of the space's agent
     front: str = "chat"
-    arrange: str = "row"
-    panes: list[Pane] = field(default_factory=list)
+    chat: bool = True  # the slot has a chat face ([chat] enabled)
+    side: list[Pane] = field(default_factory=list)
 
     @property
     def child(self) -> str:
-        """The stack child's id: stable for a space name, whatever characters it has."""
+        """Its id in the layout: stable for a space name, whatever characters it has."""
         return "sv-" + hashlib.sha256(self.space.encode("utf-8")).hexdigest()[:10]
 
 
@@ -63,7 +62,6 @@ class Owner:
 @dataclass
 class _Reading:
     owner: Owner
-    arrange: str
     mods: Path | None
     problems: list[str] = field(default_factory=list)
 
@@ -71,32 +69,28 @@ class _Reading:
 def read(table: dict[str, Any], owner: Owner, *, chat: bool, mods: Path | None = None) -> tuple[View | None, list[str]]:
     """The view `table` (a whole initiative.toml or manager.toml) declares, and its problems.
 
-    Without `[view]` it is the chat alone when chat is on, else nothing. A "chat" pane is left out
-    while chat is off; a view left with no pane is None. `mods` (Herdr's mods/ folder), when given,
-    is where a mod named without a path must be.
+    Without `[view]` it is the chat alone when chat is on, else nothing. With chat off the slot shows
+    only Claude Code, and a view with no side pane either is None. `mods` (Herdr's mods/ folder),
+    when given, is where a mod named without a path must be.
     """
     section = table.get("view")
     tables = {key[len("view.") :]: value for key, value in table.items() if key.startswith("view.")}
     if section is None and not tables:
-        chat_alone = [Pane("chat", "chat", {"thread": owner.thread, "face": True})]
-        return (View(owner.space, owner.tab, owner.thread, panes=chat_alone) if chat else None), []
+        return (View(owner.space, owner.tab, owner.thread) if chat else None), []
     if not isinstance(section, (dict, type(None))):
         return None, ["view must be a table: [view]"]
     problems: list[str] = []
     raw = _split(section or {}, tables, problems)
     front = _choice(raw, "front", FRONTS, problems)
-    reading = _Reading(owner, _choice(raw, "arrange", ARRANGES, problems), mods, problems)
-    names = raw.get("panes", ["chat"])
+    if not chat and front == "chat":
+        front = "terminal"
+    names = raw.get("side", [])
     if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
-        problems.append('view.panes must be a list of pane names, like ["chat", "board"]')
+        problems.append('view.side must be a list of pane names, like ["board"]')
         names = []
-    elif not names:
-        problems.append("view.panes is empty: leave it out for the chat alone")
-    view = View(owner.space, owner.tab, owner.thread, front=front, arrange=reading.arrange)
-    for pane in _panes(names, tables, reading):
-        if pane.mod != "chat" or chat:
-            view.panes.append(pane)
-    return (view if view.panes else None), problems
+    reading = _Reading(owner, mods, problems)
+    view = View(owner.space, owner.tab, owner.thread, front=front, chat=chat, side=_panes(names, tables, reading))
+    return (view if chat or view.side else None), problems
 
 
 def _split(section: dict[str, Any], tables: dict[str, Any], problems: list[str]) -> dict[str, Any]:
@@ -124,17 +118,17 @@ def _panes(names: list[str], tables: dict[str, Any], reading: _Reading) -> list[
     seen: set[str] = set()
     found = []
     for name in names:
-        if not NAME.fullmatch(name):
-            reading.problems.append(f"view.panes: {name!r} is not a pane name (letters, digits, - and _)")
+        if name == "chat":
+            reading.problems.append("view.side: the chat is the slot itself, not a side pane")
+        elif not NAME.fullmatch(name):
+            reading.problems.append(f"view.side: {name!r} is not a pane name (letters, digits, - and _)")
         elif name in seen:
-            reading.problems.append(f"view.panes: {name!r} is named twice")
+            reading.problems.append(f"view.side: {name!r} is named twice")
         else:
             seen.add(name)
             pane = _pane(name, tables.get(name), reading)
-            if pane is not None and pane.mod == "chat":
-                pane.props = {**pane.props, "thread": reading.owner.thread, "face": True}
             found += [pane] if pane is not None else []
-    reading.problems.extend(f"[view.{n}]: {n!r} is not in view.panes" for n in tables if n not in seen)
+    reading.problems.extend(f"[view.{n}]: {n!r} is not in view.side" for n in tables if n not in seen)
     return found
 
 
@@ -142,9 +136,9 @@ def _pane(name: str, raw: object, reading: _Reading) -> Pane | None:
     what = f"[view.{name}]"
     if raw is None:
         if name in SHIPPED:
-            return Pane(name, SHIPPED[name], {"part": "pane"} if name == "attention" else {})
+            return Pane(name, SHIPPED[name], {"part": "pane"})
         reading.problems.append(
-            f"view.panes: {name!r} needs a {what} table with its mod (shipped: {', '.join(SHIPPED)})"
+            f"view.side: {name!r} needs a {what} table with its mod (shipped: {', '.join(SHIPPED)})"
         )
         return None
     if not isinstance(raw, dict):
@@ -157,20 +151,18 @@ def _pane(name: str, raw: object, reading: _Reading) -> Pane | None:
         if "mod" not in raw:
             reading.problems.append(f"{what} needs mod = (a mod folder of yours, or a mod name)")
         return None
-    if name == "attention":
+    if name in SHIPPED:
         pane.props.setdefault("part", "pane")
     return pane
 
 
 def _pane_key(pane: Pane, key: str, value: object, reading: _Reading) -> None:
-    what, size = f"[view.{pane.name}]", SIZES[reading.arrange]
-    if key == size:
+    what = f"[view.{pane.name}]"
+    if key == "width":
         if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-            reading.problems.append(f"{what}.{key} must be a whole number of px above 0")
+            reading.problems.append(f"{what}.width must be a whole number of px above 0")
         else:
             pane.px = value
-    elif key in SIZES.values():
-        reading.problems.append(f"{what}.{key}: the panes sit in a {reading.arrange}, so they take a {size}")
     elif key == "mod":
         if pane.name in SHIPPED:
             reading.problems.append(f"{what}.mod: {pane.name!r} is shipped; give another pane name for your own mod")

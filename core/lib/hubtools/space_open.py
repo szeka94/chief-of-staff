@@ -1,9 +1,10 @@
 """herdr_open: show the owner a file, or open the chat or the Attention pane, in the caller's space.
 
-`overlay`, the default, puts a file on top of the space's own view (core/lib/views/) when the
-window shows one for it: the header brings it up at once, or when the owner opens the space, so it
-needs no split and works off screen too; herdr_close with no tab or pane takes it away. A space with
-no view gets the older overlay: a split zoomed over the tab, only while the space is on screen.
+`viewer`, the default, shows a file in the viewer of the space's own view (core/lib/views/), beside
+the slot where the chat or Claude Code is, when the window has a view for the space: it comes up at
+once, or when the owner opens the space, so it needs no split and works off screen too; herdr_close
+with no tab or pane closes it. A space with no view gets a split beside the agent, as `here` does,
+only while the space is on screen. Nothing is zoomed.
 """
 
 from __future__ import annotations
@@ -22,7 +23,7 @@ from .base import HubBase, Refused
 from .space_mine import ATTENTION, BACK, CHAT, CHAT_TAB, DOC, Json, Mine, do, free_name, mine, sync
 
 MODS = (DOC, CHAT, ATTENTION)
-WHERE = ("here", "overlay", "new_tab", "replace")
+WHERE = ("here", "viewer", "new_tab", "replace")
 
 
 def _own_thread(session: HubBase) -> str:
@@ -61,7 +62,7 @@ def open_view(
     session: HubBase,
     mod: str = DOC,
     path: str | None = None,
-    where: str = "overlay",
+    where: str = "viewer",
     name: str | None = None,
     *,
     show: bool = True,
@@ -77,11 +78,11 @@ def open_view(
         return f"opened {what} in a new tab " + _new_tab(session, m, mod, props, name, show=show)
     if name:
         raise Refused("name is for new_tab")
-    if where == "overlay" and mod == DOC and m.has_view():
+    if where == "viewer" and mod == DOC and m.has_view():
         views.show(herdr_home(), m.name, props["path"], session.now())
         sync(session)
         seen = "on screen now" if m.shown else "it comes up when the owner opens your space"
-        return f"{what} is on top of your space's view ({seen}); herdr_close with no tab or pane takes it away"
+        return f"{what} is in your space's viewer, beside the chat ({seen}); herdr_close with no tab or pane closes it"
     if not m.shown:
         raise Refused(
             "your space isn't on screen, and a split could show it: use where new_tab (it opens without switching)"
@@ -121,8 +122,6 @@ def _split(session: HubBase, m: Mine, mod: str, props: Json, what: str, where: s
     same = [p for p in panes if p.get("mod") == mod]
     if mod in (CHAT, ATTENTION) and same:
         raise Refused(f"{what} is open in your tab already (pane {same[0].get('pane')})")
-    if where == "overlay":
-        props[BACK] = {"zoom": session.herdr.zoomed(tab_id)}
     if where == "replace":
         for old in same:
             back = (old.get("props") or {}).get(BACK)
@@ -138,8 +137,5 @@ def _split(session: HubBase, m: Mine, mod: str, props: Json, what: str, where: s
         raise Refused("no pane of yours to open it beside")
     made = do(session, "pane.split", {"direction": "right", "pane": anchor["pane"], "mod": mod, "props": props})
     pane = str(made.get("pane") or "?")
-    if where == "overlay" and made.get("pane"):
-        do(session, "pane.zoom", {"pane": made["pane"]})
-        return f"opened {what} over your tab (pane {pane}); herdr_close on it brings back what it covered"
     replaced = f", replacing {len(same)}" if where == "replace" and same else ""
     return f"opened {what} beside you in your tab (pane {pane}{replaced})"
