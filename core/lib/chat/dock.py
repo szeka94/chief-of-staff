@@ -6,8 +6,9 @@ One chat tab per space, found by its name: the manager's space holds the manager
 space its initiative manager's. Docking again finds it, so a space gets one.
 
 Starts don't dock: they build the views (core/lib/views/), which hold each space's chat. Docking is
-by hand (`chat.py dock`), and `undock` takes away what an earlier release docked, the chat tab and a chat pane in the agent's
-own tab (docked as a pane, zoomed over its terminal), so the terminal face shows the terminal.
+by hand (`chat.py dock`), and `undock` takes away what an earlier release docked, the chat tab and a
+chat pane in the agent's own tab (docked as a pane, zoomed over its terminal), so the terminal face
+shows the terminal.
 """
 
 from __future__ import annotations
