@@ -27,6 +27,11 @@ standing rule. The source expires old grants and logs what it removed.
 
 - Standing rule: `python3 core/bin/policy.py grant shop --role agent --allow 'Bash(pnpm test *)' --why 'Routine checks'`.
 - Delegate: `python3 core/bin/policy.py grant shop --role initiative-manager --im-may-grant --allow 'Bash(pnpm test *)' --why 'Routine checks'`.
+- Protect a branch that deploys or a local port with no login, for every agent of an initiative:
+  `python3 core/bin/policy.py protect shop --branch staging --endpoint localhost:7865 --why 'staging deploys'`.
+  No grant opens either, and only the owner takes one off.
+- Git that loses work (`git stash`, `git clean`, `git reset --hard`, `git checkout -- .`) needs a rule
+  that names it. Grant it `once`, if at all.
 - Restart only when what the session starts with changed (a model, an MCP server or an extension).
   Add `--restart` to the grant command; for a worker also pass `--agent <id>` to name it. Use
   `restart_agent` directly for an idle worker if there is no grant to make.

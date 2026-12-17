@@ -14,7 +14,7 @@ import shlex
 import tempfile
 import uuid
 from collections import Counter
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
@@ -22,7 +22,10 @@ from typing import NamedTuple, Optional
 
 import attention
 import initiative
+import policy_limits
 from hub import SERVER
+from shell_split import PLAIN, SHELL_READS, Part, split
+from shell_split import unwrapped as _unwrapped
 from specialists import decision
 
 DEFAULTS = Path(__file__).resolve().parents[1] / "templates" / "policy-defaults.json"
@@ -41,12 +44,11 @@ OWNER_SECRETS = (attention.TOKEN, "cos-chat-read-token")  # the panel's token; t
 OWNER_GRANT_MINUTES = 10
 RECORD_ID = re.compile(r"[dr]-[0-9a-f]{32}")
 MCP_RULE = re.compile(r"mcp__[A-Za-z0-9_*-]+__[A-Za-z0-9_*-]+")
+# An initiative's own additions to the never-list (its policy file; defaults.json covers them all).
+PROTECTED = {"protected_branches": policy_limits.valid_branch, "protected_endpoints": policy_limits.valid_endpoint}
+NO_LIMITS = policy_limits.Limits()
 SECRET_CLI = {"op", "bw", "bws", "infisical", "doppler", "vault", "gopass", "pass", "secret.py"}
 MERGE = "Bash(gh pr merge *)"
-PLAIN = "write it as plain commands"
-CONTROL = {"eval", "if", "then", "elif", "else", "fi", "case", "esac", "for", "while", "until",
-           "do", "done", "function", "{", "}", "!"}
-SHELL_READS = {"cat", "head", "tail", "wc", "ls", "stat", "grep", "rg", "file"}
 # A leading VAR=value that changes which program runs or what it loads. A command led by one of
 # these never counts as covered by an allow rule written for the bare command.
 RISKY_ENV = re.compile(r"PATH|IFS|ENV|BASH_ENV|SHELLOPTS|BASHOPTS|PS4|PROMPT_COMMAND|HOME|TMPDIR|"
@@ -101,6 +103,10 @@ def _validate(data: dict) -> dict:
             lists = value.values()
         elif key == "im_may_grant":
             lists = [value]
+        elif key in PROTECTED:
+            if not isinstance(value, list) or not all(map(PROTECTED[key], value)):
+                raise ValueError(f"{key} must list plain branch names or host:port addresses")
+            continue
         elif key == "grants":
             if not isinstance(value, list):
                 raise ValueError("grants must be a list")
@@ -155,7 +161,20 @@ def show(home: Path, name: str) -> dict:
     return {"version": 1, **{role: {kind: list(dict.fromkeys(_rules(local, role, kind) +
                                                             _rules(defaults, role, kind))) for kind in KINDS}
                               for role in _LEGACY_ROLES},
-            "im_may_grant": local.get("im_may_grant", []), "grants": local.get("grants", [])}
+            "im_may_grant": local.get("im_may_grant", []), "grants": local.get("grants", []),
+            **{key: list(value) for key, value in zip(PROTECTED, _limits(local, defaults))}}
+
+
+def _limits(local: dict, defaults: dict) -> policy_limits.Limits:
+    return policy_limits.Limits(*(tuple(dict.fromkeys([*local.get(key, []), *defaults.get(key, [])]))
+                                  for key in PROTECTED))
+
+
+def mcp_reach(path: Path) -> dict:
+    """Per server in an MCP config, its address or command line: what a call to it goes to."""
+    servers = _object(path, {}).get("mcpServers", {})
+    return {name: " ".join(policy_limits.strings({k: v for k, v in entry.items() if k in ("url", "command", "args")}))
+            for name, entry in servers.items() if isinstance(entry, dict)}
 
 
 def mcp_servers(path: Path) -> tuple:
@@ -200,67 +219,6 @@ def _history_tool(name: str) -> Tool:
     return translate(name, {}, ())
 
 
-def _parts(command: str) -> list:
-    # Use Attention's splitter. It does not understand quoting, so refuse a split inside a
-    # quoted or escaped word. Redirections, including here-documents, aren't plain commands.
-    if not command.strip() or "`" in command or "$(" in command or "\x00" in command:
-        raise ValueError(PLAIN)
-    parts = []
-    text = command.strip().removesuffix(";").rstrip()
-    separators = attention.SEPARATOR.findall(text)
-    for i, part in enumerate(attention.SEPARATOR.split(text)):
-        if i and not part.strip() and separators[i:i + 1] == ["\n"]:
-            continue  # A newline can follow another separator without starting a command.
-        shell = part
-        if re.match(r"[ \t]*terraform[ \t]", part):
-            # Skip a trailing comment, not a hash in a word. Keep the text for rule matching.
-            comment = re.match(r"""(?:'[^']*'|"(?:[^"\\]|\\.)*"|\\.|[^'"\\])*?[ \t]#""", part)
-            if comment:
-                shell = part[:comment.end() - 1]
-        lexer = shlex.shlex(shell, posix=True, punctuation_chars="()<>|&;")
-        lexer.whitespace_split = True
-        lexer.commenters = ""
-        try:
-            words = list(lexer)
-        except ValueError:
-            raise ValueError(PLAIN) from None
-        if not words or any(re.fullmatch(r"[()<>|&;]+", word) for word in words):
-            raise ValueError(PLAIN)
-        words = _unwrapped(words)
-        if words:
-            words[0] = Path(words[0]).name
-        if not words or words[0] in CONTROL:
-            raise ValueError(PLAIN)
-        parts.append((part.strip(), words))
-    return parts
-
-
-def _unwrapped(words: list) -> list:
-    while words and (re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", words[0]) or
-                     Path(words[0]).name in ("env", "command", "exec") or words[0] == "--"):
-        words.pop(0)
-    return words
-
-
-def _git_args(words: tuple) -> list:
-    args = iter(words[1:])
-    for word in args:
-        if word in ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"):
-            next(args, None)
-        elif not word.startswith("-"):
-            return [word, *args]
-    return []
-
-
-def _push_blocked(args: list) -> bool:
-    if any((arg.startswith(("+", "--force", "--all", "--mirror", "--tags", "--repo")) or
-            re.fullmatch(r"-[A-Za-z]*f[A-Za-z]*", arg)) for arg in args):
-        return True
-    refs = [arg for arg in args if not arg.startswith("-")][1:]
-    return not refs or any(ref.rsplit(":", 1)[-1] in ("main", "refs/heads/main", "", "HEAD") or
-                           "*" in ref for ref in refs)
-
-
 def _path_at(text: str, cwd: Path, user_home: Path) -> Path:
     return user_home / text[2:] if text.startswith("~/") else cwd / text
 
@@ -290,7 +248,7 @@ PRODUCTION = {"prod", "production"}
 
 def _family(words: tuple) -> str:
     command = words[0]
-    if command == "git" and _git_args(words)[:1] == ["push"]:
+    if command == "git" and policy_limits.git_args(words)[:1] == ["push"]:
         return "push"
     if words[:3] == ("gh", "pr", "merge"):
         return "merge"
@@ -323,12 +281,6 @@ def _family(words: tuple) -> str:
     return ""
 
 
-class Part(NamedTuple):
-    command: str = ""
-    words: tuple = ()
-    paths: tuple = ()
-
-
 def _removes_protected_tree(part: Part, launchers: set, roots: tuple) -> bool:
     words = part.words
     if words[:1] != ("rm",) or not any(re.fullmatch(r"--recursive|-[a-zA-Z]*[rR][a-zA-Z]*", w)
@@ -338,6 +290,14 @@ def _removes_protected_tree(part: Part, launchers: set, roots: tuple) -> bool:
     protected.update(p for p in launchers if isinstance(p, Path))
     return any(_inside(target, operand) and os.path.lexists(target)
                for operand in part.paths for target in protected)
+
+
+def _refused(tool: Tool, part: Part, launchers: set, roots: tuple = (),
+             limits: policy_limits.Limits = NO_LIMITS) -> tuple:
+    """The never-list: what is refused everywhere, and this initiative's own limits."""
+    if why := policy_limits.over(tool.server, tool.method, part.words, limits):
+        return "never-list", why
+    return _never(tool, part, launchers, roots)
 
 
 def _never(tool: Tool, part: Part, launchers: set, roots: tuple = ()) -> tuple:
@@ -356,8 +316,6 @@ def _never(tool: Tool, part: Part, launchers: set, roots: tuple = ()) -> tuple:
                 (command == "gcloud" and "secrets" in words[1:]) or
                 (command.startswith("python") and any(Path(w).name == "secret.py" for w in words[1:]))):
             return "never-list", "only the owner can allow access to secrets"
-        if family == "push" and _push_blocked(_git_args(words)[1:]):
-            return "never-list", "only the owner can allow a push to main, a force push or a push with no explicit branch"
         if family == "deploy":
             labels = set().union(*map(_labels, words))
             if labels & PRODUCTION or not labels & {"dev", "development", "test", "local", "staging"}:
@@ -406,7 +364,7 @@ def _call_parts(tool: Tool, args: dict, cwd: Path, user_home: Path, notes: Path 
         command = args.get("command")
         if not isinstance(command, str):
             raise ValueError(PLAIN)
-        return [_shell_part(part, words, cwd, user_home, notes) for part, words in _parts(command)]
+        return [_shell_part(part, words, cwd, user_home, notes) for part, words in split(command)]
     if tool.name in READS + WRITES:
         path = args.get("path", args.get("file_path", "." if tool.name in READS[1:] else None))
         if not isinstance(path, str) or not path or "\x00" in path or path.startswith("~") and not path.startswith("~/"):
@@ -458,10 +416,11 @@ def _matches(rule: str, tool: Tool, part: Part, cwd: Path, user_home: Path, kind
         return False
     if name != tool.name:
         return False
+    if name == "Bash":
+        named = kind != "allow" or policy_limits.covers(pattern or "", part.words, cwd)
+        return named and any(attention.bash_matches(pattern or "*", form) for form in _bash_forms(part.command, kind))
     if pattern is None:
         return True
-    if name == "Bash":
-        return any(attention.bash_matches(pattern, command) for command in _bash_forms(part.command, kind))
     paths = part.paths[-1:] if kind == "allow" else part.paths
     return any(_path_match(path, pattern, cwd, user_home) for path in paths)
 
@@ -572,7 +531,8 @@ def _specialist_rules(source: decision.ClassRules, local: dict, owner: _Owner, t
 
 
 def check(home: Path, name: str, role: str, call: dict, *, cwd: Path, user_home: Path,
-          servers: tuple = (), agent: str = "", session: str = "", now: dt.datetime | None = None,
+          servers: tuple = (), reach: Mapping[str, str] | None = None,
+          agent: str = "", session: str = "", now: dt.datetime | None = None,
           panel_token_path: Path | None = None,
           rule_source: Callable[[], decision.ClassRules] | None = None) -> dict:
     """Check {tool, input}; cwd and the server names come from the session, not the tool input."""
@@ -598,8 +558,13 @@ def check(home: Path, name: str, role: str, call: dict, *, cwd: Path, user_home:
     owner = (home, name, role, agent, session, cwd, user_home, servers, call, now, panel_token_path)
     # 2. A never-list match holds for the whole call unless the owner signed it.
     launchers = _launchers(ini, cwd, user_home) if tool.name in (*WRITES, "Bash") else set()
+    limits = policy_limits.with_default_branches(
+        _limits(_local(home, name), _defaults(home)), parts, cwd)
+    endpoint = policy_limits.endpoint_of(tool.server, args, parts, limits.endpoints, (reach or {}).get(tool.server, ""))
     for part in parts:
-        rule, reason = _never(tool, part, launchers, (home, ini.notes, cwd, ini.folder, *ini.repos))
+        rule, reason = _refused(tool, part, launchers, (home, ini.notes, cwd, ini.folder, *ini.repos), limits)
+        if endpoint and not rule:
+            rule, reason = "never-list", f"only the owner can allow a call to {endpoint}, a protected address"
         if rule:
             if _use_owner_grant(*owner):
                 return _result("allow", rule, "one-call grant from the owner")
@@ -632,10 +597,11 @@ def _check_rules(owner: _Owner, tool: Tool, parts: Sequence[Part], ini: initiati
 
 
 def explain(home: Path, name: str, role: str, call: dict, *, cwd: Path, user_home: Path,
-            servers: tuple = (), agent: str = "", rule_source: Callable[[], decision.ClassRules] | None = None) -> dict:
+            servers: tuple = (), reach: Mapping[str, str] | None = None, agent: str = "",
+            rule_source: Callable[[], decision.ClassRules] | None = None) -> dict:
     """Explain a policy decision along with the action it evaluated."""
-    result = check(home, name, role, call, cwd=cwd, user_home=user_home, servers=servers, agent=agent,
-                   rule_source=rule_source)
+    result = check(home, name, role, call, cwd=cwd, user_home=user_home, servers=servers, reach=reach,
+                   agent=agent, rule_source=rule_source)
     action, _ = describe_call(call, servers)
     return {**result, "sentence": f"The agent wants to {action}." if action else ""}
 
@@ -648,7 +614,7 @@ def describe_call(call: dict, servers: tuple) -> tuple:
                 "This sends the specified operation to that service.")
     if tool.name == "Bash":
         try:
-            parts = _parts(call["input"].get("command") or "")
+            parts = split(call["input"].get("command") or "")
         except (TypeError, ValueError, AttributeError):
             parts = []
         families = set()
@@ -845,11 +811,14 @@ def _mcp_family(method: str) -> str:
     return "delete" if verb in ("remove", "destroy") else verb
 
 
-def _check_grant(rule: str, cwd: Path, user_home: Path, launchers: set) -> None:
+def _check_grant(rule: str, cwd: Path, user_home: Path, launchers: set,
+                 limits: policy_limits.Limits = NO_LIMITS) -> None:
     tool, pattern = _rule(rule)
+    if pattern and policy_limits.endpoint_in([pattern], limits.endpoints):
+        raise ValueError("cannot grant a never-list rule")
     if tool == "Bash" and pattern:
         # Check what the rule names explicitly. A broad rule never overrides a runtime denial.
-        parts = [_shell_part(part, words, cwd, user_home) for part, words in _parts(pattern.removesuffix(":*"))]
+        parts = [_shell_part(part, words, cwd, user_home) for part, words in split(pattern.removesuffix(":*"))]
         if len(parts) != 1:
             raise ValueError("a Bash rule must name one command")
     elif tool in READS + WRITES and pattern:
@@ -859,7 +828,7 @@ def _check_grant(rule: str, cwd: Path, user_home: Path, launchers: set) -> None:
         parts = [Part()]
     translated = _history_tool(tool) if not MCP_RULE.fullmatch(tool) else Tool(tool, *tool[5:].rsplit("__", 1))
     for part in parts:
-        denied, _ = _never(translated, part, launchers, (cwd,))
+        denied, _ = _refused(translated, part, launchers, (cwd,), limits)
         if denied:
             raise ValueError("cannot grant a never-list rule")
 
@@ -894,7 +863,8 @@ def grant(home: Path, name: str, role: str, rule: str, *, why: str, user_home: P
         raise ValueError("a specialist grant needs a class, a terminal and a rule within may_grant")
     path = _path(home, name)
     ini = initiative.load(home, name)
-    _check_grant(rule, ini.folder, user_home, _launchers(ini, ini.folder, user_home))
+    _check_grant(rule, ini.folder, user_home, _launchers(ini, ini.folder, user_home),
+                 _limits(_local(home, name), _defaults(home)))
     now = _now(now)
     record = dict(rule=rule, role=role, agent=agent, until=until, by=by, why=why, request=request)
     _validate({"version": 1, "grants": [record]})
@@ -917,7 +887,8 @@ def delegate(home: Path, name: str, rule: str, *, why: str, user_home: Path, now
         raise ValueError("delegation needs a reason")
     path = _path(home, name)
     ini = initiative.load(home, name)
-    _check_grant(rule, ini.folder, user_home, _launchers(ini, ini.folder, user_home))
+    _check_grant(rule, ini.folder, user_home, _launchers(ini, ini.folder, user_home),
+                 _limits(_local(home, name), _defaults(home)))
     with _lock(path.parent):
         data = _local(home, name)
         rules = data.setdefault("im_may_grant", [])
@@ -925,6 +896,25 @@ def delegate(home: Path, name: str, rule: str, *, why: str, user_home: Path, now
             rules.append(rule)
             _write(path, data, [("delegate", "manager", rule, why, "")], _now(now))
     return {"im_may_grant": rules}
+
+
+def protect(home: Path, name: str, *, branches: Sequence[str] = (), endpoints: Sequence[str] = (), why: str,
+            now: dt.datetime | None = None) -> dict:
+    """Put branches and addresses on an initiative's never-list. Taking one off is the owner's, by hand."""
+    if not why.strip() or not (branches or endpoints):
+        raise ValueError("protect needs a branch or an endpoint, and a reason")
+    path = _path(home, name)
+    initiative.load(home, name)
+    with _lock(path.parent):
+        data, entries = _local(home, name), []
+        for key, values in zip(PROTECTED, (branches, endpoints)):
+            for value in values:
+                if value not in data.get(key, []):
+                    data.setdefault(key, []).append(value)
+                    entries.append(("protect", "manager", value, why, ""))
+        if entries:
+            _write(path, data, entries, _now(now))
+        return {key: data.get(key, []) for key in PROTECTED}
 
 
 def record(root: Path, folder: str, id: str):
@@ -982,7 +972,7 @@ def grant_request(home: Path, denial: dict, request: str, scope: str, *, reviewe
     launchers = _launchers(ini, cwd, user_home) if tool.name in (*WRITES, "Bash") else set()
     rules = []
     for part in parts:
-        if _never(tool, part, launchers, (home, ini.notes, cwd, ini.folder, *ini.repos))[0]:
+        if _refused(tool, part, launchers, (home, ini.notes, cwd, ini.folder, *ini.repos))[0]:
             raise ValueError("cannot grant a never-list rule")
         if tool.name == "Bash":
             rule = f"Bash({' '.join(part.command.split())})"
@@ -1088,7 +1078,7 @@ def _seed_rules(tool: Tool, args: dict, cwd: Path, user_home: Path, launchers: s
         family = _family(words) if words else _mcp_family(tool.method)
         if family in SEED_OMIT:
             yield "", family
-        elif _never(tool, part, launchers)[0]:
+        elif _refused(tool, part, launchers)[0]:
             yield "", "never-list"
         elif role == "initiative-manager" and words[:2] in (("git", "add"), ("git", "commit")):
             continue  # The defaults already cover these, with paths checked.
@@ -1218,7 +1208,7 @@ def seed(home: Path, name: str, *, user_home: Path, days: int = 14, write: bool 
             try:
                 tool, pattern = _rule(rule)
                 if tool == "Bash" and (not pattern or not pattern.endswith((" *", ":*")) or any(
-                        _family(tuple(words)) in SEED_OMIT for _, words in _parts(pattern))):
+                        _family(tuple(words)) in SEED_OMIT for _, words in split(pattern))):
                     omitted["risky settings rule"] += 1
                     continue
                 if _mcp_family(_history_tool(tool).method) in SEED_OMIT:

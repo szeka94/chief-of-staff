@@ -15,7 +15,12 @@
   "agent": {
     "allow": [
       "Read(./**)", "Grep(./**)", "Glob(./**)", "LS(./**)", "Edit(./**)", "Write(./**)",
-      "Bash(git *)", "Bash(gh pr create *)", "Bash(gh pr view *)", "Bash(gh pr checks *)"
+      "Bash(git status *)", "Bash(git diff *)", "Bash(git log *)", "Bash(git show *)", "Bash(git blame *)",
+      "Bash(git grep *)", "Bash(git ls-files *)", "Bash(git rev-parse *)", "Bash(git rev-list *)",
+      "Bash(git merge-base *)", "Bash(git remote -v)", "Bash(git add *)", "Bash(git commit *)", "Bash(git mv *)",
+      "Bash(git rm *)", "Bash(git restore --staged *)", "Bash(git branch *)", "Bash(git switch *)",
+      "Bash(git checkout *)", "Bash(git worktree *)", "Bash(git fetch *)", "Bash(git pull *)", "Bash(git merge *)",
+      "Bash(git revert *)", "Bash(git cherry-pick *)", "Bash(git push *)", "Bash(gh pr create *)", "Bash(gh pr view *)", "Bash(gh pr checks *)"
     ],
     "ask": ["Bash(gh pr merge *)"],
     "deny": []

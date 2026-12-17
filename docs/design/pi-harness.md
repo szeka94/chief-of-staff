@@ -330,6 +330,12 @@ policies/
    exact-call grant can cover the call if it would otherwise be denied for lack of coverage.
 7. Anything else: **denied.**
 
+**An allow rule never covers losing work by accident.** `git stash`, `git clean`, `git reset --hard`,
+`git checkout -- .` (or any checkout of a path), `git restore`, `git branch -D` and their like need
+a rule that has that word itself: `Bash(git *)` or plain `Bash` doesn't cover them,
+`Bash(git stash *)` does. The same holds for git with its own settings (`git -c alias.x='!…'` runs
+any command). The default rules name the git verbs an agent works with and none of these.
+
 A compound shell command is split, and every part must be allowed. A command that can't be split
 safely (a subshell, backticks, `$(…)`, `eval`) is denied with "write it as plain commands".
 
@@ -338,10 +344,33 @@ an Attention click for one call, or by editing the list:
 
 - reading a secrets store or a secrets file (`.env`, the secrets-manager CLIs);
 - `sudo`;
-- `git push` to the main branch, or with force;
+- `git push` to a protected branch, deleting one, with force, or with no branch named: `main`,
+  `master`, the remote's default branch as the clone has it recorded, and the initiative's
+  `protected_branches`. The same for a merge or a branch change through `gh api`;
+- a call to one of the initiative's `protected_endpoints`: a shell command that names it, an MCP
+  tool given its URL, any tool of an MCP server that lives there, and writing it into an MCP or
+  agent config;
+- a browser: every browser tool (chrome-devtools, playwright, …), also one behind a gateway, and
+  starting one from the shell. It runs outside any sandbox and opens `file://` and local addresses;
 - a production deploy, and a production server's writing MCP tools;
 - a merge (`gh pr merge`), which is `ask`: the owner each time;
 - writing to `policies/`, `core/pi/`, `core/harness/` or the launchers.
+
+**An initiative's own limits** are two lists in its policy file (or in `defaults.json`, for all):
+
+```json
+"protected_branches": ["development", "staging"],
+"protected_endpoints": ["localhost:7865"]
+```
+
+`python3 core/bin/policy.py protect shop --branch development --endpoint localhost:7865 --why "…"`
+adds to them; nothing but the owner's own edit takes one off. An endpoint on `localhost` or
+`127.0.0.1` covers every name this machine has for itself.
+
+**This only stops mistakes.** The gate reads what a command says, so an agent that may run code
+(`python`, `npx`, a test suite) can push, or call a local port, without saying so. What holds is on
+the other side: branch protection on the remote, a login on the gateway, or
+[the box](#the-box-an-os-sandbox-later-and-opt-in). Set the lists as well as those, not instead.
 
 ### The gate
 
