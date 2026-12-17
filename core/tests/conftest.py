@@ -23,7 +23,10 @@ from pathlib import Path
 
 # What an agent's session exports and a test must not inherit: the session's own terminal, hub
 # and manager home, its Claude Code session and cos settings (what `env -i` used to drop by hand).
-_SESSION = re.compile(r"^(MANAGER_HOME|CLAUDE.*|COS_.*|HC_SESSION|HC_TERMINAL.*|HC_SCOPE.*|HC_RUNTIME.*|HERDR_.*)$")
+# COS_GOLDEN_WRITE stays: whoever runs the tests sets it to rewrite the goldens.
+_SESSION = re.compile(
+    r"^(MANAGER_HOME|CLAUDE.*|COS_(?!GOLDEN_WRITE$).*|HC_SESSION|HC_TERMINAL.*|HC_SCOPE.*|HC_RUNTIME.*|HERDR_.*)$"
+)
 
 _WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 _MUTATING = {

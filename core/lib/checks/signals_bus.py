@@ -15,7 +15,7 @@ from bus.listeners import MANAGER, im
 def _sidecar(path: Path, *, lookup: bool) -> None:
     if not path.with_suffix(".py").is_file():
         raise ValueError("missing adjacent .py program")
-    raw = cast(Mapping[str, object], import_module("flat_toml").loads(path.read_text(encoding="utf-8")))
+    raw = _read(path)
     allowed = {"access", "secrets", "timeout"}
     if not lookup:
         allowed.update({"schedule", "on_missed", "replaces"})
@@ -29,6 +29,20 @@ def _sidecar(path: Path, *, lookup: bool) -> None:
     _names(raw.get("secrets", []), "secrets", r"[a-zA-Z_][a-zA-Z_0-9]*")
     if not lookup:
         _source_settings(raw)
+
+
+def _read(path: Path) -> Mapping[str, object]:
+    return cast(Mapping[str, object], import_module("flat_toml").loads(path.read_text(encoding="utf-8")))
+
+
+def _is_data(path: Path) -> bool:
+    """A .toml beside no program of its name that declares no schedule: a file some source reads."""
+    if path.with_suffix(".py").is_file():
+        return False
+    try:
+        return "schedule" not in _read(path)
+    except (OSError, ValueError):
+        return True  # Only a declaration has to be flat TOML.
 
 
 def _names(value: object, field: str, pattern: str) -> None:
@@ -74,7 +88,8 @@ def check(home: Path) -> list[str]:
         return [str(exc)]
     for scope in (home, *sorted(scopes)):
         for path in sorted((scope / "sources").glob("*.toml")):
-            _check_sidecar(path, found, lookup=False)
+            if not _is_data(path):
+                _check_sidecar(path, found, lookup=False)
     for path in sorted((home / "signals" / "lookups").glob("*.toml")):
         _check_sidecar(path, found, lookup=True)
     return found
