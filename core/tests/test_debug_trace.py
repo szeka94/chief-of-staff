@@ -5,7 +5,10 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import shutil
+import subprocess
 import sys
+import time
 import unittest
 from argparse import ArgumentParser
 from io import StringIO
@@ -50,6 +53,55 @@ class TraceCase(unittest.TestCase):
     def lines(self, kind: str = "agents") -> list[dict]:
         path = debug_trace.day_file(kind)
         return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+@unittest.skipUnless(shutil.which("node"), "needs node")
+class PiExtensionTests(TraceCase):
+    """core/pi/cos-trace.ts: a pi session's events reach the trace, short and redacted."""
+
+    def test_calls_results_and_refusals(self) -> None:
+        (self.tmp / "bin").mkdir()
+        hc = self.tmp / "bin" / "hc"
+        labels = json.dumps({"labels": {"cos.role": "agent", "cos.initiative": "shop"}})
+        hc.write_text(f"#!/bin/sh\necho '{labels}'\n", encoding="utf-8")
+        hc.chmod(0o755)
+        script = """
+            const { default: load } = await import(process.argv[1]);
+            const on = {};
+            load({ on: (name, run) => { on[name] = run; } });
+            const ctx = { cwd: "/srv/shop", model: { id: "acme/coder" },
+              sessionManager: { getSessionId: () => "s-shop", getSessionFile: () => "/srv/s-shop.jsonl" } };
+            const call = (id, toolName, args) => on.tool_execution_start({ toolCallId: id, toolName, args }, ctx);
+            const end = (id, toolName, text, isError) => on.tool_execution_end(
+              { toolCallId: id, toolName, isError, result: { content: [{ type: "text", text }] } }, ctx);
+            call("c1", "bash", { command: "API_TOKEN=s3cr3t npm test" });
+            end("c1", "bash", "the private output", false);
+            call("c2", "edit", { path: "a.py", oldText: "private before", newText: "private after" });
+            end("c2", "edit", "Blocked by policy (shop, agent)", true);
+            on.session_shutdown({ reason: "quit" }, ctx);
+        """
+        # The shell's background children are ours to wait for: node exits only once they have.
+        env = {**os.environ, "PATH": f"{self.tmp / 'bin'}{os.pathsep}{os.environ['PATH']}", "COS_ROLE": "agent"}
+        subprocess.run(
+            ["node", "--input-type=module", "-e", script, str(CORE / "pi" / "cos-trace.ts")],
+            check=True, capture_output=True, env=env, timeout=30,
+        )  # fmt: skip
+        until = time.monotonic() + 20
+        while len(self.lines()) < 5 and time.monotonic() < until:
+            time.sleep(0.05)
+        rows = {(row["ev"], row.get("id", "")): row for row in self.lines()}
+        self.assertEqual(
+            set(rows),
+            {("tool.pre", "c1"), ("tool.ok", "c1"), ("tool.pre", "c2"), ("tool.fail", "c2"), ("session.end", "")},
+        )
+        ran, refused = rows["tool.pre", "c1"], rows["tool.fail", "c2"]
+        self.assertEqual((ran["tool"], ran["who"], ran["sid"], ran["term"]), ("Bash", "agent:shop", "s-shop", "t7"))
+        self.assertIn("npm test", ran["in"]["command"])
+        self.assertEqual(rows["tool.ok", "c1"]["out"], {"stdout": len("the private output")})
+        self.assertIn("Blocked by policy", refused["err"])
+        whole = debug_trace.day_file("agents").read_text(encoding="utf-8")
+        for private in ("s3cr3t", "private"):
+            self.assertNotIn(private, whole)
 
 
 class RedactTests(unittest.TestCase):

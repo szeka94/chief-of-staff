@@ -377,6 +377,7 @@ class Probe(unittest.TestCase):
         return [cmd[i + 1] for i, arg in enumerate(cmd) if arg == flag]
 
     def test_basics_mcp_merge_launchers_skills_and_global_instructions(self):
+        self.env["COS_TRACE"] = "0"
         launcher = self.put(self.bin, "shop-launch", '#!/bin/sh\nshift\nexec claude "$@"\n')
         launcher.chmod(0o700)
         config = {"mcpServers": {"cos": {"command": "python3", "args": ["cos-mcp.py", "--channel"]},
@@ -400,6 +401,9 @@ class Probe(unittest.TestCase):
         self.assertEqual(cmd[:2], ["pi", "--no-extensions"])
         self.assertEqual(self.values(cmd, "-e"), [str(self.adapter), str(ROOT / "core/pi/cos-bridge.ts"),
                                                   str(ROOT / "core/pi/cos-gate.ts")])
+        self.env["COS_TRACE"] = "1"
+        traced, _ = self.probe(launcher=["shop-launch", "--local"])
+        self.assertEqual(self.values(traced["ran"], "-e")[-1], str(ROOT / "core/pi/cos-trace.ts"))
         self.assertEqual(self.values(cmd, "--model"), [self.choice.model])
         self.assertIn("--approve", cmd)
         self.assertEqual(cmd[-2:], ["--print", "Read it."])

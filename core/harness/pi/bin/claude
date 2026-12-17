@@ -14,6 +14,7 @@ from pathlib import Path
 CORE = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(CORE / "lib"))
 
+import debug_trace
 import harness  # noqa: E402
 import instance  # noqa: E402
 import place
@@ -49,6 +50,11 @@ def put(path: Path, text: str) -> Path:
     finally:
         temporary.unlink(missing_ok=True)
     return path
+
+
+def _trace_args() -> list[str]:
+    """The debug trace's extension, only while the trace is on (docs/DEBUGGING.md)."""
+    return ["-e", str(CORE / "pi" / "cos-trace.ts")] if debug_trace.enabled() else []
 
 
 def agent_prompt(name: str, settings: list, dirs: list, folder: Path) -> str:
@@ -215,7 +221,7 @@ def translate(argv, env: dict, folder: Path, home: Path, run: Path, terminal: st
         env["COS_HUB_SIGNALS"] = "1"
     adapter = harness.adapter_path(options.get("adapter", ""), home, env)
     cmd = ["pi", "--no-extensions", "-e", str(adapter), "-e", str(CORE / "pi" / "cos-bridge.ts"),
-           "-e", str(CORE / "pi" / "cos-gate.ts"), "--model", options["model"], "--approve"]
+           "-e", str(CORE / "pi" / "cos-gate.ts"), *_trace_args(), "--model", options["model"], "--approve"]
     if has_mcp:
         if "cos" in servers:
             servers["cos"].update(lifecycle="keep-alive", directTools=True)
