@@ -128,6 +128,9 @@ class MemoryHerdr:
             if found is None:
                 raise import_module("herdr").HerdrError(f"no such space: {args['space']}")
             return {"ok": True, "id": self._open(found, args["name"], args)}
+        if command == "space.rename":
+            next(s for s in self.spaces if s["id"] == args["id"])["name"] = args["name"]
+            return {"ok": True}
         if command in ("tab.close", "tab.move"):
             space, tab = self._tab(args["id"])
             if command == "tab.close":
@@ -137,6 +140,10 @@ class MemoryHerdr:
                 space["tabs"].insert(args["index"] - 1, tab)
             return {"ok": True}
         raise import_module("herdr").HerdrError(f"unsupported memory Herdr command: {command}")
+
+    def given_name(self, space_id: str) -> str | None:
+        """Return the space's name: every space here was opened with one."""
+        return next((s["name"] for s in self.spaces if s["id"] == space_id), None)
 
     def write(self, address: str, text: str) -> None:
         """Append screen output and reflect OSC 7501 agent state in snapshots."""

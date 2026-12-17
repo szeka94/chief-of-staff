@@ -81,6 +81,7 @@ import instance  # noqa: E402
 from herdr import Herdr, HerdrError, pass_channels_warning  # noqa: E402
 
 if typing.TYPE_CHECKING:
+    from herdr import Snapshot
     from place import Place
 
 SERVER = "cos"
@@ -302,6 +303,11 @@ def own_spaces(home: Path, inis: dict[str, ini_lib.Initiative] | None = None) ->
     return by_space
 
 
+def own_space_ids(snap: Snapshot, by_space: dict[str, str]) -> dict[str, str]:
+    """Map the id of each open own space to its initiative: one whose name has changed is still its own."""
+    return {str(space.get("id") or ""): ini for name, ini in by_space.items() if (space := snap.space(name))}
+
+
 def space_owners(herdr: Herdr, home: Path, git: Callable[[Path], GitInfo] = git_info) -> list[dict]:
     """List every space in Herdr's order with the initiative it belongs to, as discover() places agents.
 
@@ -314,11 +320,13 @@ def space_owners(herdr: Herdr, home: Path, git: Callable[[Path], GitInfo] = git_
     registered = herdr.labeled()
     inis = initiatives(home)
     by_space = own_spaces(home, inis)
+    by_id = own_space_ids(snap, by_space)
     folders = Folders({name: [ini.folder, *ini.repos] for name, ini in inis.items()}, git)
     out = []
     for space in snap.spaces:
         name = space.get("name") or ""
-        ini, own = by_space.get(name, ""), name in by_space
+        ini = by_space.get(name) or by_id.get(space.get("id") or "", "")
+        own = bool(ini)
         if not ini and name != MANAGER_SPACE:
             labels = [registered.get(t.get("terminal") or "", {}) for tab in space.get("tabs", [])
                       for t in snap.live_terminals(tab)]
@@ -336,6 +344,7 @@ def discover(herdr, home: Path, git: Callable[[Path], GitInfo] = git_info) -> Di
     registered = herdr.labeled()
     inis = initiatives(home)
     by_space = own_spaces(home, inis)
+    by_id = own_space_ids(snap, by_space)
     im_tab = {name: ini.parts[ini_lib.MANAGER].tab for name, ini in inis.items() if ini_lib.MANAGER in ini.parts}
     folders = Folders({name: [ini.folder] + ini.repos for name, ini in inis.items()}, git)
     found: List[Agent] = []
@@ -353,6 +362,8 @@ def discover(herdr, home: Path, git: Callable[[Path], GitInfo] = git_info) -> Di
                 if labels.get("attention.space_name") and labels.get("attention.name"):
                     hname, htab = labels["attention.space_name"], labels["attention.name"]
                 own = by_space.get(hname, "")   # the initiative whose own space that is
+                if not own and hname == sname:
+                    own = by_id.get(space.get("id") or "", "")
                 ini = labels.get("cos.initiative") or own
                 if not ini and hname == sname != MANAGER_SPACE:
                     if placed is None:

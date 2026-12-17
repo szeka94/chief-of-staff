@@ -278,7 +278,7 @@ def _sweep(cos: Command, spaces: Spaces, keep: set[str], *, configured_only: boo
     snap = cos.herdr.snapshot()
     for space in snap.spaces:
         if space.get("id") and spaces.owns(snap, space, configured_only=configured_only):
-            _clean_space(cos, space, spaces.ini, keep if space.get("name") == spaces.ini.space else set(), force=force)
+            _clean_space(cos, space, spaces.ini, keep if space is snap.space(spaces.ini.space) else set(), force=force)
 
 
 def _selected_safe(cos: Command, spaces: Spaces, names: list[str]) -> bool:

@@ -116,6 +116,14 @@ class Registry(Base):
         self.assertTrue(d.get("t1").listens)
         self.assertFalse(d.get("t3").listens)
 
+    def test_an_own_space_whose_name_changed_is_found_by_its_id(self) -> None:
+        space = next(s for s in self.herdr.spaces if s["name"] == "shop")
+        space.update(id="shop", name="shop-core")
+        agent = hub.discover(self.herdr, self.home).get("t2")
+        self.assertEqual((agent.role, agent.initiative, agent.space), ("initiative-manager", "shop", "shop-core"))
+        owner = next(o for o in hub.space_owners(self.herdr, self.home) if o["id"] == "shop")
+        self.assertEqual((owner["initiative"], owner["own"]), ("shop", True))
+
     def test_only_the_manager_tab_is_the_manager(self) -> None:
         space = self.herdr.spaces[0]
         space["tabs"].append(self.herdr._tab("helper"))
