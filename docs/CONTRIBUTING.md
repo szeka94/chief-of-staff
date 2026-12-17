@@ -80,6 +80,20 @@ Anything you write here is public. Use made-up names only: the owner "Ann", init
 "blog", "acme". No real person, company, host, IP address, e-mail or path under a real home folder,
 in code, tests, docs or commit messages.
 
+Before you push, run the guard on what the push makes public:
+
+```sh
+python3 core/bin/private-guard.py --home <home> [--text pr.md] <repo> origin/main...HEAD
+```
+
+It reads the added lines, the paths, every commit message in the range, the branch name and each
+`--text` file (write the PR's title and body to one first). What is private comes from
+`private-guard.txt` in the home (an initiative home, one name per line, never shipped), the
+manager's initiative names other than the home's own, and built-in patterns: private and tailnet
+addresses, `*.ts.net` hosts, `/home/<user>` paths, e-mail addresses. Hits print as
+`<file>:<line> <check>`, never the text itself. Exit 1 means rewrite them with made-up names; 2
+means the guard could not run (`--help` has the rest).
+
 ## Changes
 
 - A branch off `main` and a pull request into it. Never push to `main`.
