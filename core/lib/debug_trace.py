@@ -33,6 +33,8 @@ CONTENT = {  # what an agent writes or reads: lengths only, never the text
     "content",
     "new_string",
     "old_string",
+    "oldText",
+    "newText",
     "prompt",
     "message",
     "body",

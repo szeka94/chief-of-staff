@@ -10,7 +10,7 @@ One JSON line per event, for every agent and for Herdr, in `~/.local/state/cos/t
 
 | File | Written by | One line per |
 |---|---|---|
-| `agents-<day>.jsonl` | Claude Code hooks (`core/bin/cos-trace.py hook`) in the manager's and each initiative manager's settings | session start/end, prompt, tool call (`tool.pre`), its result (`tool.ok`/`tool.fail`), stop, subagent stop, compaction, notification |
+| `agents-<day>.jsonl` | Claude Code hooks (`core/bin/cos-trace.py hook`) in the manager's and each initiative manager's settings; for pi sessions, `core/pi/cos-trace.ts` | session start/end, prompt, tool call (`tool.pre`), its result (`tool.ok`/`tool.fail`), stop, subagent stop, compaction, notification |
 | `herdr-<day>.jsonl` | the Herdr follower (`cos-trace.py follow`) | terminal created/finished/labels/status/title (`hc.*`, from `hc events`), window errors when they change (`app.errors`, from `herdr-app status`), a snapshot per connection |
 | `herdr-app.log` | the window's own stdout/stderr, when `manager` opened it with the trace on | whatever the app prints (mod `console.log` may land here) |
 | `trace-errors.log` | the hook itself | a hook that failed (the agent carries on) |
@@ -40,6 +40,12 @@ needs the window to be opened by `manager` again.
 **Workers and other sessions:** agents an initiative opens run in the initiative's own repo with
 its settings, so they are traced only through user-level hooks: `cos-trace.py wire --user` adds
 them to `~/.claude/settings.json`, and they skip sessions their own settings already trace.
+
+**pi sessions:** an extension sends their session starts and ends, tool calls and results, with the
+tools under Claude Code's names (`Bash`, `Read`). A call the gate refused is a `tool.fail` whose text
+says "Blocked by policy". pi loads the extension only when the trace is on as the session starts, so
+turning it on reaches pi agents opened afterwards. `sid` is pi's session id; `session.start` names
+its file. The `--no-extensions` pi of another launcher isn't traced.
 
 ## Reading it: `cos logs`
 

@@ -163,7 +163,7 @@ It always adds:
 
 - `--no-extensions -e <adapter> -e <core>/core/pi/cos-bridge.ts -e <core>/core/pi/cos-gate.ts`: the
   owner's other pi packages (subagents, web access, workflows) don't load. An extension outside the
-  gate would be a way around it.
+  gate would be a way around it. With the debug trace on, `-e <core>/core/pi/cos-trace.ts` too.
 - `--skill <folder>/.claude/skills` when the folder has one (pi does not look in `.claude/skills`
   itself), and `--skill ~/.claude/skills` when `user_skills` is on.
 - `--model` from the part, else from `[pi]` for the role.
@@ -608,7 +608,7 @@ accepted as an agent name, the session id read from more than one place.
 | `core/lib/harness.py` | yes | `resolve`, `wrap`, the agent name per harness |
 | `core/bin/cos-harness.py` | yes | the wrapper: three variables, `PATH`, exec |
 | `core/harness/pi/bin/claude` | yes | the stand-in |
-| `core/pi/cos-bridge.ts`, `core/pi/cos-gate.ts`, `core/pi/package.json` | yes | the two extensions |
+| `core/pi/cos-bridge.ts`, `core/pi/cos-gate.ts`, `core/pi/cos-trace.ts`, `core/pi/package.json` | yes | the extensions: the hub, the gate, and the debug trace (only while it is on) |
 | `core/lib/policy.py`, `core/bin/policy.py` | yes | the rules, and `check grant revoke show explain expire seed` |
 | `core/templates/policy-defaults.json` | yes | starting rules by role |
 | `core/sources/timer.py`, `core/sources/policy_requests.py` | yes | the periodic wake; the daily request line and expiry |
