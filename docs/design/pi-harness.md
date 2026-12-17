@@ -351,6 +351,8 @@ or for an option that runs a program, the rule must have that word itself.
 
 A compound shell command is split, and every part must be allowed. A command that can't be split
 safely (a subshell, backticks, `$(…)`, `eval`) is denied with "write it as plain commands".
+A quoted line break or separator is refused too, except in a commit message (`git commit -m "…"`), where the
+text stays one word; a message the parser can't be sure of is refused with "use a second -m".
 
 **The never-list** lives in `core/lib/policy.py`. No agent can grant these; only the owner can, by
 an Attention click for one call, or by editing the list:
