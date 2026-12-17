@@ -158,11 +158,12 @@ class _Reader:
         out = SpaceRead(sessions=[(a.tab, a.session) for a in mine if a.session])
         ours = {r["id"]: r["own"] for r in hub.space_owners(self.herdr, home) if r["initiative"] == ini.name}
         spaces = sorted((s for s in self.snap.spaces if s.get("id") in ours), key=lambda s: not ours[s.get("id")])
-        if not spaces or spaces[0].get("name") != ini.space:
+        configured = self.snap.space(ini.space)
+        if configured is None or configured not in spaces:
             out.lines.append(f"  space {ini.space}: not open")
         parts = {p.tab: p.name for p in ini.parts.values()}  # a stack's own tab, of its part's name, too
         for space in spaces:
-            out.lines += self.space(space, parts if space.get("name") == ini.space else None)
+            out.lines += self.space(space, parts if space is configured else None)
         seen = {str(s.get("id") or "") for s in spaces}
         for a in mine:
             if a.space_id not in seen:

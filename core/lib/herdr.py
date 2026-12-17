@@ -61,8 +61,11 @@ class Snapshot:
 
     def space(self, name: str) -> Optional[dict]:
         """The first space with that name: an initiative's own space, which its name identifies
-        (initiative.toml `space`). An agent is found by its terminal and acted on by ids."""
-        return next((s for s in self.spaces if s.get("name") == name), None)
+        (initiative.toml `space`). An agent is found by its terminal and acted on by ids.
+
+        Else the space with that id: a stack CLI's space can have its name as its id, and that stays
+        when the name changes (one nobody named is called after its first tab: space_names.py)."""
+        return next((s for key in ("name", "id") for s in self.spaces if name and s.get(key) == name), None)
 
     def tab(self, space: str, tab: str) -> Optional[dict]:
         s = self.space(space)
@@ -134,12 +137,8 @@ class Herdr:
         """A terminal's screen, and `lines` of history above it."""
         return str(self._call("hc", "read", address, "--json", "--lines", str(lines)).get("text", ""))
 
-    def panes(self, tab_id: str) -> list[dict]:
-        """One tab's panes in layout order, mod panes too (`herdr-app ls` lists only terminals).
-
-        [{"pane", "terminal", "mod", "props"}], read from the window's layout document in the core
-        (`hc connect`, doc.get "herdr-app"). An unknown tab has none.
-        """
+    def _layout(self) -> list[dict]:
+        """The spaces in the window's layout document, kept by the core (`hc connect`, doc.get "herdr-app")."""
         request = {"jsonrpc": "2.0", "id": 1, "method": "doc.get", "params": {"name": "herdr-app"}}
         try:
             proc = subprocess.run(["hc", "connect"], input=json.dumps(request) + "\n", capture_output=True,
@@ -147,7 +146,20 @@ class Herdr:
             doc = json.loads(proc.stdout.splitlines()[0])["result"]["value"]
         except (OSError, subprocess.TimeoutExpired, ValueError, IndexError, KeyError, TypeError) as exc:
             raise HerdrError(f"hc connect doc.get: {exc}") from None
+        return (doc or {}).get("spaces", [])
 
+    def given_name(self, space_id: str) -> str | None:
+        """The name someone gave a space; "" when nobody did, and `herdr-app ls` shows Herdr's own for it.
+
+        None for a space this computer's layout doesn't have.
+        """
+        return next((str(s.get("name") or "") for s in self._layout() if s.get("id") == space_id), None)
+
+    def panes(self, tab_id: str) -> list[dict]:
+        """One tab's panes in layout order, mod panes too (`herdr-app ls` lists only terminals).
+
+        [{"pane", "terminal", "mod", "props"}], read from the layout document. An unknown tab has none.
+        """
         def blocks(node: dict) -> list[dict]:
             if node.get("type") == "block":
                 content = node.get("content") or {}
@@ -155,7 +167,7 @@ class Herdr:
                          "props": content.get("props") or {}}]
             return [b for child in node.get("children") or [] for b in blocks(child)]
 
-        for space in (doc or {}).get("spaces", []):
+        for space in self._layout():
             for tab in space.get("tabs", []):
                 if tab.get("id") == tab_id:
                     return blocks(tab.get("root") or {})

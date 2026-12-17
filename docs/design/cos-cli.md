@@ -175,7 +175,8 @@ by hand after a change.
  services              a command part with `up`: the stack CLI builds its own tabs
 ```
 
-- **The space** is found by name in `herdr-app ls`. When a part needs a tab and there is no space,
+- **The space** is found by name in `herdr-app ls`, else by its id (a stack CLI's space can have its
+  name as its id). When a part needs a tab and there is no space,
   cos makes it with `space.new` (that tab first); otherwise `tab.new` in it, with `focus: false`,
   so the window doesn't jump. A stack CLI that builds its own space (shop does) makes it first,
   and says so with `space_by`: then cos never makes the space. When a tab part needs it and it
@@ -186,9 +187,16 @@ by hand after a change.
   (`tab.move`, index 1) and watches the order until it has held for 3 s, moving it back each time
   a tab lands in front (for up to 30 s, then it says so). Reason: a stack CLI's tabs can join the
   space a moment after a single move, and push the manager's tab back.
+- **The space keeps its name.** Herdr calls a space nobody named after the repo its first tab is in, so
+  the name changes when that tab closes. Before cos opens a tab there, or closes the manager's to
+  restart it, it stores the name (`space.rename`). A name someone gave it is never changed.
+  Reason: a stack CLI built its space without storing a name; the manager's own restart closed the first
+  tab, the space took the next tab's folder name, and the restart could not find it
+  (`core/lib/space_names.py`).
 - **No second space.** Before `space.new`, cos looks for a space open on the initiative's folder
   under another name. If there is one, it makes nothing, fails the tab part, and says what to set
-  (`space = "<that name>"`, `space_by = "<the part>"`). Reason: a stack CLI that names its space its
+  (`space = "<that name>"`, `space_by = "<the part>"`), or, for a space nobody named, how to name
+  it: a name Herdr made up is never one to configure. Reason: a stack CLI that names its space its
   own way (`shop-local`) and an initiative.toml that doesn't say so left two spaces for one
   initiative.
 - **Running** means: for a tab part, a tab of that name in the space with a live terminal (`hc ls

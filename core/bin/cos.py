@@ -52,6 +52,7 @@ import instance  # noqa: E402
 import manager_start
 import paths
 import place
+import space_names
 import space_status
 import stack_space
 import views
@@ -188,8 +189,9 @@ class Cos:
             self.say(f"{label}: it is {below(away)} and didn't go back to tab {part.tab} ({exc}); "
                      f"nothing done. End the discussion in the Attention pane, then try again")
             return False
-        found = attention.locate(self.herdr.snapshot().spaces, away["terminal"])
-        if not found or found[0].get("name") != ini.space or found[1].get("name") != part.tab:
+        snap = self.herdr.snapshot()
+        found = attention.locate(snap.spaces, away["terminal"])
+        if not found or found[0] is not snap.space(ini.space) or found[1].get("name") != part.tab:
             self.say(f"{label}: it was {below(away)} and didn't come back to tab {part.tab} in the "
                      f"{ini.space} space; nothing done")
             return False
@@ -362,8 +364,9 @@ class Cos:
 
     def start_tab(self, ini: Initiative, part: Part, snap: Snapshot, argv: Optional[List[str]] = None,
                   task: Optional[str] = None) -> bool:
-        label, old = f"{ini.name} {part.name}", snap.tab(ini.space, part.tab)
-        if old is not None:                       # its program ended: the tab is ours, by name
+        label = f"{ini.name} {part.name}"
+        snap = space_names.settled(self.herdr, ini.space, snap)
+        if (old := snap.tab(ini.space, part.tab)) is not None:  # its program ended: the tab is ours
             self.herdr.do("tab.close", {"id": old["id"], "confirmed": True})
             snap = self.herdr.snapshot()          # its space is gone too if that was its last tab
         home = ini.notes if part.name == ini_lib.MANAGER else self.home
@@ -374,10 +377,8 @@ class Cos:
             spec["task"] = task
         since = time.time() - 1  # a file's time can be a tick behind the clock
         space = snap.space(ini.space)
-        if space is None and ini.space_by:
-            space = self.space_from_maker(ini, label)
-            if space is None:
-                return False
+        if space is None and ini.space_by and (space := self.space_from_maker(ini, label)) is None:
+            return False
         if space is None:
             if self.twin_space(ini, snap) is not None:
                 return False
@@ -436,14 +437,14 @@ class Cos:
         """A space open on the initiative's folder under another name: most likely a stack CLI
         built it. cos then makes no second space beside it, and says what to set instead."""
         mine = os.path.realpath(ini.folder)
-        twin = next((s for s in snap.spaces if s.get("name") != ini.space and s.get("folder")
+        twin = next((s for s in snap.spaces if s.get("folder")
                      and os.path.realpath(s["folder"]) == mine), None)
         if twin is not None:
             makers = [p.name for p in ini.parts.values() if not p.in_tab]
             by = makers[0] if len(makers) == 1 else "<the part whose command builds it>"
             self.say(f"{ini.name}: space {twin.get('name')} is already open on {ini.folder}, so cos "
-                     f"makes no second space {ini.space}. If a stack CLI builds it, set "
-                     f'space = "{twin.get("name")}" and space_by = "{by}" in initiative.toml')
+                     f"makes no second space {ini.space}. "
+                     + space_names.twin_hint(self.herdr, twin, ini.space, by))
         return twin
 
     def keep_first(self, ini: Initiative, tab_id: str, label: str, index: int = 1) -> None:
@@ -479,7 +480,7 @@ class Cos:
         state, _ = self.state(ini, maker, None)
         if state != RUNNING and not self.start_command(ini.name, maker):
             return None
-        space = self.herdr.snapshot().space(ini.space)
+        space = space_names.settled(self.herdr, ini.space, self.herdr.snapshot()).space(ini.space)
         if space is None:
             self.say(f"{label}: {ini.space_by} runs, but there is no space {ini.space}: cos doesn't "
                      f"make it (space_by); check what {maker.run!r} builds")
@@ -515,7 +516,7 @@ class Cos:
         if not self.bring_home(ini, part, label, "" if when_idle or force else
                                "--when-idle waits, --force restarts it now"):
             return 1
-        snap = self.herdr.snapshot()
+        snap = space_names.settled(self.herdr, ini.space, self.herdr.snapshot())  # before its tab closes
         tab = snap.tab(ini.space, part.tab)
         terms = snap.live_terminals(tab)
         term = terms[0]["terminal"] if terms else ""

@@ -57,6 +57,7 @@ class FakeHerdr:
         self.statuses = {}           # terminal → its status, over working/idle ("blocked": on a prompt)
         self.running = {}            # terminal → what its shell runs in front (hc get's foreground)
         self.since = {}              # terminal → since when (ms) it has had its status (hc get's status_ms)
+        self.unnamed = set()         # space ids nobody named: called after their first tab's folder
         self.mods = {}               # tab id → its mod panes ({"mod", "props"}), after its terminals
 
     def available(self) -> bool:
@@ -71,8 +72,14 @@ class FakeHerdr:
         self.spaces.append({"id": f"sp-{name}", "name": name, "folder": folder,
                             "tabs": [self._tab(t) for t in tabs]})
 
+    def given_name(self, space_id):
+        return next(("" if s["id"] in self.unnamed else s["name"] for s in self.spaces if s["id"] == space_id), None)
+
     def snapshot(self) -> Snapshot:
         live = {}
+        for s in self.spaces:        # as Herdr does it
+            if s["id"] in self.unnamed and s["tabs"] and self.cwd.get(s["tabs"][0]["terminals"][0]["terminal"]):
+                s["name"] = Path(self.cwd[s["tabs"][0]["terminals"][0]["terminal"]]).name
         for s in self.spaces:
             for t in s["tabs"]:
                 for term in t["terminals"]:
@@ -97,6 +104,9 @@ class FakeHerdr:
             for s in self.spaces:
                 s["tabs"] = [t for t in s["tabs"] if t["id"] != args["id"]]
             self.spaces = [s for s in self.spaces if s["tabs"]]
+        elif command == "space.rename":
+            next(s for s in self.spaces if s["id"] == args["id"])["name"] = args["name"]
+            self.unnamed.discard(args["id"])
         elif command == "space.close":
             self.spaces = [s for s in self.spaces if s["id"] != args["id"]]
         elif command == "tab.move":
@@ -625,6 +635,34 @@ class Run(StackBase):
         self.assertNotIn("space.new", [c for c, _ in self.herdr.calls])
         self.assertIn('set space = "shop-local" and space_by = "services"', self.output())
 
+    def test_a_twin_nobody_named_is_to_be_named_not_configured(self) -> None:
+        self.stack()
+        self.herdr.add_space("shop-core", "term", folder=str(self.folder))
+        self.herdr.unnamed.add("sp-shop-core")
+        self.assertEqual(self.cos.run("shop", ["worker"]), 1)
+        self.assertEqual(self.herdr.calls, [])
+        self.assertIn("""herdr-app do space.rename '{"id": "sp-shop-core", "name": "shop"}'""", self.output())
+        self.assertNotIn("initiative.toml", self.output())
+
+    def test_a_space_the_stack_left_unnamed_is_found_by_its_id_and_named(self) -> None:
+        self.stack()
+        self.herdr.add_space("shop", "services", folder=str(self.folder))
+        self.herdr.spaces[0]["id"] = "shop"                        # a stack CLI's id for it
+        self.herdr.unnamed.add("shop")
+        self.herdr.cwd[self.herdr.spaces[0]["tabs"][0]["terminals"][0]["terminal"]] = "/srv/shop-core"
+        self.assertEqual(self.herdr.snapshot().spaces[0]["name"], "shop-core")
+        self.assertEqual(self.cos.run("shop", ["worker"]), 0)
+        self.assertEqual([(s["id"], s["name"]) for s in self.herdr.spaces], [("shop", "shop")])
+        self.assertEqual(self.herdr.tabs("shop"), ["services", "worker"])
+
+    def test_a_space_its_owner_renamed_keeps_that_name(self) -> None:
+        self.stack()
+        self.herdr.add_space("The shop", "services", folder=str(self.folder))
+        self.herdr.spaces[0]["id"] = "shop"
+        self.assertEqual(self.cos.run("shop", ["worker"]), 0)
+        self.assertEqual(self.herdr.tabs("The shop"), ["services", "worker"])
+        self.assertNotIn("space.rename", [c for c, _ in self.herdr.calls])
+
     def test_a_space_on_another_folder_is_no_twin(self) -> None:
         self.stack()
         self.herdr.add_space("blog", "term", folder=str(self.home))
@@ -1019,6 +1057,17 @@ class Restart(StackBase):
         self.cos.start_claude = launcher_moves_it_last
         self.assertEqual(self.cos.restart("shop", ["manager"]), 0)
         self.assertEqual(self.herdr.tabs("shop"), ["manager", "term"])
+
+    def test_a_space_nobody_named_keeps_its_name_when_the_managers_tab_closes(self) -> None:
+        # Herdr calls it after its first tab, so closing that one would rename it under the restart
+        space = next(s for s in self.herdr.spaces if s["name"] == "shop")
+        self.herdr.unnamed.add(space["id"])
+        for tab, cwd in zip(space["tabs"], ("/srv/shop", "/srv/shop-core")):
+            self.herdr.cwd[tab["terminals"][0]["terminal"]] = cwd
+        self.assertEqual(self.cos.restart("shop", ["manager"]), 0, self.output())
+        self.assertEqual([c for c, _ in self.herdr.calls][:3], ["space.rename", "tab.close", "tab.new"])
+        self.assertEqual(self.herdr.tabs("shop"), ["manager", "term"])
+        self.assertEqual(self.herdr.tab_argv("shop", "manager")[-1], "--resume=s-1")
 
     def test_a_session_whose_home_has_no_settings_is_only_told_to_carry_on(self) -> None:
         # without them it has no MANAGER_HOME, and "arm the watch, journal" would send it looking for
