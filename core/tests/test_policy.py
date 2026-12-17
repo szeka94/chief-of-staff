@@ -223,6 +223,16 @@ class Policy(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertEqual(self.check(bash(command))["reason"], "write it as plain commands")
 
+    def test_a_commit_message_may_have_line_breaks(self):
+        self.rules(allow=["Bash(git commit *)"])
+        message = "git commit -m 'Fix the total\n\nSee git push --force & sudo; it was wrong.\nCo-Authored-By: Ann'"
+        self.assertEqual(self.check(bash(message))["decision"], "allow")
+        self.assertEqual(self.check(bash(message + "\nnpm install"))["decision"], "deny")
+        self.assertEqual(self.check(bash(message + "; sudo echo hi"))["rule"], "never-list")
+        refused = self.check(bash('git commit -m "$(cat message.txt)"'))
+        self.assertEqual(refused["decision"], "deny")
+        self.assertIn("use a second -m", refused["reason"])
+
     def test_agent_grant_expires_at_its_deadline_and_expire_removes_it(self):
         self.grant("Bash(npm test *)", until=LATER.isoformat(), agent="t1")
         self.assertEqual(self.check(bash("npm test"), agent="t2")["decision"], "deny")
