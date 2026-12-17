@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / "core" / "lib"))
 
 import initiative  # noqa: E402
 import toml_lite  # noqa: E402
+import winddown
 from herdr import HerdrError, Snapshot  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location("cos", ROOT / "core" / "bin" / "cos.py")
@@ -49,9 +50,14 @@ class FakeHerdr:
         self.sent = []               # (terminal, text) for every send()
         self.labels = {}             # terminal → its labels (the hub's registry)
         self.blocked = set()         # terminals whose agent waits on a dialog: send() fails
+        self.held = set()            # terminals where a person's draft holds send() past its timeout
+        self.send_timeouts = []      # the timeout each send() was given
         self.cwd = {}                # terminal → its working folder (hc ls reports it)
         self.shell = set()           # tab ids whose program exited back to the tab's shell
         self.statuses = {}           # terminal → its status, over working/idle ("blocked": on a prompt)
+        self.running = {}            # terminal → what its shell runs in front (hc get's foreground)
+        self.since = {}              # terminal → since when (ms) it has had its status (hc get's status_ms)
+        self.mods = {}               # tab id → its mod panes ({"mod", "props"}), after its terminals
 
     def available(self) -> bool:
         return True
@@ -91,6 +97,8 @@ class FakeHerdr:
             for s in self.spaces:
                 s["tabs"] = [t for t in s["tabs"] if t["id"] != args["id"]]
             self.spaces = [s for s in self.spaces if s["tabs"]]
+        elif command == "space.close":
+            self.spaces = [s for s in self.spaces if s["id"] != args["id"]]
         elif command == "tab.move":
             for s in self.spaces:
                 tab = next((t for t in s["tabs"] if t["id"] == args["id"]), None)
@@ -106,10 +114,13 @@ class FakeHerdr:
         self.keyed.append((address, keys))
         return {"ok": True}
 
-    def send(self, address, text):
+    def send(self, address, text, *, timeout=30):
         if address in self.blocked:
             raise HerdrError(f"hc send {address}: blocked")
+        if address in self.held:          # a person's draft there outlasts the caller's timeout
+            raise HerdrError(f"hc send {address}: Command '['hc', 'send']' timed out after {timeout} seconds")
         self.sent.append((address, text))
+        self.send_timeouts.append(timeout)
         return {"ok": True}
 
     def label(self, address, labels):
@@ -120,6 +131,22 @@ class FakeHerdr:
             else:
                 mine.pop(k, None)
         return {"ok": True}
+
+    def busy(self, address):
+        return self.running.get(address, "")
+
+    def get(self, address):
+        running = self.running.get(address, "")
+        return {"labels": self.labels_of(address), "pid": 1, "status_ms": self.since.get(address),
+                "foreground": {"pid": 2 if running else 1, "name": running}}
+
+    def panes(self, tab_id):
+        tab = next((t for s in self.spaces for t in s["tabs"] if t["id"] == tab_id), None)
+        if tab is None:
+            return []
+        return ([{"pane": f"p{t['terminal']}", "terminal": t["terminal"], "mod": None, "props": {}}
+                 for t in tab["terminals"]]
+                + [{"pane": f"p{tab_id}-{i}", "terminal": None, **m} for i, m in enumerate(self.mods.get(tab_id, []))])
 
     def labels_of(self, address):
         return dict(self.labels.get(address, {}))
@@ -698,6 +725,68 @@ class Stop(StackBase):
         self.assertEqual(self.cos.stop("shop", ["services", "worker"]), 0)
         self.assertEqual(self.output().count("not running"), 2)
 
+    def stack_space(self) -> None:
+        """shop's stack builds its space and leaves its own tab there, a shell once it stops."""
+        self.manager_toml()
+        self.write("""\
+            folder = "FOLDER"
+            launcher = "sh"
+            space_by = "services"
+            [parts]
+            services = { run = "touch up", up = "test -f up", stop = "rm up" }
+            manager = { needs = ["services"] }
+            [profiles]
+            default = ["services", "manager"]
+            """)
+        (self.folder / "up").touch()
+        self.herdr.add_space("shop", "services", "chat")          # a shell, and a tab left empty
+        self.herdr.spaces[0]["tabs"][1]["terminals"] = []
+        self.herdr.spaces[0]["tabs"].insert(0, self.herdr._tab("manager", ["claude"]))
+
+    def test_stop_closes_a_stack_built_space_left_with_shells(self) -> None:
+        self.stack_space()
+        self.assertEqual(self.cos.stop("shop", []), 0)
+        self.assertEqual(self.herdr.spaces, [])
+        self.assertIn(("space.close", {"id": "sp-shop", "confirmed": True}), self.herdr.calls)
+        self.assertIn("every part stopped; closed space shop (only shells were left)", self.output())
+
+    def test_stop_leaves_a_stack_built_space_with_an_agent_in_it(self) -> None:
+        self.stack_space()
+        self.herdr.spaces[0]["tabs"].append(self.herdr._tab("shop-33", ["claude"]))     # a worker
+        self.assertEqual(self.cos.stop("shop", []), 0)
+        self.assertEqual(self.herdr.tabs("shop"), ["services", "chat", "shop-33"])
+        self.assertNotIn("space.close", [c for c, _ in self.herdr.calls])
+        self.assertIn("left space shop open: an agent runs in tab shop-33", self.output())
+
+    def test_stop_leaves_a_stack_built_space_with_a_shell_running_something(self) -> None:
+        self.stack_space()
+        shell = self.herdr.spaces[0]["tabs"][1]["terminals"][0]["terminal"]     # the services tab
+        self.herdr.running[shell] = "npm"                                         # a dev server, by hand
+        self.assertEqual(self.cos.stop("shop", []), 0)
+        self.assertEqual(self.herdr.tabs("shop"), ["services", "chat"])
+        self.assertNotIn("space.close", [c for c, _ in self.herdr.calls])
+        self.assertIn(f"left space shop open: npm runs in tab services ({shell})", self.output())
+
+    def test_stop_leaves_the_space_while_a_part_still_runs(self) -> None:
+        self.stack_space()
+        self.assertEqual(self.cos.stop("shop", ["manager"]), 0)                # the stack runs on
+        self.assertEqual(self.herdr.tabs("shop"), ["services", "chat"])
+        self.assertNotIn("space.close", [c for c, _ in self.herdr.calls])
+
+    def test_a_sweep_keeps_the_tab_of_a_stack_that_still_runs(self) -> None:
+        self.stack_space()
+        run = winddown.Run(winddown.Options(now=True, close_space=True), False, lambda: None, lambda: 0.0)
+        self.assertEqual(winddown.stop(self.cos, "shop", ["manager"], run), 0)
+        self.assertIn("services", self.herdr.tabs("shop"))
+        self.assertNotIn("manager", self.herdr.tabs("shop"))
+
+    def test_stop_never_closes_a_space_cos_made(self) -> None:
+        self.stack()
+        self.cos.run("shop", ["worker"])
+        self.herdr.spaces[0]["tabs"].append(self.herdr._tab("term"))          # the owner's shell
+        self.assertEqual(self.cos.stop("shop", ["worker"]), 0)
+        self.assertEqual(self.herdr.tabs("shop"), ["term"])
+
     def test_a_command_part_without_stop(self) -> None:
         self.write('folder = "FOLDER"\n[parts]\ns = { run = "true", up = "true" }')
         self.assertEqual(self.cos.stop("shop", ["s"]), 1)
@@ -717,12 +806,31 @@ class StatusCheckNew(StackBase):
         self.assertRegex(out, r"services\s+running")
         self.assertRegex(out, r"worker\s+running\s+command, tab worker")
         self.assertRegex(out, r"agent\s+stopped\s+agent, no tab agent")
-        self.assertIn("other tabs (not parts; cos leaves them alone): aside", out)
+        self.assertIn("  space shop · not on screen\n    tab worker\n"
+                      "      t1 claude-code · agent · idle · part worker\n"
+                      "    tab aside\n      t2 shell ? · at prompt\n", out)
         self.out.truncate(0)
         self.out.seek(0)
         self.assertEqual(self.cos.status(None), 0)
         self.assertIn("broken  1 problem(s)", self.output())
-        self.assertIn("shop    2/3 running (services, worker) · space open", self.output())
+        self.assertIn("shop    2/3 running (services, worker) · space open (2 tabs)", self.output())
+
+    def test_status_shows_a_stacks_own_tab_as_its_part(self) -> None:
+        self.manager_toml()
+        self.write("""\
+            folder = "FOLDER"
+            launcher = "sh"
+            space_by = "services"
+            [parts]
+            services = { run = "touch up", up = "test -f up" }
+            manager = {}
+            """)
+        (self.folder / "up").touch()
+        self.herdr.add_space("shop", "services", "aside")
+        self.assertEqual(self.cos.status("shop"), 0)
+        out = self.output()
+        self.assertRegex(out, r"services\s+running\s+command, its up check, its tab services")
+        self.assertIn("    tab services\n      t1 shell ? · at prompt · part services\n    tab aside\n", out)
 
     def test_check(self) -> None:
         self.stack()
@@ -731,6 +839,33 @@ class StatusCheckNew(StackBase):
         self.write('[parts]\na = { run = "x", bogus = 1 }', name="broken")
         self.assertEqual(self.cos.check(None), 1)
         self.assertIn("broken: 1 problem(s)", self.output())
+
+    def test_views_says_each_view_and_builds_only_when_asked(self) -> None:
+        self.stack()
+        herdr = self.home / "herdr"
+        (herdr / "layouts").mkdir(parents=True)
+        layout = herdr / "layouts" / "attention.json"
+        main = {"id": "main", "type": "block", "content": {"tab": "active"}}
+        layout.write_text(json.dumps({"id": "root", "type": "row", "children": [main]}), encoding="utf-8")
+        (self.home / "manager.toml").write_text("[chat]\nenabled = true\n", encoding="utf-8")
+        with mock.patch.dict(os.environ, {"HERDR_APP_HOME": str(herdr)}):
+            self.assertEqual(self.cos.show_views(), 0)
+            self.assertIn("views: ok · ", self.output())
+            self.assertNotIn("space-view", layout.read_text(encoding="utf-8"))  # a look writes nothing
+            self.assertEqual(self.cos.show_views(build=True), 0)
+            self.assertIn("space-view-area", layout.read_text(encoding="utf-8"))
+            self.assertTrue((herdr / "cos-views.json").is_file())
+            self.assertEqual(self.cos.show_views(build=True), 0)
+            self.assertIn("views: the layout is up to date", self.output())
+            layout.unlink()
+            self.assertEqual(self.cos.show_views(build=True), 1)
+            self.assertIn("attention.py install-layout", self.output())
+
+    def test_views_on_the_command_line(self) -> None:
+        with mock.patch.object(cos.Cos, "show_views", return_value=0) as shown, \
+                mock.patch.dict(os.environ, {"MANAGER_HOME": str(self.home)}):
+            self.assertEqual(cos.main(["views", "--build"]), 0)
+        shown.assert_called_once_with(build=True)
 
     def test_new(self) -> None:
         self.assertEqual(self.cos.new("acme", str(self.folder)), 0)
@@ -757,6 +892,49 @@ class StatusCheckNew(StackBase):
         self.assertEqual(self.cos.new("../x", None), 1)
 
 
+class StartBuildsViews(StackBase):
+    """A manager's start puts every view in Herdr's views layout (docs/design/views.md)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.herdr_home = self.home / "herdr"
+        (self.herdr_home / "layouts").mkdir(parents=True)
+        self.layout = self.herdr_home / "layouts" / "attention.json"
+        env = mock.patch.dict(os.environ, {"HERDR_APP_HOME": str(self.herdr_home)})
+        env.start()
+        self.addCleanup(env.stop)
+        self.manager_toml()
+        (self.home / "manager.toml").write_text("[chat]\nenabled = true\n", encoding="utf-8")
+        self.write("""\
+            folder = "FOLDER"
+            launcher = "sh -c 'sleep 1' --"
+            [parts]
+            manager = { task = "Hello." }
+            """)
+
+    def test_a_manager_start_builds_the_views_once_its_tab_runs(self) -> None:
+        main = {"id": "main", "type": "block", "content": {"tab": "active"}}
+        self.layout.write_text(json.dumps({"id": "root", "type": "row", "children": [main]}), encoding="utf-8")
+        self.assertEqual(self.cos.run("shop", ["manager"]), 0)
+        self.assertIn("space-view-area", self.layout.read_text(encoding="utf-8"))
+        out = self.output()
+        self.assertIn("shop manager: views: the views of ", out)
+        self.assertLess(out.index("shop manager: running"), out.index("shop manager: views:"))
+        self.assertNotIn("chat", self.herdr.tabs("shop"))  # no chat tab is docked any more
+
+    def test_a_manager_that_never_runs_builds_nothing_and_says_so(self) -> None:
+        self.herdr.add_space("shop", "other")
+        self.herdr.never.add("manager")
+        self.assertEqual(self.cos.run("shop", ["manager"]), 1)
+        self.assertIn("the views were not built (cos views --build once it runs)", self.output())
+        self.assertFalse((self.herdr_home / "cos-views.json").exists())
+
+    def test_without_the_views_layout_the_start_says_so_and_the_agent_runs(self) -> None:
+        self.assertEqual(self.cos.run("shop", ["manager"]), 0)
+        self.assertIn("attention.py install-layout", self.output())
+        self.assertEqual(self.herdr.tabs("shop"), ["manager"])
+
+
 class Restart(StackBase):
     """shop's initiative manager runs in tab `manager` (its hub registered session s-1), beside a term."""
 
@@ -773,6 +951,8 @@ class Restart(StackBase):
         self.proc = Path(self.tmp.name) / "proc"           # never the machine's own processes
         self.proc.mkdir()
         self.cos.proc = self.proc
+        self.hub_dir = Path(self.tmp.name) / "hub"         # never the machine's own hub
+        self.cos.place = self.cos.place._replace(hub_dir=self.hub_dir)
         self.herdr.calls.clear()
         self.out.truncate(0)
 
@@ -898,14 +1078,82 @@ class Restart(StackBase):
 
     def test_from_inside_it_the_restart_is_detached(self) -> None:
         self.cos.me = self.im
+        self.herdr.labels[self.im] = {"cos": "1"}           # no label: the environment's session
         with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "s-own"}):
             self.assertEqual(self.cos.restart("shop", ["manager"]), 0)
         self.assertEqual(self.herdr.calls, [])                              # nothing closed: it would kill the caller
         cmd, env, log = self.spawned[0]
-        self.assertEqual(cmd[2:], ["restart", "shop", "manager", "--session", "s-own", "--when-idle"])
+        self.assertEqual(cmd[2:], ["restart", "shop", "manager", "--session", "s-own", "--when-idle", "--detached"])
         self.assertEqual(env["MANAGER_HOME"], str(self.home))
         self.assertNotIn("CLAUDE_CODE_SESSION_ID", env)
         self.assertIn("End your turn now", self.output())
+
+    def test_from_inside_it_with_when_idle_the_restart_is_still_detached(self) -> None:
+        # Waiting in this process would close the tab under it: the session ends, and this restart
+        # with it, before the tab opens again.
+        self.cos.me = self.im
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "s-own"}):
+            self.assertEqual(self.cos.restart("shop", ["manager"], when_idle=True), 0)
+        self.assertEqual(self.herdr.calls, [])
+        self.assertEqual(self.spawned[0][0][2:],
+                         ["restart", "shop", "manager", "--session", "s-1", "--when-idle", "--detached"])
+        self.assertIn("End your turn now", self.output())
+
+    def test_from_a_pane_split_into_its_tab_the_restart_is_detached(self) -> None:
+        tab = next(t for s in self.herdr.spaces for t in s["tabs"] if t["name"] == "manager")
+        tab["terminals"].append({"terminal": "t-split", "status": None})
+        self.cos.me = "t-split"
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "s-split"}):
+            self.assertEqual(self.cos.restart("shop", ["manager"]), 0)
+        self.assertEqual(self.herdr.calls, [])
+        self.assertEqual(self.spawned[0][0][-4:], ["--session", "s-1", "--when-idle", "--detached"])
+
+    def test_the_detached_restart_never_closes_the_tab_it_runs_in(self) -> None:
+        self.cos.me = self.im                 # --detached given by hand, from inside the tab
+        self.cos.detached = True
+        self.assertEqual(self.cos.restart("shop", ["manager"], when_idle=True), 1)
+        self.assertNotIn("tab.close", [c for c, _ in self.herdr.calls])
+        self.assertEqual(self.spawned, [])
+        self.assertIn(f"holds this command's own terminal ({self.im})", self.output())
+        self.assertEqual(self.herdr.tabs("shop"), ["manager", "term"])
+
+    def test_the_detached_restart_closes_and_reopens_the_tab(self) -> None:
+        # The handed-off process runs with no terminal of its own (clean_env drops HC_TERMINAL_ID).
+        self.cos.detached = True
+        self.assertEqual(self.cos.restart("shop", ["manager"], session="s-own", when_idle=True), 0)
+        self.assertEqual([c for c, _ in self.herdr.calls][:2], ["tab.close", "tab.new"])
+        self.assertEqual(self.herdr.tab_argv("shop", "manager")[-1], "--resume=s-own")
+
+    def test_the_command_line_marks_the_copy_with_detached(self) -> None:
+        seen = []
+        with mock.patch.object(cos.Cos, "restart", lambda c, *a, **k: seen.append(c.detached) or 0), \
+                mock.patch.dict(os.environ, {"MANAGER_HOME": str(self.home)}):
+            self.assertEqual(cos.main(["restart", "shop", "--when-idle", "--detached"]), 0)
+            self.assertEqual(cos.main(["restart", "shop", "--when-idle"]), 0)
+        self.assertEqual(seen, [True, False])
+
+    def test_from_inside_it_after_a_clear_it_resumes_the_conversation_it_is_on_now(self) -> None:
+        # /clear started a new conversation; this process (or the hub running the restart) still
+        # has the old one in its environment, and the hub may not have moved the label yet.
+        self.cos.me = self.im
+        cos.hub.save_session(self.hub_dir, self.im, "5a1e0000-0000-4000-8000-0000000000c2")
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "s-own"}):
+            self.assertEqual(self.cos.restart("shop", ["manager"]), 0)
+        cmd, _, _ = self.spawned[0]
+        self.assertEqual(cmd[-4:], ["--session", "5a1e0000-0000-4000-8000-0000000000c2", "--when-idle", "--detached"])
+        self.assertIn("on this conversation (5a1e0000-0000-4000-8000-0000000000c2)", self.output())
+
+    def test_from_inside_it_the_label_the_hub_moved_wins_over_the_environment(self) -> None:
+        self.cos.me = self.im
+        self.herdr.labels[self.im] = {"cos": "1", "cos.session": "s-2"}
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": "s-own"}):
+            self.assertEqual(self.cos.restart("shop", ["manager"]), 0)
+        self.assertEqual(self.spawned[0][0][-4:], ["--session", "s-2", "--when-idle", "--detached"])
+
+    def test_from_outside_a_cleared_session_is_resumed_on_its_new_conversation(self) -> None:
+        cos.hub.save_session(self.hub_dir, self.im, "5a1e0000-0000-4000-8000-0000000000c2")
+        self.assertEqual(self.cos.restart("shop", []), 0)
+        self.assertEqual(self.herdr.tab_argv("shop", "manager")[-1], "--resume=5a1e0000-0000-4000-8000-0000000000c2")
 
     def test_from_inside_it_a_launcher_that_wont_resume_is_told_it_comes_back_afresh(self) -> None:
         self.write('folder = "FOLDER"\nlauncher = "sh"\n[parts]\nmanager = { task = "Start.", resume = false }\n')
@@ -996,7 +1244,7 @@ class Restart(StackBase):
         self.assertEqual(self.cos.restart(None, [], when_idle=True), 1)
         [line] = self.signals()
         self.assertEqual((line["kind"], line["tag"]), ("restart_failed", ""))
-        self.assertIn("bin/manager", line["action"])
+        self.assertIn("cos start --manager", line["action"])
 
     def test_the_managers_fresh_start_after_a_refused_resume_gets_a_space_again(self) -> None:
         # its tab is its space's only one: closing it takes the space, so the fresh start makes it anew
@@ -1060,10 +1308,13 @@ class Restart(StackBase):
         self.assertEqual(opened["argv"][0], "claude")
         self.assertEqual(opened["argv"][-2:], [cos.hub.CHANNELS, "--resume=s-m"])
 
-    def test_the_manager_outside_herdr_is_left_alone(self) -> None:
-        self.assertEqual(self.cos.restart(None, []), 1)
+    def test_the_manager_with_no_tab_is_started_afresh_in_the_background(self) -> None:
+        self.assertEqual(self.cos.restart(None, []), 0)
         self.assertIn("not running in the", self.output())
         self.assertEqual(self.herdr.calls, [])
+        [(cmd, env, log)] = self.spawned
+        self.assertEqual(cmd[2:], ["start", "--manager", "--detached"])
+        self.assertEqual((env["MANAGER_HOME"], log.name), (str(self.home), "manager.log"))
 
     def test_only_the_manager_part(self) -> None:
         self.assertEqual(self.cos.restart("shop", ["term"]), 1)

@@ -17,6 +17,6 @@ Where each part is explained, and its tests (`core/tests/test_<part>*.py`):
 | `commands/` (`cos <command>`), `release/` | `docs/design/cos-cli.md` | `test_commands_*`, `test_release_*` |
 | `debug_trace.py`, `core/bin/cos-trace.py` | `docs/DEBUGGING.md` | `test_debug_trace.py` |
 
-Run: `env -u MANAGER_HOME python3 -m pytest -q core/tests/<file>`. When something misbehaves at
+Run: `python3 -m pytest -q core/tests/<file>`. When something misbehaves at
 run time, start from `docs/DEBUGGING.md` (`cos logs`) before reading code; the `debug-cos` skill
 has the order.

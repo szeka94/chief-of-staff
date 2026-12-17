@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import hmac
 import json
-import os
+import re
 import shutil
 import sys
+import time
 from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
 from typing import TextIO
 
 import action_grants
+import agent_read
 import attention
 import hub
 import place
@@ -44,11 +46,7 @@ class Relay(HubBase):
         if not attention.relay_match(self.relay, str(params.get("tool_name") or ""),
                                      str(params.get("input_preview") or "")):
             return ""
-        me = self.me_or_role()
-        raiser = {"raised_by": me.id, "raised_by_desc": me.describe(), "role": me.role,
-                  "initiative": "" if me.role == MANAGER else me.initiative, "folder": os.getcwd(),
-                  "session": os.environ.get("CLAUDE_CODE_SESSION_ID", ""), "hub_home": str(self.inst.home),
-                  "opened_by": me.opened_by}
+        raiser = self.raiser()
         id, _ = attention.raise_relay(attention.queue_dir(self.manager_home), params, raiser, self.pid)
         self.prompts[params["request_id"]] = {"id": id, "blocked": False, "clear": 0}
         return id
@@ -56,6 +54,9 @@ class Relay(HubBase):
     def relay_pass(self) -> None:
         """Send the owner's verdicts; drop the items of prompts answered in the terminal, and, once,
         those of hubs that have ended."""
+        self.waiting_pass()                 # every hub, on the channel or not
+        if not self.channel:
+            return
         queue = attention.queue_dir(self.manager_home)
         if not self.swept:
             self.swept = True
@@ -100,6 +101,112 @@ class Relay(HubBase):
                     self.prompts.pop(rid)
                     attention.withdraw(queue, p["id"], "Answered in the agent's terminal.")
 
+    # --- an agent stopped at a dialog that nothing relays -------------------------------------
+    #
+    # A question (AskUserQuestion) or a permission prompt no relay rule sends here shows only in the
+    # agent's terminal, and the window has no Agents list any more to show it "blocked". So the
+    # agent's own hub watches its Herdr status: blocked for WAIT seconds, with no relayed prompt or
+    # pi permission request of its own open (they say it already), it raises one item, keyed by its
+    # terminal: "<agent> is waiting on you in its terminal". Idle at its prompt is not blocked. The
+    # item goes by itself once the agent isn't blocked for CLEAR_PASSES looks, or its session ends;
+    # the owner's answer or drop closes it and tells nobody (attention.answer_waiting).
+
+    WAIT = 60.0                 # s blocked before the item is raised
+    LOOK = 5.0                  # s between two looks at its status
+    SCREEN_LINES = 40           # of its screen, in the item
+    clock = staticmethod(time.monotonic)
+
+    def raiser(self) -> dict:
+        """This session as the raiser of an item its hub raises for it."""
+        me = self.me_or_role()
+        return {"raised_by": me.id, "raised_by_desc": me.describe(), "role": me.role,
+                "initiative": "" if me.role == MANAGER else me.initiative, "folder": str(Path.cwd()),
+                "session": self.claude_session or "", "hub_home": str(self.inst.home),
+                "opened_by": me.opened_by}
+
+    def waiting_pass(self) -> None:
+        """Raise, keep or take away this agent's waiting item, at most once every LOOK seconds."""
+        w = self.waiting
+        if not self.me:
+            return
+        queue = attention.queue_dir(self.manager_home)
+        if not w["swept"]:
+            w["swept"] = True
+            self.sweep_waiting(queue)
+        now = self.clock()
+        if w["looked"] is not None and now - w["looked"] < self.LOOK:
+            return
+        w["looked"] = now
+        if w["id"] and not attention.path_of(queue, w["id"]).is_file():
+            w.update(id="", closed=True)         # the owner answered or dropped it: not again this spell
+        status = self.my_status()
+        if status == "blocked":
+            w["clear"] = 0
+            w["since"] = now if w["since"] is None else w["since"]
+            if not w["id"] and not w["closed"] and now - w["since"] >= self.WAIT and not self.covered(queue):
+                w["id"] = self.raise_waiting(queue)
+        elif status:
+            self.moved_on(queue)
+
+    def moved_on(self, queue: Path) -> None:
+        """The agent isn't blocked: its item goes after CLEAR_PASSES looks in a row."""
+        w = self.waiting
+        w.update(since=None, closed=False)
+        if w["id"]:
+            w["clear"] += 1
+            if w["clear"] >= self.CLEAR_PASSES:
+                attention.withdraw(queue, w["id"], "Answered in the agent's terminal.")
+                w.update(id="", clear=0)
+
+    def sweep_waiting(self, queue: Path) -> None:
+        """Withdraw the waiting items of hubs that ended without doing it."""
+        for i in attention.items(queue):
+            pid = int((i.get("waiting") or {}).get("pid") or 0)
+            if i.get("waiting") and pid != self.pid and not hub.pid_alive(pid):
+                attention.withdraw(queue, i["id"], "Its session ended before it was answered.")
+
+    def covered(self, queue: Path) -> bool:
+        """Say whether Attention already shows that it waits: a prompt its hub relayed, or its pi request."""
+        return bool(self.prompts) or any(
+            i.get("raised_by") == self.me and (i.get("relay") or i.get("policy_request"))
+            for i in attention.items(queue))
+
+    def raise_waiting(self, queue: Path) -> str:
+        """Raise the agent's item: one per agent (its key is its terminal's), its screen in the body.
+
+        Answering or dropping it closes it and tells nobody (attention.answer_waiting).
+        """
+        raiser = self.raiser()
+        terminal = str(raiser["raised_by"])
+        key = ("waiting-" + (re.sub(r"[^a-z0-9-]+", "-", terminal.lower()).strip("-") or "agent"))[:64]
+        who = f"{raiser['raised_by_desc'] or 'an agent'} ({terminal})" if terminal else "an agent"
+        try:
+            lines = [ln.rstrip() for ln in agent_read.screen_text(self.herdr.read(self.me, 0)).splitlines()]
+        except HerdrError:
+            lines = []
+        shown = "\n".join([ln for ln in lines if ln.strip()][-self.SCREEN_LINES:]).replace("````", "```")
+        stamp = attention.now_iso()
+        title = f"{who} is waiting on you in its terminal"[: attention.TITLE_MAX]
+        item = {"key": key, "kind": "question", "title": title,
+                "about": f"{who} stopped at a question or a permission prompt that shows only in its terminal. "
+                         "It has waited a minute.",
+                "decide": "Discuss puts its terminal below this item: answer it there. This item goes by itself "
+                          "once it is answered; dropping it changes nothing for the agent.",
+                "recommendation": "", "options": [], "questions": [], "file": "",
+                "status": attention.OPEN, "created": stamp, "updated": stamp,
+                **{k: raiser[k] for k in attention.RAISER if raiser.get(k)},
+                "waiting": {"pid": self.pid, "terminal": terminal}}
+        ident = attention.item_id(attention.scope_of(raiser), key)
+        body = f"What its terminal shows:\n\n````\n{shown}\n````" if shown else ""
+        attention.write(attention.path_of(queue, ident), item, body)
+        return ident
+
+    def withdraw_waiting(self, why: str) -> None:
+        """Take this agent's waiting item away: its session ends."""
+        if self.waiting["id"]:
+            attention.withdraw(attention.queue_dir(self.manager_home), self.waiting["id"], why)
+            self.waiting["id"] = ""
+
     def my_status(self) -> str:
         """This session's terminal's status in Herdr ("blocked": waiting on a prompt); "" unknown."""
         if not self.me or not self.herdr.available():
@@ -115,6 +222,7 @@ class Relay(HubBase):
         return ""
 
     def withdraw_all(self, why: str) -> None:
+        self.withdraw_waiting(why)
         queue = attention.queue_dir(self.manager_home)
         for rid, p in list(self.prompts.items()):
             attention.withdraw(queue, p["id"], why)

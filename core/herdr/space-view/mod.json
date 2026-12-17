@@ -1,0 +1,10 @@
+{
+  "place": "none",
+  "title": "Space view: chat or terminal",
+  "palette": [
+    { "title": "Chat or terminal: switch this agent's view", "command": "space-view.toggle", "words": "chat terminal toggle view claude" },
+    { "title": "Show the chat", "command": "space-view.chat", "words": "chat view" },
+    { "title": "Show the terminal (Claude Code)", "command": "space-view.terminal", "words": "terminal claude view" },
+    { "title": "Close the viewer", "command": "space-view.close", "words": "viewer close file view" }
+  ]
+}

@@ -17,7 +17,8 @@ after a pull this source runs in every home without a restart, and tells each on
   day is when the home's `mission.md` was first committed, or the stamp's install day for a
   non-git home (today if neither applies). A home made earlier that pulls several releases at
   once gets every note it hasn't had, one line each. The signals-bus note is sent on the first
-  poll in bus mode regardless of install date: its advice is not in the default skills.
+  poll in bus mode regardless of install date: its advice is not in the default skills. Notes in
+  BUS_ONLY wait for bus mode.
 - **Fail loudly.** A broken note raises: it shipped with core, so it is fixed, not skipped.
 
 The format of a note: core/news/README.md.
@@ -35,6 +36,8 @@ import backup_ask
 import instance
 from release.version import read_stamp
 from watch import INFO, Signal, Source
+
+BUS_ONLY = ("signals-bus", "bus-signals-tool")  # notes for homes on the signals bus only
 
 FOR = {"manager": ("manager", "both"), "initiative": ("initiative-manager", "both")}
 NAME = re.compile(r"(\d{4}-\d{2}-\d{2})-([a-z0-9]+(?:-[a-z0-9]+)*)\.md")
@@ -110,7 +113,7 @@ class News(Source):
         had = set(memory.get("had", []))
         signals: List[Signal] = []
         for path, meta in notes.items():
-            if meta["id"] == "signals-bus" and not bus_enabled:
+            if meta["id"] in BUS_ONLY and not bus_enabled:
                 continue
             if meta["id"] == "backup-ask" and (
                 inst.kind != "manager" or not backup_ask.needs_backup_reminder(inst.home)

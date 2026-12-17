@@ -9,6 +9,10 @@ owner's (delete the record, then install again). The `cos-home` pointer is the A
 too, so it is written only when there is none and the Attention panel runs from this home; one
 naming another home is left alone, and so is the link. Nothing runs this by itself: the owner asks
 for it (`chat.py install-mod`).
+
+The mods the chat works with are linked the same way, by the same rules: the file viewer (`doc`)
+and the space view's header (`space-view`, core/lib/views/). A mod's own keys.json is merged into
+Herdr's: its sections and keys are added, and a key the owner already uses is never replaced.
 """
 
 from __future__ import annotations
@@ -20,9 +24,11 @@ from pathlib import Path
 import attention
 import instance
 from chat import owner, settings
+from herdr_keys import merge_keys
 
 MOD_FOLDER = Path("core/herdr/chat")
 MOD_NAME = "chat"
+SIBLINGS = {"doc": Path("core/herdr/doc"), "space-view": Path("core/herdr/space-view")}   # linked with it
 
 
 def link_path(herdr: Path) -> Path:
@@ -80,16 +86,39 @@ def install(home: Path, herdr: Path) -> dict[str, object]:
         raise ValueError(f"{link} links to {current}, not a chat mod: left it alone")
     if current is None and link.exists():
         raise ValueError(f"{link} is a folder of its own: left it alone")
+    siblings = [(herdr / "mods" / name, home / folder) for name, folder in SIBLINGS.items()]
+    for other, target in siblings:      # checked before anything is written
+        _ours(other, target.relative_to(home))
     if _pointer_missing(home, herdr):
         _write_pointer(herdr / attention.MOD_POINTER, home)
     if current != mod:
-        link.unlink(missing_ok=True)
-        link.parent.mkdir(parents=True, exist_ok=True)
-        link.symlink_to(mod)
+        _relink(link, mod)
     os.utime(link, follow_symlinks=False)  # Herdr reloads a mod whose link changed
+    also = []
+    for other, target in siblings:
+        if target.is_dir() and (not other.is_symlink() or other.readlink() != target):
+            _relink(other, target)
+            also.append(str(other))
+        keys = merge_keys(herdr / "keys.json", target / "keys.json")
+        also += [f"{herdr / 'keys.json'}: {k}" for k in keys]
     attention.make_token(attention.token_path(herdr))
     owner.record(home, herdr)
-    return {"link": str(link), "target": str(mod), "changed": current != mod}
+    return {"link": str(link), "target": str(mod), "changed": current != mod, "also": also}
+
+
+def _ours(link: Path, folder: Path) -> None:
+    """ValueError unless the link is missing or points at a copy of this mod's folder."""
+    now = link.readlink() if link.is_symlink() else None
+    if now is not None and not now.as_posix().endswith(folder.as_posix()):
+        raise ValueError(f"{link} links to {now}, not this mod: left it alone")
+    if now is None and link.exists():
+        raise ValueError(f"{link} is a folder of its own: left it alone")
+
+
+def _relink(link: Path, target: Path) -> None:
+    link.unlink(missing_ok=True)
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(target)
 
 
 def check(home: Path, herdr: Path) -> dict[str, object]:

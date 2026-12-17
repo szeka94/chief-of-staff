@@ -97,6 +97,7 @@ PACKAGE_LAYERS: dict[str, dict[str, str]] = {
         "class_policy": "service",
         "standing": "service",
     },
+    "views": {"__init__": "service", "overlay": "store", "declare": "logic", "layout": "logic", "report": "logic"},
     "wiring": {
         "__init__": "model",
         "prefix": "model",

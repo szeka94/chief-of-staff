@@ -111,6 +111,11 @@ class HubBase:
         self.prompts: Dict[str, dict] = {}       # request id -> {id: the item, blocked, clear}
         self.verdict: Callable[[str, str], None] = lambda request_id, behavior: None
         self.swept = False
+        # an agent stopped at a dialog nothing relays (relay.py waiting_pass): since when (monotonic
+        # s, None: not blocked), its item, passes clear since, when it last looked, and whether the
+        # owner already closed this spell's item
+        self.waiting: dict = {"since": None, "id": "", "clear": 0, "looked": None, "closed": False,
+                              "swept": False}
         self.waits = callbacks.Waits()  # notify_when: conditions this session's hub checks for it
         self.left: set = set()        # pending answers for an initiative manager that runs: its own
         try:                          # which prompts are relayed: none unless the session is on the channel
@@ -130,6 +135,10 @@ class HubBase:
 
     def register(self) -> None:
         session = self.claude_session
+        if hub.read_session(self.spool.root, self.me, hub.CLAUDE_SESSIONS) not in ("", session):
+            # An earlier session's record in this terminal. A Claude Code session's own SessionStart
+            # hook writes the id it starts with, its environment's, so no fresh record is lost.
+            hub.forget_session(self.spool.root, self.me)
         if session is None:
             session = hub.read_session(self.spool.root, self.me)
         hub.register(self.herdr, self.me, self.role, self.channel, self.opened_by,
@@ -140,19 +149,30 @@ class HubBase:
         self.registered_session = session
 
     def refresh_session(self) -> None:
-        if self.claude_session is not None or self.registered_session is None:
+        """Follow the terminal onto a new conversation.
+
+        pi's bridge says so on every session start, Claude Code's SessionStart hook on /clear and
+        /resume too, which don't restart this server. The label moves (the chat follows it), and so
+        does `claude_session`, which this server's environment froze at its start.
+        """
+        if self.registered_session is None:
             return
-        session = hub.read_session(self.spool.root, self.me)
+        claude = self.claude_session is not None
+        session = hub.read_session(self.spool.root, self.me, hub.CLAUDE_SESSIONS if claude else hub.PI_SESSIONS)
         with self.session_lock:
             if session and self.registered_session is not None and session != self.registered_session:
                 self.herdr.label(self.me, {"cos.session": session})
                 self.registered_session = session
+                if claude:
+                    self.claude_session = session
 
     def unregister(self) -> None:
         with self.session_lock:
             self.registered_session = None
             extra = specialist_role.LABELS if self.specialist is not None else ()
             hub.unregister(self.herdr, self.me, extra_labels=extra)
+            if self.claude_session is not None:
+                hub.forget_session(self.spool.root, self.me)
 
     # --- who is asking ------------------------------------------------------------------------
 
@@ -163,6 +183,10 @@ class HubBase:
             return hub.discover(self.herdr, self.manager_home)
         except HerdrError as exc:
             raise Refused(f"Herdr: {exc}") from None
+
+    def me_or_role(self) -> Agent:
+        """This session as an agent; AttentionTools has it, before this in the Hub's bases."""
+        raise NotImplementedError
 
     def whoami(self, d: Directory) -> Agent:
         found = d.get(self.me) if self.me else None

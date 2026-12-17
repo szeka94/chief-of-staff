@@ -268,8 +268,10 @@ class Window(unittest.TestCase):
             "→ failed: no such file",  # error
             "to t3a1",
             "task",
-            "Draft the launch post",  # hub_out
-            "Checkout fix merged\n\nTests pass. MARKER-BODY",
+            "Draft the launch post",  # hub_out, with what it said
+            "Two paragraphs, MARKER-SENT.",
+            "Checkout fix merged",
+            "Tests pass. MARKER-BODY",
             "agent in shop",  # hub_in, full detail
         )
         self.assertEqual(out["rows"], 5)  # notice, owner, one reply (text, trace, blocks), hub_out, hub_in
@@ -279,7 +281,8 @@ class Window(unittest.TestCase):
         out = self.scenario("team")
         self.assert_drawn(
             out,
-            "Item 1 done\n\nRows fade in now.",
+            "Item 1 done",
+            "Rows fade in now.",
             "teammate",
             "All done here",  # the session's "finished", folded to its title
             "to chat-polish",
@@ -294,6 +297,85 @@ class Window(unittest.TestCase):
         self.assertFalse(any(i.startswith("msg-p-") for i in out["ids"]))
         opened = self.scenario("team-open")
         self.assert_drawn(opened, "All done here\nMARKER-FOLDED")
+
+    def test_hub_messages_both_ways_are_cards_with_their_direction_and_first_lines(self) -> None:
+        out = self.scenario("cards")
+        self.assertEqual(out["rows"], 5)
+        self.assertEqual([i for i in out["ids"] if i.startswith(("sent-", "received-"))],
+                         ["sent-e-1", "sent-e-2", "received-e-3", "received-e-4", "sent-e-5"])
+        self.assert_drawn(
+            out,
+            "to t3a1", "task", "Draft the launch post", "Two paragraphs.",  # short, out: whole
+            "to t9", "ticket", "Fix the checkout",
+            "Brief line 1.\nBrief line 2.\nBrief line 3.\nBrief line 4.…",  # long, out: its first lines
+            "report", "Draft done", "It is in /srv/blog/post.md.",  # short, in: whole
+            "escalation", "Prices look wrong",
+            "Detail line 1.\nDetail line 2.\nDetail line 3.\nDetail line 4.…",  # long, in: its first lines
+            "question", "Which supplier?", "not sent: the hub refused it",  # no body, refused
+        )
+        self.assertEqual(out["texts"].count("Show all"), 2)  # only the long ones open
+        self.assertEqual([i for i in out["ids"] if i.startswith("more-")], ["more-e-2", "more-e-4"])
+        self.assertFalse([x for x in out["texts"] if "line 5." in x])
+
+        opened = self.scenario("cards-open")  # the long one out by its card, the long one in by Show all
+        whole = [x for x in opened["texts"] if "line 8." in x]
+        self.assertEqual(whole, ["\n".join(f"{w} line {n}." for n in range(1, 9)) for w in ("Brief", "Detail")])
+        self.assertEqual(opened["texts"].count("Show less"), 2)
+
+        folded = self.scenario("cards-fold")  # a second click folds each again
+        self.assertEqual(folded["texts"], out["texts"])
+
+    def picks(self, out: dict) -> list[str]:
+        return [i.removeprefix("pick-") for i in out["ids"] if i.startswith("pick-")]
+
+    def test_slash_opens_the_threads_commands_and_skills_asked_of_the_cli(self) -> None:
+        out = self.scenario("pick-open")
+        self.assertIn(chat("slash", "manager", "--json"), out["calls"])
+        self.assertEqual(
+            self.picks(out),
+            ["/clear", "/compact", "/model", "/records", "/route-work", "/signals", "/acme-tools:release-notes"],
+        )
+        self.assertIn("How the manager keeps its records", out["texts"])
+        self.assertNotIn("no slash", out["texts"])  # not a command: dropped
+        self.assertIn("↑ ↓ move · Tab or Enter completes · Esc closes", out["texts"])
+        # its keys are bound in the box only while the list is open, over the box's own
+        picker = [b for b in out["bindings"] if b["action"].startswith("chat_pick_")]
+        self.assertEqual(
+            {(b["keystroke"], b["action"], b["context"]) for b in picker},
+            {(k, f"chat_pick_{a}", "ChatPicker > Input") for k, a in
+             (("up", "up"), ("down", "down"), ("tab", "complete"), ("escape", "close"))},
+        )
+        stopped = self.scenario("pick-stopped")  # a thread that isn't running isn't asked, and has no list
+        self.assertFalse([c for c in stopped["calls"] if "slash" in c])
+        self.assertEqual(self.picks(stopped), [])
+
+    def test_typing_filters_names_that_start_with_it_then_names_that_hold_it(self) -> None:
+        self.assertEqual(self.picks(self.scenario("pick-filter")), ["/records", "/acme-tools:release-notes"])
+
+    def test_the_keys_move_and_complete_and_the_list_wraps(self) -> None:
+        out = self.scenario("pick-keys")  # down, down, up, down: the third; Tab completes it
+        self.assertEqual(out["input"], "/model ")
+        self.assertEqual(out["selection"], {"start": 7, "end": 7})  # the cursor after it, for an argument
+        self.assertEqual(self.picks(out), [])  # completed: the list closes
+        self.assertEqual(self.scenario("pick-wrap")["input"], "/acme-tools:release-notes ")  # up from the top
+        self.assertEqual(self.scenario("pick-click")["input"], "/compact ")
+
+    def test_enter_completes_first_and_then_sends(self) -> None:
+        out = self.scenario("pick-enter")
+        self.assertEqual(out["mid"]["input"], "/clear ")
+        said = [c for c in out["calls"] if c[3:4] == ["say"]]
+        self.assertEqual(said, [chat("say", "manager", "--text=/clear", "--json", "--panel-token=tok")])
+        self.assertEqual(out["input"], "")
+
+    def test_escape_closes_the_list_until_the_text_changes(self) -> None:
+        out = self.scenario("pick-esc")
+        self.assertEqual(out["mid"]["ids"], [])
+        self.assertEqual(self.picks(out), ["/records", "/acme-tools:release-notes"])
+
+    def test_a_name_the_list_does_not_know_is_sent_as_typed(self) -> None:
+        out = self.scenario("pick-unknown")
+        self.assertEqual(self.picks(out), [])
+        self.assertIn(chat("say", "manager", "--text=/nosuch", "--json", "--panel-token=tok"), out["calls"])
 
     def test_harness_notices_are_quiet_lines_never_the_owners(self) -> None:
         out = self.scenario("notices")
@@ -458,6 +540,20 @@ class Window(unittest.TestCase):
         self.assertTrue([x for x in out["texts"] if x.endswith("not delivered")])
         self.assertIn("Merge it", out["texts"])
 
+    def test_a_sent_slash_command_settles_into_its_quiet_notice(self) -> None:
+        out = self.scenario("say-command")
+        self.assertIn("Ran /model", out["texts"])
+        self.assertNotIn("/model", out["texts"])                  # no bubble of its own
+        self.assertFalse([x for x in out["texts"] if x.endswith(("waiting for the agent", "not delivered"))])
+
+    def test_a_sent_clear_follows_the_new_conversation_and_stops_waiting(self) -> None:
+        out = self.scenario("say-clear")
+        self.assertIn("Conversation cleared", out["texts"])
+        self.assertNotIn("/clear", out["texts"])
+        self.assertIn("Merge it", out["texts"])                   # sent to the old one: not delivered
+        self.assertEqual(len([x for x in out["texts"] if x.endswith("not delivered")]), 1)
+        self.assertFalse([x for x in out["texts"] if x.endswith("waiting for the agent")])
+
     def test_a_pasted_image_goes_with_the_message_and_settles_into_the_recorded_one(self) -> None:
         out = self.scenario("say-image")
         self.assertEqual(
@@ -472,6 +568,22 @@ class Window(unittest.TestCase):
         self.assertNotIn("[Image #1]", out["texts"])
         self.assertEqual(sum(i.startswith("msg-p-") for i in out["ids"]), 1)   # the waiting row became the recorded one
         self.assertNotIn("waiting for the agent", " ".join(out["texts"]))
+
+    def test_a_send_held_for_unsent_text_in_the_terminal_says_so_then_waits_for_the_agent(self) -> None:
+        out = self.scenario("say-held")
+        held = out["mid"]["note"]
+        self.assertTrue(held.startswith("Held: there is unsent text in Manager's terminal"), held)
+        self.assertIn(held, out["mid"]["texts"])
+        self.assertFalse(out["mid"]["error"])                       # not a failure: it is on its way
+        self.assertIsNone(out["note"])                              # sent: the note is gone
+        self.assertTrue([x for x in out["texts"] if x.endswith("waiting for the agent")])
+        self.assertEqual(out["input"], "")
+
+    def test_say_outlasts_hcs_hold_for_a_draft_and_other_calls_keep_their_minute(self) -> None:
+        out = self.scenario("say")
+        waits = dict(out["timeouts"])
+        self.assertEqual(waits["say"], 90000)                       # past chat/say.py SEND_TIMEOUT (75 s)
+        self.assertEqual(waits["threads"], 60000)
 
     def test_a_refused_message_keeps_the_draft_and_says_why(self) -> None:
         out = self.scenario("say-refused")
@@ -560,9 +672,19 @@ class Window(unittest.TestCase):
         self.assertEqual(out["runs"], [["tab.select", {"id": "tab-shop"}]])
         self.assertEqual([c[3] for c in out["calls"]], ["read"])
 
-    def test_docked_as_a_pane_its_terminal_button_zooms_the_terminal_in_the_same_tab(self) -> None:
-        out = self.scenario("docked-pane")
-        self.assertEqual(out["runs"], [["pane.zoom", {"pane": "p-t2b4"}]])
+    def test_in_a_view_the_row_over_it_is_its_header_and_its_team_button_opens_the_panel(self) -> None:
+        out = self.scenario("face")
+        self.assertNotIn("chat-terminal", out["ids"])
+        self.assertNotIn("chat-team", out["ids"])
+        self.assertIn("team-close", out["ids"])  # the panel, opened by the team button over the chat
+        self.assertEqual(out["runs"], [])
+
+    def test_in_a_view_a_file_goes_in_the_views_viewer_and_no_pane_is_split(self) -> None:
+        out = self.scenario("face-file")
+        self.assertEqual(out["runs"], [])
+        self.assertEqual([c for c in out["calls"] if c[3] == "view"], [
+            chat("view", "/srv/reports/weekly.md", "--thread", "manager", "--overlay", "--json"),
+            chat("view", "/srv/shop/PLAN.md", "--thread", "manager", "--overlay", "--json")])
 
     def test_docked_it_shows_its_own_thread_and_opens_its_terminal(self) -> None:
         out = self.scenario("docked")
@@ -581,7 +703,7 @@ class Window(unittest.TestCase):
             "off": "Chat is off in /srv/cos-home: set [chat] enabled = true in its manager.toml.",
             "no-home": "No chief-of-staff home is linked to this Herdr: "
             "run core/bin/chat.py install-mod in your manager home.",
-            "old-cli": "This window and /srv/cos-home are different releases (window v1, CLI v2): pull /srv/cos-home, "
+            "old-cli": "This window and /srv/cos-home are different releases (window v2, CLI v1): pull /srv/cos-home, "
             "then reload the mod.",
         }
         for scenario, sentence in cases.items():

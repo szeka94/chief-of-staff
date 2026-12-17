@@ -55,7 +55,14 @@ class Sessions(Base):
         self.assertEqual(self.herdr.labels_of(self.term)["cos.session"], NEXT)
 
     def test_the_variable_wins_without_reading_the_file_even_when_empty(self):
-        with mock.patch.object(hub, "read_session", side_effect=AssertionError("read the file")):
+        real = hub.read_session
+
+        def claude_only(root, terminal, folder=hub.PI_SESSIONS):
+            if folder != hub.CLAUDE_SESSIONS:
+                raise AssertionError("read the pi bridge's file")
+            return real(root, terminal, folder)
+
+        with mock.patch.object(hub, "read_session", side_effect=claude_only):
             for id in ("s-shop", ""):
                 with self.subTest(id=id), mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": id}):
                     h = self.mcp()

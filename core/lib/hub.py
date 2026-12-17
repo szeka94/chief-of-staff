@@ -288,6 +288,46 @@ class Folders:
         return ""
 
 
+def own_spaces(home: Path, inis: dict[str, ini_lib.Initiative] | None = None) -> dict[str, str]:
+    """Map each initiative's own space's name to the initiative.
+
+    The space is `space` in initiative.toml, or the initiative's name for an initiative manager
+    with no initiative.toml.
+    """
+    inis = initiatives(home) if inis is None else inis
+    by_space = {ini.space: name for name, ini in inis.items()}
+    for name in instance.initiative_managers(home):
+        if name not in inis:
+            by_space.setdefault(name, name)
+    return by_space
+
+
+def space_owners(herdr: Herdr, home: Path, git: Callable[[Path], GitInfo] = git_info) -> list[dict]:
+    """List every space in Herdr's order with the initiative it belongs to, as discover() places agents.
+
+    Each is {id, name, initiative, own}; `own`: it is that initiative's own space. Else an agent's
+    `cos.initiative` label in it, else its folder (an initiative's folder or repo, or a worktree of
+    one) says whose it is: a ticket run's space, or another one opened for that initiative. The
+    manager's space, and a space nobody's, have initiative "".
+    """
+    snap = herdr.snapshot()
+    registered = herdr.labeled()
+    inis = initiatives(home)
+    by_space = own_spaces(home, inis)
+    folders = Folders({name: [ini.folder, *ini.repos] for name, ini in inis.items()}, git)
+    out = []
+    for space in snap.spaces:
+        name = space.get("name") or ""
+        ini, own = by_space.get(name, ""), name in by_space
+        if not ini and name != MANAGER_SPACE:
+            labels = [registered.get(t.get("terminal") or "", {}) for tab in space.get("tabs", [])
+                      for t in snap.live_terminals(tab)]
+            ini = next((lab["cos.initiative"] for lab in labels if lab.get("cos.initiative")), "") \
+                or folders.initiative(snap.folders(space))
+        out.append({"id": space.get("id") or "", "name": name, "initiative": ini, "own": own})
+    return out
+
+
 def discover(herdr, home: Path, git: Callable[[Path], GitInfo] = git_info) -> Directory:
     """The live agents: the registry's labels where an agent has the hub, its place where not. An
     agent Discuss moved below an Attention item is placed by the home on its labels (its space's and
@@ -295,10 +335,7 @@ def discover(herdr, home: Path, git: Callable[[Path], GitInfo] = git_info) -> Di
     snap = herdr.snapshot()
     registered = herdr.labeled()
     inis = initiatives(home)
-    by_space = {ini.space: name for name, ini in inis.items()}
-    for name in instance.initiative_managers(home):           # no initiative.toml: its space is its name
-        if name not in inis:
-            by_space.setdefault(name, name)
+    by_space = own_spaces(home, inis)
     im_tab = {name: ini.parts[ini_lib.MANAGER].tab for name, ini in inis.items() if ini_lib.MANAGER in ini.parts}
     folders = Folders({name: [ini.folder] + ini.repos for name, ini in inis.items()}, git)
     found: List[Agent] = []
@@ -351,11 +388,21 @@ def unregister(herdr: Herdr, address: str, *, extra_labels: tuple[str, ...] = ()
     herdr.label(address, dict.fromkeys((*LABELS, *extra_labels), ""))
 
 
-def read_session(root: Path, terminal: str) -> str:
-    """The bridge's UUID (one line), or no id if it hasn't written a valid one yet."""
-    if not re.fullmatch(r"[A-Za-z0-9_-]+", terminal):
+PI_SESSIONS = "sessions"          # pi's bridge writes its terminal's conversation here (cos-bridge.ts)
+CLAUDE_SESSIONS = "claude-sessions"  # Claude Code's SessionStart hook does (core/bin/cos-session.py)
+UUID = re.compile(r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+TERMINAL_ID = re.compile(r"[A-Za-z0-9_-]+")
+
+
+def read_session(root: Path, terminal: str, folder: str = PI_SESSIONS) -> str:
+    """The conversation a terminal's harness says it is on (one UUID line); "" before a valid one.
+
+    pi's bridge writes PI_SESSIONS; Claude Code's hook CLAUDE_SESSIONS, on every SessionStart (a
+    start, /clear, /resume, a compaction).
+    """
+    if not TERMINAL_ID.fullmatch(terminal):
         return ""
-    path = root / "sessions" / terminal
+    path = root / folder / terminal
     try:
         if path.is_file():
             with path.open("rb") as src:
@@ -365,6 +412,32 @@ def read_session(root: Path, terminal: str) -> str:
     except OSError:
         pass
     return ""
+
+
+def save_session(root: Path, terminal: str, session: str, folder: str = CLAUDE_SESSIONS) -> bool:
+    """Record the conversation a terminal is on, as read_session reads it.
+
+    Written whole, then renamed into place; False for an id or terminal that isn't one.
+    """
+    if not TERMINAL_ID.fullmatch(terminal) or not UUID.fullmatch(session):
+        return False
+    where = root / folder
+    where.mkdir(mode=0o700, parents=True, exist_ok=True)
+    temporary = where / f".{terminal}-{os.getpid()}"
+    try:
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, "w", encoding="ascii") as out:
+            out.write(session + "\n")
+        temporary.replace(where / terminal)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return True
+
+
+def forget_session(root: Path, terminal: str, folder: str = CLAUDE_SESSIONS) -> None:
+    """Drop a terminal's record (one left by an earlier session in the same terminal)."""
+    if TERMINAL_ID.fullmatch(terminal):
+        (root / folder / terminal).unlink(missing_ok=True)
 
 
 # --- the spool ------------------------------------------------------------------------------------

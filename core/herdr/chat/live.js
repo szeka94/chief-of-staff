@@ -8,6 +8,7 @@
 //   read <thread> --json [--after C]    the thread's events since cursor C, and its open items
 //   traffic --json [--after S]          the hub's message log
 //   say <thread> --text=T --json        the owner's message, typed into that thread's terminal
+//   slash <thread> --json               what that thread's agent can run with "/": commands, skills
 // and the Attention CLI (core/bin/attention.py) for the inbox and for answering a card. Two secrets
 // in Herdr's home show the CLI it is the owner's window (core/lib/chat/owner.py): the read token goes
 // with read and traffic, which run all the time, on the CLI's stdin and never on a command line; the
@@ -16,16 +17,16 @@
 // It never falls back to made-up data: no home, a CLI of another release, or chat switched off is
 // one plain sentence in the window. Nothing is retried on its own: a refused message stays in the
 // box with the reason.
-import { exec, appHome, readTextFile, watchFolder, run, checking, spaces, panes } from "herdr";
+import { exec, appHome, readTextFile, watchFolder, run, checking, spaces, panes, notify } from "herdr";
 import { Voice } from "./voice.js";
 
-export const VERSION = 1;          // what this window needs of chat.py `version`, raised together
+export const VERSION = 2;          // what this window needs of chat.py `version`, raised together
 const POLL_MS = 5000;              // the shown thread is read this often while nothing watches it
 const SLOW_TICKS = 6;              // …and every this many ticks even then; threads, inbox and traffic too
 const LIMIT = 200;                 // events per read
 const MAX_ROWS = 400;              // rows kept per thread: older ones leave the top
 const TRAFFIC_KEEP = 50;
-const BODY_MAX = 4000;             // a hub message's body shown, at most
+const BODY_MAX = 8000;             // a hub message's body shown, at most (as much as `read` gives)
 const MAX_IMAGES = 5;              // images with one message, as `say` takes them
 const WATCH_PAUSE_MS = 1000;       // after a watched folder changes, this long before reading again
 const LOST_MS = 60000;             // a sent message the agent hasn't taken in after this long: "not delivered"
@@ -33,13 +34,10 @@ const LOST_WORKING_MS = 300000;    // …or this long while it is working (it ta
 const READ_TOKEN = "cos-chat-read-token";   // chat/owner.py READ_FILE, made by chat.py install-mod
 const CHAT_TAB = "chat";                     // a thread's chat tab in its space (core/lib/chat/dock.py TAB)
 
-// Show a thread's terminal. Docked as a pane (core/lib/chat/dock.py, [chat] dock = "pane"), the chat
-// and the terminal share the agent's tab and the terminal pane is zoomed over the chat; docked as a
-// tab, the agent's tab is selected.
-export function showTerminal(th) {
-  const here = panes().filter((p) => p.tab === th.tab_id);
-  const term = here.find((p) => p.terminal && p.terminal === th.agent) || here.find((p) => p.terminal);
-  if (term && here.some((p) => p.mod === "chat")) run("pane.zoom", { pane: term.pane });
+// Show a thread's terminal. A chat in a space's view asks the view's header for its terminal face
+// (core/herdr/space-view); docked as a tab, the agent's tab is selected.
+export function showTerminal(th, face = false) {
+  if (face) run("space-view.terminal");
   else run("tab.select", { id: th.tab_id });
 }
 
@@ -74,6 +72,11 @@ function loose(text) {
   return String(text).replace(/\s+/g, " ").trim();
 }
 
+// `say` may take over a minute: hc holds a send while someone has unsent text in that terminal, at
+// most a minute after their last key (chat/say.py SEND_TIMEOUT, 75 s, is how long the CLI waits).
+// An agent at work takes it in at once. A send still going after HELD_MS is being held, and says so.
+const SAY_TIMEOUT_MS = 90000;
+const HELD_MS = 5000;
 const SETTLE_SLACK_MS = 5000;      // an owner message recorded this soon before a sent one was sent may still be it
 
 // What an owner message says and shows: its words without image paths or tags, and its images
@@ -193,17 +196,26 @@ class Timeline {
       // via "team": a message from another session of Claude Code's team, not the hub; a folded one
       // (a session's "finished") shows its title until it is opened.
       this.push({ id, from: "agent", agent: String(e.from ?? ""), kind: String(e.kind ?? ""), title: String(e.title ?? ""),
-        text: body ? `${e.title}\n\n${body}` : String(e.title ?? ""), at, team: e.via === "team", fold: e.fold === true,
-        body, open: false });
+        at, team: e.via === "team", fold: e.fold === true, body, open: false });
     } else if (e.type === "hub_out") {
+      // What this agent sent, drawn as the card a received one is, with its body to open.
+      const body = typeof e.body === "string" ? e.body.slice(0, BODY_MAX) : "";
       const out = { id, from: "out", to: String(e.to ?? ""), kind: String(e.kind ?? ""), title: String(e.title ?? ""), at,
-        failed: "", team: e.via === "team" };
+        failed: "", team: e.via === "team", body, open: false };
       this.push(out);
       this.calls.set(e.call, { out });
     } else if (e.type === "notice") {
       // A line the harness wrote (a background task ended, a terminal exited, an interruption): one
       // quiet line, its details (status, task, output file) folded under it when it has any.
       const detail = typeof e.detail === "string" ? e.detail.slice(0, BODY_MAX) : "";
+      // A slash command the owner sent (/clear, /model, a skill) is recorded as this notice, not as
+      // their words: it settles the oldest sent message that is that command, even one marked not
+      // delivered by the new session /clear starts. Only that one: a command runs at once, while a
+      // message sent before it may still wait for the agent's turn to end.
+      if (typeof e.command === "string" && e.command) {
+        const n = this.pending.findIndex((p) => loose(unwrapPasted(p.text)).split(" ")[0] === e.command);
+        if (n >= 0) this.pending.splice(n, 1);
+      }
       this.push({ id, from: "notice", text: String(e.text ?? ""), at, kind: String(e.kind ?? ""), detail, open: false });
     }
     // Another type is from a newer CLI: the version check says so; it isn't drawn.
@@ -254,6 +266,7 @@ export class Live {
     this.team = [];
     this.selected = null;       // a thread id
     this.reads = {};            // thread id → what was read of it
+    this.slash = {};            // thread id → {list, asking}: what its agent can run with "/"
     this.cardsById = {};        // item id → the card drawn for it (what was clicked stays on it)
     this.inbox = null;          // the open Attention items, from attention.py list
     this.inboxError = null;
@@ -263,6 +276,7 @@ export class Live {
     this.trafficReason = "";
     this.note = null;           // the composer's {text, error}: a refused message's reason
     this.sending = false;
+    this.attempt = null;        // the send in flight, while `say` runs
     this.mic = new Voice(this);  // the microphone and read-aloud, when [chat] voice is on
     this.ticks = 0;
   }
@@ -315,12 +329,21 @@ export class Live {
 
   // --- the CLIs ------------------------------------------------------------------------------------
 
-  async call(cli, args) {
-    return parsed(await exec("python3", [cli, ...args], { timeout: 60000 }));
+  async call(cli, args, timeout = 60000) {
+    return parsed(await exec("python3", [cli, ...args], { timeout }));
   }
 
-  chat(args) {
-    return this.call(`${this.home}/core/bin/chat.py`, ["--home", this.home, ...args]);
+  chat(args, timeout) {
+    return this.call(`${this.home}/core/bin/chat.py`, ["--home", this.home, ...args], timeout);
+  }
+
+  // A file in this thread's viewer, beside the chat (blocks.js viewFile): chat.py view --overlay. A failure is a toast.
+  async overlay(path) {
+    try {
+      await this.chat(["view", path, "--thread", this.view.pinned, "--overlay", "--json"]);
+    } catch (e) {
+      notify({ title: "Not shown", body: why(e), level: "error" });
+    }
   }
 
   attention(args) {
@@ -495,6 +518,31 @@ export class Live {
     return this.list;
   }
 
+  // What the shown thread's agent can run with "/" (chat.py slash): its commands and skills.
+  slashList() {
+    return this.slash[this.selected]?.list || [];
+  }
+
+  // Asked again each time the composer's list opens; the last answer shows meanwhile. A failure
+  // keeps it as it was: a name typed is sent as typed all the same.
+  loadSlash(cx) {
+    const id = this.selected;
+    if (!id || !this.thread()?.running) return;
+    const held = (this.slash[id] ||= { list: [], asking: false });
+    if (held.asking) return;
+    held.asking = true;
+    cx.spawn(async (cx) => {
+      try {
+        const out = await this.chat(["slash", id, "--json"]);
+        held.list = (Array.isArray(out.commands) ? out.commands : [])
+          .filter((c) => typeof c?.name === "string" && /^\/\S+$/.test(c.name))
+          .map((c) => ({ name: c.name, about: String(c.about ?? ""), kind: c.kind === "skill" ? "skill" : "command" }));
+      } catch { /* kept */ }
+      held.asking = false;
+      cx.notify();
+    });
+  }
+
   select(id, cx) {
     const th = this.list.find((x) => x.id === id);
     if (!th) return;
@@ -568,7 +616,7 @@ export class Live {
     if (!th.running || r?.state === "stopped") return { text: "Not running: start it from its space." };
     if (th.status === "blocked") {
       return { text: "Waiting on a prompt in its terminal.", button: th.tab_id ? { id: "chat-open-terminal", label: "Open terminal",
-        click: () => showTerminal(th) } : undefined };
+        click: () => showTerminal(th, this.view.face) } : undefined };
     }
     if (r?.state === "no-transcript") return { text: "Running, but its conversation can't be read: no transcript was found." };
     if (r?.detail === "none") {
@@ -580,7 +628,7 @@ export class Live {
   // Open terminal, docked: the agent's terminal (showTerminal). Null while it has none.
   terminal() {
     const th = this.thread();
-    return this.view.pinned && th?.running && th.tab_id ? () => showTerminal(th) : null;
+    return this.view.pinned && th?.running && th.tab_id ? () => showTerminal(th, this.view.face) : null;
   }
 
   hint() {
@@ -639,10 +687,19 @@ export class Live {
     if ((!text && !images.length) || !th || !this.canSend()) return;
     this.sending = true;
     this.note = { text: `Sending to ${th.title}…`, error: false };
+    const attempt = {};
+    this.attempt = attempt;
+    // Still going: hc is holding it for someone's unsent text in that terminal (not the agent being busy).
+    cx.timer.after(HELD_MS, (cx) => {
+      if (this.attempt !== attempt) return;
+      this.note = { text: `Held: there is unsent text in ${th.title}'s terminal (someone typing there). Yours goes in `
+        + "once it is sent or cleared, within a minute.", error: false };
+      cx.notify();
+    });
     cx.spawn(async (cx) => {
       try {
         const out = await this.chat(await this.withToken(["say", th.id, `--text=${text}`,
-          ...images.map((img) => `--image=${img.path}`), "--json"]));
+          ...images.map((img) => `--image=${img.path}`), "--json"]), SAY_TIMEOUT_MS);
         if (out.sent !== true) throw new Error(out.reason || "it wasn't sent");
         onSent();
         this.readOf(th.id).timeline.sent(text, images);
@@ -654,6 +711,7 @@ export class Live {
         this.note = { text: `Not sent: ${why(e)}`, error: true };
       } finally {
         this.sending = false;
+        this.attempt = null;
         cx.notify();
       }
     });

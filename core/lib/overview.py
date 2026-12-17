@@ -44,6 +44,7 @@ class Overview:
     specialists: tuple[str, ...] = ()
     bus: BusCounts | None = None
     messages: int | None = None
+    space: str = ""
 
     @property
     def running(self) -> int:
@@ -57,6 +58,10 @@ class Overview:
     def with_messages(self, count: int) -> Overview:
         """Include the unread message count separately from any signals."""
         return replace(self, messages=count)
+
+    def with_space(self, count: str) -> Overview:
+        """Include a count of the space's tabs and the agents in it that need the owner."""
+        return replace(self, space=count)
 
     def lines(self, *, detailed: bool) -> list[str]:
         """Show a summary, with individual part states and problems when requested."""
@@ -72,6 +77,8 @@ class Overview:
             lines[0] += f" · {bus.waiting} waiting ({bus.urgent} urgent) · {bus.opened} open {events}"
         if self.messages is not None:
             lines[0] += f" · {self.messages} messages waiting"
+        if self.space:
+            lines[0] += f" · space: {self.space}"
         if self.specialists:
             lines.append(f"{self.name} · specialists: " + " · ".join(self.specialists))
         if detailed:

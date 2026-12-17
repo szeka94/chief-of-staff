@@ -31,8 +31,10 @@
 // `assistant`), and the next Discuss resumes it. An item whose initiative manager raised it, while
 // that is down: the CLI starts it light in the background and answers {starting}; the pane says so
 // and asks again every STARTING_MS until it comes below (or the CLI gives up). The pane sends
-// back any agent left in its tab when it starts (after a restart, say). Closing the agent's pane, or
-// the tab, while it is here ends the agent, as closing its own tab would: its pane's name says so.
+// back any agent left in its tab when it starts (after a restart, say). The space view's pane header
+// sends a moved agent back by this mod's `close` instead of closing its pane (space-view paneClose);
+// closing its pane any other way, or the tab, ends the agent, as closing its own tab would: its
+// pane's name says so.
 // While Discuss is open the agent may raise the item again with the same key: the queue is watched,
 // and the item shown is read again, keeping what was picked and typed.
 //
@@ -687,7 +689,7 @@ export default class Attention extends View {
         this.flash = { text: `${label}…`, error: false };
         cx.notify();
         const out = await this.cli_json(await args());
-        this.flash = { text: out.ok || "done", error: false };
+        this.flash = { text: out.said || out.ok || "done", error: false };   // said: plain words for the owner
         if (after) after(out, cx);
       } catch (e) {
         this.flash = { text: String(e?.message ?? e), error: true };

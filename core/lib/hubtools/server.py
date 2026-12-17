@@ -126,6 +126,9 @@ class Server:
         elif not log_only and self.hub.role == INITIATIVE_MANAGER:
             text += (" A message with a record file from the manager is that initiative_inbox entry (the "
                      "signal skips what was delivered here).")
+        if self.hub.manages:
+            text += (" To show the owner a file or a mod in Herdr, or arrange and close what you opened, use the "
+                     "herdr_ tools (herdr_space first), not herdr-app from the shell: they act in your own space only.")
         if self.hub_signals:
             text += (" Your signal watch runs in the hub: handle messages from signals (kind signals) as "
                      "wakes; do not start or re-arm signals.py --wait.")
@@ -198,7 +201,7 @@ class Server:
                     self._dispatch_messages()
             except Exception as exc:  # one bad message must not end the delivery
                 print(f"cos-mcp: delivering: {exc}", file=sys.stderr)
-            if self.hub.channel:
+            if self.hub.channel or self.hub.me:     # a dialog nothing relays: on the channel or not
                 try:
                     with self.hub.lock:
                         self.hub.relay_pass()
@@ -275,7 +278,7 @@ class Server:
             elif worker is not None:
                 with self.signal_delivery:
                     pass  # Finish saving a written batch without waiting for a source poll.
-            if self.hub.channel:
+            if self.hub.channel or self.hub.me:
                 try:
                     with self.hub.lock:
                         self.hub.withdraw_all("Its session ended before it was answered.")

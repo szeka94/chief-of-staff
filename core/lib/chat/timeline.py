@@ -57,6 +57,10 @@ COMMAND_ENDED = re.compile(
 AGENT_ENDED = re.compile(r'Agent "(.*)" finished', re.DOTALL)
 TERMINAL = re.compile(r"<hc>(t\d{1,9}) exited \(([^()\n]{1,60})\)\.?(?: Read: hc read t\d{1,9})?</hc>")
 INTERRUPTED = re.compile(r"\[Request interrupted by user( for tool use)?\]")
+# A slash command run in the terminal (/clear, /model, a skill): Claude Code records it as a user row
+# of these tags alone, which is no one's words.
+COMMAND_TAG = re.compile(r"<(command-name|command-message|command-args)>(.*?)</\1>", re.DOTALL)
+CLEARED = "Conversation cleared"
 NAME_MAX, NOTICE_MAX = 80, 160
 
 
@@ -159,6 +163,21 @@ def harness_notice(text: str, origin: str | None) -> dict[str, str] | None:
     return {"kind": "harness", "text": one_line(bare, NOTICE_MAX)}
 
 
+def command_notice(text: str) -> dict[str, str] | None:
+    """{kind: "command", text, command} of a slash command's row; None for anything else.
+
+    `command` is its name ("/model"): the window settles the message it sent with it.
+    """
+    bare = agent_read.clean_text(text).strip()
+    tags = {name: value.strip() for name, value in COMMAND_TAG.findall(bare)}
+    if COMMAND_TAG.sub("", bare).strip() or not tags.get("command-name"):
+        return None
+    name = one_line("/" + tags["command-name"].lstrip("/"), NAME_MAX)
+    args = one_line(tags.get("command-args", ""), NOTICE_MAX)
+    said = CLEARED if name == "/clear" else f"Ran {name}" + (f" {args}" if args else "")
+    return {"kind": "command", "text": one_line(said, NOTICE_MAX), "command": name}
+
+
 def task_notice(inner: str) -> dict[str, str]:
     """A background command, agent, monitor or workflow that finished or stopped.
 
@@ -201,6 +220,11 @@ def one_line(value: object, limit: int) -> str:
     """A short field: control characters out, whitespace folded, cut with an ellipsis."""
     text = " ".join(agent_read.clean_text(value).split()) if isinstance(value, str) else ""
     return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def body_text(value: object) -> str:
+    """A message's body: control characters out, line breaks kept, cut at BODY_MAX."""
+    return agent_read.clean_text(value).strip()[:BODY_MAX] if isinstance(value, str) else ""
 
 
 def prose(text: str) -> str:
@@ -315,8 +339,11 @@ class Timeline:
             self.add("owner", text="", images=images)
 
     def _said(self, raw: str, kind: str | None, images: int) -> int:
-        """One text of a user row: a harness notice, or the owner's words. Returns the images left."""
-        notice = harness_notice(raw, kind)
+        """One text of a user row: a slash command, a harness notice, or the owner's words.
+
+        Returns the images left.
+        """
+        notice = (command_notice(raw) if kind in (None, HUMAN) else None) or harness_notice(raw, kind)
         if notice:
             self.add("notice", **notice)
             return images
@@ -354,6 +381,7 @@ class Timeline:
                 to=one_line(args.get("to"), 80),
                 kind=one_line(args.get("kind"), 40).lower() or "message",
                 title=one_line(args.get("title"), 120),
+                body=body_text(args.get("body")),
             )
             return
         if hub == "show" and isinstance(args, dict):
@@ -369,7 +397,11 @@ class Timeline:
         self.add("step", call=call, tool=name, summary=summary(args))
 
     def team_call(self, call: str, team: str, args: dict[str, object]) -> None:
-        """A message to another session of the team, or a session started: a hub_out row of its own kind."""
+        """A message to another session of the team, or a session started: a hub_out row of its own kind.
+
+        Its body is what was sent, as team_messages gives an incoming one: the message under its
+        summary, or under its first line when it has none; a session's brief when one is started.
+        """
         if team == "start":
             to = args.get("name") or args.get("subagent_type") or "an agent"
             self.add(
@@ -379,13 +411,16 @@ class Timeline:
                 to=one_line(to, 80),
                 kind="started",
                 title=one_line(args.get("description"), 120),
+                body=body_text(args.get("prompt")),
             )
             return
-        message = args.get("message")
+        message, body = args.get("message"), ""
         if isinstance(message, dict):
             title = str(message.get("type") or "").replace("_", " ")
+        elif isinstance(message, str) and not args.get("summary"):
+            title, _, body = message.strip().partition("\n")
         else:
-            title = args.get("summary") or (message.strip().partition("\n")[0] if isinstance(message, str) else "")
+            title, body = str(args.get("summary") or ""), str(message or "")
         self.add(
             "hub_out",
             call=call,
@@ -393,6 +428,7 @@ class Timeline:
             to=one_line(args.get("to"), 80),
             kind="message",
             title=one_line(title, 120),
+            body=body_text(body),
         )
 
     def result(self, call: object, *, error: bool, content: object) -> None:

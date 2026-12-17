@@ -224,10 +224,9 @@ class EndToEnd(unittest.TestCase):
         for e in events:
             if e["type"] in ("owner", "assistant"):
                 self.assertIn(e["text"], texts)  # every turn, as the CLI read it
-            elif e["type"] == "hub_in":
-                self.assertIn(f"{e['title']}\n\n{e['body']}", texts)
-            elif e["type"] == "hub_out":
+            elif e["type"] in ("hub_in", "hub_out"):  # the same card both ways: its title and its body
                 self.assertIn(e["title"], texts)
+                self.assertIn(e["body"], texts)
             elif e["type"] == "notice":
                 self.assertIn(e["text"], texts)
         shown = next(e for e in events if e["type"] == "blocks")

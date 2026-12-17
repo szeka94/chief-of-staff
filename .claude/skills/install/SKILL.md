@@ -309,7 +309,10 @@ Tell the owner, in a few lines:
 - **next:** exit this session and run `manager` (from anywhere), or open the Manager launcher.
   If the shortcut is not set up yet, run `./bin/manager` from the home first. It opens the Herdr
   window on a 👑 manager space, where their manager starts and briefs them. From then on they talk
-  to it there, and it opens agents in spaces beside it. In debug mode:
+  to it there, and it opens agents in spaces beside it. If the manager ever stops, the chip at the
+  right end of the window's top bar (and the Manager block at the top of the sidebar) says so and
+  offers Start manager (a fresh session). The sidebar lists their initiatives under it; what needs
+  them comes to Attention. In debug mode:
   `DEBUG=1 <this repo>/bin/manager` (a separate Herdr window);
 - that the manager's behaviour lives in `mission.md`: they can ask it to change, and it will
   propose a diff;

@@ -1,7 +1,6 @@
-"""`chat.py dock`: a thread's chat as a pane in the agent's own tab zoomed over its terminal (the default,
-[chat] dock = "pane"), or ([chat] dock = "tab") a tab of its space, made once, right after the agent's
-tab; nothing with chat off.
-Herdr is a stand-in that keeps the spaces' tabs (and, for panes, each tab's panes)."""
+"""`chat.py dock`: a thread's chat as a tab of its space, made once, right after the agent's tab; nothing
+with chat off. `--undock` takes away a docked chat (its tab, a chat pane beside the agent's terminal),
+never a terminal. Herdr is a stand-in that keeps the spaces' tabs (and, for undock, each tab's panes)."""
 
 from __future__ import annotations
 
@@ -21,8 +20,14 @@ class Window:
     """Spaces and their tabs; tab.new adds last, tab.move and tab.select are recorded."""
 
     def __init__(self, spaces: dict[str, list[str]]) -> None:
-        self.spaces = [{"id": f"s-{name}", "name": name, "tabs": [{"id": f"tab-{name}-{t}", "name": t, "terminals": []}
-                                                                   for t in tabs]} for name, tabs in spaces.items()]
+        self.spaces = [
+            {
+                "id": f"s-{name}",
+                "name": name,
+                "tabs": [{"id": f"tab-{name}-{t}", "name": t, "terminals": []} for t in tabs],
+            }
+            for name, tabs in spaces.items()
+        ]
         self.done: list[tuple[str, dict]] = []
 
     def snapshot(self) -> Snapshot:
@@ -51,22 +56,24 @@ class Dock(unittest.TestCase):
         self.home = Path(tmp.name)
         (self.home / "initiatives" / "shop").mkdir(parents=True)
         (self.home / "initiatives" / "shop" / "initiative.toml").write_text(
-            'launcher = "sh -l"\n[parts]\nmanager = { tab = "im" }\n', encoding="utf-8")
-        (self.home / "manager.toml").write_text('[chat]\nenabled = true\ndock = "tab"\n', encoding="utf-8")
+            'launcher = "sh -l"\n[parts]\nmanager = { tab = "im" }\n', encoding="utf-8"
+        )
+        (self.home / "manager.toml").write_text("[chat]\nenabled = true\n", encoding="utf-8")
         self.window = Window({hub.MANAGER_SPACE: [hub.MANAGER_TAB], "shop": ["im", "review"]})
 
     def test_it_makes_the_chat_tab_right_after_the_agents_and_only_once(self) -> None:
         tab = dock.dock(self.home, self.window, "shop")
         self.assertEqual(self.window.names("shop"), ["im", "chat", "review"])
         new = [args for command, args in self.window.done if command == "tab.new"]
-        self.assertEqual(new, [{"space": "s-shop", "name": "chat", "mod": "chat", "props": {"thread": "shop"},
-                                "focus": False}])
+        self.assertEqual(
+            new, [{"space": "s-shop", "name": "chat", "mod": "chat", "props": {"thread": "shop"}, "focus": False}]
+        )
         self.assertEqual(dock.dock(self.home, self.window, "shop"), tab)
         self.assertEqual(self.window.names("shop"), ["im", "chat", "review"])
         self.assertNotIn("tab.select", [command for command, _ in self.window.done])
 
     def test_the_manager_shows_its_chat_when_asked(self) -> None:
-        tab = dock.dock(self.home, self.window, dock.thread_of("👑"), focus=True)
+        tab = dock.dock(self.home, self.window, "manager", focus=True)
         self.assertEqual(self.window.names(hub.MANAGER_SPACE), [hub.MANAGER_TAB, "chat"])
         self.assertEqual(self.window.done[-1], ("tab.select", {"id": tab}))
 
@@ -95,11 +102,13 @@ class PaneWindow(Window):
             for tab in space["tabs"]:
                 address = agents.get(f"{space['name']}/{tab['name']}")
                 if address:
-                    tab["terminals"] = [{"terminal": address, "pane": f"p-{address}", "status": "working",
-                                         "app": "claude-code"}]
+                    tab["terminals"] = [
+                        {"terminal": address, "pane": f"p-{address}", "status": "working", "app": "claude-code"}
+                    ]
                     self.live[address] = {"address": address}
-                self.layout[tab["id"]] = [{"pane": t["pane"], "terminal": t["terminal"], "mod": None, "props": {}}
-                                          for t in tab["terminals"]]
+                self.layout[tab["id"]] = [
+                    {"pane": t["pane"], "terminal": t["terminal"], "mod": None, "props": {}} for t in tab["terminals"]
+                ]
 
     def snapshot(self) -> Snapshot:
         return Snapshot(self.spaces, self.live)
@@ -114,8 +123,9 @@ class PaneWindow(Window):
         out = super().do(command, args)
         if command == "pane.split":
             tab = next(t for t, panes in self.layout.items() if any(p["pane"] == args["pane"] for p in panes))
-            self.layout[tab].append({"pane": f"p-chat-{len(self.done)}", "terminal": None, "mod": args["mod"],
-                                     "props": args["props"]})
+            self.layout[tab].append(
+                {"pane": f"p-chat-{len(self.done)}", "terminal": None, "mod": args["mod"], "props": args["props"]}
+            )
             return {"pane": f"p-chat-{len(self.done)}"}
         if command == "tab.close":
             for space in self.spaces:
@@ -123,50 +133,33 @@ class PaneWindow(Window):
         return out
 
 
-class DockAsPane(unittest.TestCase):
+class Undock(unittest.TestCase):
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name)
         (self.home / "initiatives" / "shop").mkdir(parents=True)
         (self.home / "initiatives" / "shop" / "initiative.toml").write_text(
-            'launcher = "sh -l"\n[parts]\nmanager = { tab = "im" }\n', encoding="utf-8")
-        (self.home / "manager.toml").write_text('[chat]\nenabled = true\ndock = "pane"\n', encoding="utf-8")
-        self.window = PaneWindow({hub.MANAGER_SPACE: [hub.MANAGER_TAB], "shop": ["im", "chat", "review"]},
-                                 {"shop/im": "t7", f"{hub.MANAGER_SPACE}/{hub.MANAGER_TAB}": "t1"})
-
-    def test_the_chat_goes_beside_the_agents_terminal_zoomed_and_the_old_chat_tab_goes(self) -> None:
-        tab = dock.dock(self.home, self.window, "shop")
-        self.assertEqual(tab, "tab-shop-im")
-        self.assertEqual(self.window.done, [
-            ("pane.split", {"direction": "right", "pane": "p-t7", "mod": "chat", "props": {"thread": "shop"}}),
-            ("pane.zoom", {"pane": "p-chat-1"}),
-            ("tab.close", {"id": "tab-shop-chat"}),
-        ])
-        self.assertEqual(self.window.names("shop"), ["im", "review"])
-        self.assertEqual(dock.dock(self.home, self.window, "shop"), tab)       # again: nothing more
-        self.assertEqual(len(self.window.done), 3)
-
-    def test_the_manager_shows_its_tab_when_asked(self) -> None:
-        tab = dock.dock(self.home, self.window, dock.thread_of("👑"), focus=True)
-        self.assertEqual(self.window.done[-1], ("tab.select", {"id": tab}))
-        self.assertEqual(self.window.names(hub.MANAGER_SPACE), [hub.MANAGER_TAB])
-
-    def test_a_thread_not_running_has_no_tab_to_dock_in(self) -> None:
-        self.window.live = {}
-        with self.assertRaisesRegex(ValueError, "isn't running"):
-            dock.dock(self.home, self.window, "shop")
-        self.assertEqual(self.window.done, [])
-
-    def test_pane_is_the_default(self) -> None:
+            'launcher = "sh -l"\n[parts]\nmanager = { tab = "im" }\n', encoding="utf-8"
+        )
         (self.home / "manager.toml").write_text("[chat]\nenabled = true\n", encoding="utf-8")
-        self.assertEqual(dock.dock(self.home, self.window, "shop"), "tab-shop-im")
-        self.assertEqual(self.window.done[0][0], "pane.split")
+        self.window = PaneWindow(
+            {hub.MANAGER_SPACE: [hub.MANAGER_TAB], "shop": ["im", "chat", "review"]},
+            {"shop/im": "t7", "shop/review": "t8", f"{hub.MANAGER_SPACE}/{hub.MANAGER_TAB}": "t1"},
+        )
 
-    def test_a_bad_dock_setting_is_refused(self) -> None:
-        (self.home / "manager.toml").write_text('[chat]\nenabled = true\ndock = "window"\n', encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "dock must be one of tab, pane"):
-            dock.dock(self.home, self.window, "shop")
+    def test_the_chat_tab_and_a_chat_pane_beside_the_terminal_go_and_no_terminal_does(self) -> None:
+        self.window.layout["tab-shop-im"].append({"pane": "p-c", "terminal": None, "mod": "chat", "props": {}})
+        self.window.layout["tab-shop-chat"] = [{"pane": "p-ct", "terminal": None, "mod": "chat", "props": {}}]
+        said = dock.undock(self.home, self.window, "shop")
+        self.assertEqual(self.window.done, [("pane.close", {"pane": "p-c"}), ("tab.close", {"id": "tab-shop-chat"})])
+        self.assertEqual(len(said), 2)
+        self.assertEqual(self.window.names("shop"), ["im", "review"])
+
+    def test_nothing_docked_closes_nothing(self) -> None:
+        self.window.spaces[1]["tabs"] = [t for t in self.window.spaces[1]["tabs"] if t["name"] != "chat"]
+        self.assertEqual(dock.undock(self.home, self.window, "shop"), [])
+        self.assertEqual(self.window.done, [])
 
 
 if __name__ == "__main__":

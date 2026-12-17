@@ -29,8 +29,9 @@
     attention.py version [--json]           the protocol this CLI speaks; the panel checks it against its own
     attention.py install-mod [--check]      link the panel into Herdr and reload it (bin/manager does it on
                                             every run); --check changes nothing and says whether all is well
-    attention.py install-layout [--switch]  a Herdr layout of our own: main, with an Attention section
-                                            in the sidebar (and takes out the button and the column
+    attention.py install-layout [--switch]  a Herdr layout of our own: main, with an Attention section,
+                                            a Manager block and the Initiatives in the sidebar, no
+                                            Agents list (and takes out the button and the column
                                             earlier releases added)
 
 `--queue <folder>` (before the command) reads another queue: the tests, and trying the panel. The
@@ -60,8 +61,10 @@ import attention  # noqa: E402
 import dispatch  # noqa: E402
 import hub
 import instance  # noqa: E402
+import manager_chip
 import paths
 import place
+import sidebar
 from herdr import Herdr, HerdrError, clean_env
 from hubtools.relay import run_grant_hook
 
@@ -124,11 +127,13 @@ def check_mod(home: Path, herdr: Optional[Path] = None) -> Tuple[List[str], bool
 # --- the layout ---------------------------------------------------------------------------------------
 #
 # Herdr's own layouts are read-only. So Attention gets a place of its own in a clone of `main`: a
-# section of the sidebar, "Attention" and how many, between Spaces and Agents (the three share the
-# column's height). A click on an item opens it in a split of the tab shown. `main` and every other
-# layout stay as they are. Earlier releases put a button right of the tab bar (`attention-button`,
-# in a row with the tab bar), and before that a column of the items right of the panel
-# (`attention-panel`); install-layout takes both out of a layout that has them.
+# section of the sidebar, "Attention" and how many, under the spaces list (the two share the
+# column's height). A click on an item opens it in a split of the tab shown. The sidebar also gets
+# the Manager block over the spaces list, which our Initiatives list draws, and loses the Agents
+# list (core/lib/sidebar.py). `main` and every other layout stay as they are. Earlier releases put
+# a button right of the tab bar (`attention-button`, in a row with the tab bar), and before that a
+# column of the items right of the panel (`attention-panel`); install-layout takes both out of a
+# layout that has them.
 
 LAYOUT = "attention"
 SECTION = "attention-section"   # the sidebar block
@@ -149,18 +154,17 @@ def find_node(node: dict, id: str):
 
 
 def add_section(tree: dict) -> bool:
-    """Put the Attention section in the sidebar, between `spaces` and `agents`, the three of the same
-    weight; whether it was added (False: it is there already). ValueError when the sidebar isn't
-    shaped as expected."""
+    """Put the Attention section in the sidebar, under `spaces`, of the same weight; whether it was added.
+
+    False: it is there already. ValueError when the sidebar isn't shaped as expected.
+    """
     if find_node(tree, SECTION)[0] is not None:
         return False
     spaces, lists = find_node(tree, "spaces")
-    agents, parent = find_node(tree, "agents")
-    if spaces is None or lists is None or parent is not lists:
-        raise ValueError("the layout has no `spaces` and `agents` blocks in one column (a newer Herdr?): "
+    if spaces is None or lists is None:
+        raise ValueError("the layout has no `spaces` block (a newer Herdr?): "
                          "Attention can't be added; nothing was changed")
-    for block in (spaces, agents):
-        block["size"] = {"weight": 1}
+    spaces["size"] = {"weight": 1}
     lists["children"].insert(lists["children"].index(spaces) + 1, {
         "id": SECTION, "type": "block", "size": {"weight": 1},
         "content": {"mod": "attention", "props": {"part": "sidebar"}}})
@@ -168,8 +172,12 @@ def add_section(tree: dict) -> bool:
 
 
 def add_attention(tree: dict) -> dict:
-    """`main`'s tree with Attention's section added; ValueError when `main` isn't shaped as expected."""
+    """Give `main`'s tree Attention's section, the manager chip and the sidebar's Manager and Initiatives.
+
+    The Agents list goes; ValueError when it isn't shaped so.
+    """
     add_section(tree)
+    bring_up_to_date(tree)
     tree["title"] = "Herdr + Attention"
     return tree
 
@@ -228,6 +236,22 @@ def herdr_do(command: str, args: dict) -> dict:
     return Herdr().do(command, args)
 
 
+def bring_up_to_date(tree: dict) -> list:
+    """Bring an earlier release's layout up to date; what was done.
+
+    Its button and column out, section and chip in, the sidebar's Manager block and Initiatives in
+    and its Agents list out (core/lib/sidebar.py).
+    """
+    steps = (("removed the Attention column", drop_column),
+             ("removed the Attention button", drop_button),
+             ("added the Attention section to the sidebar", add_section),
+             ("added the manager chip to the top bar", manager_chip.add),
+             ("put the Manager block at the top of the sidebar", sidebar.add_manager),
+             ("named the spaces list Initiatives, without the manager's space", sidebar.initiatives),
+             ("took the Agents list out of the sidebar", sidebar.drop_agents))
+    return [what for what, step in steps if step(tree)]
+
+
 def install_layout(home: Optional[Path] = None, do=None, name: str = LAYOUT, switch: bool = False,
                    wait: float = 10.0) -> str:
     """Make layouts/<name>.json from `main` once: with Herdr running, by `layout.clone` (it copies the
@@ -243,10 +267,7 @@ def install_layout(home: Optional[Path] = None, do=None, name: str = LAYOUT, swi
         tree = json.loads(target.read_text(encoding="utf-8"))
         if not has_attention(tree):
             raise SystemExit(f"attention: {target} is a layout without Attention; left it alone")
-        changes = [what for what, done in (("removed the Attention column", drop_column(tree)),
-                                           ("removed the Attention button", drop_button(tree)),
-                                           ("added the Attention section to the sidebar", add_section(tree)))
-                   if done]
+        changes = bring_up_to_date(tree)
         if changes:
             write_layout(target, tree)
             said.append(f"{'; '.join(changes)} in {target}")
@@ -513,7 +534,7 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(json.dumps(out, ensure_ascii=False))
             return 1 if "error" in out else 0
         text = answer_from_cli(home, queue, args, herdr, spool=spool)
-        print(json.dumps({"ok": text}, ensure_ascii=False))
+        print(json.dumps({"ok": text, "said": attention.said(text)}, ensure_ascii=False))
         return 0
     except (ValueError, OSError, UnicodeDecodeError, HerdrError) as exc:
         return fail(str(exc))

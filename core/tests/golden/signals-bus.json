@@ -1,14 +1,21 @@
 {
  "manager_channel": {
-  "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. The signals bus delivers through this hub. Use read_messages for waiting work and mailbox entries, and resolve for owned events. Do not start or re-arm signals.py --wait.",
+  "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. The signals bus delivers through this hub. Use read_messages for waiting work and mailbox entries, and resolve for owned events. signals lists your sources' health and what waits without taking it; signals(flush) takes it. Do not start or re-arm signals.py --wait.",
   "order": [
    "send",
    "list_agents",
    "raise",
    "answer",
    "attention",
+   "herdr_space",
+   "herdr_open",
+   "herdr_arrange",
+   "herdr_close",
+   "herdr_shot",
    "read_messages",
    "resolve",
+   "signals",
+   "journal",
    "status",
    "start",
    "stop",
@@ -71,12 +78,24 @@
    },
    {
     "name": "status",
-    "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents. Includes waiting work and open signal events.",
+    "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents. For one initiative it also says what runs where in its Herdr spaces (its own, and a ticket run's or worktree's): one line per pane by tab, each agent's role, status and for how long ('needs you': waiting on a prompt), each shell's folder and what runs in front of it, each viewer's file, with terminal ids. Look at it before a stop, restart or cleanup. Includes waiting work and open signal events. With health (one initiative): each command part's own health check and the last lines of its logs command, or of its tab, with a count of error lines.",
     "inputSchema": {
      "type": "object",
      "properties": {
       "initiative": {
        "type": "string"
+      },
+      "health": {
+       "type": "boolean",
+       "default": false,
+       "description": "also run the parts' health and logs checks"
+      },
+      "lines": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 200,
+       "default": 20,
+       "description": "log lines per part, with health"
       }
      },
      "required": [],
@@ -86,15 +105,22 @@
   ]
  },
  "manager_without_channel": {
-  "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. The signals bus queues your work. Use read_messages for waiting work and mailbox entries, and resolve for owned events. Do not start or re-arm signals.py --wait.",
+  "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. The signals bus queues your work. Use read_messages for waiting work and mailbox entries, and resolve for owned events. signals lists your sources' health and what waits without taking it; signals(flush) takes it. Do not start or re-arm signals.py --wait.",
   "order": [
    "send",
    "list_agents",
    "raise",
    "answer",
    "attention",
+   "herdr_space",
+   "herdr_open",
+   "herdr_arrange",
+   "herdr_close",
+   "herdr_shot",
    "read_messages",
    "resolve",
+   "signals",
+   "journal",
    "status",
    "start",
    "stop",
@@ -157,12 +183,24 @@
    },
    {
     "name": "status",
-    "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents. Includes waiting work and open signal events.",
+    "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents. For one initiative it also says what runs where in its Herdr spaces (its own, and a ticket run's or worktree's): one line per pane by tab, each agent's role, status and for how long ('needs you': waiting on a prompt), each shell's folder and what runs in front of it, each viewer's file, with terminal ids. Look at it before a stop, restart or cleanup. Includes waiting work and open signal events. With health (one initiative): each command part's own health check and the last lines of its logs command, or of its tab, with a count of error lines.",
     "inputSchema": {
      "type": "object",
      "properties": {
       "initiative": {
        "type": "string"
+      },
+      "health": {
+       "type": "boolean",
+       "default": false,
+       "description": "also run the parts' health and logs checks"
+      },
+      "lines": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 200,
+       "default": 20,
+       "description": "log lines per part, with health"
       }
      },
      "required": [],
@@ -172,15 +210,22 @@
   ]
  },
  "initiative_manager": {
-  "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. The signals bus delivers through this hub. Use read_messages for waiting work and mailbox entries, and resolve for owned events. Do not start or re-arm signals.py --wait.",
+  "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. The signals bus delivers through this hub. Use read_messages for waiting work and mailbox entries, and resolve for owned events. signals lists your sources' health and what waits without taking it; signals(flush) takes it. Do not start or re-arm signals.py --wait.",
   "order": [
    "send",
    "list_agents",
    "raise",
    "answer",
    "attention",
+   "herdr_space",
+   "herdr_open",
+   "herdr_arrange",
+   "herdr_close",
+   "herdr_shot",
    "read_messages",
    "resolve",
+   "signals",
+   "journal",
    "status",
    "start",
    "stop",
@@ -242,12 +287,24 @@
    },
    {
     "name": "status",
-    "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop). Includes waiting work and open signal events.",
+    "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop). For one initiative it also says what runs where in its Herdr spaces (its own, and a ticket run's or worktree's): one line per pane by tab, each agent's role, status and for how long ('needs you': waiting on a prompt), each shell's folder and what runs in front of it, each viewer's file, with terminal ids. Look at it before a stop, restart or cleanup. Includes waiting work and open signal events. With health (one initiative): each command part's own health check and the last lines of its logs command, or of its tab, with a count of error lines.",
     "inputSchema": {
      "type": "object",
      "properties": {
       "initiative": {
        "type": "string"
+      },
+      "health": {
+       "type": "boolean",
+       "default": false,
+       "description": "also run the parts' health and logs checks"
+      },
+      "lines": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 200,
+       "default": 20,
+       "description": "log lines per part, with health"
       }
      },
      "required": [],

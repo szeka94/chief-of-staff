@@ -1,13 +1,19 @@
 {
  "manager": {
-  "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. This home uses the message log, not inbox or outbox files. Use send with file to point at a brief or report, and re on a report to answer its brief. Reports stay quiet: use read_messages to take them. To validate initiative.toml, use cos check from the shell.",
+  "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. This home uses the message log, not inbox or outbox files. Use send with file to point at a brief or report, and re on a report to answer its brief. Reports stay quiet: use read_messages to take them. To validate initiative.toml, use cos check from the shell. To show the owner a file or a mod in Herdr, or arrange and close what you opened, use the herdr_ tools (herdr_space first), not herdr-app from the shell: they act in your own space only.",
   "order": [
    "send",
    "list_agents",
    "raise",
    "answer",
    "attention",
+   "herdr_space",
+   "herdr_open",
+   "herdr_arrange",
+   "herdr_close",
+   "herdr_shot",
    "read_messages",
+   "journal",
    "status",
    "start",
    "stop",
@@ -68,12 +74,24 @@
    },
    {
     "name": "status",
-    "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents. Includes waiting message counts, including quiet reports, and lists open document tasks.",
+    "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents. For one initiative it also says what runs where in its Herdr spaces (its own, and a ticket run's or worktree's): one line per pane by tab, each agent's role, status and for how long ('needs you': waiting on a prompt), each shell's folder and what runs in front of it, each viewer's file, with terminal ids. Look at it before a stop, restart or cleanup. Includes waiting message counts, including quiet reports, and lists open document tasks. With health (one initiative): each command part's own health check and the last lines of its logs command, or of its tab, with a count of error lines.",
     "inputSchema": {
      "type": "object",
      "properties": {
       "initiative": {
        "type": "string"
+      },
+      "health": {
+       "type": "boolean",
+       "default": false,
+       "description": "also run the parts' health and logs checks"
+      },
+      "lines": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 200,
+       "default": 20,
+       "description": "log lines per part, with health"
       }
      },
      "required": [],
@@ -83,14 +101,20 @@
   ]
  },
  "initiative_manager": {
-  "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. This home uses the message log, not inbox or outbox files. Use send with file to point at a brief or report, and re on a report to answer its brief. Reports stay quiet: use read_messages to take them. To validate initiative.toml, use cos check from the shell.",
+  "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. This home uses the message log, not inbox or outbox files. Use send with file to point at a brief or report, and re on a report to answer its brief. Reports stay quiet: use read_messages to take them. To validate initiative.toml, use cos check from the shell. To show the owner a file or a mod in Herdr, or arrange and close what you opened, use the herdr_ tools (herdr_space first), not herdr-app from the shell: they act in your own space only.",
   "order": [
    "send",
    "list_agents",
    "raise",
    "answer",
    "attention",
+   "herdr_space",
+   "herdr_open",
+   "herdr_arrange",
+   "herdr_close",
+   "herdr_shot",
    "read_messages",
+   "journal",
    "status",
    "start",
    "stop",
@@ -150,12 +174,24 @@
    },
    {
     "name": "status",
-    "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop). Includes waiting message counts, including quiet reports, and lists open document tasks.",
+    "description": "Running parts and initiative.toml problems: one line per initiative, or details for one initiative, including known session ids of live agents (yours: shop). For one initiative it also says what runs where in its Herdr spaces (its own, and a ticket run's or worktree's): one line per pane by tab, each agent's role, status and for how long ('needs you': waiting on a prompt), each shell's folder and what runs in front of it, each viewer's file, with terminal ids. Look at it before a stop, restart or cleanup. Includes waiting message counts, including quiet reports, and lists open document tasks. With health (one initiative): each command part's own health check and the last lines of its logs command, or of its tab, with a count of error lines.",
     "inputSchema": {
      "type": "object",
      "properties": {
       "initiative": {
        "type": "string"
+      },
+      "health": {
+       "type": "boolean",
+       "default": false,
+       "description": "also run the parts' health and logs checks"
+      },
+      "lines": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 200,
+       "default": 20,
+       "description": "log lines per part, with health"
       }
      },
      "required": [],
