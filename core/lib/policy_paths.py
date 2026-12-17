@@ -36,7 +36,7 @@ _RECURSES_OWN = {  # -r is another option in ls, and -a means it in cp
 _WHOLE_FOLDER = {"--no-index", "--untracked", "--no-exclude-standard"}
 
 
-class _Fence(NamedTuple):
+class Fence(NamedTuple):
     """One protected folder, as it was given and with its links followed, and the owner's home."""
 
     paths: tuple[Path, ...]
@@ -63,74 +63,84 @@ def over(
     tool: str, args: Mapping[str, object], parts: Sequence[Part], paths: Sequence[str], *, cwd: Path, home: Path
 ) -> str:
     """The protected folder this call touches, "" for none."""
-    for path in paths:
-        fence = _Fence(tuple(dict.fromkeys((Path(path), Path(path).resolve()))), home)
-        if tool == "Bash":
-            hit = any(_command(part.command, part.words, part.folder or cwd, fence) for part in parts)
-        elif tool in _FILE_TOOLS:
-            hit = _file_tool(tool, args, parts, fence)
-        else:
-            hit = _mcp(args, cwd, fence)
-        if hit:
-            return path
-    return ""
+    return next((path for path in paths if relation(tool, args, parts, fence_of(path, home), cwd=cwd)), "")
+
+
+def fence_of(path: str, home: Path) -> Fence:
+    """A protected or hidden path, ready to compare calls with."""
+    return Fence(tuple(dict.fromkeys((Path(path), Path(path).resolve()))), home)
+
+
+def relation(tool: str, args: Mapping[str, object], parts: Sequence[Part], fence: Fence, *, cwd: Path) -> str:
+    """Whether a call names what is fenced ("in"), would come across it from above ("above"), or neither ("")."""
+    if tool == "Bash":
+        found = {_command(part.command, part.words, part.folder or cwd, fence) for part in parts}
+        return "in" if "in" in found else "above" if "above" in found else ""
+    if tool in _FILE_TOOLS:
+        return _file_tool(tool, args, parts, fence)
+    return _mcp(args, cwd, fence)
 
 
 def named(text: str, paths: Sequence[str], folder: Path, home: Path) -> str:
     """The protected folder a rule or a script writes out, "" for none."""
-    return next((path for path in paths if _written(text, folder, _Fence((Path(path),), home))), "")
+    return next((path for path in paths if _written(text, folder, Fence((Path(path),), home))), "")
 
 
-def _file_tool(tool: str, args: Mapping[str, object], parts: Sequence[Part], fence: _Fence) -> bool:
+def _file_tool(tool: str, args: Mapping[str, object], parts: Sequence[Part], fence: Fence) -> str:
     search = tool in ("Grep", "Glob")
-    found = {_where(str(path), Path("/"), fence, plain=True) for part in parts for path in part.paths}
+    found = {where(str(path), Path("/"), fence, plain=True) for part in parts for path in part.paths}
     if "in" in found or (search and "above" in found):
-        return True
+        return "in" if "in" in found else "above"
     patterns = [args.get(key) for key in (("pattern", "glob") if tool == "Glob" else ("glob",))] if search else []
     starts = [path for part in parts for path in part.paths]
-    return any(_where(p, start, fence) == "in" for p in patterns if isinstance(p, str) for start in starts)
+    named = any(where(p, start, fence) == "in" for p in patterns if isinstance(p, str) for start in starts)
+    return "in" if named else ""
 
 
-def _mcp(args: Mapping[str, object], cwd: Path, fence: _Fence) -> bool:
+def _mcp(args: Mapping[str, object], cwd: Path, fence: Fence) -> str:
     code = {key: value for key, value in args.items() if key in _CODE}
     if any(_written(text, cwd, fence) for text in strings(code)):
-        return True
+        return "in"
+    found = ""
     for text in strings(args):
         path = text.removeprefix("file://")
-        where = _where(path, cwd, fence, plain=True) if path and not re.search(r"\s", path) else ""
+        place = where(path, cwd, fence, plain=True) if path and not re.search(r"\s", path) else ""
         # A tool given a folder above it, by its full path, reads or indexes what is inside.
-        if where == "in" or (where == "above" and path.startswith(("/", "~/")) and path.strip("/")):
-            return True
-    return False
+        if place == "in":
+            return place
+        if place == "above" and path.startswith(("/", "~/")) and path.strip("/"):
+            found = place
+    return found
 
 
-def _command(command: str, words: Words, folder: Path, fence: _Fence) -> bool:
-    if _where(".", folder, fence, plain=True) == "in":
-        return True
+def _command(command: str, words: Words, folder: Path, fence: Fence) -> str:
+    if where(".", folder, fence, plain=True) == "in":
+        return "in"
     if words[0] in SHELLS and (scripts := [word for word in words[1:] if re.search(r"\s", word)]):
-        return any(_script(script, folder, fence) for script in scripts)
+        found = {_script(script, folder, fence) for script in scripts}
+        return "in" if "in" in found else "above" if "above" in found else ""
     if words[0] in _SAYS:
-        return False
+        return ""
     starts = {folder, *(git_folder(git, folder) for git in git_commands(words))}
-    if any(_where(text, start, fence) == "in" for text in _candidates(words) for start in starts):
-        return True
-    if _walks_above(words, folder, fence):
-        return True
+    if any(where(text, start, fence) == "in" for text in _candidates(words) for start in starts):
+        return "in"
     runs_code = words[0] not in SHELL_READS | _SEARCHES and tuple(words[:2]) not in TALK
-    return runs_code and _written(command, folder, fence)
+    if runs_code and _written(command, folder, fence):
+        return "in"
+    return "above" if _walks_above(words, folder, fence) else ""
 
 
-def _script(script: str, folder: Path, fence: _Fence) -> bool:
+def _script(script: str, folder: Path, fence: Fence) -> str:
     """A `sh -c` script, command by command; one that can't be split, by what it writes out."""
     try:
         parts = split(script)
     except ValueError:
-        return _written(script, folder, fence)
+        return "in" if _written(script, folder, fence) else ""
+    found = set()
     for command, words in parts:
-        if _command(command, words, folder, fence):
-            return True
+        found.add(_command(command, words, folder, fence))
         folder = after_cd(words, folder, fence.home)
-    return False
+    return "in" if "in" in found else "above" if "above" in found else ""
 
 
 def after_cd(words: Words, folder: Path, home: Path) -> Path:
@@ -160,7 +170,7 @@ def _pattern_at(words: Words) -> int:
     return next((i for i, word in enumerate(words[1:], 1) if not word.startswith("-")), 0)
 
 
-def _walks_above(words: Words, folder: Path, fence: _Fence) -> bool:
+def _walks_above(words: Words, folder: Path, fence: Fence) -> bool:
     for git in git_commands(words):
         verb, *args = git_args(git) or [""]
         forced = verb == "add" and any(re.fullmatch(r"-[A-Za-z]*f[A-Za-z]*|--force", arg) for arg in args)
@@ -184,8 +194,8 @@ def _operands(words: Words) -> list[str]:
     return (found[:-1] if words[0] in _TO_LAST and found[1:] else found) or ["."]
 
 
-def _above(operands: Iterable[str], folder: Path, fence: _Fence) -> bool:
-    return any(_where(operand, folder, fence) for operand in operands)
+def _above(operands: Iterable[str], folder: Path, fence: Fence) -> bool:
+    return any(where(operand, folder, fence) for operand in operands)
 
 
 def _expanded(text: str, folder: Path, home: Path) -> str:
@@ -193,7 +203,7 @@ def _expanded(text: str, folder: Path, home: Path) -> str:
     return re.sub(r"^(?:\$PWD\b|\$\{PWD\})(?=/|$)", lambda _: str(folder), text)
 
 
-def _where(text: str, folder: Path, fence: _Fence, *, plain: bool = False) -> str:
+def where(text: str, folder: Path, fence: Fence, *, plain: bool = False) -> str:
     """Whether a path, or the shell pattern for one, is "in" the folder, "above" it, or neither ("")."""
     text = _expanded(text, folder, fence.home)
     if text.startswith("$") or "\x00" in text:
@@ -211,7 +221,7 @@ def _relation(path: Sequence[str], fence: Sequence[str], *, plain: bool) -> str:
     return "" if not same else "in" if len(path) >= len(fence) else "above"
 
 
-def _written(text: str, folder: Path, fence: _Fence) -> bool:
+def _written(text: str, folder: Path, fence: Fence) -> bool:
     """Whether a script or rule has the folder in it: in full, from the home, or from where it runs."""
     for path in fence.paths:
         full = [re.escape(str(path))]

@@ -90,6 +90,7 @@ class Limits(NamedTuple):
     branches: tuple[str, ...] = ()
     endpoints: tuple[str, ...] = ()
     paths: tuple[str, ...] = ()  # policy_paths.py reads these
+    hidden: tuple[str, ...] = ()  # and policy_hide.py these: left out of a search from above
 
 
 def valid_branch(name: object) -> bool:

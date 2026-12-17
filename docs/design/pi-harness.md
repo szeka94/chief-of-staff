@@ -373,12 +373,13 @@ an Attention click for one call, or by editing the list:
 - a merge (`gh pr merge`), which is `ask`: the owner each time;
 - writing to `policies/`, `core/pi/`, `core/harness/` or the launchers.
 
-**An initiative's own limits** are three lists in its policy file (or in `defaults.json`, for all):
+**An initiative's own limits** are four lists in its policy file (or in `defaults.json`, for all):
 
 ```json
 "protected_branches": ["development", "staging"],
 "protected_endpoints": ["localhost:7865"],
-"protected_paths": ["/srv/shop/dumps"]
+"protected_paths": ["/srv/shop/dumps"],
+"hidden_paths": ["/srv/shop/keys"]
 ```
 
 `python3 core/bin/policy.py protect shop --branch development --endpoint localhost:7865 --why "…"`
@@ -386,6 +387,13 @@ adds to them; nothing but the owner's own edit takes one off. An endpoint on `lo
 `127.0.0.1` covers every name this machine has for itself. A path is a full one (`--path`), and holds
 wherever the agent starts. A folder that is in git is also in every worktree, at another path: keep
 data out of git rather than protect it there.
+
+**A hidden path** (`protect shop --hide <path>`) is a protected one that a search may pass by. Naming it is
+refused. An `rg` or `grep -r` over a folder above it runs, with the exclusion added to the command by the gate
+(`policy_hide.py`), and the agent is told what was left out. `rg` skips that path only, where it can; `grep`,
+and `rg` through a `..`, a link or a `cd`, skip everything of that name. `find`, `ls -R` and `tree` still show
+the names. Refused, with what works instead: a search that follows links (`grep -R`, `rg -L`), a copy or an
+archive of the folder above, `find -exec`, `| xargs`, pi's own `grep` tool, and an MCP tool given that folder.
 
 **Deny rules** are for the rest: `policy.py deny shop --role agent --rule 'Bash(npm publish *)' --why "…"`
 adds one, `--remove` takes it out, and `policy.py deny shop` lists them. A deny rule wins over every

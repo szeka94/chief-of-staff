@@ -23,6 +23,7 @@ from typing import NamedTuple, Optional
 import attention
 import initiative
 import policy_git
+import policy_hide
 import policy_limits
 import policy_paths
 from hub import SERVER
@@ -48,7 +49,7 @@ RECORD_ID = re.compile(r"[dr]-[0-9a-f]{32}")
 MCP_RULE = re.compile(r"mcp__[A-Za-z0-9_*-]+__[A-Za-z0-9_*-]+")
 # An initiative's own additions to the never-list (its policy file; defaults.json covers them all).
 PROTECTED = {"protected_branches": policy_limits.valid_branch, "protected_endpoints": policy_limits.valid_endpoint,
-             "protected_paths": policy_paths.valid_path}
+             "protected_paths": policy_paths.valid_path, "hidden_paths": policy_paths.valid_path}
 NO_LIMITS = policy_limits.Limits()
 SECRET_CLI = {"op", "bw", "bws", "infisical", "doppler", "vault", "gopass", "pass", "secret.py"}
 MERGE = "Bash(gh pr merge *)"
@@ -580,8 +581,10 @@ def check(home: Path, name: str, role: str, call: dict, *, cwd: Path, user_home:
         _limits(_local(home, name), _defaults(home)), parts, cwd)
     endpoint = policy_limits.endpoint_of(tool.server, args, parts, limits.endpoints, (reach or {}).get(tool.server, ""))
     folder = policy_paths.over(tool.name, args, parts, limits.paths, cwd=cwd, home=user_home)
+    beside = policy_hide.review(tool.name, args, parts, limits.hidden, cwd=cwd, home=user_home)
     fenced = (f"only the owner can allow a call to {endpoint}, a protected address" if endpoint else
-              f"only the owner can allow anything that reaches {folder}, a protected folder" if folder else "")
+              f"only the owner can allow anything that reaches {folder}, a protected folder" if folder else
+              beside.refusal())
     for part in parts:
         rule, reason = _refused(tool, part, launchers, (home, ini.notes, cwd, ini.folder, *ini.repos), limits)
         if fenced and not rule:
@@ -590,7 +593,7 @@ def check(home: Path, name: str, role: str, call: dict, *, cwd: Path, user_home:
             if _use_owner_grant(*owner):
                 return _result("allow", rule, "one-call grant from the owner")
             return _result("deny", rule, reason)
-    return _check_rules(owner, tool, parts, ini, rule_source=rule_source)
+    return beside.applied(_check_rules(owner, tool, parts, ini, rule_source=rule_source))
 
 
 def _check_rules(owner: _Owner, tool: Tool, parts: Sequence[Part], ini: initiative.Initiative, *,
@@ -836,7 +839,7 @@ def _check_grant(rule: str, cwd: Path, user_home: Path, launchers: set,
                  limits: policy_limits.Limits = NO_LIMITS) -> None:
     tool, pattern = _rule(rule)
     if pattern and (policy_limits.endpoint_in([pattern], limits.endpoints) or
-                    policy_paths.named(pattern, limits.paths, cwd, user_home)):
+                    policy_paths.named(pattern, limits.paths + limits.hidden, cwd, user_home)):
         raise ValueError("cannot grant a never-list rule")
     if tool == "Bash" and pattern:
         # Check what the rule names explicitly. A broad rule never overrides a runtime denial.
@@ -943,7 +946,9 @@ def protect(home: Path, name: str, limits: policy_limits.Limits, *, why: str,
     if not why.strip() or not any(limits):
         raise ValueError("protect needs a branch, an endpoint or a path, and a reason")
     ini = initiative.load(home, name)
-    limits = limits._replace(paths=tuple(policy_paths.usable(p, (home, ini.folder, ini.notes)) for p in limits.paths))
+    own = (home, ini.folder, ini.notes)
+    limits = limits._replace(paths=tuple(policy_paths.usable(p, own) for p in limits.paths),
+                             hidden=tuple(policy_paths.usable(p, own) for p in limits.hidden))
     with changing(home, name, _now(now)) as (data, entries):
         for key, values in zip(PROTECTED, limits):
             for value in values:
