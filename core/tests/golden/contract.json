@@ -606,7 +606,7 @@
       },
       {
        "name": "notify_when",
-       "description": "Be told when something happens instead of polling for it: never sleep or loop in a shell to wait. checks_done: a pull request's checks have all finished (or it was merged or closed); target owner/repo#12 or its URL; checked every minute. agent_idle: an agent you may message is idle or done, or its tab closed; target its id. stack_running: an initiative's default-profile parts all run; target its name. When it holds, or after `minutes` (default 60) when it never did, one message comes to you from the hub like any other, carrying your note (what to do then). It lasts while this session's hub runs. With cancel: drop a wait by id. With nothing: list your waits.",
+       "description": "Be told when something happens instead of polling for it: never sleep or loop in a shell to wait. checks_done: a pull request's checks have all finished (or it was merged or closed); target owner/repo#12 or its URL; checked every minute. agent_idle: an agent you may message is idle or done, or its tab closed; target its id. stack_running: an initiative's default-profile parts all run; target its name. When it holds, or after `minutes` (default 60) when it never did, one message comes to you from the hub like any other, carrying your note (what to do then). Waits survive a restart of your session in the same tab, not its tab closing. With cancel: drop a wait by id. With nothing: list your waits.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -1271,7 +1271,7 @@
       },
       {
        "name": "notify_when",
-       "description": "Be told when something happens instead of polling for it: never sleep or loop in a shell to wait. checks_done: a pull request's checks have all finished (or it was merged or closed); target owner/repo#12 or its URL; checked every minute. agent_idle: an agent you may message is idle or done, or its tab closed; target its id. stack_running: an initiative's default-profile parts all run; target its name. When it holds, or after `minutes` (default 60) when it never did, one message comes to you from the hub like any other, carrying your note (what to do then). It lasts while this session's hub runs. With cancel: drop a wait by id. With nothing: list your waits.",
+       "description": "Be told when something happens instead of polling for it: never sleep or loop in a shell to wait. checks_done: a pull request's checks have all finished (or it was merged or closed); target owner/repo#12 or its URL; checked every minute. agent_idle: an agent you may message is idle or done, or its tab closed; target its id. stack_running: an initiative's default-profile parts all run; target its name. When it holds, or after `minutes` (default 60) when it never did, one message comes to you from the hub like any other, carrying your note (what to do then). Waits survive a restart of your session in the same tab, not its tab closing. With cancel: drop a wait by id. With nothing: list your waits.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -1937,7 +1937,7 @@
       },
       {
        "name": "notify_when",
-       "description": "Be told when something happens instead of polling for it: never sleep or loop in a shell to wait. checks_done: a pull request's checks have all finished (or it was merged or closed); target owner/repo#12 or its URL; checked every minute. agent_idle: an agent you may message is idle or done, or its tab closed; target its id. stack_running: an initiative's default-profile parts all run; target its name. When it holds, or after `minutes` (default 60) when it never did, one message comes to you from the hub like any other, carrying your note (what to do then). It lasts while this session's hub runs. With cancel: drop a wait by id. With nothing: list your waits.",
+       "description": "Be told when something happens instead of polling for it: never sleep or loop in a shell to wait. checks_done: a pull request's checks have all finished (or it was merged or closed); target owner/repo#12 or its URL; checked every minute. agent_idle: an agent you may message is idle or done, or its tab closed; target its id. stack_running: an initiative's default-profile parts all run; target its name. When it holds, or after `minutes` (default 60) when it never did, one message comes to you from the hub like any other, carrying your note (what to do then). Waits survive a restart of your session in the same tab, not its tab closing. With cancel: drop a wait by id. With nothing: list your waits.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -3328,7 +3328,7 @@
       },
       {
        "name": "notify_when",
-       "description": "Be told when something happens instead of polling for it: never sleep or loop in a shell to wait. checks_done: a pull request's checks have all finished (or it was merged or closed); target owner/repo#12 or its URL; checked every minute. agent_idle: an agent you may message is idle or done, or its tab closed; target its id. stack_running: an initiative's default-profile parts all run; target its name. When it holds, or after `minutes` (default 60) when it never did, one message comes to you from the hub like any other, carrying your note (what to do then). It lasts while this session's hub runs. With cancel: drop a wait by id. With nothing: list your waits.",
+       "description": "Be told when something happens instead of polling for it: never sleep or loop in a shell to wait. checks_done: a pull request's checks have all finished (or it was merged or closed); target owner/repo#12 or its URL; checked every minute. agent_idle: an agent you may message is idle or done, or its tab closed; target its id. stack_running: an initiative's default-profile parts all run; target its name. When it holds, or after `minutes` (default 60) when it never did, one message comes to you from the hub like any other, carrying your note (what to do then). Waits survive a restart of your session in the same tab, not its tab closing. With cancel: drop a wait by id. With nothing: list your waits.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -4059,7 +4059,7 @@
       },
       {
        "name": "notify_when",
-       "description": "Be told when something happens instead of polling for it: never sleep or loop in a shell to wait. checks_done: a pull request's checks have all finished (or it was merged or closed); target owner/repo#12 or its URL; checked every minute. agent_idle: an agent you may message is idle or done, or its tab closed; target its id. stack_running: an initiative's default-profile parts all run; target its name. When it holds, or after `minutes` (default 60) when it never did, one message comes to you from the hub like any other, carrying your note (what to do then). It lasts while this session's hub runs. With cancel: drop a wait by id. With nothing: list your waits.",
+       "description": "Be told when something happens instead of polling for it: never sleep or loop in a shell to wait. checks_done: a pull request's checks have all finished (or it was merged or closed); target owner/repo#12 or its URL; checked every minute. agent_idle: an agent you may message is idle or done, or its tab closed; target its id. stack_running: an initiative's default-profile parts all run; target its name. When it holds, or after `minutes` (default 60) when it never did, one message comes to you from the hub like any other, carrying your note (what to do then). Waits survive a restart of your session in the same tab, not its tab closing. With cancel: drop a wait by id. With nothing: list your waits.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -4705,7 +4705,7 @@
       },
       {
        "name": "notify_when",
-       "description": "Be told when something happens instead of polling for it: never sleep or loop in a shell to wait. checks_done: a pull request's checks have all finished (or it was merged or closed); target owner/repo#12 or its URL; checked every minute. agent_idle: an agent you may message is idle or done, or its tab closed; target its id. stack_running: an initiative's default-profile parts all run; target its name. When it holds, or after `minutes` (default 60) when it never did, one message comes to you from the hub like any other, carrying your note (what to do then). It lasts while this session's hub runs. With cancel: drop a wait by id. With nothing: list your waits.",
+       "description": "Be told when something happens instead of polling for it: never sleep or loop in a shell to wait. checks_done: a pull request's checks have all finished (or it was merged or closed); target owner/repo#12 or its URL; checked every minute. agent_idle: an agent you may message is idle or done, or its tab closed; target its id. stack_running: an initiative's default-profile parts all run; target its name. When it holds, or after `minutes` (default 60) when it never did, one message comes to you from the hub like any other, carrying your note (what to do then). Waits survive a restart of your session in the same tab, not its tab closing. With cancel: drop a wait by id. With nothing: list your waits.",
        "inputSchema": {
         "type": "object",
         "properties": {

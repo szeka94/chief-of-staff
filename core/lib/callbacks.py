@@ -4,6 +4,10 @@ A session registers a wait ("PR acme/shop#12's checks finished", "agent t5 is id
 run"). Its hub checks each one on its own schedule and, once the condition holds or the wait runs
 out, puts one message on the session's own queue, delivered like any other. The checks themselves
 (GitHub, Herdr, cos) are passed in, so this module decides only when and what to say.
+
+The open waits are kept in a file per terminal in the hub's runtime folder, so a hub that restarts
+in the same terminal (Claude Code restarted or resumed there, the MCP server reconnected) picks them
+up again. A wait past its time when it is picked up is checked once more, then given up.
 """
 
 from __future__ import annotations
@@ -12,12 +16,14 @@ import json
 import re
 import threading
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
 
 CHECKS_DONE, AGENT_IDLE, STACK_RUNNING = "checks_done", "agent_idle", "stack_running"
 EVERY = {CHECKS_DONE: 60.0, AGENT_IDLE: 5.0, STACK_RUNNING: 15.0}  # seconds between two checks
 MINUTES, MAX_MINUTES = 60, 24 * 60
 MAX_WAITS = 20  # per session: more is a loop in disguise
+GIVE_UP = 3  # failed checks in a row that end a wait
 PR = re.compile(r"(?:https://github\.com/)?([\w.-]+/[\w.-]+)(?:#|/pull/)(\d+)/?")
 _PENDING_RUN = {"QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "REQUESTED"}
 _PENDING_STATE = {"PENDING", "EXPECTED"}
@@ -46,6 +52,36 @@ class Waits:
     waits: dict[str, Wait] = field(default_factory=dict)
     count: int = 0
     lock: threading.Lock = field(default_factory=threading.Lock)
+    path: Path | None = None  # where they are kept between two hubs in the same terminal
+
+    @classmethod
+    def kept(cls, path: Path) -> Waits:
+        """The waits an earlier hub in this terminal left at `path`; none when it is missing or unreadable."""
+        waits = cls(path=path)
+        try:
+            rows = json.loads(path.read_text(encoding="utf-8"))
+            for row in rows:
+                wait = Wait(**{k: row[k] for k in Wait.__dataclass_fields__ if k in row})
+                waits.waits[wait.ident] = wait
+        except (OSError, ValueError, TypeError, KeyError):
+            return cls(path=path)
+        waits.count = max((int(i[1:]) for i in waits.waits if i[1:].isdigit()), default=0)
+        return waits
+
+    def _keep(self) -> None:
+        """Write the open waits (under the lock); the file goes when none are left."""
+        if self.path is None:
+            return
+        try:
+            if not self.waits:
+                self.path.unlink(missing_ok=True)
+                return
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_name(f".{self.path.name}.tmp")
+            tmp.write_text(json.dumps([asdict(w) for w in self.waits.values()]), encoding="utf-8")
+            tmp.replace(self.path)
+        except OSError:
+            pass  # the waits still hold in memory; only a restart would lose them
 
     def add(self, when: str, target: str, note: str, *, now: float, minutes: int) -> Wait:
         """Register a wait; refuses a duplicate or too many."""
@@ -58,6 +94,7 @@ class Waits:
             self.count += 1
             wait = Wait(f"w{self.count}", when, target, note, now + minutes * 60, now)
             self.waits[wait.ident] = wait
+            self._keep()
             return wait
 
     def cancel(self, ident: str) -> Wait:
@@ -65,7 +102,9 @@ class Waits:
         with self.lock:
             if ident not in self.waits:
                 raise ValueError(f"no open wait {ident!r}")
-            return self.waits.pop(ident)
+            gone = self.waits.pop(ident)
+            self._keep()
+            return gone
 
     def due(self, now: float) -> list[Wait]:
         """The waits to look at now."""
@@ -89,6 +128,7 @@ class Waits:
                 wait.next_check = now + EVERY[wait.when]
                 return None
             del self.waits[wait.ident]
+            self._keep()
         then = f"\n\nYou asked to be told, then: {wait.note}" if wait.note else ""
         if outcome is None:
             title = f"gave up waiting: {wait.when} {wait.target}"
@@ -101,10 +141,11 @@ class Waits:
             if wait.ident not in self.waits:
                 return None
             wait.failures += 1
-            if wait.failures < 3:
+            if wait.failures < GIVE_UP:
                 wait.next_check = now + EVERY[wait.when]
                 return None
             del self.waits[wait.ident]
+            self._keep()
         return f"stopped waiting: {wait.when} {wait.target}", f"Its check failed three times: {why}"
 
 

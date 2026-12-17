@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -24,16 +25,24 @@ def rollup(*checks: dict, state: str = "OPEN") -> str:
 class Outcome(unittest.TestCase):
     def test_pending_until_every_check_completes(self) -> None:
         self.assertIsNone(callbacks.checks_outcome(rollup()))
-        self.assertIsNone(callbacks.checks_outcome(rollup(
-            {"name": "test", "status": "COMPLETED", "conclusion": "SUCCESS"},
-            {"name": "lint", "status": "IN_PROGRESS", "conclusion": ""})))
+        self.assertIsNone(
+            callbacks.checks_outcome(
+                rollup(
+                    {"name": "test", "status": "COMPLETED", "conclusion": "SUCCESS"},
+                    {"name": "lint", "status": "IN_PROGRESS", "conclusion": ""},
+                )
+            )
+        )
         self.assertIsNone(callbacks.checks_outcome(rollup({"context": "ci/legacy", "state": "PENDING"})))
 
     def test_summary_names_the_failures(self) -> None:
-        text = callbacks.checks_outcome(rollup(
-            {"name": "test", "status": "COMPLETED", "conclusion": "FAILURE"},
-            {"name": "lint", "status": "COMPLETED", "conclusion": "SUCCESS"},
-            {"context": "deploy", "state": "SUCCESS"}))
+        text = callbacks.checks_outcome(
+            rollup(
+                {"name": "test", "status": "COMPLETED", "conclusion": "FAILURE"},
+                {"name": "lint", "status": "COMPLETED", "conclusion": "SUCCESS"},
+                {"context": "deploy", "state": "SUCCESS"},
+            )
+        )
         self.assertEqual(text, "Its checks finished: 2 passed, 1 failed. Failed: test (failure).")
 
     def test_merged_or_closed_settles(self) -> None:
@@ -54,11 +63,13 @@ class WaitsTests(unittest.TestCase):
         live = {"agent_idle": lambda target: answers.pop(0)}
         self.assertEqual(callbacks.run_pass(waits, live, 0), [])
         self.assertEqual(callbacks.run_pass(waits, live, 1), [])  # not due again for 5 s
-        self.assertEqual(callbacks.run_pass(waits, live, 5),
-                         [("agent_idle t5", "Agent t5 is idle.\n\nYou asked to be told, then: review its PR")])
+        self.assertEqual(
+            callbacks.run_pass(waits, live, 5),
+            [("agent_idle t5", "Agent t5 is idle.\n\nYou asked to be told, then: review its PR")],
+        )
         self.assertEqual(waits.listing(5), [])
         waits.add("agent_idle", "t6", "", now=0, minutes=1)
-        (title, body), = callbacks.run_pass(waits, {"agent_idle": lambda target: None}, 61)
+        ((title, _),) = callbacks.run_pass(waits, {"agent_idle": lambda target: None}, 61)
         self.assertEqual(title, "gave up waiting: agent_idle t6")
 
     def test_three_failed_checks_stop_the_wait(self) -> None:
@@ -70,7 +81,7 @@ class WaitsTests(unittest.TestCase):
 
         self.assertEqual(callbacks.run_pass(waits, {"checks_done": broken}, 0), [])
         self.assertEqual(callbacks.run_pass(waits, {"checks_done": broken}, 60), [])
-        (title, body), = callbacks.run_pass(waits, {"checks_done": broken}, 120)
+        ((title, body),) = callbacks.run_pass(waits, {"checks_done": broken}, 120)
         self.assertEqual(title, "stopped waiting: checks_done acme/shop#1")
         self.assertIn("gh: not logged in", body)
 
@@ -111,7 +122,7 @@ class HubWaits(Base):
         self.herdr.working.discard("review")
         self.t[0] += 10
         self.assertEqual(callbacks_tool.run_pass(im), 1)
-        msg, = self.delivered("t2")
+        (msg,) = self.delivered("t2")
         self.assertEqual((msg["from"], msg["kind"], msg["title"]), ("hub", "callback", f"agent_idle {review}"))
         self.assertIn("is idle", msg["body"])
         self.assertIn("merge it", msg["body"])
@@ -134,8 +145,10 @@ class HubWaits(Base):
         im = self.hub(self.shop, "t2")
         im.call("notify_when", {"when": "checks_done", "target": "https://github.com/acme/shop/pull/7"})
         calls: list[list[str]] = []
-        views = [rollup({"name": "test", "status": "QUEUED"}),
-                 rollup({"name": "test", "status": "COMPLETED", "conclusion": "SUCCESS"})]
+        views = [
+            rollup({"name": "test", "status": "QUEUED"}),
+            rollup({"name": "test", "status": "COMPLETED", "conclusion": "SUCCESS"}),
+        ]
 
         def gh(argv: list[str]) -> str:
             calls.append(argv)
@@ -152,7 +165,8 @@ class HubWaits(Base):
         (self.shop / "initiative.toml").write_text(
             f'folder = "{self.folder}"\nlauncher = "sh -l"\n[parts]\nmanager = {{ tab = "im" }}\n'
             'web = "npm start"\nworker = "npm run worker"\n[profiles]\ndefault = ["web", "worker"]\n',
-            encoding="utf-8")
+            encoding="utf-8",
+        )
         im = self.hub(self.shop, "t2")
         im.call("notify_when", {"when": "stack_running", "target": "shop"})
         self.assertEqual(callbacks_tool.run_pass(im), 0)  # worker has no tab yet
@@ -168,3 +182,31 @@ class HubWaits(Base):
         self.assertEqual(im.call("notify_when", {"cancel": "w1"}), "cancelled w1 (checks_done acme/shop#1)")
         with self.assertRaisesRegex(Refused, "no open wait"):
             im.call("notify_when", {"cancel": "w1"})
+
+    def test_waits_outlive_the_hub_in_the_same_terminal(self) -> None:
+        im = self.hub(self.shop, "t2")
+        im.call("notify_when", {"when": "checks_done", "target": "acme/shop#1", "note": "merge it"})
+        im.call("notify_when", {"when": "checks_done", "target": "acme/shop#2"})
+        im.call("notify_when", {"cancel": "w2"})
+        again = self.hub(self.shop, "t2")
+        self.assertEqual(again.call("notify_when", {}), "w1: checks_done acme/shop#1 · gives up in 60 min")
+        out = again.call("notify_when", {"when": "checks_done", "target": "acme/shop#3"})
+        self.assertIn("(w2)", out)  # numbering carries on
+        with patch.object(callbacks_tool, "run_gh", lambda argv: rollup(state="MERGED")):
+            self.assertEqual(callbacks_tool.run_pass(again), 2)
+        self.assertIn("merge it", self.delivered("t2")[0]["body"])
+        self.assertEqual(self.hub(self.shop, "t2").call("notify_when", {}), "no open waits")
+        self.assertEqual(self.hub(self.shop, "t3").call("notify_when", {}), "no open waits")
+
+
+class KeptWaits(unittest.TestCase):
+    def test_an_unreadable_file_is_no_waits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "waits" / "t1"
+            path.parent.mkdir()
+            path.write_text('[{"ident": 3}]', encoding="utf-8")
+            self.assertEqual(callbacks.Waits.kept(path).waits, {})
+            path.write_text("not json", encoding="utf-8")
+            waits = callbacks.Waits.kept(path)
+            waits.add("agent_idle", "t5", "", now=0, minutes=1)
+            self.assertEqual(callbacks.Waits.kept(path).listing(0), ["w1: agent_idle t5 · gives up in 1 min"])

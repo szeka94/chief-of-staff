@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import subprocess
+import sys
+import threading
 from collections.abc import Callable
 from functools import partial
 from importlib import import_module
@@ -23,9 +25,15 @@ DESCRIPTION = (
     "owner/repo#12 or its URL; checked every minute. agent_idle: an agent you may message is idle or "
     "done, or its tab closed; target its id. stack_running: an initiative's default-profile parts all "
     "run; target its name. When it holds, or after `minutes` (default 60) when it never did, one "
-    "message comes to you from the hub like any other, carrying your note (what to do then). It lasts "
-    "while this session's hub runs. With cancel: drop a wait by id. With nothing: list your waits."
+    "message comes to you from the hub like any other, carrying your note (what to do then). Waits "
+    "survive a restart of your session in the same tab, not its tab closing. With cancel: drop a wait "
+    "by id. With nothing: list your waits."
 )
+
+
+class _Cos(Protocol):
+    herdr: Any
+    state: Callable[..., tuple[str, ...]]
 
 
 class _Session(Protocol):
@@ -40,13 +48,11 @@ class _Session(Protocol):
     @property
     def manages(self) -> bool: ...
 
-    def directory(self) -> Any: ...
-
-    def whoami(self, d: Any) -> Any: ...
+    directory: Callable[[], Any]
+    whoami: Callable[[Any], Any]
+    cos: Callable[[Callable[[Any], int]], str]
 
     def mine(self, initiative: str) -> str: ...
-
-    def cos(self, run: Callable[[Any], int]) -> str: ...
 
 
 def _refused(text: str) -> Exception:
@@ -99,12 +105,15 @@ def _stack_running(session: _Session, target: str) -> str | None:
     names = [n for n in names if n != ini_lib.MANAGER]
     states: dict[str, str] = {}
 
-    def probe(c: Any) -> int:
+    def probe(c: _Cos) -> int:
         snap = c.herdr.snapshot() if c.herdr.available() else None
         states.update({n: c.state(ini, ini.parts[n], snap)[0] for n in names})
         return 0
 
-    session.cos(probe)
+    try:
+        session.cos(probe)
+    except import_module("herdr").HerdrError as exc:
+        raise RuntimeError(f"Herdr: {exc}") from None
     if any(state != "running" for state in states.values()):
         return None
     return f"{target}'s parts run: {', '.join(names) or 'none declared'}."
@@ -132,30 +141,41 @@ def _target(session: _Session, when: str, target: str) -> str:
     return session.mine(target)
 
 
+def _register(session: _Session, when: str, target: str, minutes: int, note: str) -> str:
+    """Add one wait; ValueError for what can't be waited on."""
+    if when not in WHEN:
+        raise ValueError(f"when: one of {', '.join(WHEN)}")
+    if not session.me:
+        raise ValueError("this isn't a Herdr terminal: the hub has nowhere to deliver the message")
+    if isinstance(minutes, bool) or not isinstance(minutes, int) or not 1 <= minutes <= callbacks.MAX_MINUTES:
+        raise ValueError(f"minutes: 1 to {callbacks.MAX_MINUTES}")
+    wait = session.waits.add(
+        when, _target(session, when, target.strip()), " ".join(note.split()), now=session.now(), minutes=minutes
+    )
+    return (
+        f"waiting ({wait.ident}): {when} {wait.target}. The hub sends you a message when it holds, "
+        f"or in {minutes} min if it never does. End your turn; don't poll."
+    )
+
+
 def notify_when(
-    session: _Session, when: str = "", target: str = "", minutes: int = callbacks.MINUTES, note: str = "",
+    session: _Session,
+    when: str = "",
+    target: str = "",
+    minutes: int = callbacks.MINUTES,
+    note: str = "",
     cancel: str = "",
 ) -> str:
     """Register, cancel or list this session's waits."""
-    now = session.now()
     try:
         if cancel:
             gone = session.waits.cancel(cancel)
             return f"cancelled {gone.ident} ({gone.when} {gone.target})"
         if not when:
-            return "\n".join(session.waits.listing(now)) or "no open waits"
-        if when not in WHEN:
-            raise ValueError(f"when: one of {', '.join(WHEN)}")
-        if not session.me:
-            raise ValueError("this isn't a Herdr terminal: the hub has nowhere to deliver the message")
-        if isinstance(minutes, bool) or not isinstance(minutes, int) or not 1 <= minutes <= callbacks.MAX_MINUTES:
-            raise ValueError(f"minutes: 1 to {callbacks.MAX_MINUTES}")
-        wait = session.waits.add(when, _target(session, when, target.strip()), " ".join(note.split()),
-                                 now=now, minutes=minutes)
+            return "\n".join(session.waits.listing(session.now())) or "no open waits"
+        return _register(session, when, target, minutes, note)
     except ValueError as exc:
         raise _refused(str(exc)) from None
-    return (f"waiting ({wait.ident}): {when} {wait.target}. The hub sends you a message when it holds, "
-            f"or in {minutes} min if it never does. End your turn; don't poll.")
 
 
 def deliver(session: _Session, title: str, body: str) -> None:
@@ -173,6 +193,22 @@ def run_pass(session: _Session, live: dict[str, callbacks.Check] | None = None) 
     return len(messages)
 
 
+def _one_pass(session: _Session) -> None:
+    """A pass that fails (the spool unwritable, a check's bug) is reported; the next one runs anyway."""
+    try:
+        run_pass(session)
+    except (OSError, RuntimeError, ValueError, KeyError) as exc:
+        sys.stderr.write(f"cos-mcp: waits: {type(exc).__name__}: {exc}\n")
+
+
+def watch(session: _Session, stop: threading.Event, poll: float) -> None:
+    """The managers' waits, checked beside the hub's tool calls until it stops; never by the agent."""
+    if not session.manages:
+        return
+    while not stop.wait(poll):
+        _one_pass(session)
+
+
 def specs(session: _Session) -> dict[str, ToolSpec]:
     """Offer `notify_when` to the manager and initiative managers."""
     if not session.manages:
@@ -182,13 +218,24 @@ def specs(session: _Session) -> dict[str, ToolSpec]:
         "properties": {
             "when": {"type": "string", "enum": list(WHEN)},
             "target": {"type": "string", "description": "owner/repo#12 or a PR URL, an agent id, or an initiative"},
-            "minutes": {"type": "integer", "minimum": 1, "maximum": callbacks.MAX_MINUTES,
-                        "default": callbacks.MINUTES, "description": "give up after this long"},
+            "minutes": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": callbacks.MAX_MINUTES,
+                "default": callbacks.MINUTES,
+                "description": "give up after this long",
+            },
             "note": {"type": "string", "description": "what to do then: it comes back in the message"},
             "cancel": {"type": "string", "description": "a wait's id, to drop it"},
         },
         "required": [],
         "additionalProperties": False,
     }
-    return {"notify_when": {"name": "notify_when", "description": DESCRIPTION, "inputSchema": schema,
-                            "handler": partial(notify_when, session)}}
+    return {
+        "notify_when": {
+            "name": "notify_when",
+            "description": DESCRIPTION,
+            "inputSchema": schema,
+            "handler": partial(notify_when, session),
+        }
+    }
