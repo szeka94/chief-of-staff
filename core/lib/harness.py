@@ -197,6 +197,34 @@ def _command_start(argv: list[str]) -> int:
     return index if index > 1 else 0
 
 
+def moved(asked: str, folder: Path, role: str) -> str:
+    """Why pi may not start here: the launcher left the folder the agent was opened in; "" when it may.
+
+    A worker's "own folder" rules follow the folder it starts in. An initiative manager's don't.
+    """
+    if not asked or role == "initiative-manager" or Path(asked).resolve() == folder.resolve():
+        return ""
+    return (f"the launcher moved this agent from {asked} to {folder}, and its folder rules would follow: not started. "
+            f"Keep the launcher in the folder it is given, or open the agent in {folder} if that is where it belongs")
+
+
+def stay(asked: str, folder: Path, role: str) -> None:
+    """Refuse a start that `moved` has a reason against."""
+    if why := moved(asked, folder, role):
+        raise ValueError(why)
+
+
+def note_start(record: Path, since: float) -> dict[str, str]:
+    """What pi's stand-in noted as it started in a terminal, if that was after `since`: folder, and error."""
+    try:
+        if record.stat().st_mtime < since:
+            return {}
+        data = json.loads(record.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {key: value for key, value in data.items() if key in ("folder", "error") and isinstance(value, str)}
+
+
 def wrapped(argv: list[str]) -> bool:
     """Whether cos is starting this argv through its pi wrapper."""
     start = _command_start(argv)

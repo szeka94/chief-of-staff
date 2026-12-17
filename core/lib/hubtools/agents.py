@@ -99,7 +99,18 @@ class Agents(HubBase):
             ini, part, snap, harness_lib.wrap(c.part_argv(ini, part), choice, ini.name)) else 1)
         after = self.herdr.snapshot()
         live = after.live_terminals(after.tab(ini.space, tab))
-        return out + (f"\nits id: {live[0]['terminal']}" if live else "")
+        if not live:
+            return out
+        address = live[0]["terminal"]
+        return f"{out}\nits id: {address}{self._real_folder(after.live[address], part.folder, choice.name)}"
+
+    @staticmethod
+    def _real_folder(live: dict, asked: Path, harness: str) -> str:
+        """Where a Claude Code agent runs when its launcher moved it; a pi agent never starts there."""
+        folder = live.get("cwd") or ""
+        if harness == "pi" or not folder or Path(folder).resolve() == asked.resolve():
+            return ""
+        return f"\nits folder: {folder}, not {asked}: the launcher moved it"
 
     def _record_home(self) -> Path:
         if self.manager_home is None:

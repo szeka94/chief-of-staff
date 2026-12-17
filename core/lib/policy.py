@@ -14,7 +14,7 @@ import shlex
 import tempfile
 import uuid
 from collections import Counter
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
@@ -22,7 +22,9 @@ from typing import NamedTuple, Optional
 
 import attention
 import initiative
+import policy_git
 import policy_limits
+import policy_paths
 from hub import SERVER
 from shell_split import PLAIN, SHELL_READS, Part, split
 from shell_split import unwrapped as _unwrapped
@@ -45,7 +47,8 @@ OWNER_GRANT_MINUTES = 10
 RECORD_ID = re.compile(r"[dr]-[0-9a-f]{32}")
 MCP_RULE = re.compile(r"mcp__[A-Za-z0-9_*-]+__[A-Za-z0-9_*-]+")
 # An initiative's own additions to the never-list (its policy file; defaults.json covers them all).
-PROTECTED = {"protected_branches": policy_limits.valid_branch, "protected_endpoints": policy_limits.valid_endpoint}
+PROTECTED = {"protected_branches": policy_limits.valid_branch, "protected_endpoints": policy_limits.valid_endpoint,
+             "protected_paths": policy_paths.valid_path}
 NO_LIMITS = policy_limits.Limits()
 SECRET_CLI = {"op", "bw", "bws", "infisical", "doppler", "vault", "gopass", "pass", "secret.py"}
 MERGE = "Bash(gh pr merge *)"
@@ -105,7 +108,7 @@ def _validate(data: dict) -> dict:
             lists = [value]
         elif key in PROTECTED:
             if not isinstance(value, list) or not all(map(PROTECTED[key], value)):
-                raise ValueError(f"{key} must list plain branch names or host:port addresses")
+                raise ValueError(f"{key} must list plain branch names, host:port addresses or full paths")
             continue
         elif key == "grants":
             if not isinstance(value, list):
@@ -172,7 +175,11 @@ def _limits(local: dict, defaults: dict) -> policy_limits.Limits:
 
 def mcp_reach(path: Path) -> dict:
     """Per server in an MCP config, its address or command line: what a call to it goes to."""
-    servers = _object(path, {}).get("mcpServers", {})
+    return reach_of(_object(path, {}).get("mcpServers", {}))
+
+
+def reach_of(servers: Mapping) -> dict:
+    """The same for the servers themselves."""
     return {name: " ".join(policy_limits.strings({k: v for k, v in entry.items() if k in ("url", "command", "args")}))
             for name, entry in servers.items() if isinstance(entry, dict)}
 
@@ -356,7 +363,18 @@ def _shell_part(command, words, cwd: Path, user_home: Path, notes: Path = None) 
     directory = _git_directory(command, words, cwd, notes)
     if directory is not None:
         paths += tuple(p for word in words[4:] for p in _targets(word, directory, user_home))
-    return Part(command, words, paths)
+    return Part(command, words, paths, cwd)
+
+
+def _shell_parts(command: str, cwd: Path, user_home: Path, notes: Path) -> Iterator[Part]:
+    folder = cwd
+    for text, words in split(command):
+        part = _shell_part(text, words, cwd, user_home, notes)
+        if folder != cwd:  # The `cd` before it may also have failed: look from both folders.
+            moved = _shell_part(text, words, folder, user_home)
+            part = part._replace(paths=part.paths + moved.paths, folder=folder)
+        yield part
+        folder = policy_paths.after_cd(words, folder, user_home)
 
 
 def _call_parts(tool: Tool, args: dict, cwd: Path, user_home: Path, notes: Path = None) -> list:
@@ -364,7 +382,7 @@ def _call_parts(tool: Tool, args: dict, cwd: Path, user_home: Path, notes: Path 
         command = args.get("command")
         if not isinstance(command, str):
             raise ValueError(PLAIN)
-        return [_shell_part(part, words, cwd, user_home, notes) for part, words in split(command)]
+        return list(_shell_parts(command, cwd, user_home, notes))
     if tool.name in READS + WRITES:
         path = args.get("path", args.get("file_path", "." if tool.name in READS[1:] else None))
         if not isinstance(path, str) or not path or "\x00" in path or path.startswith("~") and not path.startswith("~/"):
@@ -417,7 +435,7 @@ def _matches(rule: str, tool: Tool, part: Part, cwd: Path, user_home: Path, kind
     if name != tool.name:
         return False
     if name == "Bash":
-        named = kind != "allow" or policy_limits.covers(pattern or "", part.words, cwd)
+        named = kind != "allow" or policy_git.covers(pattern or "", part.words, cwd, part.folder)
         return named and any(attention.bash_matches(pattern or "*", form) for form in _bash_forms(part.command, kind))
     if pattern is None:
         return True
@@ -561,10 +579,13 @@ def check(home: Path, name: str, role: str, call: dict, *, cwd: Path, user_home:
     limits = policy_limits.with_default_branches(
         _limits(_local(home, name), _defaults(home)), parts, cwd)
     endpoint = policy_limits.endpoint_of(tool.server, args, parts, limits.endpoints, (reach or {}).get(tool.server, ""))
+    folder = policy_paths.over(tool.name, args, parts, limits.paths, cwd=cwd, home=user_home)
+    fenced = (f"only the owner can allow a call to {endpoint}, a protected address" if endpoint else
+              f"only the owner can allow anything that reaches {folder}, a protected folder" if folder else "")
     for part in parts:
         rule, reason = _refused(tool, part, launchers, (home, ini.notes, cwd, ini.folder, *ini.repos), limits)
-        if endpoint and not rule:
-            rule, reason = "never-list", f"only the owner can allow a call to {endpoint}, a protected address"
+        if fenced and not rule:
+            rule, reason = "never-list", fenced
         if rule:
             if _use_owner_grant(*owner):
                 return _result("allow", rule, "one-call grant from the owner")
@@ -814,7 +835,8 @@ def _mcp_family(method: str) -> str:
 def _check_grant(rule: str, cwd: Path, user_home: Path, launchers: set,
                  limits: policy_limits.Limits = NO_LIMITS) -> None:
     tool, pattern = _rule(rule)
-    if pattern and policy_limits.endpoint_in([pattern], limits.endpoints):
+    if pattern and (policy_limits.endpoint_in([pattern], limits.endpoints) or
+                    policy_paths.named(pattern, limits.paths, cwd, user_home)):
         raise ValueError("cannot grant a never-list rule")
     if tool == "Bash" and pattern:
         # Check what the rule names explicitly. A broad rule never overrides a runtime denial.
@@ -898,23 +920,37 @@ def delegate(home: Path, name: str, rule: str, *, why: str, user_home: Path, now
     return {"im_may_grant": rules}
 
 
-def protect(home: Path, name: str, *, branches: Sequence[str] = (), endpoints: Sequence[str] = (), why: str,
-            now: dt.datetime | None = None) -> dict:
-    """Put branches and addresses on an initiative's never-list. Taking one off is the owner's, by hand."""
-    if not why.strip() or not (branches or endpoints):
-        raise ValueError("protect needs a branch or an endpoint, and a reason")
+def own_rules(home: Path, name: str = "") -> dict:
+    """An initiative's policy file as it is; with no name, the one for every initiative."""
+    return _local(home, name) if name else _defaults(home)
+
+
+@contextmanager
+def changing(home: Path, name: str, now: dt.datetime) -> Iterator[tuple[dict, list]]:
+    """The initiative's policy to change in place, with the log entries to add; written when it ends well."""
     path = _path(home, name)
-    initiative.load(home, name)
     with _lock(path.parent):
-        data, entries = _local(home, name), []
-        for key, values in zip(PROTECTED, (branches, endpoints)):
+        data = _local(home, name)
+        entries: list[tuple[str, str, str, str, str]] = []
+        yield data, entries
+        if entries:
+            _write(path, data, entries, now)
+
+
+def protect(home: Path, name: str, limits: policy_limits.Limits, *, why: str,
+            now: dt.datetime | None = None) -> dict:
+    """Put branches, addresses and folders on an initiative's never-list. Taking one off is the owner's, by hand."""
+    if not why.strip() or not any(limits):
+        raise ValueError("protect needs a branch, an endpoint or a path, and a reason")
+    ini = initiative.load(home, name)
+    limits = limits._replace(paths=tuple(policy_paths.usable(p, (home, ini.folder, ini.notes)) for p in limits.paths))
+    with changing(home, name, _now(now)) as (data, entries):
+        for key, values in zip(PROTECTED, limits):
             for value in values:
                 if value not in data.get(key, []):
                     data.setdefault(key, []).append(value)
                     entries.append(("protect", "manager", value, why, ""))
-        if entries:
-            _write(path, data, entries, _now(now))
-        return {key: data.get(key, []) for key in PROTECTED}
+    return {key: data.get(key, []) for key in PROTECTED}
 
 
 def record(root: Path, folder: str, id: str):

@@ -246,11 +246,13 @@ def main() -> int:
     if not re.fullmatch(r"[A-Za-z0-9_-]+", terminal):
         print("cos-harness: pi needs a Herdr terminal id (HC_TERMINAL_ID)", file=sys.stderr)
         return 2
-    log = {"received": argv, "ran": [], "dropped": []}
+    asked = env.pop("COS_START_FOLDER", "")
+    log = {"received": argv, "ran": [], "dropped": [], "folder": str(Path.cwd())}
     try:
         run = instance.hub_dir() / "harness"
         run.mkdir(parents=True, exist_ok=True)
         try:
+            harness.stay(asked, Path.cwd(), env.get("COS_ROLE", ""))
             log["ran"] = translate(argv, env, Path.cwd(), Path.home(), run, terminal, log)
         except (OSError, ValueError) as exc:
             log["error"] = str(exc)

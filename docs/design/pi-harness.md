@@ -159,6 +159,13 @@ starts pi with the equivalent:
 | `--chrome`, `--dangerously-load-development-channels…`, `--teleport`, `--from-pr`, `--fork-session` | Dropped, with one line on stderr naming each. |
 | anything else | **Refused:** exit 2, naming the argument. A guess here would start an agent that is wrong in a way nobody sees. |
 
+It refuses to start a worker in another folder than the one the tab was opened in. A worker's "own folder"
+rules follow the folder it starts in, so a launcher that moves to the workspace root would open all of it.
+The wrapper passes the folder on (`COS_START_FOLDER`), the stand-in compares, and the opener gets both
+folders; the first message never reaches a model. An initiative manager's rules don't follow its start
+folder, so it isn't held to this. A launcher that clears the environment drops the variable and with it
+the check.
+
 It always adds:
 
 - `--no-extensions -e <adapter> -e <core>/core/pi/cos-bridge.ts -e <core>/core/pi/cos-gate.ts`: the
@@ -336,6 +343,12 @@ a rule that has that word itself: `Bash(git *)` or plain `Bash` doesn't cover th
 `Bash(git stash *)` does. The same holds for git with its own settings (`git -c alias.x='!…'` runs
 any command). The default rules name the git verbs an agent works with and none of these.
 
+**Nor reaching outside the agent's folder through git.** `Read(./**)` keeps an agent in its folder, but
+`git diff --no-index`, `git blame --contents`, `git commit -F` and their like read any file, `--output`
+writes one, and `git grep -O<program>` or `git fetch --upload-pack=<program>` runs one
+(`core/lib/policy_git.py` has the list). With a file inside the folder they stay covered; outside it,
+or for an option that runs a program, the rule must have that word itself.
+
 A compound shell command is split, and every part must be allowed. A command that can't be split
 safely (a subshell, backticks, `$(…)`, `eval`) is denied with "write it as plain commands".
 
@@ -350,22 +363,35 @@ an Attention click for one call, or by editing the list:
 - a call to one of the initiative's `protected_endpoints`: a shell command that names it, an MCP
   tool given its URL, any tool of an MCP server that lives there, and writing it into an MCP or
   agent config;
+- one of the initiative's `protected_paths`, for every tool and role: a file tool, a shell command or an
+  MCP tool that names it, and a search or a recursive command over a folder above it (`rg x ..`);
 - a browser: every browser tool (chrome-devtools, playwright, …), also one behind a gateway, and
   starting one from the shell. It runs outside any sandbox and opens `file://` and local addresses;
 - a production deploy, and a production server's writing MCP tools;
 - a merge (`gh pr merge`), which is `ask`: the owner each time;
 - writing to `policies/`, `core/pi/`, `core/harness/` or the launchers.
 
-**An initiative's own limits** are two lists in its policy file (or in `defaults.json`, for all):
+**An initiative's own limits** are three lists in its policy file (or in `defaults.json`, for all):
 
 ```json
 "protected_branches": ["development", "staging"],
-"protected_endpoints": ["localhost:7865"]
+"protected_endpoints": ["localhost:7865"],
+"protected_paths": ["/srv/shop/dumps"]
 ```
 
 `python3 core/bin/policy.py protect shop --branch development --endpoint localhost:7865 --why "…"`
 adds to them; nothing but the owner's own edit takes one off. An endpoint on `localhost` or
-`127.0.0.1` covers every name this machine has for itself.
+`127.0.0.1` covers every name this machine has for itself. A path is a full one (`--path`), and holds
+wherever the agent starts. A folder that is in git is also in every worktree, at another path: keep
+data out of git rather than protect it there.
+
+**Deny rules** are for the rest: `policy.py deny shop --role agent --rule 'Bash(npm publish *)' --why "…"`
+adds one, `--remove` takes it out, and `policy.py deny shop` lists them. A deny rule wins over every
+allow rule and grant of that role.
+
+**`explain` answers as a session would.** Asked from outside the initiative's folder, it takes that folder
+as the agent's (`--folder` for a worktree), and the hub and the servers in its `.mcp.json` as its servers.
+The answer names the folder it used. It doesn't see a server that only the launcher adds.
 
 **This only stops mistakes.** The gate reads what a command says, so an agent that may run code
 (`python`, `npx`, a test suite) can push, or call a local port, without saying so. What holds is on

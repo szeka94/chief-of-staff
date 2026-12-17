@@ -94,6 +94,14 @@ def not_running(label: str, part: Part, *, pi: bool) -> str:
             f"after {TAB_TIMEOUT} s (look at the tab){views_not_built}")
 
 
+def program_runs(snap: Snapshot, tab: dict | None, *, pi: bool) -> bool:
+    """Whether a tab's program is up; for pi, the agent itself and not only its launcher."""
+    if not snap.is_live(tab):
+        return False
+    return not pi or any(snap.live[t["terminal"]].get("agent") == harness.AGENT_NAMES["pi"]
+                         for t in snap.live_terminals(tab))
+
+
 class Cos:
     detached = False    # this process is the copy a restart from inside its own tab handed off to (--detached)
 
@@ -362,9 +370,9 @@ class Cos:
         spec = {"name": part.tab, "folder": str(part.folder), "focus": False}
         spec["argv"] = self.place.argv(argv or self.argv(ini, part), home)
         pi = harness.wrapped(spec["argv"])
-        task = part.first_message() if task is None else task
-        if task:
+        if task := (part.first_message() if task is None else task):
             spec["task"] = task
+        since = time.time() - 1  # a file's time can be a tick behind the clock
         space = snap.space(ini.space)
         if space is None and ini.space_by:
             space = self.space_from_maker(ini, label)
@@ -383,10 +391,10 @@ class Cos:
         while True:
             snap = self.herdr.snapshot()
             tab = snap.tab(ini.space, part.tab)
-            if snap.is_live(tab):
-                if not pi or any(snap.live[t["terminal"]].get("agent") == harness.AGENT_NAMES["pi"]
-                                 for t in snap.live_terminals(tab)):
-                    break
+            if "error" in (noted := self.noted_start(tab, since) if pi else {}):
+                return self.pi_refused(label, tab, noted["error"])
+            if program_runs(snap, tab, pi=pi):
+                break
             if self.clock() >= deadline:
                 self.say(not_running(label, part, pi=pi))
                 return False
@@ -398,10 +406,23 @@ class Cos:
                 self.say(f"{label}: tab {part.tab} asks whether to trust {part.folder}: the owner answers that")
         if part.name == ini_lib.MANAGER and space is not None:
             self.keep_first(ini, tab["id"], label)
-        self.say(f"{label}: running (tab {part.tab})")
+        self.say(f"{label}: running (tab {part.tab})" + (f" in {noted['folder']}" if "folder" in noted else ""))
         if part.name == ini_lib.MANAGER:
             self.build_views(label)
         return True
+
+    def pi_refused(self, label: str, tab: dict, why: str) -> bool:
+        """Say why pi's stand-in did not start it, and close the tab: its name is free to try again."""
+        self.say(f"{label}: pi did not start: {why}")
+        self.herdr.do("tab.close", {"id": tab["id"], "confirmed": True})
+        return False
+
+    def noted_start(self, tab: dict | None, since: float) -> dict[str, str]:
+        """The folder pi started in, or why it did not, as its stand-in noted it in this tab."""
+        folder = instance.hub_dir(self.place) / "harness"
+        notes = (harness.note_start(folder / f"{term['terminal']}.json", since)
+                 for term in (tab or {}).get("terminals", []))
+        return next(filter(None, notes), {})
 
     def build_views(self, label: str) -> None:
         """Every space's view in Herdr's views layout, once its manager's tab runs (docs/design/views.md).

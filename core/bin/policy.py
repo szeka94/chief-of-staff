@@ -9,6 +9,7 @@ import json
 import os
 import sys
 from collections.abc import Callable, Mapping
+from datetime import datetime
 from functools import partial
 from pathlib import Path
 
@@ -16,8 +17,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 import attention  # noqa: E402
 import hub  # noqa: E402
+import initiative
 import instance  # noqa: E402
 import policy  # noqa: E402
+import policy_deny
+from policy_limits import Limits
 from specialists import class_policy
 
 
@@ -96,8 +100,34 @@ def _check_or_explain(manager: Path, home: instance.Instance | None, args: argpa
         "tool": "bash", "input": {"command": args.call}}
     role = args.role or ("initiative-manager" if home and home.kind == "initiative" else "agent")
     name, source = _session_source(manager, role, args.initiative or (home.initiative if home else ""), os.environ)
-    return policy.explain(manager, name, role, call, cwd=Path.cwd(), user_home=Path.home(),
-                          servers=servers, reach=reach, agent=terminal, rule_source=source)
+    if role != policy.SPECIALIST:
+        ini = initiative.load(manager, name)
+        folder, reach = _as_live(ini, args.folder, reach)
+        servers = tuple(reach)
+    else:
+        folder = args.folder or Path.cwd()
+    result = policy.explain(manager, name, role, call, cwd=folder, user_home=Path.home(),
+                            servers=(*servers, *({hub.SERVER} - set(servers))), reach=reach, agent=terminal,
+                            rule_source=source)
+    return {**result, "folder": str(folder)}
+
+
+def _as_live(ini: initiative.Initiative, folder: Path | None, reach: Mapping[str, str]) -> tuple[Path, dict[str, str]]:
+    """Where a session of this initiative would start, and the MCP servers it would have.
+
+    Asked from anywhere else (the manager's home, say), that is the initiative's folder, not this one.
+    """
+    here = Path.cwd()
+    if folder is None:
+        roots = hub.Folders({ini.name: [ini.folder, *ini.repos, ini.notes]})
+        folder = here if roots.initiative([str(here)]) else ini.folder
+    folder = folder.expanduser().resolve()
+    if not folder.is_dir():
+        raise ValueError(f"{folder} is not a folder")
+    found = {hub.SERVER: "", **policy.reach_of(ini.mcp)}
+    for path in (ini.folder / ".mcp.json", folder / ".mcp.json"):
+        found.update(policy.mcp_reach(path))
+    return folder, {**found, **reach}
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -119,18 +149,28 @@ def _parser() -> argparse.ArgumentParser:
             change.add_argument("--until", default="", help="expiry as an ISO 8601 time")
             change.add_argument("--restart", action="store_true", help="resume the agent after a change to its start")
             change.add_argument("--im-may-grant", action="store_true", help="delegate this rule instead of allowing it")
-    protect = commands.add_parser("protect", help="put branches or addresses on an initiative's never-list")
+    protect = commands.add_parser("protect", help="put branches, addresses or folders on an initiative's never-list")
     protect.add_argument("initiative")
     protect.add_argument("--branch", action="append", default=[], help="a branch agents never push to or delete")
     protect.add_argument("--endpoint", action="append", default=[], metavar="HOST:PORT",
                          help="an address agents never call (localhost covers every loopback name)")
+    protect.add_argument("--path", action="append", default=[],
+                         help="a folder or file agents never touch, wherever they start, nor search from above")
     protect.add_argument("--why", required=True)
+    deny = commands.add_parser("deny", help="add deny rules for a role; with only the initiative, list them")
+    deny.add_argument("initiative")
+    deny.add_argument("--role", action="append", choices=policy_deny.ROLES, default=[])
+    deny.add_argument("--rule", action="append", default=[])
+    deny.add_argument("--why", default="")
+    deny.add_argument("--remove", action="store_true", help="take these rules out instead")
     commands.add_parser("show").add_argument("initiative")
     commands.add_parser("expire").add_argument("initiative", nargs="?", default="")
     explain = commands.add_parser("explain", help="say what a call does and which rule decides it")
     explain.add_argument("call", help="a shell command or JSON {tool, input}")
     explain.add_argument("--initiative", default=os.environ.get("COS_INITIATIVE", ""))
     explain.add_argument("--role", choices=policy.ROLES, default=os.environ.get("COS_ROLE"))
+    explain.add_argument("--folder", type=Path, help="where the agent runs (default: here, when that is the "
+                         "initiative's or a worktree of it, else the initiative's folder)")
     seed = commands.add_parser("seed", help="propose rules from Claude Code history; write only with --write")
     seed.add_argument("initiative")
     seed.add_argument("--days", type=int, default=14)
@@ -167,6 +207,14 @@ def _grant(manager: Path, args: argparse.Namespace) -> dict:
     return result
 
 
+def _deny(manager: Path, args: argparse.Namespace) -> dict:
+    if not (args.role or args.rule or args.why or args.remove):
+        return policy_deny.listed(manager, args.initiative)
+    rules = dict.fromkeys(args.role, args.rule)
+    now = datetime.now().astimezone()
+    return policy_deny.change(manager, args.initiative, rules, why=args.why, now=now, remove=args.remove)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run one policy command."""
     args = _parser().parse_args(argv)
@@ -181,8 +229,10 @@ def main(argv: list[str] | None = None) -> int:
             result = {"revoked": policy.revoke(manager, args.initiative, args.role, args.allow,
                                                why=args.why, agent=args.agent)}
         elif args.command == "protect":
-            result = policy.protect(manager, args.initiative, branches=args.branch, endpoints=args.endpoint,
-                                    why=args.why)
+            limits = Limits(tuple(args.branch), tuple(args.endpoint), tuple(args.path))
+            result = policy.protect(manager, args.initiative, limits, why=args.why)
+        elif args.command == "deny":
+            result = _deny(manager, args)
         elif args.command == "show":
             result = policy.show(manager, args.initiative)
         elif args.command == "expire":

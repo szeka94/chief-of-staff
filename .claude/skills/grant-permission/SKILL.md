@@ -29,7 +29,12 @@ standing rule. The source expires old grants and logs what it removed.
 - Delegate: `python3 core/bin/policy.py grant shop --role initiative-manager --im-may-grant --allow 'Bash(pnpm test *)' --why 'Routine checks'`.
 - Protect a branch that deploys or a local port with no login, for every agent of an initiative:
   `python3 core/bin/policy.py protect shop --branch staging --endpoint localhost:7865 --why 'staging deploys'`.
-  No grant opens either, and only the owner takes one off.
+  A folder with private data the same way: `--path /srv/shop/dumps`. It holds for every tool, wherever
+  the agent starts. No grant opens these, and only the owner takes one off.
+- Deny a call for one role: `python3 core/bin/policy.py deny shop --role agent --rule 'Bash(npm publish *)' --why 'By hand'`
+  (`--remove` takes it out; `deny shop` alone lists them). Never edit the file by hand.
+- Not sure what a rule does? `python3 core/bin/policy.py explain --initiative shop --role agent '<call>'` answers as
+  an agent in the initiative's folder would get it; add `--folder <worktree>` for one in a worktree.
 - Git that loses work (`git stash`, `git clean`, `git reset --hard`, `git checkout -- .`) needs a rule
   that names it. Grant it `once`, if at all.
 - Restart only when what the session starts with changed (a model, an MCP server or an extension).

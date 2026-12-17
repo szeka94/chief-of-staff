@@ -279,17 +279,29 @@ class LimitsTest(unittest.TestCase):
 
     def test_protect_adds_to_the_file_the_log_and_the_grants_it_refuses(self) -> None:
         self.rules()
-        done = policy.protect(self.home, "shop", branches=["live"], endpoints=["localhost:7865"], why="deploys")
-        self.assertEqual(done, {"protected_branches": ["live"], "protected_endpoints": ["localhost:7865"]})
-        policy.protect(self.home, "shop", branches=["live"], why="again")
-        self.assertEqual((self.home / "policies" / "log.md").read_text(encoding="utf-8").count("protect"), 2)
+        limits = policy_limits.Limits(("live",), ("localhost:7865",), (str(self.folder / "dumps"),))
+        (self.folder / "dumps").mkdir()
+        done = policy.protect(self.home, "shop", limits, why="deploys")
+        self.assertEqual(done, dict(zip(policy.PROTECTED, map(list, limits))))
+        policy.protect(self.home, "shop", limits, why="again")
+        self.assertEqual((self.home / "policies" / "log.md").read_text(encoding="utf-8").count("protect ·"), 3)
         self.assertEqual(policy.show(self.home, "shop")["protected_branches"], ["live"])
-        for rule in ("Bash(git push origin live)", "Bash(curl localhost:7865/*)", "mcp__gate__browser_navigate"):
+        for rule in (
+            "Bash(git push origin live)",
+            "Bash(curl localhost:7865/*)",
+            "mcp__gate__browser_navigate",
+            f"Read(/{self.folder}/dumps/**)",
+            "Read(./dumps/**)",
+            "Bash(cat dumps/*)",
+        ):
             with self.subTest(rule=rule), self.assertRaisesRegex(ValueError, "never-list"):
                 policy.grant(self.home, "shop", "agent", rule, why="x", user_home=self.home.parent)
-        for bad in ({"branches": ["refs/heads/live"]}, {"branches": ["li*"]}, {"endpoints": ["localhost"]}):
-            with self.subTest(bad=bad), self.assertRaises(ValueError):
-                policy.protect(self.home, "shop", why="x", **bad)
+        bad = [{"branches": ["refs/heads/live"]}, {"branches": ["li*"]}, {"endpoints": ["localhost"]}, {}]
+        folders = ("dumps", "/no/such/folder", "/", str(self.folder), str(self.home.parent))
+        bad += [{"paths": [path]} for path in folders]
+        for limits in bad:
+            with self.subTest(bad=limits), self.assertRaises(ValueError):
+                policy.protect(self.home, "shop", policy_limits.Limits(**limits), why="x")
 
     def test_the_command_line_protects_and_explains(self) -> None:
         self.rules("mcp__gate__*")

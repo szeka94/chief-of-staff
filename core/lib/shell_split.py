@@ -33,11 +33,12 @@ SHELL_READS = {"cat", "head", "tail", "wc", "ls", "stat", "grep", "rg", "file"}
 
 
 class Part(NamedTuple):
-    """One plain command: as written, as words, and the paths its operands may name."""
+    """One plain command: as written, as words, the paths its operands may name, and where it runs."""
 
     command: str = ""
     words: tuple[str, ...] = ()
     paths: tuple[Path, ...] = ()
+    folder: Path | None = None  # after the `cd`s before it; None: where the agent is
 
 
 def split(command: str) -> list[tuple[str, list[str]]]:
