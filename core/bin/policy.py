@@ -73,18 +73,19 @@ def _grant_source(manager: Path, args: argparse.Namespace) -> Callable[[], class
 def _check_or_explain(manager: Path, home: instance.Instance | None, args: argparse.Namespace) -> dict:
     terminal = os.environ.get("HC_TERMINAL_ID", "")
     run = args.hub or instance.hub_dir()
-    servers = ()
+    servers, reach = (), {}
     if terminal:
         if not policy.NAME.fullmatch(terminal):
             raise ValueError("invalid Herdr terminal id")
-        servers = policy.mcp_servers(run / "harness" / f"{terminal}.mcp.json")
+        config = run / "harness" / f"{terminal}.mcp.json"
+        servers, reach = policy.mcp_servers(config), policy.mcp_reach(config)
     if args.command == "check":
         name, role = os.environ.get("COS_INITIATIVE", ""), os.environ.get("COS_ROLE", "")
         name, source = _session_source(manager, role, name, os.environ)
         call, cwd, user_home = json.load(sys.stdin), Path.cwd(), Path.home()
         session = hub.read_session(run, terminal)
         result = policy.check(manager, name, role, call, cwd=cwd, user_home=user_home, servers=servers,
-                              agent=terminal, session=session, panel_token_path=attention.token_path(),
+                              reach=reach, agent=terminal, session=session, panel_token_path=attention.token_path(),
                               rule_source=source)
         result = {**result, "call": policy.shown(call, servers)}
         if result["decision"] == "deny":
@@ -96,7 +97,7 @@ def _check_or_explain(manager: Path, home: instance.Instance | None, args: argpa
     role = args.role or ("initiative-manager" if home and home.kind == "initiative" else "agent")
     name, source = _session_source(manager, role, args.initiative or (home.initiative if home else ""), os.environ)
     return policy.explain(manager, name, role, call, cwd=Path.cwd(), user_home=Path.home(),
-                          servers=servers, agent=terminal, rule_source=source)
+                          servers=servers, reach=reach, agent=terminal, rule_source=source)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -118,6 +119,12 @@ def _parser() -> argparse.ArgumentParser:
             change.add_argument("--until", default="", help="expiry as an ISO 8601 time")
             change.add_argument("--restart", action="store_true", help="resume the agent after a change to its start")
             change.add_argument("--im-may-grant", action="store_true", help="delegate this rule instead of allowing it")
+    protect = commands.add_parser("protect", help="put branches or addresses on an initiative's never-list")
+    protect.add_argument("initiative")
+    protect.add_argument("--branch", action="append", default=[], help="a branch agents never push to or delete")
+    protect.add_argument("--endpoint", action="append", default=[], metavar="HOST:PORT",
+                         help="an address agents never call (localhost covers every loopback name)")
+    protect.add_argument("--why", required=True)
     commands.add_parser("show").add_argument("initiative")
     commands.add_parser("expire").add_argument("initiative", nargs="?", default="")
     explain = commands.add_parser("explain", help="say what a call does and which rule decides it")
@@ -173,6 +180,9 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "revoke":
             result = {"revoked": policy.revoke(manager, args.initiative, args.role, args.allow,
                                                why=args.why, agent=args.agent)}
+        elif args.command == "protect":
+            result = policy.protect(manager, args.initiative, branches=args.branch, endpoints=args.endpoint,
+                                    why=args.why)
         elif args.command == "show":
             result = policy.show(manager, args.initiative)
         elif args.command == "expire":

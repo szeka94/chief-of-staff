@@ -4857,5 +4857,5 @@
   }
  ],
  "FORK_LOCAL": "^(mission\\.md|state\\.md|journal\\.md|TODO\\.md|IDEAS\\.md|manager\\.toml|\\.claude/settings\\.json|(initiatives|reports|archive|briefings|sources|dispatchers|asks|attention|inbox|overrides|policies|\\.signals)/)",
- "policy_defaults_sha256": "42fa959512ea04bf700ff84ee446b0dd98181327f84701fc3f33b010d09aa631"
+ "policy_defaults_sha256": "a0ade0b24e7a5b5bd9730d22bc5c58e8df249cf9fcc8f12febc5325d6acf9704"
 }
