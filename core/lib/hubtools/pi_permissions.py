@@ -12,6 +12,7 @@ import attention
 import hub
 import instance
 import policy
+import policy_requests
 from hub import INITIATIVE_MANAGER, MANAGER, Agent, Directory
 
 from .base import S, HubBase, Refused, _schema, _specs
@@ -20,6 +21,7 @@ from .catalog import ToolSpec
 
 PERMISSION_SCOPES = {"type": "string", "enum": list(policy.SCOPES)}
 PERMISSION_VERDICTS = ("grant", "done", "deny", "escalate")
+RETURN_WAIT = 60  # seconds a request waits for a reviewer whose session ended: a restart takes a few
 
 
 class PiPermissions(HubBase):
@@ -106,6 +108,7 @@ class PiPermissions(HubBase):
             action, effect = policy.describe_call(blocked["call"], tuple(blocked["servers"]))
             attention.raise_policy(attention.queue_dir(self.manager_home), pending, blocked, action, effect,
                                    note, dt.datetime.fromtimestamp(now))
+        pending.pop("gone_since", None)
         pending.update(reviewer=target.id if target else "", reviewer_since=now,
                        reviewer_role=target.role if target else attention.OWNER)
         policy.save_record(self.spool.root, "requests", pending)
@@ -144,17 +147,41 @@ class PiPermissions(HubBase):
                     skip_im = role == INITIATIVE_MANAGER and policy.owner_only(blocked)
                     if running and not skip_im and self.now() - pending.get("reviewer_since", pending["when"]) < 60 * minutes:
                         continue
-                    target = d.manager() if role == INITIATIVE_MANAGER or not pending["reviewer"] else None
-                    self.route_permission(pending, blocked, target)
+                    self.move_on(d, pending, blocked, gone=not running and not skip_im and bool(pending["reviewer"]))
                 except (OSError, ValueError, KeyError, TypeError, IndexError) as exc:
                     print(f"cos-mcp: permission request {path.stem}: {exc}", file=sys.stderr)
 
+    def move_on(self, d: Directory, pending: dict, blocked: dict, *, gone: bool) -> None:
+        """To the next reviewer. One that restarted comes back under another id, and keeps its requests."""
+        target = self.next_reviewer(d, pending, blocked, gone=gone)
+        if target is not None or not gone or self.waited_for_return(pending):
+            self.route_permission(pending, blocked, target or self.next_reviewer(d, pending, blocked))
+
+    @staticmethod
+    def next_reviewer(d: Directory, pending: dict, blocked: dict, *, gone: bool = False) -> Agent | None:
+        """One level up, None for the owner; for one that is gone, its restarted session, None for none yet."""
+        if gone and pending["reviewer_role"] == INITIATIVE_MANAGER:
+            return d.initiative_manager(blocked["initiative"])
+        if gone or pending["reviewer_role"] == INITIATIVE_MANAGER or not pending["reviewer"]:
+            return d.manager()
+        return None
+
+    def waited_for_return(self, pending: dict) -> bool:
+        """Whether a reviewer that is gone had its time to restart; its absence is timed in the record."""
+        if "gone_since" not in pending:
+            pending["gone_since"] = self.now()
+            policy.save_record(self.spool.root, "requests", pending)
+        return self.now() - pending["gone_since"] >= RETURN_WAIT
+
     def decide_permission(self, request: str, verdict: str, note: str, scope: str) -> str:
+        d = self.directory()
+        return self.answer_permission(d, self.permission_caller(d), request, verdict=verdict, note=note, scope=scope)
+
+    def answer_permission(self, d: Directory, me: Agent, request: str, *, verdict: str, note: str, scope: str) -> str:
+        """Carry out a reviewer's answer; the caller has made sure who `me` is."""
         if (verdict not in PERMISSION_VERDICTS or scope not in policy.SCOPES or not isinstance(note, str) or
                 (verdict in ("deny", "done") and not note.strip())):
             raise Refused("give a verdict and scope (and a note for done or deny)")
-        d = self.directory()
-        me = self.permission_caller(d)
         if me.role not in (MANAGER, INITIATIVE_MANAGER):
             raise Refused("only the registered reviewer may decide a request")
         root = self.spool.root
@@ -175,8 +202,9 @@ class PiPermissions(HubBase):
                 self.route_permission(pending, blocked, target, note if me.role == MANAGER else "")
                 return self.permission_waiting(pending, "now waits")
             if verdict == "grant":
-                rules = policy.grant_request(self.manager_home, blocked, request, scope, reviewer=me.role,
-                                             by=me.id, why=note.strip() or pending["why"])
+                rules = policy_requests.grant_fresh(self.manager_home, root, {
+                    "denial": blocked, "request": request, "scope": scope, "reviewer": me.role, "by": me.id,
+                    "why": note.strip() or pending["why"]})
                 duration = {"once": "for this exact call once", "task": "until this session ends",
                             "always": "for the role in this initiative"}[scope]
                 body = f"Granted: `{'`, `'.join(rules)}`, {duration}: run it again."
