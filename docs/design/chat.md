@@ -12,7 +12,8 @@ real CLI over real session records (see "Verifying it"). In a real Herdr it has 
 the demo's own window, with chat switched on in the demo home: the thread list, a thread read from
 its session record, the off sentence and the scripted source were seen there. Sending from the
 composer and answering a card have not been tried in a real window: those wait for the owner. Voice
-has been tried only with stand-in recorders and a mocked API: never with a microphone or a real key.
+has been used in a real window with a microphone and a real key; its tests use stand-in recorders and
+a mocked API.
 
 ## Why
 
@@ -164,11 +165,13 @@ checks those rules. Commands marked *token* refuse, or return less, without thei
 
 ### `version`
 
-`python3 core/bin/chat.py version --json` gives `{"version": 2, "enabled": true, "voice": {"enabled":
+`python3 core/bin/chat.py version --json` gives `{"version": 3, "enabled": true, "voice": {"enabled":
 false, "send": false}}` (`enabled` is `false` with chat off; a `[chat] enabled` that is not a boolean
 is an error). The window shows a microphone only when `voice.enabled` is true, so an older CLI
 without `voice` means no microphone, not an error. The window checks
-`version` against its own and stops with one sentence when they differ. Version 2 added `slash`.
+`version` against its own and stops with one sentence when they differ. Version 2 added `slash`;
+version 3 the voice helper's calls (`serve`, `wait`). With voice on, `voice` also has `python`, the
+CLI's own interpreter: the window runs the voice calls with it, without a launcher in between.
 
 With chat off, `threads` answers `{"enabled": false, "threads": [], "team": []}` without asking
 Herdr, `traffic` is unavailable with that reason, and `read`, `say` and `install-mod --check` say
@@ -332,37 +335,55 @@ commands. No token: of the session record it reads only the skill list, never th
 
 ### `voice`
 
-A Herdr mod can't use a microphone or a speaker, so the CLI does both (`core/lib/chat/voice.py`):
+A Herdr mod can't use a microphone or a speaker, so the CLI does both (`core/lib/chat/voice/`). The
+work is done by a helper, one process per home, that `chat.py voice` reaches over a Unix socket in
+the owner's runtime folder (mode 0700; the helper also checks the caller is the same user). A call
+that finds no helper starts one.
 
+- `voice serve --json` starts the helper, which fetches the key into its memory. The window calls it
+  when it connects with voice on, so a press records without waiting for the secrets manager.
 - `voice start --json` starts the first recorder that opens a microphone (`pw-record`, `parecord`,
-  `arecord`, then `ffmpeg`; one that dies at once is skipped, with its reason kept for the error)
-  and answers `{"recording", "already", "recorder", "max_seconds"}`. The recorder writes 16 kHz mono
-  WAV into a folder of the owner's runtime directory (mode 0700) and outlives the call; a reaper
-  started with it stops it at `max_seconds` (180) and deletes it two minutes later if nobody
-  collected it. It reads the key once it records, so a missing key stops it at once.
-- `voice stop --json` ends it, reads the audio, deletes the folder, then sends the audio to
-  OpenAI's transcription (`gpt-4o-transcribe`, the language detected) and answers `{"text",
-  "seconds", "latency_ms", "send"}`. Under 0.3 s is refused before anything is sent.
-- `voice cancel --json` ends it and deletes it, sending nothing.
+  `arecord`, then `ffmpeg`; one that ends without a sound is skipped, with its reason kept for the
+  error) and answers the state at once. The recorder pipes 24 kHz mono PCM into the helper's memory;
+  nothing is written to disk. While it records, the sound goes to OpenAI's realtime transcription
+  (`gpt-4o-transcribe`, the language detected), which cuts it at pauses and sends each part's words
+  back while the owner is still talking. A recording stops itself at 180 s.
+- `voice stop --json` ends the recording: the rest is committed and its words come in, usually
+  under a second later. When the realtime session could not be had or broke, the whole recording is
+  sent to the transcription endpoint instead. Under 0.3 s is refused before anything is sent.
+- `voice wait --after=N --json` answers the state once its version passes N, or after 6 s:
+  `{version, run, phase, text, error, seconds, latency_ms, max_seconds, send}`, `phase` being
+  `idle`, `recording`, `transcribing`, `done` or `error`. The window follows a recording with it.
+- `voice cancel --json` ends the recording and drops its sound and words.
 - `voice speak --text=T --json` reads a reply aloud (`gpt-4o-mini-tts`, played with `paplay`,
   `pw-play`, `aplay`, `mpv` or `ffplay`) when its speakable text is at most 600 characters, and
   returns when it ends; `voice hush --json` stops it, and so does `voice start`.
 
-All but `cancel` and `hush` refuse unless `[chat] enabled` and `voice` are both on. The key is read
-from the owner's secrets manager only (`secret.get`), into the CLI's memory and from there into the
-request's header: never an argument, a file or a log. Errors are plain words: no recorder, no
-microphone (with the recorder's reason), no key (naming the key to create), no login session (the
-manager has been told), OpenAI refusing the key, out of credit, down, or unreachable. A refused
-key's message from OpenAI is never shown: it quotes part of the key. Audio is deleted on every path,
+All but `cancel` and `hush` refuse unless `[chat] enabled` and `voice` are both on, and with voice
+off they end the helper and the key with it. The helper also ends after an hour unused, and a
+settings change applies at the next key fetch. The key is read from the owner's secrets manager only
+(`secret.get`), into the helper's memory and from there into a request's header: never an argument,
+a file or a log. Errors are plain words: no recorder, no microphone (with the recorder's reason), no
+key (naming the key to create), no login session (the manager has been told), OpenAI refusing the
+key, out of credit, down, or unreachable. A refused key's message from OpenAI is never shown: it
+quotes part of the key. The sound is dropped once its text is in, the text two minutes after that,
 and nothing heard or said is logged.
 
+What it costs: the sound leaves the machine as it is recorded, not at the end, so discarding a
+recording drops its text but not what OpenAI already received. Each part between pauses is
+transcribed on its own, with less context than the whole recording would have, so a language
+other than English can come out a little worse where the owner pauses.
+
 The window (`core/herdr/chat/voice.js`) records only when the owner clicks the microphone or presses
-Alt+V; Alt+V or the check ends it and the text is added to the box, or sent with `voice_send`. Esc
-or the x discards it. The bar shows the phase and a clock (opening the microphone, recording,
-transcribing), the note under it how long was heard and how long the transcription took, or the
-error. Read-aloud is the speaker button beside the microphone, off until the owner turns it on and
-kept by the window: it reads a new reply of the thread shown once it has not changed for 4 seconds
-and has no tool call still out, never what was there before.
+Ctrl+I, and shows "Recording" the moment they do, before the helper answers. The words so far show
+beside the clock. Ctrl+I or the check ends it: the box is back with the words in it after what was
+typed, the last ones streaming in, for a glance and Enter, or they are sent with `voice_send`. Esc
+or the x discards it. The note under the box says how long was heard and how long after the stop all
+the words were in, or the error; words that came before an error stay in the box. Read-aloud is the
+speaker button beside the microphone, off until the owner turns it on and kept by the window: it
+reads a new reply of the thread shown once it has not changed for 4 seconds and has no tool call
+still out, never what was there before. The window reads `version` again every 30 seconds, so
+switching voice on or off, or `voice_send`, applies without reloading it.
 
 ### `install-mod`
 
@@ -519,7 +540,7 @@ without opening a window. Nothing here starts an agent or touches a live Herdr w
   absent with chat off and present with it on (`core/tests/golden/chat.json`), and every command
   file is listed by `chat.py --help`. `git diff --stat <base> -- core/tests/golden/hub-tools.json`
   prints nothing. `python3 core/bin/chat.py --home <a home with [chat] enabled = true> version --json`
-  prints `{"version": 2, "enabled": true, "voice": {"enabled": false, "send": false}}`.
+  prints `{"version": 3, "enabled": true, "voice": {"enabled": false, "send": false}}`.
 - **Read side** (`threads`, `read`, `traffic`): `T core/tests/test_chat_read.py
   core/tests/test_chat_threads.py`. The reader runs over a Claude Code record and a pi record in
   `core/tests/chat_read/` and the events match the expected JSON there (the Claude Code record
@@ -542,13 +563,16 @@ without opening a window. Nothing here starts an agent or touches a live Herdr w
   idempotent and leaves a foreign link or folder alone; `--check` names an `owner_problem`. Run for
   another Herdr home than the recorded one it refuses, and the record, both tokens, the link and
   the other folder are as they were; after the owner deletes the record it installs there.
-- **Voice** (`voice`): `T core/tests/test_chat_voice.py`. Stand-in recorders and players on a PATH of
-  their own, OpenAI mocked, a stand-in secrets manager: start then stop gives the text with the key
-  only in the request's header; the next recorder is tried when one has no microphone; no recorder,
+- **Voice** (`voice`): `T core/tests/test_chat_voice.py core/tests/test_chat_voice_realtime.py`.
+  Stand-in recorders and players on a PATH of their own, OpenAI mocked (a stand-in realtime session
+  and transcription), a stand-in secrets manager: start then stop gives the text with the key only
+  in a request's header; the words come while recording; the whole recording is transcribed when
+  the realtime session fails; the next recorder is tried when one has no microphone; no recorder,
   no microphone, no key, no login session, too short and each API failure say so in plain words;
-  the audio folder is empty after every one of them; cancel sends nothing; a reply is read aloud
-  and `hush` or a new recording stops it; the reaper stops a recording at its limit and deletes it
-  after the grace; a reused pid is never signalled. No call leaves the machine.
+  cancel drops the words; a reply is read aloud and `hush` or a new recording stops it; a recording
+  stops itself at its limit; the helper answers only its own user, and ends with voice off. The
+  realtime client and its WebSocket run against a stand-in server on a socket pair, speaking OpenAI's events.
+  No call leaves the machine.
 - **Window**: `herdr-app check core/herdr/chat`, `herdr-app check core/demo/herdr/tour`, then
   `T core/tests/test_chat_mod.py core/tests/test_demo_window.py`. The window runs under Node
   (`core/tests/chat_mod/harness.mjs`) against CLI answers in `core/tests/chat_mod/fixtures/`: it
@@ -558,10 +582,12 @@ without opening a window. Nothing here starts an agent or touches a live Herdr w
   read token's file as their stdin; neither token is on their command line. A relayed prompt and a pi request get no buttons, as a card or
   placed with `show`, and a click on a card that turns out to be one is refused after
   `attention.py show`. A refused `send` is drawn "not sent" and a refused `show` draws no blocks.
-  The scripted source and the tour's button still work. With `voice` on, the microphone records
-  until the check or Alt+V and adds the text to the box (or sends it with `voice_send`), Esc
-  discards it, errors show in the note, and read-aloud reads only a reply that came after it was
-  turned on; with it off there is no microphone and no `voice` call.
+  The scripted source and the tour's button still work. With `voice` on, the helper is started
+  when the window connects, a press shows "Recording" before the helper answers, the words so far
+  show beside the clock, Ctrl+I or the check ends it and the words land in the box after the draft
+  (or are sent with `voice_send`), Esc discards it, errors show in the note, voice calls run on the
+  CLI's own interpreter, and read-aloud reads only a reply that came after it was turned on; with
+  it off there is no microphone and no `voice` call.
 - **Docs**: `python3 core/bin/chat.py --help` lists every command this file describes (`version`,
   `threads`, `read`, `traffic`, `say`, `slash`, `voice`, `install-mod`).
 - **Integration**: `T core/tests/test_chat_e2e.py` builds a fixture home (chat on, a manager on

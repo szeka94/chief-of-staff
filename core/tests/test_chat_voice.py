@@ -6,6 +6,8 @@ is recorded before a press, no sound is written to disk, and the key is never pr
 
 from __future__ import annotations
 
+import contextlib
+import dataclasses
 import io
 import json
 import os
@@ -177,10 +179,8 @@ class Voice(unittest.TestCase):
         self.helpers.append(thread)
 
     def end_helpers(self) -> None:
-        try:
+        with contextlib.suppress(OSError, VoiceError):
             server.call(server.socket_path(self.machine, self.home.absolute()), {"do": "quit"}, timeout=2)
-        except (OSError, VoiceError):
-            pass
         for thread in self.helpers:
             thread.join(5)
 
@@ -199,7 +199,7 @@ class Voice(unittest.TestCase):
             if out["phase"] in phases and (text is None or out["text"] == text):
                 return out
             after = out["version"]
-        self.fail(f"never reached {phases}: {out}")
+        raise AssertionError(f"never reached {phases}: {out}")
 
     def talk(self) -> dict:
         """Press, and wait until some sound has come in."""
@@ -210,7 +210,7 @@ class Voice(unittest.TestCase):
                 return out
             time.sleep(0.02)
             out = self.cli("wait", f"--after={out['version']}")[1]
-        self.fail(f"no sound came in: {out}")
+        raise AssertionError(f"no sound came in: {out}")
 
     def no_sound_on_disk(self) -> None:
         left = [p.name for p in self.base.iterdir() if not p.name.endswith(".sock")]
@@ -256,6 +256,16 @@ class Voice(unittest.TestCase):
         self.talk()
         self.cli("stop")
         self.assertTrue(self.until("done")["send"])
+
+    def test_a_recording_stops_itself_at_its_limit(self) -> None:
+        self.tool("parecord", mic())  # a second of sound at once: past a limit of half a second
+        with mock.patch.object(helper, "MAX_SECONDS", 0.5):
+            code, out = self.cli("start")
+            self.assertEqual((code, out["max_seconds"]), (0, 0.5))
+            done = self.until("done", "error")  # nobody pressed stop
+        self.assertEqual((done["phase"], done["text"]), ("done", HEARD))
+        self.assertTrue(Words.made[0].closed)
+        self.no_sound_on_disk()
 
     def test_a_broken_realtime_session_falls_back_to_the_whole_recording(self) -> None:
         self.tool("parecord", mic())
@@ -336,6 +346,22 @@ class Voice(unittest.TestCase):
         self.assertFalse(self.helpers[0].is_alive())
         self.assertEqual(self.started(), [])
         self.assertEqual(list(self.base.iterdir()), [])
+
+    def test_the_helper_answers_only_its_own_user(self) -> None:
+        other = dataclasses.replace(self.machine, uid=os.getuid() + 1)  # a helper of another user
+        call = voice_command.Call(Namespace(), self.home.absolute(), other, settings.voice(self.home))
+        path = server.socket_path(self.machine, self.home.absolute())
+        thread = threading.Thread(
+            target=server.serve, args=(helper.Helper(voice_command._parts(call)), path), daemon=True
+        )
+        thread.start()  # not joined at the end: its quit would be refused too
+        for _ in range(100):
+            if path.exists():
+                break
+            time.sleep(0.02)
+        with self.assertRaises((OSError, VoiceError)):  # closed without an answer
+            server.call(path, {"do": "ping"}, timeout=2)
+        path.unlink()
 
     def test_bad_settings_are_refused(self) -> None:
         for text, why in (

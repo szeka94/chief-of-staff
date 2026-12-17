@@ -616,8 +616,8 @@ const SETUP = {
     reason: "the owner has an unfinished draft in that terminal: nothing was typed" }) } },
   "answer-action": { replies: { "attention show": { ...fixture("show-shop-12"), action: { command: "gh pr merge 7" } } } },
   "traffic-off": { replies: { traffic: { available: false, reason: "this home has no bus log", cursor: 0, messages: [] } } },
-  off: { replies: { version: { version: 2, enabled: false } } },
-  "old-cli": { replies: { version: { version: 1, enabled: true } } },
+  off: { replies: { version: { version: 3, enabled: false } } },
+  "old-cli": { replies: { version: { version: 2, enabled: true } } },
   demo: { props: { source: "demo" } },
   docked: { props: { thread: "shop" } },
   face: { props: { thread: "shop", face: true } },
@@ -672,5 +672,6 @@ console.log(JSON.stringify({
   scrolled: view.scroll.scrolled,
   mid: world.mid ?? null,
   timeouts: world.timeouts,
+  interpreters: world.interpreters,
   errors,
 }));

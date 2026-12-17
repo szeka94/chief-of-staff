@@ -9,6 +9,7 @@
 //   traffic --json [--after S]          the hub's message log
 //   say <thread> --text=T --json        the owner's message, typed into that thread's terminal
 //   slash <thread> --json               what that thread's agent can run with "/": commands, skills
+//   voice serve|start|stop|wait|cancel|speak|hush --json   the microphone and read-aloud (voice.js)
 // and the Attention CLI (core/bin/attention.py) for the inbox and for answering a card. Two secrets
 // in Herdr's home show the CLI it is the owner's window (core/lib/chat/owner.py): the read token goes
 // with read and traffic, which run all the time, on the CLI's stdin and never on a command line; the
@@ -20,7 +21,7 @@
 import { exec, appHome, readTextFile, watchFolder, run, checking, spaces, panes, notify } from "herdr";
 import { Voice } from "./voice.js";
 
-export const VERSION = 2;          // what this window needs of chat.py `version`, raised together
+export const VERSION = 3;          // what this window needs of chat.py `version`, raised together
 const POLL_MS = 5000;              // the shown thread is read this often while nothing watches it
 const SLOW_TICKS = 6;              // …and every this many ticks even then; threads, inbox and traffic too
 const LIMIT = 200;                 // events per read

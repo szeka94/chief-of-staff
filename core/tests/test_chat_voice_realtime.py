@@ -67,7 +67,12 @@ class Server:
     def send(self, data: bytes, opcode: int = ws.TEXT, fin: bool = True) -> None:
         n = len(data)
         head = bytes([(0x80 if fin else 0) | opcode])
-        head += bytes([n]) if n < 126 else bytes([126]) + n.to_bytes(2, "big") if n < 65536 else bytes([127]) + n.to_bytes(8, "big")
+        if n < 126:
+            head += bytes([n])
+        elif n < 65536:
+            head += bytes([126]) + n.to_bytes(2, "big")
+        else:
+            head += bytes([127]) + n.to_bytes(8, "big")
         self.mine.sendall(head + data)
 
     def say(self, **event: object) -> None:
@@ -141,8 +146,9 @@ class Realtime(unittest.TestCase):
         self.assertEqual(far.event()["type"], "input_audio_buffer.commit")
         far.say(type="input_audio_buffer.committed", item_id="b")
         far.say(type="conversation.item.input_audio_transcription.delta", item_id="b", delta="And the")
-        far.say(type="conversation.item.input_audio_transcription.completed", item_id="a", transcript="Szia, hogy vagy?")
-        far.say(type="conversation.item.input_audio_transcription.completed", item_id="b", transcript="And the rest.")
+        done = "conversation.item.input_audio_transcription.completed"
+        far.say(type=done, item_id="a", transcript="Szia, hogy vagy?")
+        far.say(type=done, item_id="b", transcript="And the rest.")
 
     def test_nothing_left_to_commit_is_not_an_error(self) -> None:
         far = Server()
