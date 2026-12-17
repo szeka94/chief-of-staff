@@ -12,6 +12,7 @@ export const world = {
   files: {},
   calls: [],
   timeouts: [],       // [command, timeout] of every CLI call the window makes
+  interpreters: [],   // [command, program] of every CLI call: "python3", or the CLI's own interpreter
   piped: [],          // the file each `sh … < file` call gave its program as stdin
   runs: [],
   overlays: [],
@@ -46,13 +47,14 @@ export function exec(cmd, args = [], options = {}) {
     act(command, parsed);
     return later({ code: 0, stdout: '{"ok": true}', stderr: "" });
   }
-  if (program !== "python3") {
+  if (program !== "python3" && !/\/python3?[0-9.]*$/.test(program)) {
     world.calls.push([program, ...argv]);
     return later({ code: 0, stdout: "", stderr: "" });
   }
   const [script, ...rest] = argv;
   world.calls.push([script.split("/").pop(), ...rest]);
   world.timeouts.push([rest[2] ?? rest[0], options.timeout ?? null]);
+  world.interpreters.push([rest[2] ?? rest[0], program]);
   if (stdin !== null) world.piped.push(stdin);
   if (world.real) {
     const r = spawnSync(cmd, args, { encoding: "utf8" });

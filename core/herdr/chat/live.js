@@ -9,6 +9,7 @@
 //   traffic --json [--after S]          the hub's message log
 //   say <thread> --text=T --json        the owner's message, typed into that thread's terminal
 //   slash <thread> --json               what that thread's agent can run with "/": commands, skills
+//   voice serve|start|stop|wait|cancel|speak|hush --json   the microphone and read-aloud (voice.js)
 // and the Attention CLI (core/bin/attention.py) for the inbox and for answering a card. Two secrets
 // in Herdr's home show the CLI it is the owner's window (core/lib/chat/owner.py): the read token goes
 // with read and traffic, which run all the time, on the CLI's stdin and never on a command line; the
@@ -20,7 +21,7 @@
 import { exec, appHome, readTextFile, watchFolder, run, checking, spaces, panes, notify } from "herdr";
 import { Voice } from "./voice.js";
 
-export const VERSION = 2;          // what this window needs of chat.py `version`, raised together
+export const VERSION = 3;          // what this window needs of chat.py `version`, raised together
 const POLL_MS = 5000;              // the shown thread is read this often while nothing watches it
 const SLOW_TICKS = 6;              // …and every this many ticks even then; threads, inbox and traffic too
 const LIMIT = 200;                 // events per read
@@ -321,6 +322,8 @@ export class Live {
     if (!slow) return;
     cx.spawn(async (cx) => {
       try { await this.loadThreads(); } catch (e) { if (e.plain) this.problem = e.message; }   // else: the list as it was
+      // The settings again, so [chat] voice and voice_send apply without reloading the window.
+      try { const v = await this.chat(["version", "--json"]); if (v.version === VERSION) this.mic.configure(v.voice); } catch { /* as they were */ }
       cx.notify();
     });
     if (!this.queue.watching) this.loadInbox(cx);
@@ -329,12 +332,13 @@ export class Live {
 
   // --- the CLIs ------------------------------------------------------------------------------------
 
-  async call(cli, args, timeout = 60000) {
-    return parsed(await exec("python3", [cli, ...args], { timeout }));
+  // `python`: the interpreter to run it with (voice passes the CLI's own, for speed).
+  async call(cli, args, timeout = 60000, python = "python3") {
+    return parsed(await exec(python, [cli, ...args], { timeout }));
   }
 
-  chat(args, timeout) {
-    return this.call(`${this.home}/core/bin/chat.py`, ["--home", this.home, ...args], timeout);
+  chat(args, timeout, python) {
+    return this.call(`${this.home}/core/bin/chat.py`, ["--home", this.home, ...args], timeout, python);
   }
 
   // A file in this thread's viewer, beside the chat (blocks.js viewFile): chat.py view --overlay. A failure is a toast.
@@ -634,11 +638,11 @@ export class Live {
   hint() {
     const th = this.thread();
     return th ? `Enter sends to ${th.title}: typed into its terminal as your message · Shift+Enter: new line`
-      + (this.mic.on ? " · Alt+V: talk" : "") : null;
+      + (this.mic.on ? " · Ctrl+I: talk" : "") : null;
   }
 
   // Voice (voice.js): the same calls the scripted source answers, so the view drives both alike.
-  get voice() { return this.mic.state; }
+  get voice() { return this.mic.shown; }
   voiceOn() { return this.mic.on; }
   startVoice(cx) { this.mic.start(cx); }
   endVoice(send, cx) { this.mic.stop(send, cx); }

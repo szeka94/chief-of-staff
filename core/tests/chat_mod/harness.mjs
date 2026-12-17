@@ -366,15 +366,18 @@ const SCENARIOS = {
     await press(v, "b-e-3-5-view"); await press(v, "b-e-3-6-file");
   },
   async "docked-other"(v) { oneCall((cx) => v.source.select("manager", cx)); await idle(); },
-  // Voice ([chat] voice on): the microphone records until the check, and the words land in the box.
+  // Voice ([chat] voice on): shown as recording at once, the words so far beside the clock; the
+  // check ends it and the rest streams into the box.
   async voice(v) {
     type(v, "About the invoice:");
-    await press(v, "chat-mic");
-    world.mid = { recording: drawn(draw(v)).texts.filter((x) => x.startsWith("Recording")) };
+    adopt(oneCall((cx) => v.source.startVoice(cx)), "press");
+    const pressed = drawn(draw(v)).texts.filter((x) => x.startsWith("Recording"));
+    await idle();
+    world.mid = { pressed, recording: drawn(draw(v)).texts.filter((x) => x.startsWith("Recording") || x.startsWith("…")) };
     await press(v, "voice-done");
   },
   async "voice-send"(v) { await press(v, "chat-mic"); await press(v, "voice-done"); },
-  // Alt+V starts and ends it; Esc discards one.
+  // Ctrl+I starts and ends it; Esc discards one.
   async "voice-keys"(v) {
     const key = async (name) => { oneCall((cx) => v.action(name, cx)); await idle(); };
     await key("voice");
@@ -382,7 +385,7 @@ const SCENARIOS = {
     await key("voice");
     await key("escape");
   },
-  // Ended while the microphone was still opening: it is transcribed once it records.
+  // Ended before the helper answered the press: it stops once it records.
   async "voice-early"(v) {
     adopt(oneCall((cx) => v.action("voice", cx)), "voice");
     oneCall((cx) => v.action("voice", cx));
@@ -538,13 +541,45 @@ const CARDS_READ = { ...fixture("read-shop"), thread: "manager",
   { id: "5", at: "", type: "hub_out", call: "c3", to: "t9", kind: "question", title: "Which supplier?", body: "" },
   { id: "6", at: "", type: "step_result", call: "c3", status: "error", why: "" }] };
 
-const VOICE_ON = { ...fixture("version"), voice: { enabled: true, send: false } };
-const VOICE_CLI = (stop = { text: "send it on Friday", seconds: 2.5, latency_ms: 1240, send: false }) => ({
-  version: VOICE_ON,
-  voice: (args) => args[1] === "start" ? ok({ recording: true, already: false, recorder: "pw-record", max_seconds: 180 })
-    : args[1] === "stop" ? (stop.error ? refused(stop) : ok(stop)) : args[1] === "cancel" ? ok({ cancelled: true })
-      : ok({ spoken: true, whole: true }),
-});
+// The voice helper behind `chat.py voice`, as the window sees it: `wait` is held until the state
+// changes (as the CLI holds it), words come while recording, and the rest after the stop.
+const PYTHON = "/opt/py/bin/python3";
+const VOICE_ON = { ...fixture("version"), voice: { enabled: true, send: false, python: PYTHON } };
+const VOICE_CLI = ({ heard = "send it on Friday", send = false, error = "", noStart = "" } = {}) => {
+  let version = 0, phase = "idle", text = "", waiters = [];
+  const state = () => ({ version, run: 1, phase, text, error: phase === "error" ? error : "", seconds: 2.5,
+    latency_ms: 640, max_seconds: 180, send });
+  const change = (to, words) => {
+    phase = to; text = words; version++;
+    for (const f of waiters.splice(0)) f();
+  };
+  const after = (fn) => setTimeout(fn, 0);
+  return {
+    version: { ...VOICE_ON, voice: { ...VOICE_ON.voice, send } },
+    voice: (args) => {
+      const act = args[1];
+      if (act === "serve") return ok({ ready: true });
+      if (act === "start") {
+        if (noStart) return refused({ error: noStart });
+        change("recording", "");
+        after(() => change("recording", "send it"));
+        return ok(state());
+      }
+      if (act === "stop") {
+        change("transcribing", "send it on");
+        after(() => (error ? change("error", "") : change("done", heard)));
+        return ok(state());
+      }
+      if (act === "wait") {
+        const seen = Number(args.find((a) => a.startsWith("--after="))?.slice(8));
+        return version > seen ? ok(state()) : new Promise((resolve) => waiters.push(() => resolve(ok(state()))));
+      }
+      if (act === "cancel") { change("idle", ""); return ok({ cancelled: true }); }
+      if (act === "hush") return ok({ stopped: 0 });
+      return ok({ spoken: true, whole: true });
+    },
+  };
+};
 
 // Lines the harness wrote into the conversation, as `read` gives them: a background command that
 // ended (its details folded), a terminal that exited, an interruption, beside a compaction.
@@ -557,11 +592,11 @@ const NOTICES_READ = { ...fixture("read-shop"), thread: "manager",
 
 const SETUP = {
   voice: { replies: VOICE_CLI() },
-  "voice-send": { replies: VOICE_CLI({ text: "send it on Friday", seconds: 2.5, latency_ms: 1240, send: true }) },
+  "voice-send": { replies: VOICE_CLI({ send: true }) },
   "voice-keys": { replies: VOICE_CLI() },
   "voice-early": { replies: VOICE_CLI() },
-  "voice-refused": { replies: { ...VOICE_CLI(), voice: () => refused({
-    error: "no voice key: create COS_VOICE_OPENAI_API_KEY (an OpenAI API key) in your secrets manager, folder /" }) } },
+  "voice-refused": { replies: VOICE_CLI({ noStart:
+    "no recorder is installed: install pulseaudio-utils (parecord), alsa-utils (arecord), ffmpeg or pipewire (pw-record)" }) },
   "voice-failed": { replies: VOICE_CLI({ error: "OpenAI's API is down (HTTP 503): try again in a moment" }) },
   "read-aloud": { replies: VOICE_CLI() },
   team: { replies: { read: () => ok(TEAM_READ) } },
@@ -581,8 +616,8 @@ const SETUP = {
     reason: "the owner has an unfinished draft in that terminal: nothing was typed" }) } },
   "answer-action": { replies: { "attention show": { ...fixture("show-shop-12"), action: { command: "gh pr merge 7" } } } },
   "traffic-off": { replies: { traffic: { available: false, reason: "this home has no bus log", cursor: 0, messages: [] } } },
-  off: { replies: { version: { version: 2, enabled: false } } },
-  "old-cli": { replies: { version: { version: 1, enabled: true } } },
+  off: { replies: { version: { version: 3, enabled: false } } },
+  "old-cli": { replies: { version: { version: 2, enabled: true } } },
   demo: { props: { source: "demo" } },
   docked: { props: { thread: "shop" } },
   face: { props: { thread: "shop", face: true } },
@@ -637,5 +672,6 @@ console.log(JSON.stringify({
   scrolled: view.scroll.scrolled,
   mid: world.mid ?? null,
   timeouts: world.timeouts,
+  interpreters: world.interpreters,
   errors,
 }));

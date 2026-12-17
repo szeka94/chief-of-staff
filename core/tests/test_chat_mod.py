@@ -88,6 +88,7 @@ class Shape(unittest.TestCase):
             self.assertLessEqual(imports, ALLOWED_IMPORTS, name)
         programs = {name: re.findall(r"(?<![.\w])exec\(([^,]+),", text) for name, text in texts.items()}
         # The view opens a saved file or a file's folder; the live source runs the two CLIs; nothing else runs.
+        # `python` is "python3", or for voice the chat CLI's own interpreter as `version` reported it.
         # Its one `sh` is a fixed script that gives the CLI the read token's file as stdin: no text of
         # ours or an agent's is ever part of the script.
         self.assertEqual(
@@ -96,7 +97,7 @@ class Shape(unittest.TestCase):
                 "main.js": ["this.opener()", "this.opener()"],
                 "blocks.js": [],
                 "demo.js": [],
-                "live.js": ['"python3"', '"sh"'],
+                "live.js": ["python", '"sh"'],
                 "voice.js": [],         # it asks the chat CLI, through the live source
             },
         )
@@ -621,14 +622,26 @@ class Window(unittest.TestCase):
         self.assertNotIn("chat-read-aloud", out["ids"])
         self.assertFalse([c for c in out["setup"] + out["calls"] if "voice" in c])
 
-    def test_the_microphone_records_until_the_check_and_the_words_land_in_the_box(self) -> None:
+    def test_the_microphone_shows_at_once_the_words_come_while_talking_and_land_in_the_box(self) -> None:
         out = self.scenario("voice")
-        self.assertEqual(out["calls"], [chat("voice", "start", "--json"), chat("voice", "stop", "--json")])
-        self.assertEqual(out["mid"], {"recording": ["Recording 0:00"]})
+        self.assertIn(chat("voice", "serve", "--json"), out["setup"])     # the helper starts with the window
+        waits = [chat("voice", "wait", f"--after={n}", "--json") for n in (1, 2, 3)]
+        self.assertEqual(
+            out["calls"],
+            [chat("voice", "start", "--json"), *waits[:2], chat("voice", "stop", "--json"), waits[2]],
+        )
+        # Recording the moment it is pressed, before the helper answers; then the words so far.
+        self.assertEqual(out["mid"], {"pressed": ["Recording 0:00"], "recording": ["Recording 0:00", "…send it"]})
         self.assertEqual(out["input"], "About the invoice: send it on Friday")   # after the draft, not sent
-        self.assertEqual(out["note"], {"text": "Heard 2.5 s, transcribed in 1.2 s: Enter sends it.", "error": False})
+        self.assertEqual(
+            out["note"], {"text": "Heard 2.5 s, all in 0.6 s after you stopped: Enter sends it.", "error": False}
+        )
         self.assertNotIn("chat-recording", out["ids"])
         self.assertIn("chat-read-aloud", out["ids"])
+        # Voice runs on the CLI's own interpreter, as `version` named it; the rest on python3.
+        ran = {(cmd, program) for cmd, program in out["interpreters"]}
+        self.assertEqual({p for c, p in ran if c == "voice"}, {"/opt/py/bin/python3"})
+        self.assertEqual({p for c, p in ran if c != "voice"}, {"python3"})
 
     def test_with_voice_send_the_words_are_sent_at_once(self) -> None:
         out = self.scenario("voice-send")
@@ -636,23 +649,31 @@ class Window(unittest.TestCase):
         self.assertEqual(out["calls"][-1], said)
         self.assertEqual(out["input"], "")
 
-    def test_alt_v_starts_and_ends_it_and_escape_discards_it(self) -> None:
+    def test_ctrl_i_starts_and_ends_it_and_escape_discards_it(self) -> None:
+        self.assertIn('["ctrl-i", "voice"]', (MOD / "main.js").read_text(encoding="utf-8"))
         out = self.scenario("voice-keys")
-        self.assertEqual(out["calls"], [chat("voice", a, "--json") for a in ("start", "stop", "start", "cancel")])
+        asked = [c[4] for c in out["calls"] if c[3] == "voice" and c[4] != "wait"]
+        self.assertEqual(asked, ["start", "stop", "start", "cancel"])
         self.assertEqual(out["input"], "send it on Friday")
-        out = self.scenario("voice-early")      # ended while the microphone was opening
-        self.assertEqual(out["calls"], [chat("voice", "start", "--json"), chat("voice", "stop", "--json")])
+        self.assertIsNone(out["note"])
+        out = self.scenario("voice-early")      # ended before the helper answered the press
+        asked = [c[4] for c in out["calls"] if c[3] == "voice" and c[4] != "wait"]
+        self.assertEqual(asked, ["start", "stop"])
+        self.assertEqual(out["input"], "send it on Friday")
 
     def test_voice_errors_are_said_in_the_composer(self) -> None:
         out = self.scenario("voice-refused")
-        self.assertEqual(out["note"]["text"], "No recording: no voice key: create COS_VOICE_OPENAI_API_KEY (an OpenAI "
-                         "API key) in your secrets manager, folder /")
+        self.assertEqual(
+            out["note"]["text"],
+            "No recording: no recorder is installed: install pulseaudio-utils (parecord), alsa-utils (arecord), "
+            "ffmpeg or pipewire (pw-record)",
+        )
         self.assertTrue(out["note"]["error"])
         self.assertNotIn("chat-recording", out["ids"])
         out = self.scenario("voice-failed")
         down = "Not transcribed: OpenAI's API is down (HTTP 503): try again in a moment"
         self.assertEqual(out["note"], {"text": down, "error": True})
-        self.assertEqual(out["input"], "")
+        self.assertEqual(out["input"], "send it on")    # the words heard before it failed stay in the box
 
     def test_read_aloud_is_a_kept_toggle_and_reads_only_new_replies(self) -> None:
         out = self.scenario("read-aloud")
@@ -703,7 +724,7 @@ class Window(unittest.TestCase):
             "off": "Chat is off in /srv/cos-home: set [chat] enabled = true in its manager.toml.",
             "no-home": "No chief-of-staff home is linked to this Herdr: "
             "run core/bin/chat.py install-mod in your manager home.",
-            "old-cli": "This window and /srv/cos-home are different releases (window v2, CLI v1): pull /srv/cos-home, "
+            "old-cli": "This window and /srv/cos-home are different releases (window v3, CLI v2): pull /srv/cos-home, "
             "then reload the mod.",
         }
         for scenario, sentence in cases.items():

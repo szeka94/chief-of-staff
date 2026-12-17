@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from argparse import ArgumentParser, Namespace
 from pathlib import Path
 
@@ -17,15 +18,19 @@ def arguments(parser: ArgumentParser) -> None:
 
 
 def run(args: Namespace, home: Path) -> int:
-    """Report {"version", "enabled", "voice": {"enabled", "send"}}; a bad setting raises ValueError.
+    """Report {"version", "enabled", "voice": {"enabled", "send", "python"?}}; a bad setting raises ValueError.
 
-    A window that finds no "voice" shows no microphone.
+    A window that finds no "voice" shows no microphone. With voice on, "python" is this interpreter:
+    the window runs the voice calls with it, without a launcher in between.
     """
     on = settings.enabled(home)
     spoken = settings.voice(home)
+    voice: dict[str, object] = {"enabled": spoken.enabled, "send": spoken.send}
+    if spoken.enabled:
+        voice["python"] = sys.executable
     reply(
         args,
-        {"version": VERSION, "enabled": on, "voice": {"enabled": spoken.enabled, "send": spoken.send}},
+        {"version": VERSION, "enabled": on, "voice": voice},
         f"chat protocol {VERSION}: " + ("on" if on else "off ([chat] enabled = true in manager.toml turns it on)"),
     )
     return 0

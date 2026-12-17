@@ -2,7 +2,7 @@ id = "chat-voice"
 version = "0.1.0"
 kind = "ask"
 question = "Talk to your agents in the chat window instead of typing, and have short replies read aloud?"
-why = "The chat's composer can record you (press the microphone or Alt+V, then again to stop), turn it into text in any language with OpenAI, and read short replies aloud when you switch that on. It needs an OpenAI key of its own."
-recommended = 'Yes: create an OpenAI API key used only for this, store it in your secrets manager as COS_VOICE_OPENAI_API_KEY, then add voice = true under [chat] in manager.toml (chat must be on too) and reload the chat mod. voice_send = true sends what was heard at once instead of leaving it in the box.'
+why = "The chat's composer can record you (press the microphone or Ctrl+I, then again to stop) and turn it into text in any language with OpenAI, your words showing as you talk, and read short replies aloud when you switch that on. The sound goes to OpenAI while you talk. It needs an OpenAI key of its own."
+recommended = 'Yes: create an OpenAI API key used only for this, store it in your secrets manager as COS_VOICE_OPENAI_API_KEY, then add voice = true under [chat] in manager.toml (chat must be on too); the window picks it up within half a minute. voice_send = true sends what was heard at once instead of leaving it in the box.'
 record_to = "manager.toml"
 done_when = "PYTHONPATH=core/lib python3 -c 'from pathlib import Path; from chat import settings; raise SystemExit(not settings.voice(Path(\".\")).enabled)'"

@@ -36,7 +36,7 @@ const CONTEXT = "Chat";
 const PREVIEW_LINES = 4;        // a hub message shows this many lines of its body until it is opened…
 const PREVIEW_CHARS = 320;      // …and at most this much of them
 const KEYS = [
-  ["alt-v", "voice"], ["alt-t", "team"], ["ctrl-e", "traces"], ["ctrl-l", "clear"], ["ctrl-/", "keys"],
+  ["ctrl-i", "voice"], ["alt-t", "team"], ["ctrl-e", "traces"], ["ctrl-l", "clear"], ["ctrl-/", "keys"],
   ["escape", "escape"],
 ];
 // The composer's list of what the thread's agent can run (its commands and skills, from chat.py
@@ -681,7 +681,7 @@ export default class Chat extends View {
       area.child(h_flex().justify_center().gap(14).text_size(10.5).text_color(t.dim)
         .child(h_flex().gap(5).items_center().child(kbd(t, "Enter")).child("send"))
         .child(h_flex().gap(5).items_center().child(kbd(t, "/")).child("commands"))
-        .child(h_flex().gap(5).items_center().child(kbd(t, "Alt + V")).child("voice"))
+        .child(h_flex().gap(5).items_center().child(kbd(t, "Ctrl + I")).child("voice"))
         .child(h_flex().gap(5).items_center().child(kbd(t, "Ctrl + /")).child("shortcuts")));
     } else if (s.hint()) {
       area.child(div().text_center().text_size(10.5).text_color(t.dim).child(s.hint()));
@@ -733,8 +733,8 @@ export default class Chat extends View {
     const quiet = (st) => st.text_color(t.dim).hover((h) => h.bg(t.hover).text_color(t.foreground));
     return h_flex().w_full().min_h(46).pl(mic ? 6 : 16).pr(6).py(5).gap(6).items_end().rounded(23).border_1().border_color(t.input)
       .bg(t.background)
-      .when(mic, (el) => el.child(round("chat-mic", "mic", s.demo ? "Voice mode (Alt V): a demo, nothing is recorded"
-        : "Talk (Alt V): records until you press it again", quiet, (cx) => s.startVoice(cx))))
+      .when(mic, (el) => el.child(round("chat-mic", "mic", s.demo ? "Voice mode (Ctrl I): a demo, nothing is recorded"
+        : "Talk (Ctrl I): records until you press it again", quiet, (cx) => s.startVoice(cx))))
       .when(mic && !s.demo, (el) => el.child(round("chat-read-aloud", "volume", s.readAloud() ? "Reading replies aloud: click to stop"
         : "Read short replies aloud", (st) => s.readAloud() ? st.text_color(t.accent).bg(t.hover) : quiet(st),
         (cx) => s.toggleReadAloud(cx))))
@@ -744,24 +744,23 @@ export default class Chat extends View {
       .child(action);
   }
 
-  // Live voice (voice.js): recording until Alt+V or the check, then transcribing; Esc or the x discards.
+  // Live voice (voice.js): recording until Ctrl+I or the check, its words so far beside the clock;
+  // Esc or the x discards it. Once it ends the box is back, and the last words stream into it.
   recordingBar(t) {
     const s = this.source, v = s.voice;
     const secs = Math.max(0, Math.floor((Date.now() - v.since) / 1000));
     const clock = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
-    const recording = v.phase === "recording";
-    const label = recording ? `Recording ${clock}` : v.phase === "starting" ? "Opening the microphone…" : `Transcribing… ${clock}`;
+    const words = v.text ? `…${v.text.slice(-120)}` : "Ctrl I or ✓ when done · Esc to discard";
     return h_flex().id("chat-recording").w_full().h(46).pl(16).pr(6).gap(10).items_center().rounded(23).border_1()
-      .border_color(recording ? t.blocked : t.accent).bg(t.background)
-      .child(div().size(9).rounded_full().bg(recording ? t.blocked : t.accent).loop("opacity", { from: 0.25, to: 1, period: 1100 }))
-      .child(div().text_size(12.5).font_medium().child(label))
-      .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim)
-        .child(recording ? "Alt V or ✓ to transcribe · Esc to discard" : ""))
-      .when(v.phase !== "transcribing", (el) => el
-        .child(this.iconButton(t, "voice-discard", "x", "Discard it (Esc)", (cx) => s.endVoice(false, cx)))
-        .child(h_flex().id("voice-done").size(34).flex_none().items_center().justify_center().rounded_full().cursor_pointer()
-          .bg(t.solid).text_color(t.solid_foreground).tooltip("Transcribe it (Alt V)")
-          .on_click((_e, cx) => { s.endVoice(true, cx); cx.notify(); }).child(icon("check", 16))));
+      .border_color(t.blocked).bg(t.background)
+      .child(div().size(9).rounded_full().bg(t.blocked).loop("opacity", { from: 0.25, to: 1, period: 1100 }))
+      .child(div().flex_none().text_size(12.5).font_medium().child(`Recording ${clock}`))
+      .child(div().id("chat-recording-words").flex_1().min_w(0).truncate().text_size(11.5)
+        .text_color(v.text ? t.muted : t.dim).child(words))
+      .child(this.iconButton(t, "voice-discard", "x", "Discard it (Esc)", (cx) => s.endVoice(false, cx)))
+      .child(h_flex().id("voice-done").size(34).flex_none().items_center().justify_center().rounded_full().cursor_pointer()
+        .bg(t.solid).text_color(t.solid_foreground).tooltip("Done: the words go in the box (Ctrl I)")
+        .on_click((_e, cx) => { s.endVoice(true, cx); cx.notify(); }).child(icon("check", 16)));
   }
 
   voiceBar(t) {
@@ -779,7 +778,7 @@ export default class Chat extends View {
         .child(div().flex_1().text_size(11).text_color(t.dim).child("Demo: nothing is recorded"))
         .child(this.iconButton(t, "voice-cancel", "x", "Leave voice mode (Esc)", (cx) => s.endVoice(false, cx)))
         .child(h_flex().id("voice-send").h(30).px(12).gap(6).items_center().rounded(15).cursor_pointer()
-          .bg(t.solid).text_color(t.solid_foreground).text_size(12).tooltip("Send what was heard (Alt V)")
+          .bg(t.solid).text_color(t.solid_foreground).text_size(12).tooltip("Send what was heard (Ctrl I)")
           .on_click((_e, cx) => s.endVoice(true, cx)).child(icon("send", 13)).child("Send")))
       .child(h_flex().justify_center().child(bars))
       .child(div().min_h(20).text_size(13.5).text_color(heard ? t.foreground : t.dim).text_center()

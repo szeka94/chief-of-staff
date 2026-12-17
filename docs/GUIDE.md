@@ -1118,6 +1118,17 @@ it on; the design is `docs/design/chat.md`.
    tab or a pane over the terminal, go with `python3 core/bin/chat.py dock <thread> --undock`
    (`manager`, or an initiative's name). To go back, show the `main` layout. Design:
    [design/views.md](design/views.md).
+5. **Talk instead of typing (optional).** Create an OpenAI API key used only for this, store it in
+   your secrets manager as `COS_VOICE_OPENAI_API_KEY`, and add `voice = true` under `[chat]`; the
+   window picks it up within half a minute. Click the microphone or press Ctrl+I: it records at
+   once, and your words show beside the clock as you talk. Ctrl+I or the check ends it and the text
+   goes into the box for Enter (`voice_send = true` sends it at once); Esc discards it. The speaker
+   button beside the microphone reads short replies aloud. Know before you switch it on: the sound
+   goes to OpenAI while you talk, so Esc discards the text, not what was already sent; and each
+   stretch between pauses is transcribed on its own, so a language other than English can come out
+   a little worse where you pause. Nothing is written to disk or logged. Other settings
+   (`voice_key_path`, `voice_key_fallback`) and the details: [design/chat.md](design/chat.md),
+   "`voice`".
 
 What you will see: a thread that is not running says so ("start it from its space"); a thread
 waiting on a prompt in its terminal says so and has an **Open terminal** button; if a message
@@ -1128,5 +1139,5 @@ prompt, answer it in the Attention panel, where the call is shown. A file an age
 Chat with it off, or with no home found, shows one sentence saying what is missing, never made-up
 data.
 
-Not built: starting a stopped initiative manager from the window, earlier sessions, voice,
+Not built: starting a stopped initiative manager from the window, earlier sessions, replies
 streaming word by word, blocks inside `raise`, and threads for worker agents.

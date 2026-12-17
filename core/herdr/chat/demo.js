@@ -79,7 +79,7 @@ export const SUGGESTIONS = [
 export const SHORTCUTS = [
   ["Enter", "send"],
   ["Esc", "stop the reply, or leave voice mode"],
-  ["Alt + V", "voice mode (a demo)"],
+  ["Ctrl + I", "voice mode (a demo)"],
   ["Alt + T", "the team panel"],
   ["Ctrl + E", "open or fold every thinking trace"],
   ["Ctrl + L", "a new conversation"],
