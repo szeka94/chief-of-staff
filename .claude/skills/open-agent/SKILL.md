@@ -19,7 +19,9 @@ From `core/templates/brief.md`. `<topic>` is short and lowercase (`checkout`, `p
 also the tab's name. Write it for the owner too: plain words, outcomes first. When the agent is to
 look into something (an issue, a failure, a question), "How it ships" says: research first, then a
 report from `core/templates/report.md` in the initiative's `reports/`, and the Answer section sent
-back to you.
+back to you. When the work changes a process (how something ships, releases or deploys), "How it
+ships" lists every skill and doc that describes it: all of them change in the same pull request,
+not only the one the task named.
 
 ## 3. Open the tab
 
@@ -98,7 +100,8 @@ herdr-app do space.new '{"name": "<initiative>", "folder": "<where>", "tab": "<t
 - **Read its screen** after a few seconds (`hc read <t>`), and check its status in `hc ls`. Say it's
   working only when it is. `blocked` means it waits on a person: Claude Code's "do you trust this
   folder?" (the first time an agent runs in a folder), or a permission to edit or run something.
-  Both are the owner's call: tell them in one line which tab asks, and for what.
+  Both are the owner's call: tell them in one line which tab asks, and for what. (The window has no
+  Agents list: if it is still blocked after a minute, its hub raises it in Attention by itself.)
 - Journal `HH:MM [<i>] opened <topic> (t7): <one line>`.
 - Tell the owner in one line: which initiative, which tab, what it does, what it will come back
   with.

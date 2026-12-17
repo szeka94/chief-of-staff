@@ -43,7 +43,7 @@ export class Voice {
   }
 
   call(args) {
-    return this.live.chat(["voice", ...args, "--json"], this.python);
+    return this.live.chat(["voice", ...args, "--json"], undefined, this.python);
   }
 
   note(text, error = false) {

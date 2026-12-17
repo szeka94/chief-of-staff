@@ -79,6 +79,17 @@ writes once more.
   `initiative_back`, the initiative's signals are yours.
 - **Reaches {{owner}}:** only when they must act (a prompt in its tab), in one line.
 
+## stack_unattended (important) · stack_attended (info)
+The manager's side. Sent by `core/sources/initiative_stack.py` (a core default) for an initiative
+whose space its stack builds (`space_by`): the stack runs and its initiative manager doesn't. It
+was seen running and ended (a pane or tab closed on it, a crash), or the stack has run 10 minutes
+without one. `stack_attended` when that is over: it runs again, or the stack stopped too.
+- **Do:** start it again: `cos run <initiative> manager --light` (only the manager; the stack stays
+  as it is). If {{owner}} stopped it on purpose and wants the stack alone, journal that and let it
+  be. Anything they had typed to it may be lost: say so when you tell them.
+- **Reaches {{owner}}:** one line, when it couldn't be started again or something they typed to it
+  was lost.
+
 ## initiative_inbox (important)
 The initiative manager's side. Sent by `core/sources/initiative_inbox.py` (a core default, only in
 an initiative manager's home) for each new file the manager drops in its `inbox/`: a `task` or a
@@ -141,7 +152,7 @@ Dropped by `cos restart` (`core/bin/cos.py`) when the tab it restarted runs no C
 later, neither on its conversation nor started afresh: an initiative manager (tagged with its
 initiative) or the manager is down. The line says why and the tab's last lines.
 - **Do:** read its tab (`hc read <address>`) if the line's reason isn't enough, then run the action
-  once (`cos run <i> manager`). A launcher that only refuses `--resume` never gets here (cos already
+  once (`cos run <i> manager`; for the manager, `cos start --manager`). A launcher that only refuses `--resume` never gets here (cos already
   started it afresh): this one failed a fresh start too, so if `cos run` fails as well the launcher
   is broken: don't loop on it.
 - **Reaches {{owner}}:** in the briefing when `cos run` brought it back; at once, in one line with what

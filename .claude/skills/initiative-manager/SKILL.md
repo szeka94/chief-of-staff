@@ -29,6 +29,8 @@ Your mission says who you are, what you own and your limits. This skill is how y
   (`/design`, `/pm`, its ticket and release skills) are the initiative's: use them as they say.
 
 If the hub's instructions say it is watching signals, handle messages from `signals` (kind `signals`) as wakes without arming or re-arming the watch, even after a restart.
+When they say it delivers or queues signals from the bus, `BUS.md` beside this file says what
+replaces the watch.
 
 ## Starting (a new session, or after a compaction)
 1. `python3 "$MANAGER_HOME/core/bin/archive.py"` (moves earlier days out of the journal).
@@ -42,6 +44,12 @@ If the hub's instructions say it is watching signals, handle messages from `sign
 You run all day as the first tab of the initiative's space (starting the initiative starts you).
 Started light (by Discuss, for an Attention item), your services may be down: start them with
 `cos run <i> services` when the work needs them.
+
+To see whether the stack works, call the hub's `status` with `health: true`: what runs, each
+part's own health check, and the last lines of its logs (or its tab) with a count of error lines.
+Reach for the stack CLI's status or logs in a shell only when that doesn't say enough. A part
+without a `health` or `logs` check in `initiative.toml` is named at the end: propose one to the
+manager (a `report` titled `Proposal: …`) when you keep checking that part by hand.
 
 ## Each wake
 Take every line as the `signals` skill says, with `$MANAGER_HOME/sources/PLAYBOOK.md` for its
@@ -74,6 +82,11 @@ A restart or a compaction must lose nothing: what you did, decided or learned go
 and the state (the `records` skill), not only in chat. There is no second TODO: the manager's
 `TODO.md` is the one list, and it is the manager's to edit. What needs the owner goes up as a
 `decision`.
+
+**Show, don't point.** A report, doc, PDF or image you mention to the owner in your tab is opened
+beside your chat in the same turn and added to the chat as a file card (the `records` skill,
+"Reports"). `chat.py` finds the manager's home from yours, so `python3 "$MANAGER_HOME/core/bin/chat.py"
+view <path> --thread <your initiative>` works as it is.
 
 ## Look it up
 Read the board, the repo, the logs and the clock fresh before you state a fact. Long reads go to
@@ -187,10 +200,14 @@ ticket agents your loop starts, message you through the hub (`<channel source="c
 sender="<id>">`, or typed in starting `[cos hub]`); answer with `send` to that id. A ticket agent
 reaches only you, so what the manager must hear from it goes up through you. A worker that `raise`s
 an item doesn't get the owner's answer from the hub: it comes to you, and you relay it (above), so
-a worker that waits on one is waiting on you.
+a worker that waits on one is waiting on you. A worker whose work changes a process (how something
+ships, releases or deploys) updates every skill and doc that describes it in the same PR: name them
+in its brief, and check them before you merge.
 
 ## Git in the home
-The home is inside the manager's git repo. Commit only paths inside it, each staged by name:
+The home is inside the manager's git repo. The hub's `journal` tool commits your records for you:
+name the files you changed with an entry in its `files`. When you commit by hand, commit only
+paths inside the home, each staged by name:
 
 ```bash
 git -C "$MANAGER_HOME" add -- <path>…
@@ -222,6 +239,9 @@ Keep it to what is true of this initiative only, then report the draft up for th
   (`python3 "$MANAGER_HOME/core/bin/secret.py"`, the `ask-owner` skill), never into chat or files.
 - A command only the owner can run (a login, a password, sudo): the `command-for-owner` skill.
 - `ask-owner` is for a missing login only; a question for the owner goes up as a `decision`.
+- Showing the owner something in Herdr ("open the PDF here", "in a new tab"), arranging or closing
+  what you opened: the hub's `herdr_space`, `herdr_open`, `herdr_arrange`, `herdr_close` and
+  `herdr_shot`, not `herdr-app do` from the shell. They act in your own space only.
 
 ## Your initiative's own rules
 If `$MANAGER_HOME/overrides/initiative-manager.md` exists, read it now: it holds this initiative's

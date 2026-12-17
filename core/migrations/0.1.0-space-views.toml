@@ -1,0 +1,8 @@
+id = "space-views"
+version = "0.1.0"
+kind = "ask"
+question = "Put each agent's chat and its Claude Code terminal in one place in Herdr, with one Chat | Terminal switch (Ctrl+`) and the files an agent shows beside it?"
+why = "With chat on, each agent's space gets one view: the chat and the terminal take turns in the same spot, and side panes and the viewer stay beside them. The chat no longer docks as a tab or a pane of its own. The views live in the attention layout, so main stays as it is."
+recommended = "Yes: from the manager's home run python3 core/bin/chat.py install-mod (it links the space-view mod and adds Ctrl+`), then python3 core/bin/chat.py dock <thread> --undock for manager and each initiative whose chat was docked, then cos views --build and show the attention layout (Ctrl+Shift+L). Every start builds the views after that. To go back, show the main layout, or copy layouts/attention.json.before-views over layouts/attention.json."
+record_to = "~/.config/herdr-app/cos-views.json"
+done_when = "PYTHONPATH=core/lib python3 -c 'from pathlib import Path; from chat import settings; raise SystemExit(settings.enabled(Path(\".\")))' || test -e \"${HERDR_APP_HOME:-$HOME/.config/herdr-app}/cos-views.json\""

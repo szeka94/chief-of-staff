@@ -29,7 +29,8 @@
       {"type": "file", "path": "/srv/reports/weekly.md", "note": "The weekly report"},
       {"type": "attention", "id": "shop-12"}
     ]},
-    {"id": "11", "at": "2026-12-15T09:00:14Z", "type": "hub_out", "to": "t3a1", "kind": "task", "title": "Draft the launch post"},
+    {"id": "11", "at": "2026-12-15T09:00:14Z", "type": "hub_out", "to": "t3a1", "kind": "task", "title": "Draft the launch post",
+     "body": "Two paragraphs, MARKER-SENT."},
     {"id": "12", "at": "2026-12-15T09:00:15Z", "type": "hub_in", "from": "t3a1", "kind": "report", "title": "Checkout fix merged",
      "body": "Tests pass. MARKER-BODY"}
   ],

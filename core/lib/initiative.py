@@ -48,8 +48,8 @@ DEFAULT = "default"            # the profile `run` and `stop` use with no words
 WAIT = 60                      # default seconds `up` may take after `run`
 NAME = re.compile(r"[A-Za-z0-9_-]+")
 TOP_KEYS = ("folder", "repos", "space", "space_by", "launcher", "env", "parts", "profiles", "mcp",
-            "harness", "model", "loops")
-COMMAND_KEYS = ("run", "up", "stop", "wait", "tab", "folder", "env", "needs")
+            "harness", "model", "view", "loops")
+COMMAND_KEYS = ("run", "up", "stop", "wait", "tab", "folder", "env", "needs", "health", "logs")
 AGENT_KEYS = ("launcher", "prompt", "task", "mcp", "tab", "folder", "env", "needs", "resume", "harness", "model")
 
 
@@ -63,6 +63,7 @@ class Part:
         self.name = name
         self.kind = "agent"                 # command | agent
         self.run = self.up = self.stop = ""
+        self.health = self.logs = ""         # read-only checks the hub's status runs on request
         self.wait = WAIT
         self.launcher = ""
         self.harness = self.model = None
@@ -101,6 +102,7 @@ class Initiative:
         self.profiles: Dict[str, List[str]] = {}
         self.mcp: Dict[str, dict] = {}
         self.loops: dict[str, Loop] = {}
+        self.view_table: dict[str, object] = {}   # its [view] section as written (core/lib/views/ reads it)
         self.problems: List[str] = []
 
     def problem(self, text: str) -> None:
@@ -187,6 +189,13 @@ def _string(raw: dict, key: str, what: str, ini: Initiative) -> str:
         ini.problem(f"{what}.{key} must be a string")
         return ""
     return value.strip()
+
+
+def _looks(part: Part, raw: object, ini: Initiative) -> Part:
+    """A command part's read-only health and logs commands (validated with the other keys)."""
+    if part.kind == "command" and isinstance(raw, dict):
+        part.health, part.logs = (_string(raw, k, f"parts.{part.name}", ini) for k in ("health", "logs"))
+    return part
 
 
 def _part(name: str, raw, ini: Initiative) -> Part:
@@ -317,6 +326,8 @@ def load(home: Path, name: str, *, add_parts: Callable[[Initiative], None] | Non
 
     _read_layout(raw, ini, add_parts)
     _check_parts(ini)
+    if "view" in raw:
+        ini.view_table = {"view": raw["view"]}
     return ini
 
 
@@ -348,7 +359,7 @@ def _load_parts(parts: dict[str, object], ini: Initiative, add_parts: Callable[[
         if not NAME.fullmatch(pname):
             ini.problem(f"parts.{pname}: use letters, digits, - and _")
             continue
-        ini.parts[pname] = _part(pname, praw, ini)
+        ini.parts[pname] = _looks(_part(pname, praw, ini), praw, ini)
 
     if add_parts is not None:
         add_parts(ini)

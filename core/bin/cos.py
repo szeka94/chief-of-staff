@@ -8,7 +8,8 @@
                                manager so)
     cos stop <i> [word…] [--force]
                                stop them, last first (no words: the default profile); a working
-                               agent's tab only with --force
+                               agent's tab only with --force; a space its stack built (space_by)
+                               closes once every part is stopped and only shells are left
     cos restart <i> [manager]  close <i>'s initiative manager's tab and open it again on the same
                                conversation (--manager: the manager's own tab), so it has the
                                hub's new tools and the current skills; run from inside that
@@ -25,6 +26,7 @@ below an Attention item counts as running; stop and restart send it home first.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import datetime
 import fcntl
 import json
@@ -47,11 +49,14 @@ import harness  # noqa: E402
 import hub  # noqa: E402
 import initiative as ini_lib  # noqa: E402
 import instance  # noqa: E402
+import manager_start
 import paths
 import place
+import space_status
+import stack_space
+import views
 import watch  # noqa: E402
 import winddown
-from chat import dock as chat_dock
 from checks import _discovery
 from commands import _discovery as command_discovery
 from herdr import Herdr, HerdrError, Snapshot, clean_env, pass_channels_warning  # noqa: E402
@@ -80,7 +85,18 @@ MANAGER_TASK = "Load the session-start skill and follow it."     # as bin/manage
 RUNNING, STOPPED, UNKNOWN = "running", "stopped", "unknown"
 
 
+def not_running(label: str, part: Part, *, pi: bool) -> str:
+    """What a start says when the tab opened but its program never ran: a manager's builds no views."""
+    program = "pi" if pi else "its program"
+    views_not_built = ("; the views were not built (cos views --build once it runs)"
+                       if part.name == ini_lib.MANAGER else "")
+    return (f"{label}: tab {part.tab} opened, but {program} isn't running "
+            f"after {TAB_TIMEOUT} s (look at the tab){views_not_built}")
+
+
 class Cos:
+    detached = False    # this process is the copy a restart from inside its own tab handed off to (--detached)
+
     def __init__(self, home: Path, herdr=None, out=None, child_out=None, sleep=time.sleep,
                  clock=time.monotonic, poll: float = 1.0, me: str = "", spawn=None,
                  proc: Path = Path("/proc")) -> None:
@@ -204,7 +220,8 @@ class Cos:
                 continue
             states = {p.name: self.state(ini, p, snap)[0] for p in ini.parts.values()}
             running = [p for p, s in states.items() if s == RUNNING]
-            space = "" if snap is None else (" · space open" if snap.space(ini.space) else "")
+            count = "" if snap is None else space_status.count(snap, ini.space)
+            space = f" · space open ({count})" if count else ""
             self.say(f"{n:<{width}}  {len(running)}/{len(states)} running"
                      + (f" ({', '.join(running)})" if running else "") + space)
         return 0
@@ -224,13 +241,12 @@ class Cos:
         width = max(len(p) for p in ini.parts)
         for part in ini.parts.values():
             state, why = self.state(ini, part, snap)
+            if not part.in_tab and snap is not None and snap.tab(ini.space, part.tab):
+                why += f", its tab {part.tab}"
             self.say(f"  {part.name:<{width}}  {state:<8} {part.kind}, {why}")
-        if snap is not None and snap.space(ini.space):
-            ours = {p.tab for p in ini.parts.values() if p.in_tab}
-            others = [t.get("name") or "?" for t in snap.space(ini.space).get("tabs", [])
-                      if t.get("name") not in ours]
-            if others:
-                self.say(f"  other tabs (not parts; cos leaves them alone): {', '.join(others)}")
+        for line in space_status.read(self.herdr, self.home, ini, now=time.time,
+                                          user=paths.user_home(os.environ)).lines:
+            self.say(line)
         return 0
 
     # --- run -------------------------------------------------------------------------------
@@ -372,9 +388,7 @@ class Cos:
                                  for t in snap.live_terminals(tab)):
                     break
             if self.clock() >= deadline:
-                program = "pi" if pi else "its program"
-                self.say(f"{label}: tab {part.tab} opened, but {program} isn't running "
-                         f"after {TAB_TIMEOUT} s (look at the tab)")
+                self.say(not_running(label, part, pi=pi))
                 return False
             self.sleep(self.poll)
         if not pi and hub.CHANNELS in spec["argv"]:           # pass Claude Code's channel warning
@@ -386,18 +400,16 @@ class Cos:
             self.keep_first(ini, tab["id"], label)
         self.say(f"{label}: running (tab {part.tab})")
         if part.name == ini_lib.MANAGER:
-            self.dock_chat(ini, label)
+            self.build_views(label)
         return True
 
-    def dock_chat(self, ini: Initiative, label: str) -> None:
-        """Its chat docked in its space, when chat is on: a tab beside its own, or a pane in it
-        (manager.toml [chat] dock; docs/design/chat.md). A failure is said and changes nothing else:
-        the agent runs either way."""
-        try:
-            if chat_dock.dock(self.home, self.herdr, chat_dock.thread_of(ini.name)):
-                self.say(f"{label}: its chat is docked")
-        except (OSError, ValueError, HerdrError) as exc:
-            self.say(f"{label}: its chat was not docked: {exc}")
+    def build_views(self, label: str) -> None:
+        """Every space's view in Herdr's views layout, once its manager's tab runs (docs/design/views.md).
+
+        Herdr follows the rewritten file by itself; a failure is said, and the agent runs either way.
+        """
+        for line in views.build_said(self.home, attention.herdr_home())[0]:
+            self.say(f"{label}: views: {line}")
 
     def twin_space(self, ini: Initiative, snap: Snapshot) -> Optional[dict]:
         """A space open on the initiative's folder under another name: most likely a stack CLI
@@ -454,6 +466,16 @@ class Cos:
 
     # --- restart ---------------------------------------------------------------------------
 
+    def live_session(self, term: str) -> str:
+        """The conversation a terminal is on now, after a /clear or /resume too.
+
+        What its Claude Code hook last recorded (at once), else its hub's label (pi's, or a hub
+        without the hook). Not this process's environment: the hub running a restart has the id its
+        session started with.
+        """
+        return (hub.read_session(instance.hub_dir(self.place), term, hub.CLAUDE_SESSIONS)
+                or self.herdr.labeled().get(term, {}).get("cos.session", ""))
+
     def restart(self, name: Optional[str], words: List[str], session: str = "", when_idle: bool = False,
                 force: bool = False) -> int:
         """Resume a manager's conversation (detach if self), or start a new standing job."""
@@ -476,31 +498,14 @@ class Cos:
         tab = snap.tab(ini.space, part.tab)
         terms = snap.live_terminals(tab)
         term = terms[0]["terminal"] if terms else ""
-        if not term and name is None:
-            self.say(f"{label}: not running in the {ini.space} space's {part.tab} tab. In a terminal, "
-                     "exit it and run `manager --resume <its session id>` there")
-            return 1
-        if term and term == self.place.terminal(self.me, os.environ) and not when_idle:
-            session = session or os.environ.get("CLAUDE_CODE_SESSION_ID", "")
-            if not session:
-                self.say(f"{label}: no session id (CLAUDE_CODE_SESSION_ID) to resume; nothing done")
-                return 1
-            log = instance.hub_dir(self.place) / "restart" / f"{name or ini_lib.MANAGER}.log"
-            self.spawn([sys.executable, str(CODE / "core/bin/cos.py"), "restart",
-                        *([name, *words] if name else ["--manager"]), "--session", session, "--when-idle"],
-                       clean_env({"MANAGER_HOME": str(self.home)}, at=self.place), log)
-            if part.resume:
-                self.say(f"{label}: restarting once this turn has ended, on this conversation ({session}). "
-                         f"End your turn now: in a few seconds the tab opens again, with a message saying "
-                         f"so. Log: {log}")
-            else:
-                self.say(f"{label}: restarting once this turn has ended, AFRESH: its launcher won't resume "
-                         f"(resume = false), so it comes back as a new session with its first message, "
-                         f"without this conversation. Journal what the next session needs, then end your "
-                         f"turn. Log: {log}")
-            return 0
+        if not term and name is None:         # gone: start it afresh, as the chip and the launcher do
+            self.say(f"{label}: not running in the {ini.space} space's {part.tab} tab: starting it afresh")
+            return manager_start.start(self, [sys.executable, str(CODE / "core/bin/cos.py")])
+        me = self.place.terminal(self.me, os.environ)
+        if me and me in {t["terminal"] for t in terms} and not self.detached:
+            return self.restart_from_inside(name, words, ini, part, session, term)
         if term and not session:
-            session = self.herdr.labeled().get(term, {}).get("cos.session", "")
+            session = self.live_session(term)
         if term and not session:              # its hub started before it registered one
             session, why = place.session_from_proc(term, self.proc, home, self.place)
             if not session:
@@ -519,6 +524,10 @@ class Cos:
         snap = self.herdr.snapshot()
         tab = snap.tab(ini.space, part.tab)
         position = 1 if part.name == ini_lib.MANAGER else 0      # where it comes back: the manager's first
+        if tab is not None and me and me in {t["terminal"] for t in snap.live_terminals(tab)}:
+            self.say(f"{label}: tab {part.tab} holds this command's own terminal ({me}); closing it "
+                     f"would end this restart before the tab opens again. Nothing done")
+            return 1
         if tab is not None:
             if not position:
                 ids = [t.get("id") for t in (snap.space(ini.space) or {}).get("tabs", [])]
@@ -551,6 +560,37 @@ class Cos:
             return 0
         self.restart_failed(name, part, label, why)
         return 1
+
+    def restart_from_inside(self, name: str | None, words: list[str], ini: Initiative, part: Part,
+                            session: str, term: str) -> int:
+        """Hand the restart to a process of its own (`--detached`) and return at once.
+
+        Whatever was asked, `--when-idle` too: closing the tab ends the session and everything it
+        started, a restart waiting in it included. The environment's session id counts only when
+        the caller is the session restarted (term), not a pane split in beside it.
+        """
+        label = f"{ini.name} {part.name}"
+        own = self.place.terminal(self.me, os.environ) == term
+        env_session = os.environ.get("CLAUDE_CODE_SESSION_ID", "") if own else ""
+        session = session or self.live_session(term) or env_session
+        if not session:
+            self.say(f"{label}: no session id (CLAUDE_CODE_SESSION_ID) to resume; nothing done")
+            return 1
+        log = instance.hub_dir(self.place) / "restart" / f"{name or ini_lib.MANAGER}.log"
+        self.spawn([sys.executable, str(CODE / "core/bin/cos.py"), "restart",
+                    *([name, *words] if name else ["--manager"]), "--session", session, "--when-idle",
+                    "--detached"],
+                   clean_env({"MANAGER_HOME": str(self.home)}, at=self.place), log)
+        if part.resume:
+            self.say(f"{label}: restarting once this turn has ended, on this conversation ({session}). "
+                     f"End your turn now: in a few seconds the tab opens again, with a message saying "
+                     f"so. Log: {log}")
+        else:
+            self.say(f"{label}: restarting once this turn has ended, AFRESH: its launcher won't resume "
+                     f"(resume = false), so it comes back as a new session with its first message, "
+                     f"without this conversation. Journal what the next session needs, then end your "
+                     f"turn. Log: {log}")
+        return 0
 
     def keep_place(self, ini: Initiative, part: Part, label: str, place: int) -> None:
         """Once Claude Code runs in the reopened tab, put the tab back where it was (the manager's:
@@ -594,7 +634,7 @@ class Cos:
     def restart_failed(self, name: Optional[str], part: Part, label: str, why: str) -> None:
         """Say it, and leave a line for the manager's signal watch: whoever asked for the restart may
         have ended its turn (the detached copy is nobody's), and the part is down until restarted."""
-        again = f"cos run {name} {part.name}" if name else "start it again: bin/manager in its home"
+        again = f"cos run {name} {part.name}" if name else "cos start --manager (or the chip: Start manager)"
         self.say(f"{label}: the restart failed, it is down ({why}). Start it with: {again}")
         try:
             watch.drop(self.home / ".signals", watch.Signal(
@@ -707,9 +747,14 @@ class Cos:
                          and self.state(ini, ini.parts[n], snap)[0] == RUNNING]
                 if still:
                     self.say(f"{name} {pname}: note: {', '.join(still)} need(s) it and still run(s)")
+            self.close_stack_space(ini)
         except HerdrError:
             pass
         return 1 if failed else 0
+
+    def close_stack_space(self, ini: Initiative) -> None:
+        """A space its stack built, once every part is stopped and only idle shells are left: closed."""
+        stack_space.close(self.herdr, ini, lambda p, snap: self.state(ini, p, snap)[0] == STOPPED, self.say)
 
     def stop_part(self, ini: Initiative, part: Part, force: bool) -> bool:
         if part.kind == "specialist":
@@ -799,7 +844,27 @@ class Cos:
             self.say(f"{n}: {len(ini.problems)} problem(s) in {ini.path}:")
             for p in ini.problems:
                 self.say(f"  - {p}")
-        return 1 if bad else 0
+        return 1 if bad + self.check_views() else 0
+
+    def check_views(self) -> int:
+        """Say what each space's [view] shows (core/lib/views/), or what is wrong; 1 when something is."""
+        said, ok = views.summary(self.home, attention.herdr_home())
+        for line in said:
+            self.say(line)
+        return 0 if ok else 1
+
+    def show_views(self, *, build: bool = False) -> int:
+        """Say what each space's view shows; with `build`, put the views in Herdr's layout now.
+
+        1 when a view or the layout has a problem.
+        """
+        bad = self.check_views()
+        if not build:
+            return bad
+        said, built = views.build_said(self.home, attention.herdr_home())
+        for line in said or (["views: the layout is up to date"] if built else []):
+            self.say(line)
+        return 1 if bad or not built else 0
 
     # --- new -------------------------------------------------------------------------------
 
@@ -883,15 +948,15 @@ def fill(path: Path, values: dict) -> str:
     return re.sub(r"\{\{([^}]*)\}\}", lambda m: values.get(m.group(1), m.group(0)), text)
 
 
-def detach(cmd: List[str], env: dict, log: Path) -> None:
+def detach(cmd: list[str], env: dict, log: Path) -> int:
     """Start cmd in a session of its own, its output in log: closing the tab it was started from
-    (and the agent in it) doesn't end it."""
+    (and the agent in it) doesn't end it. Its pid."""
     log.parent.mkdir(parents=True, exist_ok=True)
     with open(log, "a", encoding="utf-8") as out:
         out.write(f"--- {datetime.datetime.now().isoformat(timespec='seconds')}: {shlex.join(cmd)}\n")
         out.flush()
-        subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
-                         start_new_session=True, close_fds=True)
+        return subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                                start_new_session=True, close_fds=True).pid
 
 
 def manager_home(home: Path) -> Path:
@@ -925,6 +990,11 @@ def main(argv=None) -> int:
     p.add_argument("--session", default="", help="the conversation to resume (default: the one its hub registered)")
     p.add_argument("--when-idle", action="store_true", help=f"wait until its turn has ended (at most {IDLE_WAIT} s)")
     p.add_argument("--force", action="store_true", help="restart it even while it is working")
+    p.add_argument("--detached", action="store_true", help=argparse.SUPPRESS)   # a self-restart's copy
+    p = sub.add_parser("start", help="start the manager when none runs: a fresh session, in the background")
+    p.add_argument("--manager", action="store_true", required=True, help="the manager (initiatives: cos run)")
+    p.add_argument("--status", action="store_true", help="say as JSON whether it runs, starts or is down")
+    p.add_argument("--detached", action="store_true", help=argparse.SUPPRESS)   # the process that starts it
     p = sub.add_parser("status", help="what runs: every initiative, or one part by part")
     p.add_argument("initiative", nargs="?")
     p = sub.add_parser("new", help="scaffold initiatives/<i>/ (charter, state, initiative.toml) and its Herdr space")
@@ -932,12 +1002,30 @@ def main(argv=None) -> int:
     p.add_argument("--folder", help="the initiative's own folder (default: none, its notes folder)")
     p = sub.add_parser("check", help="validate initiative.toml (every initiative's when no name)")
     p.add_argument("initiative", nargs="?")
+    p = sub.add_parser("views", help="what each space's [view] shows (docs/design/views.md)")
+    p.add_argument("--build", action="store_true", help="put every view in Herdr's views layout now")
     command_discovery.register(CODE / "core" / "lib" / "commands", import_module, sub.add_parser)
     args = ap.parse_args(argv)
     home = paths.home(explicit=getattr(args, "home", None) or HOME, called=__file__)
     if hasattr(args, "extra_command"):
         return args.extra_command(args, CODE, home, sys.stdout, err=sys.stderr)
     return _run_builtin(ap, args, home)
+
+
+def _start_or_restart(ap: argparse.ArgumentParser, args: argparse.Namespace, cos: Cos) -> int:
+    """`cos start --manager` (core/lib/manager_start.py) and `cos restart`."""
+    cos.detached = args.detached
+    if args.cmd == "start" and args.status:
+        print(json.dumps(manager_start.status(cos), ensure_ascii=False))
+        return 0
+    if args.cmd == "start":
+        return manager_start.start(cos, [sys.executable, str(CODE / "core/bin/cos.py")])
+    if bool(args.manager) == bool(args.initiative):
+        ap.error("restart: name an initiative, or --manager for the manager's own tab")
+    mark = manager_start.marked if args.manager and args.detached else None   # the chip shows it
+    with mark(manager_start.folder(cos.place), os.getpid()) if mark else contextlib.nullcontext():
+        return cos.restart(None if args.manager else args.initiative, args.words, args.session,
+                           args.when_idle, args.force)
 
 
 def _run_builtin(ap: argparse.ArgumentParser, args: argparse.Namespace, home: Path) -> int:
@@ -947,16 +1035,13 @@ def _run_builtin(ap: argparse.ArgumentParser, args: argparse.Namespace, home: Pa
     if args.cmd == "stop":
         return winddown.from_cli(cos, args, cos.stop_run(
             force=args.force, options=winddown.Options(args.now, args.timeout, args.close_space)))
-    if args.cmd == "restart":
-        if bool(args.manager) == bool(args.initiative):
-            ap.error("restart: name an initiative, or --manager for the manager's own tab")
-        return cos.restart(None if args.manager else args.initiative, args.words, args.session,
-                           args.when_idle, args.force)
+    if args.cmd in ("start", "restart"):
+        return _start_or_restart(ap, args, cos)
     if args.cmd == "status":
         return cos.status(args.initiative)
     if args.cmd == "new":
         return cos.new(args.initiative, args.folder)
-    return cos.check(args.initiative)
+    return cos.show_views(build=args.build) if args.cmd == "views" else cos.check(args.initiative)
 
 
 if __name__ == "__main__":

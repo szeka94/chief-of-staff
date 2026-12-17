@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import subprocess
+from pathlib import Path
 from typing import Dict, List, Optional
 
 from place import Place, keyed_env
@@ -40,12 +41,16 @@ def clean_env(extra: dict[str, str] | None = None, *, at: Place | None = None) -
     return env
 
 
+CALL_TIMEOUT = 30  # seconds an hc or herdr-app command may take
+DRAFT_HOLD = 60    # the longest hc holds a send for a person's draft, after their last key (terminal.send)
+
 class HerdrError(Exception):
     pass
 
 
 # A turn that has ended: Herdr says "done" until someone looks at the tab, then "idle".
 AT_REST = ("idle", "done")
+BLOCKED = "blocked"  # an agent waiting on a prompt in its terminal: it needs the owner
 
 
 class Snapshot:
@@ -100,10 +105,10 @@ class Herdr:
     def available(self) -> bool:
         return bool(shutil.which("herdr-app") and shutil.which("hc"))
 
-    def _call(self, *args: str) -> dict:
+    def _call(self, *args: str, timeout: float = CALL_TIMEOUT) -> dict:
         try:
             proc = subprocess.run(
-                list(args), capture_output=True, text=True, timeout=30, env=clean_env(at=self.place), check=False,
+                list(args), capture_output=True, text=True, timeout=timeout, env=clean_env(at=self.place), check=False,
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise HerdrError(f"{' '.join(args[:3])}: {exc}") from None
@@ -129,10 +134,12 @@ class Herdr:
         """A terminal's screen, and `lines` of history above it."""
         return str(self._call("hc", "read", address, "--json", "--lines", str(lines)).get("text", ""))
 
-    def panes(self, tab_id: str) -> List[dict]:
-        """One tab's panes in layout order, mod panes too (`herdr-app ls` lists only terminals):
+    def panes(self, tab_id: str) -> list[dict]:
+        """One tab's panes in layout order, mod panes too (`herdr-app ls` lists only terminals).
+
         [{"pane", "terminal", "mod", "props"}], read from the window's layout document in the core
-        (`hc connect`, doc.get "herdr-app"). An unknown tab has none."""
+        (`hc connect`, doc.get "herdr-app"). An unknown tab has none.
+        """
         request = {"jsonrpc": "2.0", "id": 1, "method": "doc.get", "params": {"name": "herdr-app"}}
         try:
             proc = subprocess.run(["hc", "connect"], input=json.dumps(request) + "\n", capture_output=True,
@@ -141,7 +148,7 @@ class Herdr:
         except (OSError, subprocess.TimeoutExpired, ValueError, IndexError, KeyError, TypeError) as exc:
             raise HerdrError(f"hc connect doc.get: {exc}") from None
 
-        def blocks(node: dict) -> List[dict]:
+        def blocks(node: dict) -> list[dict]:
             if node.get("type") == "block":
                 content = node.get("content") or {}
                 return [{"pane": node.get("id"), "terminal": content.get("terminal"), "mod": content.get("mod"),
@@ -154,6 +161,17 @@ class Herdr:
                     return blocks(tab.get("root") or {})
         return []
 
+    def zoomed(self, tab_id: str) -> str:
+        """The pane zoomed over its tab on this screen, or "" (Herdr keeps zoom per screen, in view.json)."""
+        folder = self.place.herdr_home if self.place is not None else Path(
+            os.environ.get("HERDR_APP_HOME") or Path.home() / ".config" / "herdr-app")
+        try:
+            view = json.loads((Path(folder) / "view.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return ""
+        tab = ((view.get("tabs") or {}).get(tab_id) or {}) if isinstance(view, dict) else {}
+        return str(tab.get("zoomed") or "") if isinstance(tab, dict) else ""
+
     def shot(self, path: str) -> str:
         """Save the window as it is now as a PNG at `path` (`herdr-app shot`); the path it wrote."""
         try:
@@ -165,9 +183,14 @@ class Herdr:
             raise HerdrError(f"herdr-app shot: {proc.stderr.strip() or proc.stdout.strip()}")
         return proc.stdout.strip().splitlines()[-1] if proc.stdout.strip() else path
 
-    def send(self, address: str, text: str) -> dict:
-        """Paste `text` into the terminal and press Enter (hc waits for a person's unfinished draft)."""
-        return self._call("hc", "send", address, text, "--json")
+    def send(self, address: str, text: str, *, timeout: float = CALL_TIMEOUT) -> dict:
+        """Paste `text` into the terminal and press Enter.
+
+        hc holds it while a person has an unsent draft there, until they send or clear it, and at
+        most DRAFT_HOLD seconds after their last key; then it goes in after the draft. A send that
+        must outlast that hold gives a longer `timeout`.
+        """
+        return self._call("hc", "send", address, text, "--json", timeout=timeout)
 
     def keys(self, address: str, *keys: str) -> dict:
         return self._call("hc", "keys", address, *keys, "--json")
@@ -180,6 +203,17 @@ class Herdr:
         """One terminal's labels."""
         return dict(self._call("hc", "get", address, "--json").get("labels") or {})
 
+    def get(self, address: str) -> dict:
+        """Describe one terminal as `hc get` does.
+
+        Its labels, its foreground program, its status and since when (`status_ms`).
+        """
+        return self._call("hc", "get", address, "--json")
+
+    def busy(self, address: str) -> str:
+        """Name what a shell runs in front of itself (a dev server, a build, an editor): in_front."""
+        return in_front(self.get(address))
+
     def labeled(self, label: str = "cos=1") -> Dict[str, Dict[str, str]]:
         """The live terminals carrying a label (`key=value`; by default the hub's registry, cos=1):
         address → their labels."""
@@ -189,6 +223,20 @@ class Herdr:
             if address and t.get("state", "live") == "live":
                 out[address] = self.labels_of(address)
         return out
+
+
+def in_front(got: dict) -> str:
+    """What a terminal `hc get` described runs in front of its shell.
+
+    Its foreground program's name; "" at its own prompt (the foreground is the terminal's own
+    process); "unknown" when hc doesn't say.
+    """
+    front = got.get("foreground") or {}
+    if not front.get("pid") or not got.get("pid"):
+        return "unknown"
+    if front["pid"] == got["pid"]:
+        return ""
+    return str(front.get("name") or (front.get("argv") or ["a program"])[0])
 
 
 CHANNELS_WARNING = "Loading development channels"

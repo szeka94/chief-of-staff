@@ -28,7 +28,7 @@ class HubStatusTests(Base):
         session = self.hub(self.home, "t1")
         self.assertEqual(
             session.status().splitlines(),
-            ["blog · 0/0 running · 1 problem(s) in initiative.toml", "shop · 2/3 running · ok"],
+            ["blog · 0/0 running · 1 problem(s) in initiative.toml", "shop · 2/3 running · ok · space: 3 tabs"],
         )
         self.assertEqual(
             session.status("shop").splitlines(),
@@ -37,6 +37,13 @@ class HubStatusTests(Base):
                 "  web: running (command, tab web, idle)",
                 "  worker: stopped (command, no tab worker)",
                 "  services: running (command, its up check)",
+                "  space shop · not on screen",
+                "    tab im",
+                "      t2 claude-code · initiative manager · idle",
+                "    tab review",
+                "      t3 claude-code · ticket run · idle",
+                "    tab web",
+                "      t4 shell ? · at prompt · part web",
             ],
         )
 
@@ -85,6 +92,7 @@ class HubStatusTests(Base):
                     "cos: Herdr: no window",
                     "shop · 0/1 running (1 unknown) · ok",
                     "  web: unknown (command, no Herdr to look in)",
+                    "  space: unknown (Herdr: no window)",
                 ],
             )
 

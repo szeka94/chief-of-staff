@@ -231,7 +231,9 @@ def _types(root: Path, config: Path, paths: list[str]) -> list[_Finding]:
 def _type_bar(root: Path, old: Path, new: list[str], touched: dict[str, set[int]]) -> list[str]:
     config = root / "pyproject.toml"
     strict = [p for p in new if p.startswith(_LIB)]
-    bad = [f"strict {f.label()}" for f in _types(root, config, ["--strict", *strict])] if strict else []
+    # mypy reports what the new files import too: only the new files' own lines are judged strictly.
+    found = _types(root, config, ["--strict", *strict]) if strict else []
+    bad = [f"strict {f.label()}" for f in found if f.path in strict]
     scope = [_LIB.rstrip("/")]
     before = Counter((f.path, f.message) for f in _types(old, config, scope)) if (old / _LIB).is_dir() else Counter()
     now = _types(root, config, scope) if (root / _LIB).is_dir() else []

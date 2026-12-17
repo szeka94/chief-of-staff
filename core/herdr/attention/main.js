@@ -31,8 +31,10 @@
 // `assistant`), and the next Discuss resumes it. An item whose initiative manager raised it, while
 // that is down: the CLI starts it light in the background and answers {starting}; the pane says so
 // and asks again every STARTING_MS until it comes below (or the CLI gives up). The pane sends
-// back any agent left in its tab when it starts (after a restart, say). Closing the agent's pane, or
-// the tab, while it is here ends the agent, as closing its own tab would: its pane's name says so.
+// back any agent left in its tab when it starts (after a restart, say). The space view's pane header
+// sends a moved agent back by this mod's `close` instead of closing its pane (space-view paneClose);
+// closing its pane any other way, or the tab, ends the agent, as closing its own tab would: its
+// pane's name says so.
 // While Discuss is open the agent may raise the item again with the same key: the queue is watched,
 // and the item shown is read again, keeping what was picked and typed.
 //
@@ -73,6 +75,19 @@ function ago(stamp) {
   if (s >= 3600) return `${Math.floor(s / 3600)}h`;
   if (s >= 60) return `${Math.floor(s / 60)}m`;
   return "now";
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// The stamp itself, short: "16:43" today, "Dec 11 16:43" this year, "Dec 11 2025" before.
+function when(stamp) {
+  const t = new Date(Date.parse(stamp));
+  if (!stamp || Number.isNaN(t.getTime())) return "";
+  const now = new Date();
+  const hm = `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
+  const day = `${MONTHS[t.getMonth()]} ${t.getDate()}`;
+  if (t.toDateString() === now.toDateString()) return hm;
+  return t.getFullYear() === now.getFullYear() ? `${day} ${hm}` : `${day} ${t.getFullYear()}`;
 }
 
 function findNode(node, id) {
@@ -674,7 +689,7 @@ export default class Attention extends View {
         this.flash = { text: `${label}…`, error: false };
         cx.notify();
         const out = await this.cli_json(await args());
-        this.flash = { text: out.ok || "done", error: false };
+        this.flash = { text: out.said || out.ok || "done", error: false };   // said: plain words for the owner
         if (after) after(out, cx);
       } catch (e) {
         this.flash = { text: String(e?.message ?? e), error: true };
@@ -859,7 +874,7 @@ export default class Attention extends View {
       .child(this.kind(i.kind, t, true))
       .child(div().flex_1().min_w(0).truncate().text_color(i.error ? t.blocked : t.foreground)
         .child(i.error ? `unreadable: ${i.error}` : i.title))
-      .child(div().flex_none().text_size(11.5).text_color(t.dim).child(ago(i.updated)));
+      .child(div().flex_none().text_size(11.5).text_color(t.dim).child(when(i.updated)));
   }
 
   // --- the pane --------------------------------------------------------------------------------------
@@ -891,7 +906,8 @@ export default class Attention extends View {
       return v_flex().p(24).gap(8).child(div().text_color(t.dim).child("Reading the item…"))
         .when(Boolean(this.flash?.error), (el) => el.child(div().text_color(t.blocked).child(this.flash.text)));
     }
-    const who = [d.raised_by_desc || d.raised_by, ago(d.created) && `raised ${ago(d.created)} ago`]
+    const who = [d.raised_by_desc || d.raised_by, when(d.created) && `raised ${when(d.created)} (${ago(d.created) === "now" ? "just now" : `${ago(d.created)} ago`})`,
+      d.updated && d.updated !== d.created && `updated ${when(d.updated)}`]
       .filter(Boolean).join(" · ");
     const badge = this.badge(d, t);
     const v = d.updated || "";

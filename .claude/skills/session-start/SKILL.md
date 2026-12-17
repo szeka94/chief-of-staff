@@ -1,6 +1,6 @@
 ---
 name: session-start
-description: How the manager starts a session, and how it picks up again after a compaction - read the records, arm the signal watch, write the daily note if it's due, flush what's waiting, brief the owner. Use at the first prompt of every new manager session ("Load the session-start skill…", sent by `manager` in the Herdr window; in a plain terminal, at the owner's first message), whenever the SessionStart hook says the context was compacted, and when you're unsure what was going on.
+description: How the manager starts a session, and how it picks up again after a compaction - read the records, arm the signal watch, write the daily note if it's due, flush what's waiting, brief the owner. Use at the first prompt of every new manager session ("Load the session-start skill…", sent by `cos start --manager`, from the launcher or the window's Start manager chip; in a plain terminal, at the owner's first message), whenever the SessionStart hook says the context was compacted, and when you're unsure what was going on.
 ---
 
 # Starting a session
@@ -8,7 +8,13 @@ description: How the manager starts a session, and how it picks up again after a
 A restart or a compaction must lose nothing: everything you need is in the records. Read them
 before you say anything about the state of things.
 
+A new session is always fresh: `cos start --manager` (the launcher, the window's Start manager
+chip, or `cos restart --manager` when your tab was gone) never resumes an old conversation. What
+the last session didn't write down is gone, so read the records before you guess.
+
 If the hub's instructions say it is watching signals, skip the steps below that arm or check the watch.
+When they say it delivers or queues signals from the bus, `BUS.md` beside this file says what
+replaces them.
 
 ## A new session
 

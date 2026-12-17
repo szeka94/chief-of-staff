@@ -58,7 +58,11 @@ you what changed (section 10).
 The [Herdr](https://herdr.dev) GUI is required; `/install` installs it with Herdr's official
 installer (macOS on Apple silicon, or Linux).
 - **`manager`** (or the Manager launcher) opens the window on the 👑 manager space, starting the
-  manager there if it isn't running, and only brings it to the front if it is. `manager <claude
+  manager there if it isn't running (`cos start --manager`), and only brings it to the front if it
+  is. In the window, the **manager chip** at the right end of the top bar, and the **Manager**
+  block at the top of the sidebar, show the manager's status; when it has gone, they offer
+  **Start manager** (a fresh session that picks up from its
+  records). It never starts one by itself. `manager <claude
   args>` runs it in the current terminal instead (`manager -c`, `manager -p "…"`).
 - **Two tools drive it:** `herdr-app do …` for the window (make a space or a tab, select, rename,
   close) and `hc` for the terminals in it (list the agents and their state, read a screen, send a
@@ -155,7 +159,7 @@ limit in the mission itself, and the settings ask before any edit to `mission.md
 | `state.md` | Facts that span initiatives: time, deadlines, commitments | Dated, rewritten in place |
 | `initiatives/<i>/charter.md` | An initiative's **stable** facts: what, where, who decides, hard limits, people | Changes rarely |
 | `initiatives/<i>/state.md` | What is **happening** in an initiative now | Dated, rewritten in place |
-| `journal.md` | What happened today, and why | Append-only, `HH:MM [tag] …` |
+| `journal.md` | What happened today, and why | Append-only, `HH:MM [tag] …`, through the hub's `journal` |
 | `TODO.md` | One list: the owner's items, and the agents' | One line per item, ticked when done |
 | `IDEAS.md` | Things we might do one day | No dates, no commitment |
 | `initiatives/<i>/briefs/` | What an agent is asked to do | From `core/templates/brief.md` |
@@ -352,7 +356,10 @@ from the manager home (for example, `sources/orders.py` or `lookup:in_books`). T
 that exact hash; changing the program or sidecar requires another approval.
 
 When the hub says it uses the bus, don't arm `signals.py --wait`. `read_messages` takes
-waiting work and briefing signals. For an event you own, call `resolve` with its event id
+waiting work and briefing signals. The hub's `signals` lists, from the service's last tick, the
+session's sources with their health (an initiative manager's own, the manager's all), the
+listeners that are up and what waits, without taking it; `signals` with `flush` takes it, as
+`signals.py --flush` did. For an event you own, call `resolve` with its event id
 and `handled` when done, `delegated` while a worker handles it and you stay its owner, or
 `passed` when the next owner should take it. Add a short note on `handled` and `passed`.
 An event passed by its last owner goes to Attention. Don't resolve FYI or briefing copies.
@@ -363,9 +370,14 @@ For session instructions, read [signals](../.claude/skills/signals/BUS.md) and
 
 ## 9. When to add a hook
 
-The skeleton ships one hook: `SessionStart` on `compact` in the settings template, which tells the
+The skeleton ships three kinds of hook. `SessionStart` on `compact` in the settings template tells the
 manager to load `session-start` again after a compaction (an initiative manager's settings have the
-same, for its own skill). Beyond that, the mission's rules are enough until one of them fails in
+same, for its own skill). `SessionStart` on every source runs `core/bin/cos-session.py hook`, which
+records the conversation the session is on for its hub: `/clear` and `/resume` change it without
+restarting the hub, and the hub, the chat and `cos restart` follow it (`cos migrate` adds it to an
+older home's settings). The debug trace's hooks (`core/bin/cos-trace.py hook`, on every event,
+async) log each session's tool calls while `[debug] trace` is on ([DEBUGGING.md](DEBUGGING.md)).
+Beyond that, the mission's rules are enough until one of them fails in
 practice. When one does (say the manager keeps forgetting to re-arm the watch), a hook makes the rule
 automatic. For that case, a Stop hook in your fork's `.claude/settings.json` that reminds it:
 
@@ -436,7 +448,8 @@ for a small or dormant one. A no is recorded in the charter, and the manager cov
 **The rule: starting an initiative starts its initiative manager as the first tab** of the
 initiative's space. Workers it opens come after it, started in the initiative's own folder. A
 ticket run may instead have a space of its own, on its worktree: it is still the initiative's
-(section 14 says how the hub knows), and Herdr's sidebar nests it under the initiative's space.
+(section 14 says how the hub knows), and the sidebar's Initiatives list nests it under the
+initiative's space.
 
 **Its home is the initiative's folder**, `initiatives/<i>/`, the one that already holds
 `charter.md` and `state.md`. An initiative without an initiative manager is the same folder
@@ -559,6 +572,10 @@ folder can't tell it from its workers, which run in the initiative's folder too.
 the file times alone decide. One that was made but has not run yet (no live session ever seen, no
 outbox entry, no `HH:MM` line in its journal) is never silent. Until `initiative_back`, the initiative's signals are the manager's again.
 
+**A stack alone.** For an initiative whose stack builds its space (`space_by`), `initiative_stack`
+sends `stack_unattended` when the stack runs and its initiative manager doesn't: it was seen running
+and ended, or the stack has run 10 minutes without one. `stack_attended` when either changes.
+
 ## 13. Starting and stopping an initiative: `cos`
 
 One verb for every initiative, whatever its stack and launchers. `bin/manager` links it as
@@ -571,9 +588,11 @@ cos run shop full              # a profile: a named list of parts
 cos stop shop apps             # the same words in reverse
 cos restart shop manager       # shop's initiative manager, back on the same conversation
 cos restart --manager          # the manager's own tab (only after you say yes)
-cos status [shop]              # what runs
+cos start --manager            # a fresh manager, when none runs (the chip's Start manager)
+cos status [shop]              # what runs (with shop: where, pane by pane)
 cos new <i> [--folder F]       # initiatives/<i>/: charter, state, initiative.toml, and its space
 cos check [<i>]                # validate initiative.toml
+cos views [--build]            # each space's view; --build puts them in Herdr (design/views.md)
 ```
 
 Each initiative says what the words mean in `initiatives/<i>/initiative.toml`: its **parts** (a
@@ -581,6 +600,8 @@ command part calls the initiative's own stack CLI; an agent part opens a tab wit
 the initiative's launcher, which must be set: plain `claude` is fine, but cos never assumes it; `manager` is the initiative manager, always tab 1)
 and its **profiles** (`default` and any others). The manager edits the file directly and runs
 `cos check` after. The schema and the reasons are in [design/cos-cli.md](design/cos-cli.md).
+An initiative's `[view]` says what its space shows beside the agent's chat and terminal (side panes,
+and which of the two shows first; section 18); `cos views --build` puts a changed one in Herdr.
 `cos stop` touches only the parts it names: never a tab no part names, and an agent that is
 working only with `--force`.
 
@@ -593,6 +614,11 @@ the manager only after you say yes. A launcher that refuses `--resume` gets `res
 part, and comes back fresh, with its first message; one that refuses without the key is seen (its tab
 runs no Claude Code) and started fresh too. A restart that leaves no Claude Code in the tab tells the
 manager (`restart_failed`). Design: [design/cos-cli.md](design/cos-cli.md).
+
+`cos start --manager` starts the manager when none runs: always a fresh session that loads
+`session-start`, in the background, so the launcher, the chip or a shell that asked can go away. It
+does nothing while the manager runs, or while a start or restart of it is under way; `cos restart
+--manager` with no tab left calls it. Design: [design/manager-start.md](design/manager-start.md).
 
 ## 14. The hub: how agents talk to each other, and start agents
 
@@ -636,12 +662,21 @@ agents are listed: the shells and servers in a space (`term`, `services`) are no
 | `answer` | every agent with the hub | Records an answer the owner gave in chat to an Attention item: the manager any item, an initiative manager its initiative's, an agent the ones it raised. It goes on like a panel answer, to the item's manager, but not back to the one that recorded it. |
 | `attention` | every agent with the hub | Lists the Attention items it may see, with the same scope as `answer`: open (default), answered (the history: the answer and who decided) or all; one item in full by id. |
 | `read_messages` | the managers, and workers with a durable listener | Takes waiting messages in `both` or `log`, including quiet reports. Shows newest mailbox entries to managers unless in `log`. |
-| `status`, `start`, `stop`, `check` | the managers | `cos status`, `cos run`, `cos stop`, `cos check` (section 13). In log mode, `check` is only available from the shell. |
+| `journal` | the managers | Appends `HH:MM [tag] text` under today's heading in its own `journal.md`, the time from the clock, and commits it with the files named in `files` (its own home only, by explicit path; what others staged stays staged). Never pushes. |
+| `status`, `start`, `stop`, `check` | the managers | `cos status`, `cos run`, `cos stop`, `cos check` (section 13). In log mode, `check` is only available from the shell. `status` with `health` and one initiative also runs each command part's own `health` and `logs` checks from `initiative.toml` (or shows the end of its tab) and counts error lines: the stack's health in one call. With one initiative it ends with what runs where in its spaces (its own, and a ticket run's or worktree's): each agent's role, status and session id, each shell's folder and what runs in front, each viewer's file (design/cos-cli.md). Look at it before a stop, a restart or a cleanup. |
 | `restart` | the managers | `cos restart` (section 13): yourself, once your turn has ended; the manager also an initiative manager. |
 | `new_initiative` | the manager | `cos new`. |
 | `open_agent` | the managers | A new tab in an initiative's space, through the initiative's launcher, with the hub and a first message; it returns the new agent's id. |
 | `read_agent` | the managers | A live agent's harness, state and recent conversation, by id. |
 | `close_agent` | the managers | Close an agent's tab by id when its work has landed (never a manager's, never a part's). Closing a run's last tab closes its space. |
+| `herdr_space` | the managers | Its own Herdr space: the tabs (which is shown, which is its own), what each pane holds (agent, terminal, or a mod and its file), and whether the space is on screen. |
+| `herdr_open` | the managers | A file in the doc viewer (markdown, PDF, image, text), its own chat, or the Attention pane: `viewer` (the default: its space's viewer beside the chat or Claude Code, until closed; without a view, a split beside it), `here` (a split beside it in its tab), `new_tab` (in its space; shown only when the space is on screen) or `replace` (the viewer in its tab). A split is refused while another space is on screen. |
+| `herdr_arrange` | the managers | `select` a tab (refused while another space is on screen), `zoom` a pane, `rename` a tab that holds no terminal. |
+| `herdr_close` | the managers | A mod pane, or a tab of mods (closing a tab shows the tab it covered again); with neither, what its space's viewer shows. Never a terminal, never the owner's chat. |
+| `herdr_shot` | the managers | A PNG of the window, only while its own space is the one on screen. |
+
+The `herdr_` tools act only in the caller's own space, the one its terminal is in, read from Herdr on
+every call: none takes a space, an id from another space is refused, and none makes a space.
 
 An initiative manager's hub acts on its own initiative only, and doesn't stop itself (it restarts
 itself with `restart`). An agent
@@ -737,14 +772,15 @@ a question. **Attention** is one list of them, in Herdr. The design record is
 
 ```
 ┌ sidebar ─────────────────┬ your tab ──────────────┬ Attention  2 of 3  ‹ › × ┐
-│ Spaces                   │                        │ approve · shop · 2h      │
-│ ● Attention 3            │  the initiative        │ Pricing page: ship the   │
-│  ● shop               ⌄  │  manager you are       │ new tiers?               │
-│   approve Ship tiers? 2h │  talking to            │ [Ship it] [Wait a week]  │
-│   error   Crashes     5m │                        │ Submit · End · Drop      │
-│  ● blog               ⌄  │                        ├──────────────────────────┤
-│   question Publish?   1h │                        │ the agent that raised    │
-│ Agents                   │                        │ it, while you Discuss    │
+│ Manager                  │                        │ approve · shop · 2h      │
+│  👑 manager      working │  the initiative        │ Pricing page: ship the   │
+│ Initiatives              │  manager you are       │ new tiers?               │
+│  ■ shop        needs you │  talking to            │ [Ship it] [Wait a week]  │
+│  ■ blog                  │                        │ Submit · End · Drop      │
+│ ● Attention 3            │                        ├──────────────────────────┤
+│  ● shop               ⌄  │                        │ the agent that raised    │
+│   approve Ship tiers? 2h │                        │ it, while you Discuss    │
+│   error   Crashes     5m │                        │                          │
 └──────────────────────────┴────────────────────────┴──────────────────────────┘
 ```
 
@@ -754,14 +790,27 @@ a question. **Attention** is one list of them, in Herdr. The design record is
   to show, a Markdown body. The hub checks it, refuses what is wrong (saying why), writes
   `attention/<initiative>.<key>.md` and records who raised it, where, and its session. The same key
   again updates the item. An agent never writes the file itself.
+- **An agent stopped at a dialog in its terminal raises one by itself**: a question, or a
+  permission prompt nothing relays, for a minute. Its hub raises "<agent> is waiting on you in its
+  terminal" with what the screen shows; Discuss puts the terminal below it, and the item goes once
+  the agent moves on. The window has no Agents list: this is how you hear an agent is stuck.
 - **A decision an initiative manager sends you is an item too**, made by the `attention_decisions`
   source from the log message (or its outbox entry in mailbox mode), once. Its answer goes back
   to that initiative manager.
 - **You see it** always, in the `attention` layout (`python3 core/bin/attention.py install-layout
   --switch` makes it from Herdr's main, once; `layout.switch main` goes back): a section of the
-  sidebar between Spaces and Agents, "Attention" and how many are open, red while any are, with
+  sidebar under the Initiatives, "Attention" and how many are open, red while any are, with
   the items grouped by initiative (in its space's sidebar colour; a click on a group folds it),
   each row its kind, title and age. It shows every item, in every space.
+- **The keys for the next and previous space skip the manager** in the `attention` layout: they
+  step through the Initiatives list in its order (a ticket run's space after its initiative's),
+  wrapping around, and never land on the manager's space, which has a key of its own (`space.select`
+  with index 1, or the Manager block). From the manager's space, next is the first initiative and
+  previous the last. They are Ctrl+A Shift+N / Shift+P, Alt+Shift+N / P and Ctrl+Shift+PageDown /
+  PageUp, bound under `layout:attention` (`initiatives.next`, `initiatives.prev`), which wins over
+  your `global` keys without replacing them; `attention.py install-mod` adds them, and never over a
+  key you already bound there. Ctrl+A N / P still switch tabs: they stay inside a space. With the
+  sidebar hidden the list isn't drawn, so these keys say Herdr can't find it: show the sidebar.
 - **A click on an item opens it beside what you are doing**: a split right of the focused pane, in
   the tab you are in, never a tab of its own. One at a time: one open in another tab closes first,
   and with one open here a click shows that item in it. It shows the item (with the file it points
@@ -1051,10 +1100,14 @@ it on; the design is `docs/design/chat.md`.
    window's, once, and a later run from another Herdr home is refused. It also makes the window's
    read token beside the panel's. `--check` does not look at your Claude Code settings: step 1 is
    yours to verify.
-4. **Use it.** The next time the manager or an initiative manager starts, its space gets a `chat`
-   tab beside the agent's tab, and the manager's is shown. For agents already running, run
-   `python3 core/bin/chat.py dock manager --focus` (or `dock <initiative>`) once. **Open terminal**
-   in the chat's header goes to the agent's tab, for its prompts and dialogs.
+4. **Use it.** Show the `attention` layout (Ctrl+Shift+L; `attention.py install-layout` makes it).
+   Each space then has one view: the agent's chat and its Claude Code terminal take turns in one
+   slot, with **Chat | Terminal** in the header above it (or Ctrl+`), and a file an agent shows
+   opens in a viewer beside it. Starts build the views (`cos run`, `bin/manager`); for agents
+   already running, run `cos views --build` once. Chats docked by an earlier release, as a `chat`
+   tab or a pane over the terminal, go with `python3 core/bin/chat.py dock <thread> --undock`
+   (`manager`, or an initiative's name). To go back, show the `main` layout. Design:
+   [design/views.md](design/views.md).
 
 What you will see: a thread that is not running says so ("start it from its space"); a thread
 waiting on a prompt in its terminal says so and has an **Open terminal** button; if a message

@@ -6,7 +6,7 @@ decisions behind them. The guide (section 18) says how an owner switches it on.
 ## Status
 
 Built, off by default. The switch, the `show` tool, the chat CLI (`version`, `threads`, `dock`, `read`,
-`traffic`, `say`, `voice`, `install-mod`) and the window are in the code, and this file says what they do.
+`traffic`, `say`, `slash`, `voice`, `install-mod`) and the window are in the code, and this file says what they do.
 The window is tested under Node stand-ins for Herdr, including one end-to-end test that runs the
 real CLI over real session records (see "Verifying it"). In a real Herdr it has been opened only in
 the demo's own window, with chat switched on in the demo home: the thread list, a thread read from
@@ -164,11 +164,11 @@ checks those rules. Commands marked *token* refuse, or return less, without thei
 
 ### `version`
 
-`python3 core/bin/chat.py version --json` gives `{"version": 1, "enabled": true, "voice": {"enabled":
+`python3 core/bin/chat.py version --json` gives `{"version": 2, "enabled": true, "voice": {"enabled":
 false, "send": false}}` (`enabled` is `false` with chat off; a `[chat] enabled` that is not a boolean
 is an error). The window shows a microphone only when `voice.enabled` is true, so an older CLI
 without `voice` means no microphone, not an error. The window checks
-`version` against its own and stops with one sentence when they differ.
+`version` against its own and stops with one sentence when they differ. Version 2 added `slash`.
 
 With chat off, `threads` answers `{"enabled": false, "threads": [], "team": []}` without asking
 Herdr, `traffic` is unavailable with that reason, and `read`, `say` and `install-mod --check` say
@@ -217,7 +217,8 @@ in the hub directory.
 - `cursor` is opaque: pass back what the last read returned. A first read returns the newest
   `--limit` events (default 200, at most 1000). When the session changed or the file no longer
   continues the cursor, `reset` is true and the events start over; a new session also adds a
-  notice. Claude Code records are read from a byte offset (a first read looks back at most 32 MiB,
+  notice, unless it opens with its own `/clear`. The thread follows its agent's `cos.session`
+  label, which the hub moves on `/clear` and `/resume` (GUIDE, "The cos hub"). Claude Code records are read from a byte offset (a first read looks back at most 32 MiB,
   a later one reads at most 8 MiB); a pi record is read whole.
 - `folder` is the folder of the session record, `""` when there is none. The window watches it.
 - `events` are oldest first, each with `id` (stable within the session), `at` (ISO time or `""`)
@@ -230,9 +231,14 @@ in the hub directory.
 | `step` | `call`, `tool`, `summary` (up to 200 characters) |
 | `step_result` | `call`, `status` (`ok`, `error` or `denied`), `why` (for every call, `send` and `show` too) |
 | `hub_in` | `from`, `kind`, `title`, `body` |
-| `hub_out` | `call`, `to`, `kind`, `title` (from a `send` call) |
+| `hub_out` | `call`, `to`, `kind`, `title`, `body` (from a `send` call: what was sent) |
 | `blocks` | `call`, `blocks` (checked again with the rules above; an invalid call is a `step` only) |
-| `notice` | `text` (a compaction, a session change) |
+| `notice` | `text` (a compaction, a session change), `kind`; a slash command has `kind` `command` and `command` (`/clear`, `/model`, a skill's name) |
+
+  A slash command run in the terminal is recorded as a row of `<command-name>` tags, not the
+  owner's words: it is a quiet notice ("Conversation cleared", "Ran /model"), and the window
+  settles the message it sent with that command, the oldest one whose first word it is, even one
+  the new session `/clear` started had marked not delivered.
 
   An event's `id` is the record entry's id and its place in the entry, so it stays the same
   across reads. Text is cut at 20000 characters, a hub message's body at 8000.
@@ -245,7 +251,10 @@ in the hub directory.
   see, or any block that doesn't check out turns it back into a step. Text in blocks loses control
   characters, lone surrogates and bidirectional overrides, as everything else read does.
 - `attention` holds the open items this thread raised, each `{id, kind, initiative, title, about,
-  decide, recommendation, options, questions, relay, panel_only}`, sent whole on every read.
+  decide, recommendation, file, created, updated, options, questions, relay, panel_only}`, sent whole
+  on every read, oldest raised first (by `created`, else `updated`). The window draws each card at its
+  raise time among the rows, with its date and time; one raised before the first row read goes
+  first, and one with no time last.
   `panel_only` is true for a permission prompt (relayed from Claude Code, or a pi permission
   request) and for an item that runs a command when approved: the window never answers those. An
   item belongs to a thread when it was raised in the thread's role (the manager; or an initiative
@@ -282,10 +291,44 @@ read as an option. It:
   terminal is waiting on a prompt (Herdr's `blocked`), so the text can never land in a dialog;
 - strips control characters, keeping newlines and tabs, and trims the text; a text that starts
   with `-` goes in after one space, so `hc` can't read it as an option;
-- on a Herdr refusal (a dialog is open, or the owner has an unfinished draft in that terminal)
-  does not retry or queue: it reports the reason, and the window tells the owner;
+- goes in whether the agent is idle or at work: Claude Code takes text typed mid-turn in, so a
+  busy agent never fails a send;
+- waits while someone has unsent text in that terminal: `hc send` holds the text until they send
+  or clear it, at most a minute after their last key, then types it in after it. `say` gives hc
+  75 s for that (`SEND_TIMEOUT`, past hc's 60 s hold; every other Herdr call gets 30 s) and the
+  window gives `say` 90 s, so the hold never turns into a failure;
+- on a Herdr refusal does not retry or queue: it reports the reason, and the window tells the
+  owner. Each cause has its own: a dialog that opened before the text went in ("answer it there,
+  then send again"), someone still typing there past the hold ("send or clear it there, then send
+  again"), or hc's own words for anything else;
 - never sends keys and never answers a terminal dialog;
 - takes its target from this home's hub directory, never from the caller beyond the thread id.
+
+### `slash`
+
+`slash <thread> --json` gives `{"thread", "app", "source", "commands": [{"name", "about", "kind"}]}`:
+what that thread's agent can run with a slash command, for the composer's list. `kind` is
+`command` (the harness's own) or `skill`. A thread that isn't running has `"source": "none"` and no
+commands. No token: of the session record it reads only the skill list, never the conversation.
+
+- **Skills.** Claude Code writes the skills it gave a session into the record as `skill_listing`
+  rows: the first one whole, later ones adding (a skill made mid-session), and a whole one again
+  after a compaction. The last whole list and what was added after it are the skills
+  (`"source": "session"`). That list already counts every plugin that is on, from the owner's,
+  the project's or the launcher's settings, and the skills of the account, so nothing here works
+  out which plugins are enabled. A record without one (a session that hasn't had a turn yet) and a
+  pi session give the skills in the folders the harness reads (`"source": "folders"`): the agent's
+  folder's `.claude/skills`, the home's for an initiative manager (it is started with
+  `--add-dir <home>`), and the owner's `~/.claude/skills` (for pi only with `[pi] user_skills`,
+  as the stand-in passes them). The description is the skill's own, on one line, cut at 200
+  characters. Claude Code runs a skill as `/<name>` (a plugin's as `/<plugin>:<name>`), pi as
+  `/skill:<name>`. The agent's own skills come first, then the plugins', each by name.
+- **Commands.** A fixed list for each harness, of the commands that do their work without a dialog
+  in the terminal, since the window never answers one: `/clear`, `/compact`, `/model`, `/context`,
+  `/cost`, `/btw` and `/add-dir` for Claude Code; `/new`, `/compact`, `/model`, `/thinking`, `/name`,
+  `/session` and `/reload` for pi. Any other command still runs when typed: the list only offers.
+- It costs one pass over the record that parses only the lines holding `"skill_listing"` (about
+  30 ms on a 40 MB record), so it keeps no cache: the window asks each time its list opens.
 
 ### `voice`
 
@@ -352,44 +395,35 @@ two sources. `live.js` is the CLI above. `demo.js` is the scripted source the de
 to send says "Demo: nothing was sent."
 
 The home is the one Herdr's `cos-home` file names; with none, the live source says so and stops.
-## Where it shows: docked, a tab per thread
+## Where it shows: in the space's view, or docked by hand
 
-The live chat is the main surface, not a floating window. Each thread's space has a tab named
-`chat` whose only pane is the mod, with props `{"thread": "<id>"}` (Herdr's `tab.new {mod, props}`).
-It sits right after the agent's own tab, and the agent's terminal stays in that tab, one click
-away for prompts and dialogs. `core/lib/chat/dock.py` makes it, and `chat.py dock <thread>
-[--focus]` runs it:
+The live chat is the main surface, not a floating window. With chat on, each thread's space shows
+it in its view (below, and docs/design/views.md); starts build the views and no longer dock it.
 
-- `bin/manager` docks the manager's chat and shows it (`--focus`), both when it starts the manager
-  and when it finds the manager already running.
-- `cos` docks an initiative manager's chat each time it starts or restarts one (`start_tab`), so
-  a thread started after the window opened gets its tab too. The tab does not take the screen.
-- Docking again finds the tab by its name, so it is made once per space. With chat off it does
-  nothing. A failure is said, and the agent runs either way.
-- `cos stop` of some parts keeps the chat tab while the initiative manager stays. Stopping the
-  initiative manager sweeps the tab with the space's other leftovers.
+Docked by hand (`chat.py dock <thread> [--focus]`, `core/lib/chat/dock.py`), a thread's space has
+a tab named `chat` whose only pane is the mod, with props `{"thread": "<id>"}` (Herdr's `tab.new
+{mod, props}`), right after the agent's own tab; the agent's terminal stays in that tab. Docking
+again finds the tab by its name. `cos stop` of some parts keeps the chat tab while the initiative
+manager stays; stopping the initiative manager sweeps it with the space's other leftovers.
 
 Docked, the view shows its own thread only: no thread list. **Open terminal** in its header runs
 `tab.select` on the thread's `tab_id`. Picking another thread (an inbox item) selects that
 thread's own chat tab, or its agent's tab when it has none, and leaves this one as it is. Without
 a `thread` prop the view lists every thread, as before.
 
-**Docked as a pane** (`[chat] dock = "pane"` in manager.toml, the default; `"tab"` docks the chat as a tab of its own): the space shows one
-tab for the agent and what shows is the chat. `dock` splits the agent's terminal pane with the chat
-mod and zooms the chat pane over it (`pane.split {mod}`, `pane.zoom`), then closes the space's old
-chat tab (a tab named `chat` with no terminal). Claude Code keeps running in the hidden pane. The
-chat's terminal button (and the banner's Open terminal) zoom the terminal pane instead of selecting
-a tab; the chat-toggle mod (`mod.open chat-toggle`, the owner's key) zooms one or the other, and from
-another tab of the space selects the agent's tab with the chat in front. Herdr keeps the zoom per
-screen (view.json); a new pane in the tab (Attention's discussion, the file viewer) ends it, and
-`pane.focus` on the terminal (an agent needing the owner, from Attention) zooms the terminal. A
-restart makes a new agent tab, and its start docks again. `chat.py dock <thread> --mode pane|tab`
-overrides the setting once. `Herdr.panes(tab)` reads a tab's panes, mod panes too, from the core's
-layout document (`herdr-app ls` lists only terminals).
+**In a view** (docs/design/views.md): a space with a view shows its chat as the slot's chat face, a
+layout block with props `{"thread": "<id>", "face": true}`. It draws no header of its own: the row
+over it (core/herdr/space-view) has the agent's name, its status, [Chat | Terminal] and the team
+button, which opens the chat's panel through the shared `space-view.team`. A file it shows (View, an
+image) goes in the view's viewer, beside the slot (`chat.py view --overlay`), instead of splitting a
+pane. `chat.py dock <thread> --undock` takes away what an earlier release docked: the chat tab, and a
+chat pane zoomed over the agent's terminal. `Herdr.panes(tab)` reads a tab's panes, mod panes too,
+from the core's layout document (`herdr-app ls` lists only terminals).
 
-Why a tab and not a pane in the agent's tab (the default): Attention opens discussion panes beside an agent's
-terminal and moves terminals between tabs. A chat pane zoomed over the terminal would hide those,
-and a restart closes and reopens the agent's tab. A tab of its own stays out of both.
+Why not a pane in the agent's tab: Attention opens discussion panes beside an agent's terminal and
+moves terminals between tabs. A chat pane zoomed over the terminal would hide those, and a restart
+closes and reopens the agent's tab. The slot holds the chat beside Herdr's drawing of the tab, so it
+stays out of both, and the agent's tab keeps one pane, its terminal.
 
 There is no palette entry and no `mod.open` window: `mod.json` declares neither. The demo tour's
 **Chat (demo)** button still opens the scripted one as a window through `openOverlay`, with its
@@ -397,8 +431,8 @@ props.
 
 The live view has the thread list (Manager and the initiative managers, each with status and open
 count), the timeline, the tool trace built from `step` and `step_result`, `hub_in` and `hub_out` as
-compact rows, the blocks, Attention cards with the item's buttons, the composer (which calls `say`
-once and never retries), the team rail, the inbox rail (clicking an item opens its thread) and the
+message cards, the blocks, Attention cards with the item's buttons, the composer (which calls `say`
+once and never retries, and offers the agent's commands and skills on "/"), the team rail, the inbox rail (clicking an item opens its thread) and the
 traffic rail (hidden with its reason when unavailable).
 
 - **Cards.** An option is answered through `attention.py show`, then `attention.py answer <id>
@@ -409,8 +443,30 @@ traffic rail (hidden with its reason when unavailable).
   `attention.py show` again before any answer and refuses those. An item that asks questions and
   one that needs a written answer are answered in the Attention panel too; so is any answer when
   the panel's token is missing.
-- **Hub rows.** A `send` the hub refused is drawn as "not sent: the hub refused it" (or "denied");
-  the blocks of a refused `show` leave the reply for a failed step in its trace.
+- **Hub rows.** A message in and a message out are the same card, in the other end's initiative
+  colour, with a direction marker (↓ received, ↑ sent), who it is from or to by name, and its kind.
+  It shows the title and the body's first four lines (at most 320 characters); a longer one opens
+  to its whole body on a click of the card or **Show all**, and folds again on another. A report or a
+  session's "finished" is folded to its title until opened. A received card has its sender's
+  initial filled in, a sent one its recipient's in outline. A `send` the hub refused is drawn as
+  "not sent: the hub refused it" (or "denied"); the blocks of a refused `show` leave the reply for a
+  failed step in its trace.
+- **Commands and skills.** When the box holds only "/" and a name being typed, a list opens over it:
+  the thread's commands and skills from `slash`, with what each does. The window asks `slash`
+  again each time the box starts with "/", showing the last answer meanwhile (and nothing for a
+  thread that isn't running). Typing filters it: names that start with what was typed, then names
+  that hold it, so `/pdf` finds a plugin's `/acme-tools:pdf`. Up and Down move the highlight (it
+  wraps), Tab or Enter completes the name with a space after it, Enter on a complete name sends
+  it, Esc closes the list until the text changes, and a click completes. Eight rows show at once,
+  with how many more there are. Those four keys are bound only inside the box while the list is
+  open (context `ChatPicker > Input`, over the box's own bindings), so the box keeps them
+  otherwise. Sent, a command is typed into the agent's terminal like any message (`say`), and the
+  record turns it into the quiet command notice; a name the list doesn't know is sent as typed.
+  The demo offers its own commands the same way. Tried in a scratch window (a home with its own
+  `[machine]` key, so its own Herdr, core and hub) on a throwaway Claude Code session: the list
+  opened on "/" from the session's folders before its first turn and from its record after,
+  Down moved the highlight past the box's own binding, Esc closed it, Tab and Enter completed with
+  the cursor after the name, and Enter sent a trial skill, which ran and showed as "Ran /<name>".
 - **Files.** A file block offers **Copy path** and **Open folder** (its folder, never the file), so a
   click never runs a file an agent named.
 - **Refresh.** The window watches the read's `folder` and the Attention queue's folder. A change
@@ -427,6 +483,7 @@ traffic rail (hidden with its reason when unavailable).
 | Thread not running | "not running: start it from its space" |
 | Thread `blocked` | "waiting on a prompt in its terminal", with an **Open terminal** button that runs `tab.select` on its `tab_id` and does nothing else |
 | Docked | its thread only, and **Open terminal** in the header whenever the thread runs |
+| `say` still going after 5 s | "Held: there is unsent text in <thread>'s terminal (someone typing there)…": hc is holding it, not failing; it goes in within a minute |
 | `say` refused | The reason, and the draft stays in the composer |
 | No readable record | "Running, but its conversation can't be read: no transcript was found." |
 | Traffic unavailable | The traffic rail is hidden, with its reason |
@@ -462,7 +519,7 @@ without opening a window. Nothing here starts an agent or touches a live Herdr w
   absent with chat off and present with it on (`core/tests/golden/chat.json`), and every command
   file is listed by `chat.py --help`. `git diff --stat <base> -- core/tests/golden/hub-tools.json`
   prints nothing. `python3 core/bin/chat.py --home <a home with [chat] enabled = true> version --json`
-  prints `{"version": 1, "enabled": true, "voice": {"enabled": false, "send": false}}`.
+  prints `{"version": 2, "enabled": true, "voice": {"enabled": false, "send": false}}`.
 - **Read side** (`threads`, `read`, `traffic`): `T core/tests/test_chat_read.py
   core/tests/test_chat_threads.py`. The reader runs over a Claude Code record and a pi record in
   `core/tests/chat_read/` and the events match the expected JSON there (the Claude Code record
@@ -506,7 +563,7 @@ without opening a window. Nothing here starts an agent or touches a live Herdr w
   discards it, errors show in the note, and read-aloud reads only a reply that came after it was
   turned on; with it off there is no microphone and no `voice` call.
 - **Docs**: `python3 core/bin/chat.py --help` lists every command this file describes (`version`,
-  `threads`, `read`, `traffic`, `say`, `voice`, `install-mod`).
+  `threads`, `read`, `traffic`, `say`, `slash`, `voice`, `install-mod`).
 - **Integration**: `T core/tests/test_chat_e2e.py` builds a fixture home (chat on, a manager on
   Claude Code and shop's initiative manager on pi, with the records above, two Attention items and a
   bus log) and a stand-in `hc` and `herdr-app` that only answer from a file and log every call. The

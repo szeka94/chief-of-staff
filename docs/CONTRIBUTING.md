@@ -20,12 +20,16 @@ that has one is someone's installed manager). How the system works: [GUIDE.md](G
 
 - Python 3.9 or newer, standard library only, `from __future__ import annotations`. Match the
   files around you: short docstrings that say why, plain words.
-- Tests: `env -u MANAGER_HOME python3 -m unittest discover -s core/tests` (pytest works too:
-  `python3 -m pytest -q core/tests`). Unset `MANAGER_HOME` when your shell has it: some scripts
-  write into the home it names.
+- Tests: `python3 -m unittest discover -s core/tests` (pytest works too:
+  `python3 -m pytest -q core/tests`). Either run is kept away from your live setup by itself: the
+  Herdr home, state, hub spool and manager home point into a temporary folder, a session's own
+  variables are dropped, and a write under the real ones fails the test (`core/tests/conftest.py`).
+  A single file under plain unittest is not isolated: run it with pytest.
 - `core/tests/e2e.py` is the end-to-end test: it runs the setup and talks to the manager in real
   Claude sessions. It costs a few dollars and takes minutes: run it only when asked.
 - `DEBUG=1 ./bin/manager` rehearses the setup in a throwaway sandbox outside your HOME.
+- To see what agents and Herdr did at run time: [DEBUGGING.md](DEBUGGING.md) (`cos logs`). `core/herdr/`,
+  `core/lib/` and `core/tests/` each have a short `CLAUDE.md` with their tests and docs.
 
 ## The quality bar
 

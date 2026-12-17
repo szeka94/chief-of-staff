@@ -49,7 +49,7 @@ function asyncCx() {
     },
     stop_propagation() {},
     write_to_clipboard(text) { world.clipboard = text; },
-    bind_keys() { return 1; },
+    bind_keys(keys) { world.bindings.push(...keys); return 1; },
   };
   return cx;
 }
@@ -132,6 +132,7 @@ function fixtureCli(replies = {}) {
         return ok(fixture(args.includes("--after") ? `read-${thread}-after` : `read-${thread}`));
       }
       if (cmd === "say") return ok({ sent: true });
+      if (cmd === "slash") return ok(fixture(`slash-${thread}`));
       return { code: 2, stdout: "", stderr: `unknown command ${cmd}` };
     }
     if (script === "attention.py") {
@@ -173,8 +174,10 @@ async function press(view, id, times = 1) {
   await idle();
 }
 
+// Typed into the box: the text, and the cursor after it.
 function type(view, text) {
   view.input.set_value(text);
+  view.input.set_selected_range({ start: text.length, end: text.length });
 }
 
 // "Merge it", sent, and waiting past the longest the window waits for the agent to take it in.
@@ -187,7 +190,7 @@ async function lostRow(view) {
 
 // Typed as a person would: the textarea reports the change.
 function edit(view, text) {
-  view.input.set_value(text);
+  type(view, text);
   oneCall((cx) => view.input.handlers.change({}, cx));
 }
 
@@ -209,6 +212,7 @@ const SCENARIOS = {
   async "answer-relay"(v) { await press(v, "b-e-3-6-o-0"); },
   async "answer-policy"(v) { await press(v, "b-e-3-6-o-0"); },
   async refused() {},
+  async "card-order"() {},
   async incremental(v) { v.source.read("manager", asyncCx()); await idle(); },
   // Pasted text, as Claude Code records it: tags with a random id around it, typed words beside it.
   async pasted(v) {
@@ -293,6 +297,41 @@ const SCENARIOS = {
     v.source.read("manager", asyncCx());
     await idle();
   },
+  // A slash command sent: recorded as a command notice, not the owner's words, which settles it.
+  async "say-command"(v) {
+    type(v, "/model");
+    await press(v, "chat-send");
+    world.cli = fixtureCli({ read: () => ok({ ...fixture("read-manager-after"), events: [{ id: "cmd", at: new Date().toISOString(),
+      type: "notice", kind: "command", text: "Ran /model", command: "/model" }] }) });
+    v.source.read("manager", asyncCx());
+    await idle();
+  },
+  // /clear sent: the session changes (what was waiting is "not delivered" at once), and the new
+  // conversation opens with the /clear notice, which settles it.
+  async "say-clear"(v) {
+    type(v, "Merge it");
+    await press(v, "chat-send");
+    type(v, "/clear");
+    await press(v, "chat-send");
+    world.cli = fixtureCli({ read: () => ok({ ...fixture("read-manager-reset"), events: [{ id: "clear", at: new Date().toISOString(),
+      type: "notice", kind: "command", text: "Conversation cleared", command: "/clear" }] }) });
+    v.source.read("manager", asyncCx());
+    await idle();
+  },
+  // A send hc holds for someone's unsent text in the terminal: after HELD_MS it says so, then it
+  // goes in and waits for the agent like any other.
+  async "say-held"(v) {
+    let release;
+    world.cli = fixtureCli({ say: () => new Promise((resolve) => { release = () => resolve(ok({ sent: true })); }) });
+    type(v, "Merge it");
+    await press(v, "chat-send");
+    world.mid = { note: v.source.note?.text ?? null, before: true };
+    await tick();
+    world.mid = { note: v.source.note?.text ?? null, error: v.source.note?.error ?? null,
+      texts: drawn(draw(v)).texts };
+    release();
+    await idle();
+  },
   // A thumbnail in an owner message: the image, large, in the same viewer beside the chat.
   async "image-view"(v) {
     world.focused = { space: "s1", tab: "t1", pane: "p1" };
@@ -313,11 +352,18 @@ const SCENARIOS = {
     await tick(40);
   },
   async docked(v) { await press(v, "chat-terminal"); },
-  // Docked as a pane ([chat] dock = "pane"): the chat shares the agent's tab; its terminal is zoomed.
-  async "docked-pane"(v) {
-    world.panes = [{ pane: "p-t2b4", tab: "tab-shop", terminal: "t2b4", zoomed: false },
-      { pane: "p-chat", tab: "tab-shop", mod: "chat", zoomed: true }];
-    await press(v, "chat-terminal");
+  // The chat face of its space's view (core/herdr/space-view): no header of its own (the row over it has
+  // the switch and the team button), a press of that team button opens its panel, and a file goes in
+  // the view's viewer.
+  async face(v) {
+    (world.shared ??= {})["space-view.team"] = { thread: "shop", n: 1 };
+    draw(v);
+    await idle();
+  },
+  async "face-file"(v) {
+    world.focused = { space: "s1", tab: "t1", pane: "p1" };
+    world.panes = [{ pane: "p1", tab: "t1", terminal: "t2b4", focused: true }];
+    await press(v, "b-e-3-5-view"); await press(v, "b-e-3-6-file");
   },
   async "docked-other"(v) { oneCall((cx) => v.source.select("manager", cx)); await idle(); },
   // Voice ([chat] voice on): shown as recording at once, the words so far beside the clock; the
@@ -388,8 +434,44 @@ const SCENARIOS = {
     v.source.read("manager", asyncCx());
     await idle();
   },
+  // The composer's list: "/" opens it with the thread's commands and skills (asked of `slash`), typing
+  // filters it, the keys move and complete, Enter completes then sends, Esc closes it, a click
+  // completes, and a name it doesn't know is sent as typed.
+  async "pick-open"(v) { edit(v, "/"); await idle(); },
+  async "pick-filter"(v) { edit(v, "/"); await idle(); edit(v, "/re"); },
+  async "pick-keys"(v) {
+    edit(v, "/"); await idle();
+    for (const k of ["down", "down", "up", "down"]) oneCall((cx) => v.pickKey(k, cx));
+    world.mid = { ids: drawn(draw(v)).ids.filter((i) => i.startsWith("pick-")) };
+    oneCall((cx) => v.pickKey("complete", cx));
+    await idle();
+  },
+  async "pick-wrap"(v) { edit(v, "/"); await idle(); oneCall((cx) => v.pickKey("up", cx)); oneCall((cx) => v.pickKey("complete", cx)); },
+  async "pick-enter"(v) {
+    edit(v, "/"); await idle(); edit(v, "/cl");
+    oneCall((cx) => v.input.handlers.submit({}, cx)); await idle();
+    world.mid = { input: v.input.value(), calls: world.calls.length };
+    oneCall((cx) => v.input.handlers.submit({}, cx)); await idle();
+  },
+  async "pick-esc"(v) {
+    edit(v, "/"); await idle(); edit(v, "/r");
+    oneCall((cx) => v.pickKey("close", cx));
+    world.mid = { ids: drawn(draw(v)).ids.filter((i) => i.startsWith("pick-") || i === "chat-picker") };
+    edit(v, "/re");
+  },
+  async "pick-click"(v) { edit(v, "/"); await idle(); await press(v, "pick-/compact"); },
+  async "pick-unknown"(v) {
+    edit(v, "/"); await idle(); edit(v, "/nosuch");
+    oneCall((cx) => v.input.handlers.submit({}, cx)); await idle();
+  },
+  async "pick-stopped"(v) { await press(v, "thread-blog"); edit(v, "/"); await idle(); },
   async team() {},
   async "team-open"(v) { await press(v, "agent-text-e-2"); },
+  async cards() {},
+  async "cards-open"(v) { await press(v, "agent-text-e-2"); await press(v, "more-e-4"); },
+  async "cards-fold"(v) { await press(v, "agent-text-e-2", 2); await press(v, "more-e-4", 2); },
+  async notices() {},
+  async "notices-open"(v) { await press(v, "notice-e-1"); },
   async "real-say"(v) { await press(v, "thread-shop"); type(v, "Ship it\u0007 today"); await press(v, "chat-send"); },
 };
 
@@ -417,6 +499,24 @@ const REFUSED_READ = { ...fixture("read-shop"), thread: "manager",
     { id: "6", at: "", type: "hub_out", call: "c3", to: "t3a1", kind: "task", title: "Check the prices" },
     { id: "7", at: "", type: "step_result", call: "c3", status: "ok", why: "" }] };
 
+// Cards at their raise time, oldest first as `read` gives them: one raised before the first row, one
+// during the first reply (after that reply), one after the last row, one from an earlier year, and
+// one with no time (last). The times are local, as the Attention queue writes them.
+const ITEM = { kind: "decide", initiative: "shop", about: "", decide: "", recommendation: "", file: "",
+  options: ["Yes", "No"], questions: [], relay: false, panel_only: false };
+const ORDER_READ = { ...fixture("read-shop"), thread: "manager",
+  events: [{ id: "1", at: "2026-12-16T10:00:00", type: "owner", text: "Plan the week" },
+    { id: "2", at: "2026-12-16T10:05:00", type: "assistant", text: "Raising the launch date." },
+    { id: "3", at: "2026-12-16T10:06:00", type: "assistant", text: "Done: it is in Attention." },
+    { id: "4", at: "2026-12-16T11:00:00", type: "owner", text: "And the blog?" },
+    { id: "5", at: "2026-12-16T11:01:00", type: "assistant", text: "Asked too." }],
+  attention: [
+    { ...ITEM, id: "shop.old", title: "Old question", created: "2025-03-01T09:30:00", updated: "2025-03-01T09:30:00" },
+    { ...ITEM, id: "shop.early", title: "Early question", created: "2026-12-16T09:00:00", updated: "2026-12-16T11:30:00" },
+    { ...ITEM, id: "shop.launch", title: "Launch date", created: "2026-12-16T10:05:30", updated: "2026-12-16T10:05:30" },
+    { ...ITEM, id: "shop.blog", title: "Blog post", created: "2026-12-16T12:00:00", updated: "2026-12-16T12:00:00" },
+    { ...ITEM, id: "shop.untimed", title: "No time", created: "", updated: "" }] };
+
 // Claude Code's own team messages (not the hub's), as `read` gives them: one in, a session's folded
 // "finished", a SendMessage out and a session started with the Agent tool, whose call failed.
 const TEAM_READ = { ...fixture("read-shop"), thread: "manager",
@@ -427,6 +527,19 @@ const TEAM_READ = { ...fixture("read-shop"), thread: "manager",
   { id: "3", at: "", type: "hub_out", via: "team", call: "c1", to: "chat-polish", kind: "message", title: "Go on item 2" },
   { id: "4", at: "", type: "hub_out", via: "team", call: "c2", to: "pdf-viewer", kind: "started", title: "Build a viewer" },
   { id: "5", at: "", type: "step_result", call: "c2", status: "error", why: "" }] };
+
+// Hub messages as cards, both ways, short and long: a short task out, a long brief out, a short
+// report in, a long escalation in, and a refused question out. A long one shows its first lines
+// until it is opened (its card, or Show all).
+const LONG = (word) => Array.from({ length: 8 }, (_, n) => `${word} line ${n + 1}.`).join("\n");
+const CARDS_READ = { ...fixture("read-shop"), thread: "manager",
+  events: [{ id: "1", at: "", type: "hub_out", call: "c1", to: "t3a1", kind: "task", title: "Draft the launch post",
+    body: "Two paragraphs." },
+  { id: "2", at: "", type: "hub_out", call: "c2", to: "t9", kind: "ticket", title: "Fix the checkout", body: LONG("Brief") },
+  { id: "3", at: "", type: "hub_in", from: "t3a1", kind: "report", title: "Draft done", body: "It is in /srv/blog/post.md." },
+  { id: "4", at: "", type: "hub_in", from: "t9", kind: "escalation", title: "Prices look wrong", body: LONG("Detail") },
+  { id: "5", at: "", type: "hub_out", call: "c3", to: "t9", kind: "question", title: "Which supplier?", body: "" },
+  { id: "6", at: "", type: "step_result", call: "c3", status: "error", why: "" }] };
 
 // The voice helper behind `chat.py voice`, as the window sees it: `wait` is held until the state
 // changes (as the CLI holds it), words come while recording, and the rest after the stop.
@@ -468,6 +581,15 @@ const VOICE_CLI = ({ heard = "send it on Friday", send = false, error = "", noSt
   };
 };
 
+// Lines the harness wrote into the conversation, as `read` gives them: a background command that
+// ended (its details folded), a terminal that exited, an interruption, beside a compaction.
+const NOTICES_READ = { ...fixture("read-shop"), thread: "manager",
+  events: [{ id: "1", at: "", type: "notice", kind: "task", text: "Background command finished: Apply the fix (exit 0)",
+    detail: "Status: completed\nTask: b1x\nOutput file: /srv/tasks/b1x.output" },
+  { id: "2", at: "", type: "notice", kind: "terminal", text: "Terminal t7 exited (exit 0)" },
+  { id: "3", at: "", type: "notice", kind: "interrupt", text: "Interrupted" },
+  { id: "4", at: "", type: "notice", text: "The conversation was compacted." }] };
+
 const SETUP = {
   voice: { replies: VOICE_CLI() },
   "voice-send": { replies: VOICE_CLI({ send: true }) },
@@ -478,21 +600,28 @@ const SETUP = {
   "voice-failed": { replies: VOICE_CLI({ error: "OpenAI's API is down (HTTP 503): try again in a moment" }) },
   "read-aloud": { replies: VOICE_CLI() },
   team: { replies: { read: () => ok(TEAM_READ) } },
+  notices: { replies: { read: () => ok(NOTICES_READ) } },
+  cards: { replies: { read: () => ok(CARDS_READ) } },
+  "cards-open": { replies: { read: () => ok(CARDS_READ) } },
+  "cards-fold": { replies: { read: () => ok(CARDS_READ) } },
+  "notices-open": { replies: { read: () => ok(NOTICES_READ) } },
   hidden: { readToken: false, replies: { read: () => ok({ ...fixture("read-shop"), thread: "manager", detail: "none", session: "", cursor: "",
     folder: "", events: [], attention: [] }) } },
   relay: { replies: { read: () => ok(RELAY_READ), "attention list": RELAY_LIST } },
   refused: { replies: { read: () => ok(REFUSED_READ) } },
+  "card-order": { replies: { read: () => ok(ORDER_READ) } },
   "answer-relay": { replies: { "attention show": { ...fixture("show-shop-12"), relay: { request_id: "abcde", pid: 7 } } } },
   "answer-policy": { replies: { "attention show": { ...fixture("show-shop-12"), policy_request: { id: "r1", call: "c" } } } },
   "say-refused": { replies: { say: () => refused({ sent: false,
     reason: "the owner has an unfinished draft in that terminal: nothing was typed" }) } },
   "answer-action": { replies: { "attention show": { ...fixture("show-shop-12"), action: { command: "gh pr merge 7" } } } },
   "traffic-off": { replies: { traffic: { available: false, reason: "this home has no bus log", cursor: 0, messages: [] } } },
-  off: { replies: { version: { version: 1, enabled: false } } },
-  "old-cli": { replies: { version: { version: 2, enabled: true } } },
+  off: { replies: { version: { version: 2, enabled: false } } },
+  "old-cli": { replies: { version: { version: 1, enabled: true } } },
   demo: { props: { source: "demo" } },
   docked: { props: { thread: "shop" } },
-  "docked-pane": { props: { thread: "shop" } },
+  face: { props: { thread: "shop", face: true } },
+  "face-file": { props: { thread: "manager", face: true } },
   "docked-other": { props: { thread: "shop" } },
   "say-no-token": { token: false, replies: { say: (args) => (args.some((a) => a.startsWith("--panel-token"))
     ? ok({ sent: true }) : refused({ sent: false, reason: "only the owner's window may type into a terminal: no panel token" })) } },
@@ -532,13 +661,16 @@ console.log(JSON.stringify({
   piped: world.piped,
   runs: world.runs,
   watched: world.watched,
+  bindings: world.bindings,
   clipboard: world.clipboard ?? null,
   problem: view.source.problem,
   note: view.source.note ?? null,
   input: view.input.value(),
+  selection: view.input.selected_range(),
   rows: view.source.rows().length,
   selected: view.source.selected ?? null,
   scrolled: view.scroll.scrolled,
   mid: world.mid ?? null,
+  timeouts: world.timeouts,
   errors,
 }));

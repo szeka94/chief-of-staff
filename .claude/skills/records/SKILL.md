@@ -15,10 +15,17 @@ daily note.
   `archive/journal/YYYY-MM-DD.md`, moved there by the archive run after midnight.
 - **Append** under today's heading, one line per entry:
   `HH:MM [tag] what happened, what was decided, what to check next`.
-  Tags: `[global]` or an initiative's folder name. Get the time with `date +%H:%M`; never guess it.
+  Tags: `[global]` or an initiative's folder name.
+- **Use the hub's `journal` tool** for every entry: `journal(text, tag, files)`. It stamps the time
+  from the clock, appends under today's heading (adding it when missing), and commits the journal
+  with the `files` you changed with it (state, TODO, a report), by explicit path, leaving anything
+  else staged in the repo alone. Leave `tag` out for your default (`global` for the manager, its
+  initiative for an initiative manager).
+- **Without the tool** (an older hub, or it refused): get the time with `date +%H:%M`, never guess
+  it; append the line yourself and commit the journal and the files you changed with it, by
+  explicit path.
 - **Journal** every decision, every action you took on your own, every correction from the owner,
   and everything you raised to them (so you never raise the same thing twice).
-- **Commit** after each entry: the journal and the files you changed with it, by explicit path.
 - **Reading history** (session start, "did I raise this already?"): today's file, then the newest
   file in `archive/journal/`; search with `grep -rn <term> journal.md archive/journal/`.
 
@@ -97,6 +104,13 @@ Every investigation (an issue, a failure, "look into X") ends in a report from
 `core/templates/report.md`: `initiatives/<i>/reports/YYYY-MM-DD-<topic>.md`, or `reports/` when it
 spans initiatives. Link it from the TODO (with the decision it needs) or the daily note. A quick
 lookup that is just a fact needs no report.
+
+**Show, don't point.** When a message to the owner mentions a report, doc, PDF or image, open it
+for them in your own space in the same turn, beside your chat:
+`python3 core/bin/chat.py view <absolute path> --thread <manager | your initiative>` (no `--focus`:
+it never takes their screen). Then add it to the chat as a file card: the hub's `show` with a
+`file` block (`path`, and a `note` saying what it is). A path alone in the text makes them go and
+find it. The TODO and the daily note still link files by path.
 
 ## Your fork's own rules
 If `overrides/records.md` exists in this repo, read it now: it holds this fork's additions to this

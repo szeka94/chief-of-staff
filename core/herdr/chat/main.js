@@ -21,10 +21,10 @@
 // name (core/bin/chat.py install-mod).
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, ScrollHandle } from "gpui-base";
-import { props, theme, closeOverlay, checking, pickFolder, exec, window, focused, spaces, panes } from "herdr";
+import { props, theme, closeOverlay, checking, pickFolder, exec, window, focused, spaces, panes, shared } from "herdr";
 import { writeFile, exists } from "fs/promises";
 import { platform } from "os";
-import { COMMANDS, SUGGESTIONS, Scripted } from "./demo.js";
+import { SUGGESTIONS, Scripted } from "./demo.js";
 import { Live } from "./live.js";
 import { BLOCKS, icon, markdown, trace, teamGraph, trafficRow, kbd, pill, initiativeColor, decision, viewFile } from "./blocks.js";
 
@@ -33,10 +33,18 @@ const PANEL = 330;              // the side panel's width
 const WIDE = 820;               // narrower than this, the side panel takes the whole window
 const LIST = 640;               // this wide or more, the threads are a column; narrower, a row of chips
 const CONTEXT = "Chat";
+const PREVIEW_LINES = 4;        // a hub message shows this many lines of its body until it is opened…
+const PREVIEW_CHARS = 320;      // …and at most this much of them
 const KEYS = [
   ["ctrl-i", "voice"], ["alt-t", "team"], ["ctrl-e", "traces"], ["ctrl-l", "clear"], ["ctrl-/", "keys"],
   ["escape", "escape"],
 ];
+// The composer's list of what the thread's agent can run (its commands and skills, from chat.py
+// slash): its keys are bound only inside the box while the list is open, so they win over the
+// box's own (a later binding at the same depth wins) and leave them alone otherwise.
+const PICKER = "ChatPicker";
+const PICK_KEYS = [["up", "up"], ["down", "down"], ["tab", "complete"], ["escape", "close"]];
+const PICK_SHOWN = 8;           // rows of the list shown at once
 const STATUS = { working: "working", blocked: "blocked", idle: "idle", done: "done", unknown: "unknown" };
 
 // True when `after` is `before` with one line break (and the indent after it) put in somewhere.
@@ -46,6 +54,13 @@ function newline(before, after) {
   while (p < before.length && before[p] === after[p]) p++;
   const rest = before.length - p;
   return after.slice(after.length - rest) === before.slice(p) && /^\n[ \t]*$/.test(after.slice(p, after.length - rest));
+}
+
+// The first lines of a message's body, cut at a word with "…", and whether there is more than that.
+function preview(body) {
+  let text = body.split("\n").slice(0, PREVIEW_LINES).join("\n");
+  if (text.length > PREVIEW_CHARS) text = text.slice(0, PREVIEW_CHARS).replace(/\s+\S*$/, "");
+  return text.length < body.length ? { text: `${text.trimEnd()}…`, more: true } : { text: body, more: false };
 }
 
 function clock(ms) {
@@ -60,6 +75,8 @@ function ago(ms) {
   return s < 5 ? "now" : s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m` : `${Math.floor(s / 3600)}h`;
 }
 
+const FACE = "space-view.face";   // core/herdr/space-view: {space, face} of the space on screen
+const TEAM = "space-view.team";   // core/herdr/space-view: {thread, n}, its team button over this chat
 const END_SLACK = 24;   // px from the log's end that still count as at the end (follow)
 
 export default class Chat extends View {
@@ -67,6 +84,8 @@ export default class Chat extends View {
     const p = props() || {};
     this.overlay = p.overlay || null;      // set when it is a floating window (the demo's)
     this.pinned = typeof p.thread === "string" && p.thread ? p.thread : null;   // docked: this thread only
+    this.face = Boolean(p.face && this.pinned);   // the chat face of its space's view (core/herdr/space-view)
+    this.teamN = this.face ? shared(TEAM)?.n : undefined;   // a press before this copy started isn't for it
     this.source = p.source === "demo" ? new Scripted(this) : new Live(this);
     this.panel = false;         // the side panel: the team (and, live, the inbox and the traffic)
     this.width = 0;
@@ -79,8 +98,10 @@ export default class Chat extends View {
     this.input.on("submit", (e, cx) => this.pressEnter(e, cx));
     this.input.on("change", (_e, cx) => {   // the Send button and the command list follow it
       this.typed = { before: this.typed.now, now: this.input.value(), at: Date.now() };
+      this.typing(cx);
       cx.notify();
     });
+    this.pick = { n: 0, closed: null };   // the list's highlighted row, and the text Esc closed it at
     this.input.on("paste_other", (_e, cx) => this.source.pasteImage?.(cx));   // Ctrl+V found no text: an image?
     this.images = [];           // what the composer will send with the text: {path, image} (chat.py image)
     if (checking()) return;
@@ -102,13 +123,95 @@ export default class Chat extends View {
       return;
     }
     if (own) this.input.set_value(t.before);
-    this.source.submit(own ? t.before : now, cx);
+    const text = own ? t.before : now;
+    // With the list open, Enter completes the highlighted name; on a name already complete it sends.
+    const hits = this.picks(text);
+    const c = hits?.[Math.min(this.pick.n, hits.length - 1)];
+    if (c && c.name !== text.trim()) {
+      this.complete(c);
+      cx.notify();
+      return;
+    }
+    this.source.submit(text, cx);
   }
 
-  // The shortcuts, while the keyboard is in this view. One bad chord leaves the others bound.
+  // --- the list of commands and skills ("/" in the composer) -----------------------------------------
+
+  // A box that starts holding "/" asks the source again for the list (the last one shows meanwhile);
+  // an edit moves the highlight back to the top.
+  typing(cx) {
+    const { before, now } = this.typed;
+    if (now.startsWith("/") && !before.startsWith("/")) this.source.loadSlash?.(cx);
+    if (!now.startsWith("/")) this.pick.closed = null;
+    if (now !== before) this.pick.n = 0;
+  }
+
+  // The list's rows while the box holds only "/" and a name being typed, until Esc: names that start
+  // with what was typed, then names that hold it (a plugin's skill by its own name). Null: closed.
+  picks(text = this.input.value()) {
+    const typed = /^\/(\S*)$/.exec(text);
+    if (!typed || this.source.voice || text === this.pick.closed) return null;
+    const q = typed[1].toLowerCase();
+    const starts = [], holds = [];
+    for (const c of this.source.slashList?.() || []) {
+      const name = c.name.slice(1).toLowerCase();
+      if (name.startsWith(q)) starts.push(c);
+      else if (q && name.includes(q)) holds.push(c);
+    }
+    const hits = starts.concat(holds);
+    return hits.length ? hits : null;
+  }
+
+  // The name in the box with a space after it, for an argument or Enter; the list closes. The box's
+  // text is selected and replaced, as typing would, so the cursor ends after it (set_value leaves
+  // it at the start).
+  complete(c) {
+    const text = `${c.name} `;
+    this.input.set_selected_range({ start: 0, end: this.input.value().length });
+    this.input.replace(text);
+    this.typed = { before: this.typed.now, now: this.input.value(), at: Date.now() };
+    this.pick.n = 0;
+    this.input.focus();
+  }
+
+  pickKey(name, cx) {
+    const hits = this.picks();
+    if (!hits) return;
+    const n = Math.min(this.pick.n, hits.length - 1);
+    if (name === "up") this.pick.n = (n - 1 + hits.length) % hits.length;
+    else if (name === "down") this.pick.n = (n + 1) % hits.length;
+    else if (name === "complete") this.complete(hits[n]);
+    else if (name === "close") this.pick.closed = this.input.value();
+    cx.notify();
+  }
+
+  pickList(hits, t) {
+    const n = Math.min(this.pick.n, hits.length - 1);
+    const first = Math.max(0, Math.min(n - PICK_SHOWN + 1, hits.length - PICK_SHOWN));
+    const menu = v_flex().id("chat-picker").p(4).rounded(10).border_1().border_color(t.border).bg(t.surface);
+    hits.slice(first, first + PICK_SHOWN).forEach((c, k) => {
+      const on = first + k === n;
+      menu.child(h_flex().id(`pick-${c.name}`).h(30).px(10).gap(10).items_center().rounded(6).cursor_pointer()
+        .when(on, (el) => el.bg(t.hover)).hover((st) => st.bg(t.hover))
+        .on_click((_e, cx) => { this.complete(c); cx.notify(); })
+        .child(div().flex_none().max_w(280).truncate().text_size(12.5).font_medium()
+          .text_color(on ? t.foreground : t.accent).child(c.name))
+        .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(c.about))
+        .when(c.kind === "skill", (el) => el.child(div().flex_none().text_size(10.5).text_color(t.dim).child("skill"))));
+    });
+    const more = hits.length - PICK_SHOWN;
+    return menu.child(h_flex().px(10).pt(4).pb(2).gap(12).text_size(10.5).text_color(t.dim)
+      .child(div().flex_1().child("↑ ↓ move · Tab or Enter completes · Esc closes"))
+      .when(more > 0, (el) => el.child(div().child(`${more} more: keep typing`))));
+  }
+
+  // The shortcuts, while the keyboard is in this view, and the list's, in the box while it is open.
+  // One bad chord leaves the others bound.
   bind(cx) {
-    for (const [keystroke, name] of KEYS) {
-      try { cx.bind_keys([{ keystroke, action: `chat_${name}`, context: CONTEXT }]); } catch { /* skipped */ }
+    const keys = [...KEYS.map(([keystroke, name]) => ({ keystroke, action: `chat_${name}`, context: CONTEXT })),
+      ...PICK_KEYS.map(([keystroke, name]) => ({ keystroke, action: `chat_pick_${name}`, context: `${PICKER} > Input` }))];
+    for (const key of keys) {
+      try { cx.bind_keys([key]); } catch { /* skipped */ }
     }
   }
 
@@ -207,21 +310,31 @@ export default class Chat extends View {
 
   // --- drawing -------------------------------------------------------------------------------------
 
-  // A docked chat puts the keyboard in its composer each time its tab becomes the shown one.
-  // focused(), spaces() and panes() are live: reading them here re-renders on a tab switch.
+  // A docked chat puts the keyboard in its composer each time it comes to the front: in a space's view,
+  // when the header (core/herdr/space-view) shows its chat face; docked as a tab, when its tab is shown.
+  // focused(), spaces(), panes() and shared() are live: reading them here re-renders on a switch.
   autoFocus(cx) {
     if (!this.pinned || checking()) return;
     const f = focused();
     const th = (this.source.list || []).find((x) => x.id === this.pinned);
     const space = th ? spaces().find((sp) => sp.name === th.space) : null;
-    const shown = Boolean(f && space && (f.space === space.id || f.space === space.name)
-      && panes().some((p) => p.tab === f.tab && p.mod === "chat"
-        && (p.zoomed || !panes().some((q) => q.tab === f.tab && q.zoomed))));   // not under a zoomed terminal
+    const here = Boolean(f && space && (f.space === space.id || f.space === space.name));
+    const front = shared(FACE);
+    const shown = this.face ? here && front?.space === space.name && front?.face === "chat"
+      : here && panes().some((p) => p.tab === f.tab && p.mod === "chat");
     if (shown && !this.shown) {
       if (cx?.timer) cx.timer.after(0, () => this.input.focus());
       else this.input.focus();
     }
     this.shown = shown;
+  }
+
+  // In a view the team button is in the row over the chat (core/herdr/space-view): a press opens the panel.
+  teamPressed(cx) {
+    const press = this.face ? shared(TEAM) : null;
+    if (!press || press.thread !== this.pinned || press.n === this.teamN) return;
+    this.teamN = press.n;
+    this.togglePanel(cx);
   }
 
   render(cx) {
@@ -230,8 +343,10 @@ export default class Chat extends View {
     let root = v_flex().id("chat").size_full().min_h(0).bg(t.background).text_color(t.foreground)
       .text_size(13.5).key_context(CONTEXT)
       .on_size_change((size) => { this.width = size.width; })
-      .child(this.header(t));
+      .when(!this.face, (el) => el.child(this.header(t)));   // in a view, the row over it is the header
+    this.teamPressed(cx);
     for (const [, name] of KEYS) root = root.on_action(`chat_${name}`, (_e, cx) => this.action(name, cx));
+    for (const [, name] of PICK_KEYS) root = root.on_action(`chat_pick_${name}`, (_e, cx) => this.pickKey(name, cx));
     const s = this.source;
     if (s.problem || (!s.demo && s.connecting)) {
       return root.child(v_flex().flex_1().min_h(0).items_center().justify_center().px(32)
@@ -389,13 +504,22 @@ export default class Chat extends View {
         .child(this.source.loaded() ? "Nothing in this session yet." : "Reading…"));
     }
     const fresh = this.entering(rows, cards, cx);
-    for (const m of rows) list.child(this.enter(this.row(m, t), fresh.has(`msg-${m.id}`)));
     // An item the agent already placed in a reply (`show`) is drawn there, with its buttons, not twice.
     const shown = new Set(rows.flatMap((m) => (m.blocks || []).filter((b) => b.type === "attention").map((b) => b.id)));
-    for (const c of cards.filter((c) => !shown.has(c.id))) {
-      list.child(this.enter(v_flex().id(`card-${c.id}`).w_full().max_w(COLUMN).child(decision(this, c, t, `card-${c.id}`)),
-        fresh.has(`card-${c.id}`)));
+    // The rest stand at their raise time (the source gives them oldest first): before the first row
+    // that began after it, so one raised during a reply comes after that reply. One with no time
+    // goes last.
+    const due = cards.filter((c) => !shown.has(c.id)).map((c) => ({ c, at: Date.parse(c.created || c.updated || "") || 0 }));
+    const timed = due.filter((d) => d.at).sort((a, b) => a.at - b.at);
+    const place = (c) => list.child(this.enter(v_flex().id(`card-${c.id}`).w_full().max_w(COLUMN)
+      .child(decision(this, c, t, `card-${c.id}`)), fresh.has(`card-${c.id}`)));
+    let n = 0;
+    for (const m of rows) {
+      const began = m.began || m.at;
+      while (began && n < timed.length && timed[n].at < began) place(timed[n++].c);
+      list.child(this.enter(this.row(m, t), fresh.has(`msg-${m.id}`)));
     }
+    for (const d of timed.slice(n).concat(due.filter((d) => !d.at))) place(d.c);
     // The end of the log, for follow(): a row that is partly on screen (a reply still growing) isn't
     // scrolled to, so the newest content is reached through this marker below it.
     return list.child(div().id("chat-end").w_full().h(1));
@@ -403,12 +527,26 @@ export default class Chat extends View {
 
   row(m, t) {
     if (m.from === "you") return this.mine(m, t);
-    if (m.from === "agent") return this.agent(m, t);
-    if (m.from === "out") return this.out(m, t);
-    if (m.from === "notice") {
+    if (m.from === "agent" || m.from === "out") return this.hub(m, t);
+    if (m.from === "notice") return this.notice(m, t);
+    return this.theirs(m, t);
+  }
+
+  // A notice: the session's own events (a compaction) centred; one the harness wrote into the
+  // conversation (a task ended, a terminal exited) a quiet line with its time, opened for details.
+  notice(m, t) {
+    if (!m.kind) {
       return div().id(`msg-${m.id}`).w_full().max_w(COLUMN).text_center().text_size(11.5).text_color(t.dim).child(m.text);
     }
-    return this.theirs(m, t);
+    return v_flex().id(`msg-${m.id}`).w_full().max_w(COLUMN).gap(3).pl(34).text_size(11.5).text_color(t.dim)
+      .child(h_flex().id(`notice-${m.id}`).gap(7).items_center()
+        .when(Boolean(m.detail), (el) => el.cursor_pointer().hover((s) => s.text_color(t.muted))
+          .on_click((_e, cx) => { m.open = !m.open; cx.notify(); }))
+        .child(icon(m.detail ? (m.open ? "chevron-down" : "chevron-right") : "tool", 11))
+        .child(div().flex_1().min_w(0).truncate().child(m.text))
+        .child(div().flex_none().text_size(10.5).child(clock(m.at))))
+      .when(Boolean(m.detail && m.open), (el) => el.child(div().pl(18).text_size(11).line_height("17px")
+        .text_color(t.muted).child(m.detail)));
   }
 
   welcome(t) {
@@ -452,44 +590,51 @@ export default class Chat extends View {
         .on_click((_e, cx) => { s.dismiss(m); cx.notify(); }).child(icon("x", 11)));
   }
 
-  // A hub message that reached this agent, in its sender's initiative colour: who, what kind.
-  agent(m, t) {
-    const who = this.source.describe(m);
+  // A hub message, in or out: one card either way, in the other end's initiative colour. In (↓): from
+  // its sender, under their initial. Out (↑, this agent's `send`, or a session it messaged or
+  // started): to whom, under theirs in outline, saying so when it wasn't sent. Its title and first
+  // lines; a long one opens to its whole body on a click and folds on another. A folded one (a
+  // report, a session's "finished") shows only its title until opened.
+  hub(m, t) {
+    const out = m.from === "out";
+    const who = this.source.describe(out ? { agent: m.to, team: m.team } : m);
     const color = initiativeColor(who.initiative, t);
+    const title = String(m.title ?? "");
+    const body = String(m.body ?? (m.title === undefined ? m.text ?? "" : ""));   // the demo's rows have only text
+    const cut = preview(body);
+    const opens = m.fold ? Boolean(body) : cut.more;
+    const shown = m.fold ? (m.open ? body : "") : m.open ? body : cut.text;
+    const toggle = (_e, cx) => { m.open = !m.open; cx.notify(); };
+    const name = out ? `${m.kind === "started" ? "started" : "to"} ${who.name}` : who.name;
+    const initial = div().flex_none().size(24).mt(1).rounded_full().flex().items_center().justify_center().text_size(11)
+      .font_semibold().child((who.name[0] || "?").toUpperCase());
     return h_flex().id(`msg-${m.id}`).w_full().max_w(COLUMN).gap(10).items_start()
-      .child(div().flex_none().size(24).mt(1).rounded_full().bg(color).flex().items_center().justify_center()
-        .text_size(11).font_semibold().text_color(t.background).child((who.name[0] || "?").toUpperCase()))
+      .child(out ? initial.border_1().border_color(color).text_color(color) : initial.bg(color).text_color(t.background))
       .child(v_flex().flex_1().min_w(0).gap(5)
         .child(h_flex().gap(6).items_center().text_size(12)
-          .child(div().font_semibold().text_color(color).child(who.name))
+          .child(div().id(`${out ? "sent" : "received"}-${m.id}`).flex_none().text_color(color)
+            .tooltip(out ? "Sent by this agent" : "Received by this agent").child(icon(out ? "send" : "arrow-down", 11)))
+          .child(div().font_semibold().text_color(color).child(name))
           .child(div().text_color(t.dim).child(who.role))
-          .when(Boolean(m.kind), (el) => el.child(pill(t, m.kind, color)))
+          .when(Boolean(m.kind) && !(out && m.team), (el) => el.child(pill(t, m.kind, color)))
           .when(Boolean(m.fresh), (el) => el.child(div().text_size(10.5).font_medium().text_color(color).child("new"))))
-        .child(div().id(`agent-text-${m.id}`).max_w("85%").px(13).py(9).rounded(12).border_l(3).border_color(color)
-          .bg(m.fresh ? `${color}2e` : `${color}17`).line_height("20px")
-          .when(m.fold, (el) => el.cursor_pointer().on_click((_e, cx) => { m.open = !m.open; cx.notify(); })
-            .child(h_flex().gap(6).items_start().child(div().mt(4).child(icon(m.open ? "chevron-down" : "chevron-right", 12)))
-              .child(div().flex_1().min_w(0).child(m.open ? m.body : m.title))))
-          .when(!m.fold, (el) => el.child(m.text)))
+        .child(v_flex().id(`agent-text-${m.id}`).max_w("85%").gap(4).px(13).py(9).rounded(12).border_l(3)
+          .border_color(color).bg(m.fresh ? `${color}2e` : out ? `${color}0d` : `${color}17`).line_height("20px")
+          .when(opens, (el) => el.cursor_pointer().on_click(toggle))
+          .when(Boolean(title) && !(m.fold && m.open), (el) => el.child(h_flex().gap(6).items_start()
+            .when(Boolean(m.fold), (row) => row.child(div().mt(4).child(icon("chevron-right", 12))))
+            .child(div().flex_1().min_w(0).font_semibold().child(title))))
+          .when(Boolean(shown), (el) => el.child(div().text_color(t.foreground).child(shown))))
         .child(h_flex().gap(10).items_center().text_size(10.5).text_color(t.dim)
           .child(div().child(`${m.team ? "between sessions" : "via the hub"} · ${clock(m.at)}`))
-          .when(this.source.demo, (el) => el.child(div().id(`reply-${m.id}`).cursor_pointer()
+          .when(Boolean(m.failed), (el) => el.child(div().text_color(t.blocked).child(m.failed)))
+          .when(opens, (el) => el.child(h_flex().id(`more-${m.id}`).gap(3).items_center().cursor_pointer()
+            .hover((s) => s.text_color(t.foreground)).on_click(toggle)
+            .child(icon(m.open ? "chevron-down" : "chevron-right", 11)).child(m.open ? "Show less" : "Show all")))
+          .when(this.source.demo && !out, (el) => el.child(div().id(`reply-${m.id}`).cursor_pointer()
             .hover((s) => s.text_color(t.foreground))
             .on_click((_e, cx) => { this.input.set_value(`@${m.agent} `); this.input.focus(); cx.notify(); })
             .child("Reply")))));
-  }
-
-  // A hub message this agent sent (its `send` call): one compact row, saying so when it wasn't sent.
-  out(m, t) {
-    const who = this.source.describe({ agent: m.to, team: m.team });
-    return h_flex().id(`msg-${m.id}`).w_full().max_w(COLUMN).gap(7).items_center().pl(34).text_size(11.5)
-      .text_color(t.dim)
-      .child(icon("send", 11))
-      .child(div().flex_none().child(m.kind === "started" ? `started ${who.name}` : `to ${who.name}`))
-      .when(Boolean(m.kind) && !m.team, (el) => el.child(pill(t, m.kind, t.dim)))
-      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(m.title))
-      .when(Boolean(m.failed), (el) => el.child(div().flex_none().text_color(t.blocked).child(m.failed)))
-      .child(div().flex_none().text_size(10.5).child(clock(m.at)));
   }
 
   theirs(m, t) {
@@ -525,23 +670,13 @@ export default class Chat extends View {
   composer(t) {
     const s = this.source;
     const area = v_flex().w_full().max_w(COLUMN).gap(8);
-    const typed = this.input.value();
-    if (s.demo && !s.voice && /^\/\S*$/.test(typed)) {
-      const hits = COMMANDS.filter((c) => c.cmd.startsWith(typed.toLowerCase()));
-      if (hits.length) {
-        const menu = v_flex().p(4).rounded(10).border_1().border_color(t.border).bg(t.surface);
-        hits.forEach((c) => menu.child(h_flex().id(`cmd-${c.cmd}`).h(30).px(10).gap(10).items_center().rounded(6)
-          .cursor_pointer().hover((st) => st.bg(t.hover)).on_click((_e, cx) => { s.submit(c.cmd, cx); cx.notify(); })
-          .child(div().w(64).flex_none().text_size(12.5).font_medium().text_color(t.accent).child(c.cmd))
-          .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(c.about))));
-        area.child(menu);
-      }
-    }
+    const hits = this.picks();
+    if (hits) area.child(this.pickList(hits, t));
     if (s.note) {
       area.child(div().id("chat-note").text_size(12).text_color(s.note.error ? t.blocked : t.dim).child(s.note.text));
     }
     if (this.images.length) area.child(this.attachments(t));
-    area.child(!s.voice ? this.inputRow(t) : s.demo ? this.voiceBar(t) : this.recordingBar(t));
+    area.child(!s.voice ? this.inputRow(t, Boolean(hits)) : s.demo ? this.voiceBar(t) : this.recordingBar(t));
     if (s.demo) {
       area.child(h_flex().justify_center().gap(14).text_size(10.5).text_color(t.dim)
         .child(h_flex().gap(5).items_center().child(kbd(t, "Enter")).child("send"))
@@ -575,7 +710,7 @@ export default class Chat extends View {
     m.images.forEach((img, n) => {
       row.child(img.image ? div().id(`pic-${m.id}-${n}`).size(96).rounded(10).overflow_hidden().border_1().border_color(t.border)
         .when(Boolean(img.path), (el) => el.cursor_pointer().tooltip("Show it large")
-          .hover((st) => st.border_color(t.accent)).on_click(() => viewFile(img.path)))
+          .hover((st) => st.border_color(t.accent)).on_click(() => viewFile(img.path, this)))
         .child(image(img.image).size(96))
         : h_flex().h(24).px(9).gap(5).items_center().rounded(12).bg(t.surface).border_1().border_color(t.border)
           .text_size(11.5).text_color(t.dim).child(icon("image", 12)).child("image"));
@@ -583,7 +718,7 @@ export default class Chat extends View {
     return row;
   }
 
-  inputRow(t) {
+  inputRow(t, picking) {
     const s = this.source;
     const working = s.demo && Boolean(s.working());
     const ready = Boolean(this.input.value().trim() || this.images.length) && s.canSend();
@@ -604,6 +739,7 @@ export default class Chat extends View {
         : "Read short replies aloud", (st) => s.readAloud() ? st.text_color(t.accent).bg(t.hover) : quiet(st),
         (cx) => s.toggleReadAloud(cx))))
       .child(div().flex_1().min_w(0).min_h(34).py(7).flex().items_center().cursor_text()
+        .when(picking, (el) => el.key_context(PICKER))
         .child(Textarea.new(this.input).w_full().text_size(13.5).text_color(t.foreground)))
       .child(action);
   }

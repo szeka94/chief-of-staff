@@ -48,6 +48,8 @@ import action_grants
 import harness
 import initiative as ini_lib
 import instance
+import manager_chip
+import sidebar
 
 KINDS = ("review", "approve", "merge", "error", "question", "decision")
 KEY = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
@@ -67,7 +69,7 @@ FIELDS = ("key", "title", "kind", "status", "initiative", "raised_by", "raised_b
           "recommendation", "options", "questions", "file", "source", "answered", "answer",
           "answered_via", "decided_by", "recorded_by", "sent_to", "delivered", "assistant", "assistant_session",
           "assistant_brief", "relay", "replaces", "policy_request", "action", "approves", "grant_minutes",
-          "action_revision", "grant_result")
+          "action_revision", "grant_result", "waiting")
 RAISER = ("initiative", "raised_by", "raised_by_desc", "role", "folder", "session", "hub_home", "opened_by",
           "source")
 ASSISTANT = ("assistant", "assistant_session", "assistant_brief")    # Discuss's, when nobody else could talk
@@ -195,7 +197,10 @@ def install_mod(home: Path, target: Path) -> str:
         target.symlink_to(mod)
     os.utime(target, follow_symlinks=False)  # reload after the pointer is ready
     make_token(token_path(herdr))
-    return f"{target} -> {mod} already; reloaded" if current == mod else f"linked {target} -> {mod}; reloaded"
+    chip = manager_chip.link(home, target.parent)        # the manager chip (top bar and sidebar), beside it
+    side = sidebar.link(home, target.parent)             # the sidebar's Initiatives list
+    done = f"{target} -> {mod} already; reloaded" if current == mod else f"linked {target} -> {mod}; reloaded"
+    return f"{done}; {chip}; {side}"
 
 
 def now_iso(now: Optional[datetime.datetime] = None) -> str:
@@ -691,6 +696,32 @@ def manager_for(home: Path, item: dict) -> Tuple[str, str]:
     return MANAGER_ROLE, ""
 
 
+_SAID = (
+    (re.compile(r"Granted by the owner"), "Allowed, once."),
+    (re.compile(r"No: the owner did not allow"), "Not allowed: the agent is told."),
+    (re.compile(r"Its hub sends it to .+?'s Claude Code"), "The waiting agent gets it now."),
+    (re.compile(r"Not sent: you are"), "Recorded."),
+    (re.compile(r"(\S+?)'s initiative manager isn't running"),
+     "{0}'s manager isn't running: it gets this when it starts."),
+    (re.compile(r"the manager isn't running"), "The manager isn't running: it gets this when it starts."),
+    (re.compile(r"Sent to \S+ \(initiative manager of (\S+?)[,)]"), "Sent to {0}'s manager."),
+    (re.compile(r"Sent to \S+ \(the manager[,)]"), "Sent to the manager."),
+)
+
+
+def said(text: str) -> str:
+    """Return the answer's result in a few plain words, for the owner's panel.
+
+    What became of it and who has it now, without file paths; the full text stays for agents and the CLI.
+    """
+    first = "Dropped." if text.startswith(DROPPED) else "Answered."
+    for pattern, words in _SAID:
+        found = pattern.search(text)
+        if found:
+            return f"{first} {words.format(*found.groups())}"
+    return first
+
+
 def whose(role: str, initiative: str) -> str:
     return f"{initiative}'s initiative manager" if role == IM_ROLE else "the manager"
 
@@ -831,13 +862,13 @@ def respond(home: Path, queue: Path, id: str, payload: dict, drop: bool, via: st
     goes back to Claude Code as the prompt's verdict (answer_relay). A pi permission request also
     needs the panel's token, but its answer can grant exactly one retry instead (answer_policy)."""
     item, body = load(queue, id)
-    if item.get("relay"):
+    if item.get("relay") or item.get("waiting"):
         return answer_relay(queue, item, body, payload, drop, via, spool, panel_token, now)
-    if item.get("policy_request"):
-        return answer_policy(home, queue, id, payload, drop, via, spool, panel_token, now, panel_token_path)
+    if item.get("policy_request") and (out := answer_policy(
+            home, queue, id, payload, drop, via, spool, panel_token, now, panel_token_path)):
+        return out
     item.update({"grant_result": grant_result} if grant_result else {})
-    answer = check_answer(item, payload, drop)
-    status = DROPPED if drop else ANSWERED
+    answer, status = check_answer(item, payload, drop), (DROPPED if drop else ANSWERED)
     role, ini = manager_for(home, item)
     target, d, why = route(home, item, herdr)
     absent = ""                                  # the initiative whose initiative manager isn't running
@@ -1095,10 +1126,24 @@ def raise_relay(queue: Path, request: dict, raiser: dict, pid: int,
     return id, old["id"] if old is not None else ""
 
 
+def answer_waiting(queue: Path, item: dict, body: str, answer: dict, via: str) -> str:
+    """Close an item its hub raised for an agent stopped at a dialog; tell nobody.
+
+    The agent waits for its terminal, not for an answer here (core/lib/hubtools/relay.py).
+    """
+    closed = close(queue, item, body, answer["status"], answer["answer"], via,
+                   "nobody: the agent waits for its terminal, not for an answer here")
+    return f"{answer['status']}: {closed}. Sent to nobody: answer the agent in its terminal (Discuss shows it)"
+
+
 def answer_relay(queue: Path, item: dict, body: str, payload: dict, drop: bool, via: str, spool,
                  panel_token: str, now: Optional[datetime.datetime] = None) -> str:
     """The owner's click on a relayed prompt: closed, and its verdict left for the hub that raised
     it. Refused without the panel's token."""
+    if item.get("waiting"):
+        note = str(payload.get("note") or "") if isinstance(payload, dict) else ""
+        answer = {"choice": "", "answers": {}, "note": note}
+        return answer_waiting(queue, item, body, {"status": DROPPED if drop else ANSWERED, "answer": answer}, via)
     relay = item["relay"]
     who = relay.get("terminal") or "its agent"
     if not panel_ok(panel_token):
@@ -1151,7 +1196,7 @@ def answer_policy(home, queue, id, payload, drop, via, spool, token, now, panel_
     import hub
     import policy
 
-    if via != "panel" or not panel_ok(token, panel_token_path):
+    if not drop and (via != "panel" or not panel_ok(token, panel_token_path)):   # a drop grants nothing
         raise ValueError(f"{id}: only the owner's click in the Attention panel answers a pi permission request")
     now = now or datetime.datetime.now().astimezone()
     with policy.request_lock(spool.root):
@@ -1159,7 +1204,9 @@ def answer_policy(home, queue, id, payload, drop, via, spool, token, now, panel_
         ref = item["policy_request"]
         request = policy.record(spool.root, "requests", ref["id"])
         if not request or request["state"] != "pending" or request["reviewer_role"] != OWNER:
-            raise ValueError("this request is no longer waiting for the owner")
+            if drop:   # it ended without the owner: dropped like any item ("" sends it on), nothing granted
+                return ""
+            raise ValueError("this request is no longer waiting for the owner: Drop clears it")
         denial = policy.record(spool.root, "denials", request["denial"])
         if (not denial or denial["home"] != str(home.resolve()) or item["initiative"] != denial["initiative"] or
                 policy.request_identity(denial) != request["identity"] or request["identity"][-1] != ref["call"] or
@@ -1319,7 +1366,7 @@ def discuss(home: Path, queue: Path, id: str, herdr, spool, into: Optional[Tuple
         return {"error": f"Herdr: {exc}"}
     running = d.get(item["raised_by"]) if item.get("raised_by") else None
     if running is not None:
-        if herdr.labels_of(running.id).get(TOLD) != id and not item.get("relay"):    # a prompt: nothing to change
+        if herdr.labels_of(running.id).get(TOLD) != id and not (item.get("relay") or item.get("waiting")):  # a dialog
             tell_raiser(spool, herdr, running, item)
         return bring(herdr, running, item["title"], into, below, sleep, clock)
     name = item.get("initiative") or ""

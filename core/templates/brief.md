@@ -12,6 +12,8 @@ What's in; what's explicitly out.
 ## How it ships
 A branch off `{{base}}` and a pull request into it; or, for an investigation, a report from
 `core/templates/report.md` written to `.manager/reports/YYYY-MM-DD-<topic>.md`.
+If this changes a process (how something is built, tested, released or deployed), every skill and
+doc that describes it is updated in the same pull request: list them here, and in the PR.
 
 ## Limits
 The charter's hard limits that apply, and anything {{owner}} said.

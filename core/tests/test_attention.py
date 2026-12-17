@@ -1411,17 +1411,37 @@ class InstallLayout(unittest.TestCase):
         return {"ok": True}
 
     def assert_this_release(self, tree: dict) -> None:
-        """The section between Spaces and Agents, the three alike; no button, no column; the tab bar
-        where main has it."""
+        """The Manager block, the Initiatives and the section, those two alike, no Agents list; no
+        button, no column; the tab bar where main has it."""
         section, lists = cli.find_node(tree, "attention-section")
         self.assertEqual(lists["id"], "sidebar-lists")
-        self.assertEqual([c["id"] for c in lists["children"]], ["spaces", "attention-section", "agents"])
-        self.assertEqual([c["size"] for c in lists["children"]], [{"weight": 1}] * 3)
+        self.assertEqual([c["id"] for c in lists["children"]], ["manager-block", "spaces", "attention-section"])
+        self.assertEqual([c["size"] for c in lists["children"]], [{"px": 66}, {"weight": 1}, {"weight": 1}])
         self.assertEqual(section["content"], {"mod": "attention", "props": {"part": "sidebar"}})
+        self.assert_the_sidebar(tree)
         for gone in ("attention-button", "attention-tab-row", "attention-panel"):
             self.assertEqual(cli.find_node(tree, gone), (None, None))
-        self.assertEqual(cli.find_node(tree, "tabs"), cli.find_node(json.loads(json.dumps(MAIN)), "tabs"))
+        self.assert_the_chip(tree)
         self.assertEqual([c["id"] for c in cli.find_node(tree, "panel")[1]["children"]], ["main", "panel"])
+
+    def assert_the_sidebar(self, tree: dict) -> None:
+        """The manager apart over the Initiatives list, and no Agents list."""
+        self.assertEqual(cli.find_node(tree, "spaces")[0]["content"], {"mod": "initiatives"})
+        self.assertEqual(cli.find_node(tree, "manager-block")[0]["content"],
+                         {"mod": "manager-chip", "props": {"part": "sidebar"}})
+        self.assertEqual(cli.find_node(tree, "agents"), (None, None))
+
+    def assert_the_chip(self, tree: dict) -> None:
+        """The tab bar and the manager chip in a row, in the bar's place and height in main."""
+        tabs, work = cli.find_node(json.loads(json.dumps(MAIN)), "tabs")
+        bar, row = cli.find_node(tree, "tabs")
+        self.assertEqual(row["id"], "manager-chip-row")
+        self.assertEqual((row["size"], row["resizable"]), (tabs["size"], False))
+        self.assertEqual(cli.find_node(tree, "manager-chip-row")[1]["id"], work["id"])
+        self.assertEqual(bar, {**{k: v for k, v in tabs.items() if k != "size"}, "size": {"weight": 1}})
+        chip = row["children"][1]
+        self.assertEqual((chip["id"], chip["content"]), ("manager-chip", {"mod": "manager-chip"}))
+        self.assertEqual(len(row["children"]), 2)
 
     def test_main_is_copied_once_with_the_section(self) -> None:
         self.assertIn("made", cli.install_layout(self.herdr))
@@ -1458,6 +1478,7 @@ class InstallLayout(unittest.TestCase):
         said = cli.install_layout(self.herdr, do=self.fake_do)
         self.assertIn("removed the Attention button", said)
         self.assertIn("added the Attention section", said)
+        self.assertIn("added the manager chip to the top bar", said)
         self.assertEqual(self.calls, [])                    # an edit of the file: Herdr follows it
         tree = self.layout()
         self.assert_this_release(tree)
@@ -1467,6 +1488,55 @@ class InstallLayout(unittest.TestCase):
         self.assertIn("already", cli.install_layout(self.herdr, do=self.fake_do))      # again: nothing changes
         self.assertEqual((self.layouts / "attention.json").read_bytes(), made)
         self.others_untouched()
+
+    def test_a_layout_with_the_section_gains_the_chip_once(self) -> None:
+        tree = json.loads(json.dumps(MAIN))
+        cli.add_section(tree)
+        (self.layouts / "attention.json").write_text(json.dumps(tree), encoding="utf-8")
+        self.assertTrue(cli.install_layout(self.herdr).startswith("added the manager chip to the top bar; "))
+        self.assert_this_release(self.layout())
+        made = (self.layouts / "attention.json").read_bytes()
+        self.assertIn("already", cli.install_layout(self.herdr))
+        self.assertEqual((self.layouts / "attention.json").read_bytes(), made)
+
+    def test_the_previous_release_s_sidebar_gets_the_manager_and_initiatives_once(self) -> None:
+        """Section and chip there, the Agents list too, the owner's own heights: the Manager block in,
+        the Initiatives list drawing the spaces block, the Agents list out, the rest as it was."""
+        tree = json.loads(json.dumps(MAIN))
+        cli.add_section(tree)
+        cli.manager_chip.add(tree)
+        lists = cli.find_node(tree, "sidebar-lists")[0]
+        for child, weight in zip(lists["children"], (0.65, 1.33, 1.01)):
+            child["size"] = {"weight": weight}
+        tree["theme"] = "owner's pick"
+        (self.layouts / "attention.json").write_text(json.dumps(tree), encoding="utf-8")
+        said = cli.install_layout(self.herdr)
+        self.assertEqual(said.split(" in ")[0], "put the Manager block at the top of the sidebar; named the spaces "
+                         "list Initiatives, without the manager's space; took the Agents list out of the sidebar")
+        tree = self.layout()
+        self.assert_the_sidebar(tree)
+        self.assert_the_chip(tree)
+        lists = cli.find_node(tree, "sidebar-lists")[0]
+        self.assertEqual([(c["id"], c["size"]) for c in lists["children"]],
+                         [("manager-block", {"px": 66}), ("spaces", {"weight": 0.65}),
+                          ("attention-section", {"weight": 1.33})])
+        self.assertEqual(tree["theme"], "owner's pick")
+        made = (self.layouts / "attention.json").read_bytes()
+        self.assertIn("already", cli.install_layout(self.herdr))
+        self.assertEqual((self.layouts / "attention.json").read_bytes(), made)
+        self.others_untouched()
+
+    def test_a_sidebar_without_a_spaces_block_is_left_as_it_is(self) -> None:
+        tree = {"id": "root", "type": "row", "children": [{"id": "agents", "type": "block"}]}
+        self.assertFalse(cli.sidebar.add_manager(tree))
+        self.assertFalse(cli.sidebar.initiatives(tree))
+        self.assertTrue(cli.sidebar.drop_agents(tree))
+        self.assertEqual(tree, {"id": "root", "type": "row", "children": []})
+
+    def test_a_layout_without_a_tab_bar_gets_no_chip(self) -> None:
+        tree = {"id": "root", "type": "row", "children": []}
+        self.assertFalse(cli.manager_chip.add(tree))
+        self.assertEqual(tree, {"id": "root", "type": "row", "children": []})
 
     def test_the_first_release_s_column_goes_too(self) -> None:
         self.earlier(column=True)
@@ -1504,10 +1574,10 @@ class InstallLayout(unittest.TestCase):
         self.assertEqual(self.calls, [])                                   # checked before cloning
         self.assertFalse((self.layouts / "attention.json").exists())
 
-    def test_an_earlier_layout_without_the_sidebar_lists_is_not_written(self) -> None:
+    def test_an_earlier_layout_without_the_spaces_list_is_not_written(self) -> None:
         tree = self.earlier(column=False)
         lists = cli.find_node(tree, "sidebar-lists")[0]
-        lists["children"] = [c for c in lists["children"] if c["id"] != "agents"]
+        lists["children"] = [c for c in lists["children"] if c["id"] != "spaces"]
         (self.layouts / "attention.json").write_text(json.dumps(tree), encoding="utf-8")
         before = (self.layouts / "attention.json").read_bytes()
         with self.assertRaises(ValueError):
@@ -2207,3 +2277,28 @@ class CosParked(SplitBase):
         self.assertEqual((im.id, im.space, im.tab), ("t2", hub.MANAGER_SPACE, "desk"))
         self.herdr.labels["t2"]["cos.initiative"] = "shop"               # as cos-mcp registers it today
         self.assertEqual(hub.discover(self.herdr, self.home).initiative_manager("shop").id, "t2")
+
+
+class Said(unittest.TestCase):
+    """The panel shows what became of an answer in plain words: no file paths, no internals."""
+
+    def test_each_outcome_in_plain_words(self) -> None:
+        cases = {
+            "answered: /h/attention/closed/shop.k-1.md. shop's initiative manager isn't running (neither shop's "
+            "initiative manager nor the manager is running): the answer waits in /h/attention/pending/1-shop.k.json, "
+            "and the first of shop's initiative manager and the manager to start gets it":
+                "Answered. shop's manager isn't running: it gets this when it starts.",
+            "dropped: /h/attention/closed/shop.k-1.md. Sent to t2 (initiative manager of shop), which relays it to t3":
+                "Dropped. Sent to shop's manager.",
+            "answered: /h/attention/closed/k-1.md. Sent to t1 (the manager)": "Answered. Sent to the manager.",
+            "/h/attention/closed/k-1.md: Granted by the owner for this exact call once, until 12:00: run it again.":
+                "Answered. Allowed, once.",
+            "answered: /h/x.md. Not sent: you are shop's initiative manager and recorded it": "Answered. Recorded.",
+            "allow: /h/x.md. Its hub sends it to t4's Claude Code as the prompt's answer":
+                "Answered. The waiting agent gets it now.",
+            "answered: /h/x.md. something new": "Answered.",
+        }
+        for text, words in cases.items():
+            with self.subTest(text=text[:40]):
+                self.assertEqual(attention.said(text), words)
+                self.assertNotIn("/h/", attention.said(text))

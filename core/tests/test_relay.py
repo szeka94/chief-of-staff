@@ -228,6 +228,118 @@ class Answering(RelayBase):
         self.assertEqual(self.queued("t2"), [])
 
 
+class Waiting(RelayBase):
+    """An agent stopped at a dialog nothing relays: its hub raises one item after a minute, and takes
+    it away once the agent has moved on."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.now = 1000.0
+        self.h = self.srv.hub
+        self.h.clock = lambda: self.now
+        self.herdr.screens["t2"] = "\x1b[1mWhich color?\x1b[0m\n\n  1. Blue\n  2. Red\n"
+        self.id = "shop.waiting-t2"
+
+    def look(self, status: str, after: float = 5.0) -> None:
+        self.now += after
+        self.herdr.statuses["t2"] = status
+        self.h.waiting_pass()
+
+    def test_a_minute_blocked_raises_one_item(self) -> None:
+        self.look("blocked")
+        self.look("blocked", 55)
+        self.assertEqual(attention.items(self.queue), [])        # not yet: 55 s
+        self.look("blocked")
+        [i] = attention.items(self.queue)
+        self.assertEqual((i["id"], i["kind"], i["raised_by"]), (self.id, "question", "t2"))
+        self.assertIn("is waiting on you in its terminal", i["title"])
+        _, body = attention.load(self.queue, self.id)
+        self.assertIn("Which color?", body)
+        self.assertIn("2. Red", body)
+        self.assertNotIn("\x1b", body)
+        for _ in range(5):
+            self.look("blocked")
+        self.assertEqual(len(attention.items(self.queue)), 1)    # one per agent, kept
+
+    def test_idle_at_its_prompt_is_not_waiting(self) -> None:
+        for _ in range(30):
+            self.look("idle")
+        self.assertEqual(attention.items(self.queue), [])
+
+    def test_it_looks_at_most_every_few_seconds(self) -> None:
+        self.look("blocked")
+        self.look("blocked", 61)
+        self.herdr.statuses["t2"] = "working"
+        self.now += 1
+        self.h.waiting_pass()
+        self.h.waiting_pass()
+        self.assertEqual(len(attention.items(self.queue)), 1)
+
+    def test_answered_in_the_terminal_it_goes(self) -> None:
+        self.look("blocked")
+        self.look("blocked", 60)
+        self.look("working")
+        self.assertEqual(len(attention.items(self.queue)), 1)    # one look isn't enough
+        self.look("working")
+        self.assertEqual(attention.items(self.queue), [])
+        [c] = self.closed()
+        self.assertEqual((c["status"], c["decided_by"], c["answer"]["note"]),
+                         ("dropped", "hub", "Answered in the agent's terminal."))
+
+    def test_a_relayed_prompt_already_says_it(self) -> None:
+        self.srv.handle(request())
+        self.look("blocked")
+        self.look("blocked", 120)
+        self.assertEqual([i["id"] for i in attention.items(self.queue)], ["shop.permission-abcde"])
+
+    def test_the_owner_s_drop_closes_it_tells_nobody_and_it_isn_t_raised_again(self) -> None:
+        self.look("blocked")
+        self.look("blocked", 60)
+        said = self.panel(self.id, drop=True)
+        self.assertIn("Sent to nobody", json.dumps(said))
+        self.assertEqual(self.queued("t2"), [])
+        self.assertEqual(self.queued("t1"), [])
+        for _ in range(20):
+            self.look("blocked")
+        self.assertEqual(attention.items(self.queue), [])        # the same spell: not again
+        self.look("working")
+        self.look("blocked")
+        self.look("blocked", 60)
+        self.assertEqual(len(attention.items(self.queue)), 1)    # a new spell
+
+    def test_discuss_shows_it_and_tells_the_agent_nothing(self) -> None:
+        self.look("blocked")
+        self.look("blocked", 60)
+        attention.discuss(self.home, self.queue, self.id, self.herdr, self.spool)
+        self.assertEqual(self.queued("t2"), [])
+
+    def test_submit_closes_it_too(self) -> None:
+        self.look("blocked")
+        self.look("blocked", 60)
+        said = attention.respond(self.home, self.queue, self.id, {"note": "done there"}, False, "panel",
+                                 self.herdr, self.spool)
+        self.assertIn("Sent to nobody", said)
+        self.assertEqual((self.closed()[0]["status"], self.queued("t1")), ("answered", []))
+
+    def test_the_session_ending_takes_it(self) -> None:
+        self.look("blocked")
+        self.look("blocked", 60)
+        self.srv.serve([])
+        self.assertEqual(attention.items(self.queue), [])
+        self.assertEqual(self.closed()[0]["answer"]["note"], "Its session ended before it was answered.")
+
+    def test_a_dead_hub_s_item_is_swept(self) -> None:
+        self.look("blocked")
+        self.look("blocked", 60)
+        item, body = attention.load(self.queue, self.id)
+        attention.write(attention.path_of(self.queue, self.id),
+                        {**{k: v for k, v in item.items() if k in attention.FIELDS},
+                         "waiting": {"pid": 999999999, "terminal": "t2"}}, body)
+        other = cos_mcp.Server(self.hub(self.home, "t1"), out=io.StringIO())
+        other.hub.waiting_pass()
+        self.assertEqual(attention.items(self.queue), [])
+
+
 class Forgery(RelayBase):
     def setUp(self) -> None:
         super().setUp()

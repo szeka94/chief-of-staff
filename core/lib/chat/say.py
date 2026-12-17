@@ -6,6 +6,11 @@ here: only the window (its panel token) may use it, only with chat on, and only 
 terminal the thread names in this home's hub directory. A thread is the manager or one of this
 home's initiatives; the caller names nothing else. Every refusal raises ValueError before anything
 is sent, and a failed send is reported, never retried or queued: the window keeps the draft.
+
+An agent at work takes the text in as Claude Code queues what is typed mid-turn: being busy never
+fails a send. What holds one is a person's unsent draft in that terminal: hc waits until they send
+or clear it, at most a minute after their last key (herdr.DRAFT_HOLD), so `say` waits longer than
+that (SEND_TIMEOUT) before it gives up.
 """
 
 from __future__ import annotations
@@ -17,11 +22,11 @@ import attention
 import hub
 import instance
 from chat import settings
-from herdr import Herdr, HerdrError
+from herdr import BLOCKED, DRAFT_HOLD, Herdr, HerdrError
 
 TEXT_MAX = 8000
 MANAGER = "manager"  # the manager's thread; every other thread is an initiative's name
-BLOCKED = "blocked"  # Herdr's status for an agent waiting on a prompt in its terminal
+SEND_TIMEOUT = DRAFT_HOLD + 15  # seconds: hc's longest hold for a draft, and time to type it in
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")  # every control character but tab and newline
 
 
@@ -98,10 +103,20 @@ def say(home: Path, thread: str, text: str, token: str, *, herdr: Herdr, token_p
     words = clean(text)
     agent = target(home, thread, herdr)
     try:
-        herdr.send(agent.id, words)
+        herdr.send(agent.id, words, timeout=SEND_TIMEOUT)
     except HerdrError as exc:
-        raise ValueError(
-            f"{thread_name(thread)}'s terminal didn't take the text (a dialog may be open, or someone "
-            f"is typing there): {exc}"
-        ) from None
+        raise ValueError(not_taken(thread, str(exc))) from None
     return agent.id
+
+
+def not_taken(thread: str, error: str) -> str:
+    """Why a thread's terminal didn't take the text, from hc's error: a dialog, someone typing, or else."""
+    name = thread_name(thread)
+    if error.rstrip().endswith("blocked") or ": blocked" in error:
+        return f"a dialog opened in {name}'s terminal: answer it there, then send again ({error})"
+    if "timed out" in error:
+        return (
+            f"someone kept typing in {name}'s terminal: hc held your message for over {SEND_TIMEOUT} s "
+            f"for their unsent text there. Send or clear it there, then send again"
+        )
+    return f"{name}'s terminal didn't take the text: {error}"

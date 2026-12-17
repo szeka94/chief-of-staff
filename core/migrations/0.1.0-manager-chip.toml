@@ -1,0 +1,8 @@
+id = "manager-chip"
+version = "0.1.0"
+kind = "ask"
+question = "Show the manager's status at the right end of Herdr's top bar, with a Start manager button for when it has stopped?"
+why = "When the manager's session ends or a restart fails, nothing in the window says so; starting it again meant a terminal. The chip shows it, and starts a fresh manager (it picks up from its records) only when you click."
+recommended = "Yes: from the manager's home run python3 core/bin/attention.py install-mod (it links the chip into Herdr), then python3 core/bin/attention.py install-layout (it puts the chip right of the tab bar in the attention layout, once). Running manager does both too."
+record_to = "~/.config/herdr-app/layouts/attention.json"
+done_when = "grep -q '\"manager-chip\"' \"${HERDR_APP_HOME:-$HOME/.config/herdr-app}/layouts/attention.json\" && test -L \"${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods/manager-chip\""
