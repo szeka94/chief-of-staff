@@ -12,26 +12,57 @@ from collections.abc import Callable, Mapping
 from datetime import datetime
 from functools import partial
 from pathlib import Path
+from types import ModuleType
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 import attention  # noqa: E402
 import hub  # noqa: E402
+import hubtools
 import initiative
 import instance  # noqa: E402
 import policy  # noqa: E402
 import policy_deny
+import policy_requests
+from herdr import HerdrError
 from policy_limits import Limits
 from specialists import class_policy
 
 
-def restart_after_grant(manager, args):
-    """Use the hub's restart operations, not a second way of starting workers."""
+def _manager_hub(manager: Path, args: argparse.Namespace) -> tuple[ModuleType, hubtools.Hub]:
+    """The hub's own operations, as the manager's session in this terminal; with its module."""
     spec = importlib.util.spec_from_file_location("cos_mcp", Path(__file__).with_name("cos-mcp.py"))
     mcp = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mcp)
     h = mcp.Hub(manager, me=os.environ.get("HC_TERMINAL_ID", ""), role=hub.MANAGER,
                 spool=hub.Spool(args.hub or hub.default_spool()))
+    return mcp, h
+
+
+def _decide(manager: Path, args: argparse.Namespace) -> dict:
+    """decide_permission from the manager's shell, for when its session can't."""
+    mcp, h = _manager_hub(manager, args)
+    try:
+        d = h.directory()
+        me = d.get(h.me)
+        if me is None or me.role != hub.MANAGER:
+            raise ValueError("only the manager answers a request from the shell, in its own session")
+        return {"decided": h.answer_permission(d, me, args.request, verdict=args.verdict, note=args.note,
+                                               scope=args.scope)}
+    except (mcp.Refused, HerdrError) as exc:
+        raise ValueError(str(exc)) from None
+
+
+def _grant_recorded(manager: Path) -> dict:
+    """What a hub's decide_permission runs: the recorded call and the reviewer come on stdin."""
+    asked = json.load(sys.stdin)
+    return {"rules": policy.grant_request(manager, asked["denial"], asked["request"], asked["scope"],
+                                          reviewer=asked["reviewer"], by=asked["by"], why=asked["why"])}
+
+
+def restart_after_grant(manager: Path, args: argparse.Namespace) -> str:
+    """Use the hub's restart operations, not a second way of starting workers."""
+    mcp, h = _manager_hub(manager, args)
     try:
         if args.role == hub.INITIATIVE_MANAGER:
             reviewer = h.directory().initiative_manager(args.initiative)
@@ -48,7 +79,7 @@ def restart_after_grant(manager, args):
         if worker.initiative != args.initiative or worker.role != args.role:
             raise ValueError("--agent does not match this initiative and role")
         return h.restart_agent(args.agent)
-    except (mcp.Refused, mcp.HerdrError) as exc:
+    except (mcp.Refused, HerdrError) as exc:
         raise ValueError(str(exc)) from None
 
 
@@ -143,6 +174,15 @@ def _add_protect(commands: argparse._SubParsersAction[argparse.ArgumentParser]) 
     protect.add_argument("--why", required=True)
 
 
+def _add_decide(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    decide = commands.add_parser("decide", help="answer a waiting permission request, from the manager's shell")
+    decide.add_argument("request", help="r-…")
+    decide.add_argument("--verdict", choices=("grant", "done", "deny", "escalate"), required=True)
+    decide.add_argument("--scope", choices=policy.SCOPES, default="once")
+    decide.add_argument("--note", default="", help="needed for done and deny; the agent reads it")
+    commands.add_parser("grant-recorded", help="for the hub: grant a recorded call, read from stdin")
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--home", type=Path, help="manager home (defaults to MANAGER_HOME)")
@@ -169,6 +209,7 @@ def _parser() -> argparse.ArgumentParser:
     deny.add_argument("--rule", action="append", default=[])
     deny.add_argument("--why", default="")
     deny.add_argument("--remove", action="store_true", help="take these rules out instead")
+    _add_decide(commands)
     commands.add_parser("show").add_argument("initiative")
     commands.add_parser("expire").add_argument("initiative", nargs="?", default="")
     explain = commands.add_parser("explain", help="say what a call does and which rule decides it")
@@ -205,6 +246,9 @@ def _grant(manager: Path, args: argparse.Namespace) -> dict:
     result = policy.grant(manager, args.initiative, args.role, args.allow, why=args.why, until=args.until,
                           agent=args.agent, user_home=Path.home(), root=args.hub or hub.default_spool(),
                           rule_source=source)
+    if closed := policy_requests.settle(manager, args.hub or hub.default_spool(), args.initiative,
+                                         now=datetime.now().astimezone()):
+        result = {**result, "closed_requests": closed}
     if args.restart:
         try:
             return {**result, "restart": restart_after_grant(manager, args)}
@@ -239,6 +283,8 @@ def main(argv: list[str] | None = None) -> int:
             result = policy.protect(manager, args.initiative, limits, why=args.why)
         elif args.command == "deny":
             result = _deny(manager, args)
+        elif args.command in ("decide", "grant-recorded"):
+            result = _decide(manager, args) if args.command == "decide" else _grant_recorded(manager)
         elif args.command == "show":
             result = policy.show(manager, args.initiative)
         elif args.command == "expire":

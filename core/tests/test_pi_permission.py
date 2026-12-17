@@ -409,13 +409,113 @@ class Permissions(Base):
 
     def test_a_reviewer_that_ends_does_not_hold_a_request(self):
         request = self.request()
-        self.herdr.dead.add(self.tab_id("im"))
-        self.agent.permission_pass()
+        self.ends("im")
         self.assertIn(request, self.last_message("t1"))
-        self.herdr.dead.add(self.tab_id("manager"))
-        self.agent.permission_pass()
+        self.ends("manager")
         item, _ = self.owner_item()
         self.assertEqual(item["policy_request"]["id"], request)
+
+    def ends(self, tab):
+        """A reviewer's session ends and doesn't come back in time."""
+        self.herdr.dead.add(self.tab_id(tab))
+        self.agent.permission_pass()
+        self.t[0] += 60
+        self.agent.permission_pass()
+
+    def test_a_restarted_reviewer_keeps_its_requests(self):
+        request = self.request()
+        reviewer = self.im
+        spaces = {tab["name"]: space["name"] for space in self.herdr.spaces for tab in space["tabs"]}
+        for tab, home, new in (("im", self.shop, "t12"), ("manager", self.home, "t11")):
+            with self.subTest(tab=tab):
+                if tab == "manager":
+                    self.decide(reviewer, request, verdict="escalate")
+                old = self.term(spaces[tab], tab)["terminal"]
+                self.herdr.dead.add(self.tab_id(tab))
+                self.agent.permission_pass()
+                self.t[0] += 30                           # its tab closed and opens again
+                self.agent.permission_pass()
+                self.assertEqual(policy.record(self.spool.root, "requests", request)["reviewer"], old)
+                self.herdr.dead.discard(self.tab_id(tab))
+                self.term(spaces[tab], tab, terminal=new)
+                reviewer = self.hub(home, new)
+                reviewer.register()
+                self.agent.permission_pass()
+                self.assertIn(request, self.last_message(new))
+                self.assertTrue(reviewer.reviews_pi_permissions())
+                self.assertNotIn("gone_since", policy.record(self.spool.root, "requests", request))
+        self.assertEqual(attention.items(attention.queue_dir(self.home)), [])
+        self.decide(reviewer, request)
+        self.assertEqual(self.check()["decision"], "allow")
+
+    def older_hub(self):
+        """This process's policy code from before `hidden_paths`, with a policy file that has it."""
+        (self.defaults.parent / "shop.json").write_text(
+            json.dumps({"version": 1, "im_may_grant": ["Bash(printf *)", "Bash(cat *)"],
+                        "hidden_paths": ["/srv/shop/keys"]}), encoding="utf-8")
+        known = {key: value for key, value in policy.PROTECTED.items() if key != "hidden_paths"}
+        return mock.patch.object(policy, "PROTECTED", known)
+
+    def test_a_hub_older_than_the_policy_file_still_grants(self):
+        request = self.request()
+        with self.older_hub():
+            with self.assertRaisesRegex(ValueError, "unknown policy field hidden_paths: .* must be restarted"):
+                policy.show(self.home, "shop")
+            self.assertIn("Granted", self.decide(self.im, request))
+        self.assertEqual(self.check()["decision"], "allow")
+        self.assertEqual(policy.show(self.home, "shop")["hidden_paths"], ["/srv/shop/keys"])
+
+    def test_an_older_hub_cannot_grant_past_a_limit_it_does_not_know(self):
+        call = {"tool": "bash", "input": {"command": "cat /srv/shop/keys/a.json"}}
+        request = self.request(self.check(call)["denial"])
+        with self.older_hub():
+            self.assertIn("only the owner", self.decide(self.im, request, ok=False))
+        self.assertEqual(self.check(call)["rule"], "never-list")
+        self.assertEqual(policy.record(self.spool.root, "requests", request)["state"], "pending")
+
+    def shell_run(self, *args, terminal="t1"):
+        """policy.py as run in a session's shell, on this test's Herdr."""
+        spec = importlib.util.spec_from_file_location("policy_cli", POLICY)
+        cli = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cli)
+        out = io.StringIO()
+        fake = mock.patch.dict(cos_mcp.Hub.__init__.__kwdefaults__, {"Herdr": lambda _place: self.herdr})
+        with fake, mock.patch.dict(os.environ, {"HC_TERMINAL_ID": terminal}), \
+                mock.patch("sys.stdout", out), mock.patch("sys.stderr", out):
+            code = cli.main(["--home", str(self.home), "--hub", str(self.spool.root), *args])
+        return code, out.getvalue()
+
+    def test_the_manager_decides_from_its_shell(self):
+        request = self.request()
+        self.assertIn("another reviewer", self.shell_run("decide", request, "--verdict", "grant")[1])
+        self.decide(self.im, request, verdict="escalate")
+        for terminal in ("t2", "t3", ""):
+            with self.subTest(terminal=terminal):
+                code, said = self.shell_run("decide", request, "--verdict", "grant", terminal=terminal)
+                self.assertEqual(code, 2, said)
+                self.assertIn("only the manager", said)
+        self.assertIn("note for done or deny", self.shell_run("decide", request, "--verdict", "deny")[1])
+        code, said = self.shell_run("decide", request, "--verdict", "grant", "--scope", "always")
+        self.assertEqual(code, 0, said)
+        self.assertIn("Granted", self.last_message("t3"))
+        self.assertEqual(self.check()["decision"], "allow")
+
+    def test_a_new_rule_closes_the_requests_it_covers_also_the_owners(self):
+        covered = self.request()
+        for reviewer in (self.im, self.manager):
+            self.decide(reviewer, covered, verdict="escalate", note="The shop team needs its result.")
+        other = self.request(self.check({"tool": "bash", "input": {"command": "npm run shop"}})["denial"])
+        self.assertEqual(self.owner_item()[0]["policy_request"]["id"], covered)
+        rule = ("grant", "shop", "--role", "agent", "--allow", "Bash(printf *)", "--why", "Routine checks")
+        code, said = self.shell_run(*rule)
+        self.assertEqual(code, 0, said)
+        self.assertEqual(json.loads(said)["closed_requests"], [covered])
+        self.assertEqual(attention.items(attention.queue_dir(self.home)), [])
+        record = policy.record(self.spool.root, "requests", covered)
+        self.assertEqual((record["state"], record["decided_by"]), ("grant", "policy"))
+        self.assertIn("allows this call now", self.last_message("t3"))
+        self.assertEqual(policy.record(self.spool.root, "requests", other)["state"], "pending")
+        self.assertNotIn("closed_requests", json.loads(self.shell_run(*rule)[1]))
 
     def test_with_no_reviewer_the_hub_asks_the_owner_at_once(self):
         self.herdr.dead.update((self.tab_id("im"), self.tab_id("manager")))
@@ -579,8 +679,7 @@ class Permissions(Base):
     def test_the_gate_reads_the_signed_grant_but_an_explicit_deny_still_wins(self):
         self.defaults.write_text('{"version": 1, "agent": {"ask": ["Bash(printf *)"]}}', encoding="utf-8")
         self.request(reviewer="t1")
-        self.herdr.dead.add(self.tab_id("manager"))
-        self.agent.permission_pass()
+        self.ends("manager")
         self.panel()
         self.defaults.write_text('{"version": 1, "agent": {"deny": ["Bash(printf *)"]}}', encoding="utf-8")
         self.assertEqual(self.check()["reason"], "denied by policy")

@@ -477,6 +477,15 @@ decide_permission(request, verdict, note, scope)
   and goes to the manager, which can refuse it, do it itself when its own rules let it, or pass it
   to the owner with a plain sentence. It cannot grant it. When the manager isn't running, the hub
   raises the owner's item itself, with `policy.py explain`'s sentence.
+- **A request waits for a session, and follows it.** A reviewer that restarts comes back under a new id
+  and gets its requests again. One that ended has 60 seconds to come back; then they go one level up.
+- **A grant runs in a process of its own** (`policy.py grant-recorded`), as the gate does. A hub runs for
+  days, and its copy of the code would refuse a policy file with a field added since. It never skips a
+  field it doesn't know. From the manager's shell the same answers are
+  `policy.py decide <request> --verdict … [--scope …] [--note …]`.
+- **A rule closes what it covers.** `policy.py grant` ends every waiting request of that initiative whose
+  call is now allowed, tells the agent to run it again, and takes the item off the owner's list. A call only
+  the owner may allow is never closed this way.
 - **The hub writes the policy**, through `core/lib/policy.py`: validated, atomic, logged in
   `policies/log.md`. No agent edits a policy file by hand, and the gate denies trying.
 - **The answer** goes to the asker as a hub message of kind `permission`: "Granted: `<rule>`,

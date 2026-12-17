@@ -45,7 +45,9 @@ What's new, in two or three sentences, for an agent that has never seen it.
 - **`for`**: `manager`, `initiative-manager` or `both`. A home of another kind never gets it.
 - **`restart`**: `true` when the change brings a hub tool (the `cos` MCP server's tools are fixed
   when a session starts), so the agent has it only after `cos restart`. The line says so, and the
-  body says how (below). Leave it out otherwise.
+  body says how (below). Also `true` when the change adds a field to a file that a running hub reads
+  itself: its older code refuses the file. (Pi's policy files are read by a fresh process each time.)
+  Leave it out otherwise.
 - **`title`**: one short line; it is the signal's text.
 - **The body** is read by an agent that has never seen the change: what's new, when to use it,
   exactly how to start, and what to journal. Paths are relative to the home (`core/…`); an

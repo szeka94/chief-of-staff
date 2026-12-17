@@ -25,6 +25,9 @@ was asked for three times, make it a standing rule or delegate the narrow rule t
 manager. Leave denials that nobody asked about alone. Don't turn an owner-only decision into a
 standing rule. The source expires old grants and logs what it removed.
 
+- If `decide_permission` fails or isn't listed, answer from your shell:
+  `python3 core/bin/policy.py decide <request> --verdict grant --scope task` (a `--note` for done and deny).
+- A rule you add closes the waiting requests it covers, also on the owner's list, and tells the agents.
 - Standing rule: `python3 core/bin/policy.py grant shop --role agent --allow 'Bash(pnpm test *)' --why 'Routine checks'`.
 - Delegate: `python3 core/bin/policy.py grant shop --role initiative-manager --im-may-grant --allow 'Bash(pnpm test *)' --why 'Routine checks'`.
 - Protect a branch that deploys or a local port with no login, for every agent of an initiative:

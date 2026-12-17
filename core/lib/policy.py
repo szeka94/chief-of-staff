@@ -131,7 +131,7 @@ def _validate(data: dict) -> dict:
         elif key == "version":
             continue
         else:
-            raise ValueError("unknown policy field")
+            raise ValueError(f"unknown policy field {key}: a session older than this policy file must be restarted")
         for rules in lists:
             if not isinstance(rules, list):
                 raise ValueError("rules must be a list")
