@@ -50,6 +50,7 @@ import initiative as ini_lib
 import instance
 import manager_chip
 import sidebar
+from shell_split import SEPARATOR
 
 KINDS = ("review", "approve", "merge", "error", "question", "decision")
 KEY = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
@@ -952,7 +953,6 @@ MERGE = re.compile(r"\bgh\s+pr\s+merge\b([^\n;&|]*)")
 
 RELAY_DEFAULT = ["Bash(gh pr merge *)"]          # manager.toml [attention] relay, when it says none
 RULE = re.compile(r"([A-Za-z][A-Za-z0-9_]*)(?:\((.+)\))?")
-SEPARATOR = re.compile(r"&&|\|\||\|&|;|\||&|\n")    # what splits a compound command, as Claude Code's rules
 COMMAND = re.compile(r'"command"\s*:\s*"((?:[^"\\]|\\.)*)')
 
 
