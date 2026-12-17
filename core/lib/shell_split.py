@@ -7,8 +7,8 @@ import shlex
 from pathlib import Path
 from typing import NamedTuple
 
-import attention
-
+# What splits a compound command, as Claude Code's rules.
+SEPARATOR = re.compile(r"&&|\|\||\|&|;|\||&|\n")
 PLAIN = "write it as plain commands"
 CONTROL = {
     "eval",
@@ -48,8 +48,8 @@ def split(command: str) -> list[tuple[str, list[str]]]:
         raise ValueError(PLAIN)
     parts: list[tuple[str, list[str]]] = []
     text = command.strip().removesuffix(";").rstrip()
-    separators = attention.SEPARATOR.findall(text)
-    for i, part in enumerate(attention.SEPARATOR.split(text)):
+    separators = SEPARATOR.findall(text)
+    for i, part in enumerate(SEPARATOR.split(text)):
         if i and not part.strip() and separators[i : i + 1] == ["\n"]:
             continue  # A newline can follow another separator without starting a command.
         shell = part
