@@ -965,6 +965,7 @@ is every browser tool.
 
 ```bash
 python3 core/bin/policy.py protect shop --branch staging --endpoint localhost:7865 --why "staging deploys"
+python3 core/bin/policy.py protect shop --path /srv/shop/dumps --why "copies of customer data"
 ```
 
 This stops mistakes, not an agent that runs code it wrote. Protect the branch on the remote and put

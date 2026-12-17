@@ -20,7 +20,7 @@ def main(argv=None) -> int:
         ap.error("give the launcher and its arguments after --")
     core = Path(__file__).resolve().parents[1]
     env = dict(os.environ, COS_HARNESS=args.harness, COS_ROLE=args.role,
-               COS_INITIATIVE=args.initiative)
+               COS_INITIATIVE=args.initiative, COS_START_FOLDER=str(Path.cwd()))
     env["PATH"] = os.pathsep.join([str(core / "harness" / "pi" / "bin"), *os.get_exec_path(env)])
     try:
         os.execvpe(args.command[1], args.command[1:], env)

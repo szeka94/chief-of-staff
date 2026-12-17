@@ -295,6 +295,49 @@ class HubArgv(test_cos_mcp.Base):
         self.assertEqual(pi_argv[pi_argv.index("--") + 1:], claude_argv)
 
 
+    def test_open_agent_says_where_the_agent_really_started(self):
+        mark_pi(self.herdr)
+        (self.home / "manager.toml").write_text(SETTINGS)
+        im, real = self.hub(self.shop, "t2"), self.herdr.do
+        notes = self.spool.root / "harness"
+        notes.mkdir(parents=True)
+
+        def starting(noted, *, runs=True):
+            def do(command, args):
+                out = real(command, args)
+                if command == "tab.new":
+                    tab = self.herdr.spaces[1]["tabs"][-1]
+                    term = tab["terminals"][0]["terminal"]
+                    (notes / f"{term}.json").write_text(json.dumps(noted))
+                    self.herdr.cwd[term] = noted["folder"]
+                    if not runs:
+                        self.herdr.shell.add(tab["id"])
+                return out
+            return mock.patch.object(self.herdr, "do", do)
+
+        folder = str(self.folder)
+        with starting({"folder": folder}):
+            self.assertIn(f"running (tab draft) in {folder}\nits id: ", im.open_agent("shop", "draft", "Review it."))
+        why = harness.moved(folder, self.home, hub.AGENT)
+        failed = self.assertRaises(test_cos_mcp.cos_mcp.Refused)
+        with starting({"folder": str(self.home), "error": why}, runs=False), failed as refused:
+            im.open_agent("shop", "moved", "Review it.")
+        self.assertIn(f"moved this agent from {folder} to {self.home}", str(refused.exception))
+        self.assertIsNone(self.herdr.snapshot().tab("shop", "moved"))  # the name is free to try again
+        with starting({"folder": str(self.home)}):
+            out = im.open_agent("shop", "browser", "Read it.", harness="claude")
+        self.assertIn(f"its folder: {self.home}, not {folder}", out)
+
+    def test_a_note_left_by_an_earlier_terminal_is_not_this_start(self):
+        note = self.home / "t9.json"
+        note.write_text('{"folder": "/srv/shop", "ran": []}')
+        written = note.stat().st_mtime
+        self.assertEqual(harness.note_start(note, written - 1), {"folder": "/srv/shop"})
+        self.assertEqual(harness.note_start(note, written + 1), {})
+        note.write_text("half")
+        self.assertEqual(harness.note_start(note, 0), {})
+
+
 class AttentionArgv(test_attention.SplitBase):
     def setUp(self):
         super().setUp()
@@ -375,6 +418,24 @@ class Probe(unittest.TestCase):
 
     def values(self, cmd, flag):
         return [cmd[i + 1] for i, arg in enumerate(cmd) if arg == flag]
+
+    def test_a_launcher_that_leaves_the_folder_starts_no_worker(self):
+        other = self.home / "workspace"
+        other.mkdir()
+        launcher = self.put(self.bin, "shop-launch", f'#!/bin/sh\ncd "{other}"\nexec claude "$@"\n')
+        launcher.chmod(0o700)
+        cmd = harness.wrap(["shop-launch", "Read the brief."], self.choice, "shop")
+        p = subprocess.run(cmd, cwd=self.folder, env=self.env, capture_output=True, text=True, timeout=10, check=False)
+        self.assertEqual(p.returncode, 2)
+        log = json.loads((self.log / "t1x2.json").read_text())
+        self.assertEqual((log["ran"], log["folder"]), ([], str(other)))
+        for text in (p.stderr, log["error"]):
+            self.assertIn(f"from {self.folder} to {other}", text)
+        same = self.put(self.bin, "stay-launch", f'#!/bin/sh\ncd "{other}"\ncd "{self.folder}"\nexec claude "$@"\n')
+        same.chmod(0o700)
+        self.assertEqual(self.probe(launcher=["stay-launch"])[0]["folder"], str(self.folder))
+        manager = harness.Choice("pi", hub.INITIATIVE_MANAGER, "acme/im", str(self.adapter))
+        self.assertEqual(self.probe(launcher=["shop-launch"], choice=manager)[0]["folder"], str(other))
 
     def test_basics_mcp_merge_launchers_skills_and_global_instructions(self):
         self.env["COS_TRACE"] = "0"

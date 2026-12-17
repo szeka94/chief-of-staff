@@ -7,7 +7,6 @@ the wall is branch protection on the remote, a login on the gateway, or an OS sa
 
 from __future__ import annotations
 
-import os
 import re
 import subprocess
 from collections.abc import Iterable, Iterator, Mapping, Sequence
@@ -78,18 +77,19 @@ _BROWSER_COMMAND = re.compile(
     r"(?:google-)?chrome(?:-[a-z-]+)?|chromium(?:-browser)?|firefox|brave-browser|microsoft-edge"
 )
 _BROWSER_SERVER = re.compile(r"chrome-devtools|playwright/mcp|playwright-mcp|server-puppeteer|puppeteer-mcp")
-_SHELLS = {"sh", "bash", "dash", "zsh"}
+SHELLS = {"sh", "bash", "dash", "zsh"}
 _AGENT_CONFIG = {".claude", ".cursor", ".pi", ".vscode"}
-_TALK = (("git", "commit"), ("gh", "pr"), ("gh", "issue"))  # commands whose text only mentions things
+TALK = (("git", "commit"), ("gh", "pr"), ("gh", "issue"))  # commands whose text only mentions things
 _MAX_PORT = 65535
 _RUNNERS = {"npx", "bunx", "uvx", "pnpm", "yarn", "npm", "bun", "uv"}
 
 
 class Limits(NamedTuple):
-    """One initiative's protected branches and addresses, on top of what is refused everywhere."""
+    """One initiative's protected branches, addresses and folders, on top of what is refused everywhere."""
 
     branches: tuple[str, ...] = ()
     endpoints: tuple[str, ...] = ()
+    paths: tuple[str, ...] = ()  # policy_paths.py reads these
 
 
 def valid_branch(name: object) -> bool:
@@ -190,55 +190,6 @@ def api_blocked(words: Sequence[str]) -> bool:
     return writes and any(_API_PATH.search(word) for word in words[2:])
 
 
-class _Losing(NamedTuple):
-    """The options that make a git command lose work: long ones, and the letters of short ones."""
-
-    long: tuple[str, ...]
-    letters: str = ""
-
-
-_LOSING = {
-    "reset": _Losing(("--hard", "--merge", "--keep")),
-    "switch": _Losing(("--force", "--discard-changes", "--force-create"), "fC"),
-    "branch": _Losing(("--force",), "DfMC"),
-    "worktree": _Losing(("--force",), "f"),
-    "rm": _Losing(("--force",), "f"),
-    "mv": _Losing(("--force",), "f"),
-    "checkout": _Losing(("--force", "--", "--pathspec-from-file", "--ours", "--theirs"), "fBp"),
-    "checkout-index": _Losing(("--force",), "f"),
-    "restore": _Losing(("--worktree",), "W"),
-}
-
-
-def loses_work(words: Sequence[str], cwd: Path) -> str:
-    """The word that makes a git command drop uncommitted work or an unmerged branch ("" when none does).
-
-    An allow rule covers such a command only when the rule has that word itself, so `Bash(git *)`
-    or `Bash(git checkout *)` never does. An operand of `checkout` that exists as a file is a path.
-    """
-    verb, *args = git_args(words) or [""]
-    operands = [arg for arg in args if not arg.startswith("-")]
-    letters = set("".join(arg[1:] for arg in args if re.fullmatch(r"-[A-Za-z]+", arg)))
-    if verb == "stash":
-        return "" if operands[:1] in (["list"], ["show"]) else verb
-    if verb == "clean":
-        return "" if "--dry-run" in args or "n" in letters else verb
-    if verb == "restore" and "--staged" not in args and "S" not in letters:
-        return verb
-    losing = _LOSING.get(verb, _Losing(()))
-    found = next((arg for arg in args if _is_option(arg, losing)), "")
-    if found or verb != "checkout" or "b" in letters or "--orphan" in args:
-        return found
-    folder = git_folder(words, cwd)
-    paths = len(operands) > 1 or any(os.path.lexists(folder / operand) for operand in operands)
-    return operands[-1] if paths else ""
-
-
-def _is_option(arg: str, options: _Losing) -> bool:
-    short = re.fullmatch(r"-[A-Za-z]+", arg) is not None and bool(set(arg[1:]) & set(options.letters))
-    return short or arg.split("=", 1)[0] in options.long
-
-
 def _reaches(text: str, endpoint: str) -> bool:
     host, port = endpoint.rsplit(":", 1)
     if not _LOOPBACK.match(host):
@@ -296,31 +247,9 @@ def git_commands(words: Sequence[str]) -> list[Words]:
         return []
     if words[0] == "git":
         return [tuple(words)]
-    if words[0] in _SHELLS:
+    if words[0] in SHELLS:
         return [git for w in words[1:] if re.search(r"\bgit\s", w) for git in git_in(w)]
     return next(([("git", *words[i + 1 :])] for i, w in enumerate(words) if i and Path(w).name == "git"), [])
-
-
-def covers(pattern: str, words: Words, cwd: Path) -> bool:
-    """Whether an allow rule may cover this shell command.
-
-    A git command that loses work, or brings its own settings (`-c alias.x='!…'` runs anything), must
-    be named in the rule.
-    """
-    risky = {word for git in git_commands(words) for word in (loses_work(git, cwd), _own_settings(git)) if word}
-    return risky <= set(pattern.split())
-
-
-def _own_settings(words: Sequence[str]) -> str:
-    before = words[1 : len(words) - len(git_args(words))]
-    return next(
-        (
-            word
-            for word in before
-            if word in ("-c", "--config-env") or word.startswith(("--config-env=", "--exec-path="))
-        ),
-        "",
-    )
 
 
 def over(server: str, method: str, words: Words, limits: Limits) -> str:
@@ -355,7 +284,7 @@ def endpoint_of(
         runs = {key: value for key, value in args.items() if key in ("command", "code", "script", "function")}
         texts = [reach, *strings(runs), *(text for text in strings(args) if not re.search(r"\s", text))]
     elif any(part.words for part in parts):
-        acting = [p for p in parts if p.words[:1] and p.words[0] not in SHELL_READS and p.words[:2] not in _TALK]
+        acting = [p for p in parts if p.words[:1] and p.words[0] not in SHELL_READS and p.words[:2] not in TALK]
         # All of them at once: one part can name the port and another the host.
         texts = [" ".join(" ".join((part.command, *part.words)) for part in acting)]
     elif any("mcp" in path.name.lower() or _AGENT_CONFIG & set(path.parts) for part in parts for path in part.paths):

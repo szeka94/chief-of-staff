@@ -13,7 +13,7 @@ Where each part is explained, and its tests (`core/tests/test_<part>*.py`):
 | `bus/`, `message_*.py`, `watch.py` (signals) | `docs/design/signals-bus.md`, GUIDE 8 | `test_bus_*`, `test_signals*` |
 | `attention.py`, `dispatch.py` | `docs/design/attention.md`, `attention-dispatch.md` | `test_attention*` |
 | `chat/` (the chat window's CLI) | `docs/design/chat.md` | `test_chat_*` |
-| `harness.py`, `pi/`, `policy*.py`, `shell_split.py` | `docs/design/pi-harness.md` | `test_pi_*`, `test_harness*`, `test_policy*` |
+| `harness.py`, `pi/`, `policy*.py` (`_limits` never-list, `_paths` folders, `_git`, `_deny`), `shell_split.py` | `docs/design/pi-harness.md` | `test_pi_*`, `test_harness*`, `test_policy*` |
 | `commands/` (`cos <command>`), `release/` | `docs/design/cos-cli.md` | `test_commands_*`, `test_release_*` |
 | `debug_trace.py`, `core/bin/cos-trace.py` | `docs/DEBUGGING.md` | `test_debug_trace.py` |
 
