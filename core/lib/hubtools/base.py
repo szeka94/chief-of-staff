@@ -15,6 +15,7 @@ from types import ModuleType
 from typing import Any, Callable, Dict, List, Optional, TypeVar
 
 import attention
+import callbacks
 import hub
 import instance
 import paths
@@ -115,6 +116,9 @@ class HubBase:
         # owner already closed this spell's item
         self.waiting: dict = {"since": None, "id": "", "clear": 0, "looked": None, "closed": False,
                               "swept": False}
+        # notify_when: conditions this session's hub checks for it, kept per terminal across a restart
+        self.waits = (callbacks.Waits.kept(self.spool.root / "waits" / me)
+                      if hub.TERMINAL_ID.fullmatch(me) else callbacks.Waits())
         self.left: set = set()        # pending answers for an initiative manager that runs: its own
         try:                          # which prompts are relayed: none unless the session is on the channel
             self.relay = attention.relay_rules(self.manager_home) if channel else []

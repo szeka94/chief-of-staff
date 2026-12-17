@@ -24,6 +24,7 @@
    "open_agent",
    "read_agent",
    "close_agent",
+   "notify_when",
    "new_initiative"
   ],
   "tools": [
@@ -128,6 +129,7 @@
    "open_agent",
    "read_agent",
    "close_agent",
+   "notify_when",
    "new_initiative"
   ],
   "tools": [
@@ -231,7 +233,8 @@
    "check",
    "open_agent",
    "read_agent",
-   "close_agent"
+   "close_agent",
+   "notify_when"
   ],
   "tools": [
    {

@@ -18,6 +18,7 @@ from owner.prompt import instructions as owner_instructions
 
 from .agents import Agents
 from .attention_tools import AttentionTools
+from . import callbacks_tool
 from .base import CODE, HubBase, Refused
 from .bus_tools import bus_instructions, bus_listener, bus_settings
 from .initiatives import Initiatives
@@ -245,6 +246,7 @@ class Server:
     def serve(self, lines) -> None:
         stop = threading.Event()
         threading.Thread(target=self.watch, args=(stop,), daemon=True).start()
+        threading.Thread(target=callbacks_tool.watch, args=(self.hub, stop, POLL), daemon=True).start()
         worker = None
         try:
             for line in lines:

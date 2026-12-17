@@ -33,6 +33,7 @@ ORDER = (
     "read_agent",
     "close_agent",
     "restart_agent",
+    "notify_when",
     "request_permission",
     "decide_permission",
     "new_initiative",
