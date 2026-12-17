@@ -42,6 +42,10 @@ class SuiteIsolated(unittest.TestCase):
         leaked = [k for k in os.environ if conftest._SESSION.match(k) and k != "HERDR_APP_HOME"]
         self.assertEqual(leaked, [])
 
+    def test_the_goldens_can_still_be_rewritten(self) -> None:
+        self.assertIsNone(conftest._SESSION.match("COS_GOLDEN_WRITE"))
+        self.assertIsNotNone(conftest._SESSION.match("COS_HUB_DIR"))
+
     def test_the_real_places_are_guarded(self) -> None:
         for default in (Path.home() / ".config" / "herdr-app", Path.home() / ".local" / "state"):
             self.assertIn(Path(os.path.abspath(default)), conftest.PROTECTED)

@@ -28,3 +28,20 @@ class Discovery(unittest.TestCase):
             self.assertEqual(
                 _discovery.problems(root / "ann", root, load), ["checks.blog at ann", "checks.shop at ann"]
             )
+
+    def test_one_initiatives_check_leaves_out_the_others_files(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "acme.py").touch()
+            home = root / "ann"
+            paths = ("a.toml", "initiatives/shop/b.toml", "initiatives/shop-2/c.toml")
+            found = [f"{home}/{path}: bad" for path in paths]
+
+            def load(name):
+                module = ModuleType(name)
+                module.problems = lambda home: list(found)
+                return module
+
+            self.assertEqual(_discovery.problems(home, root, load), found)
+            self.assertEqual(_discovery.problems(home, root, load, only="shop"), found[:2])
+            self.assertEqual(_discovery.problems(home, root, load, only="blog"), found[:1])

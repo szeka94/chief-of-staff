@@ -28,7 +28,7 @@ class SignalsCheckTest(unittest.TestCase):
             home = Path(folder)
             path = home / "sources" / "orders.toml"
             path.parent.mkdir()
-            path.touch()
+            path.write_text('schedule = "every 5m"\n', encoding="utf-8")
             self.assertIn("missing adjacent .py program", check(home)[0])
             path.with_suffix(".py").write_text("raise SystemExit(1)\n", encoding="utf-8")
             cases = {
@@ -42,6 +42,16 @@ class SignalsCheckTest(unittest.TestCase):
                 with self.subTest(problem=problem):
                     path.write_text(text, encoding="utf-8")
                     self.assertIn(problem, check(home)[0])
+
+    def test_a_file_a_source_reads_is_not_a_declaration(self) -> None:
+        with TemporaryDirectory() as folder:
+            home = Path(folder)
+            data = home / "initiatives" / "shop" / "sources" / "order_notes.toml"
+            data.parent.mkdir(parents=True)
+            for text in ("", 'march = "paid late"\n', '[[note]]\norder = 12\ntext = "paid late"\n'):
+                with self.subTest(text=text):
+                    data.write_text(text, encoding="utf-8")
+                    self.assertEqual(check(home), [])
 
     def test_tree_and_sidecars(self) -> None:
         with TemporaryDirectory() as folder:

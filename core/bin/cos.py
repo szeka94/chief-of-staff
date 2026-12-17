@@ -814,7 +814,7 @@ class Cos:
         except (OSError, ValueError) as exc:
             self.say(f"cos: {self.home / 'manager.toml'}: {exc}")
             return 1
-        if problems := _discovery.problems(self.home, CODE / "core" / "lib" / "checks", import_module):
+        if problems := _discovery.problems(self.home, CODE / "core" / "lib" / "checks", import_module, only=name):
             self.say("\n".join(f"cos: {problem}" for problem in problems))
             return 1
         if not names:
