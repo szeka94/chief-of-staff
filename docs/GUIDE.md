@@ -669,6 +669,7 @@ agents are listed: the shells and servers in a space (`term`, `services`) are no
 | `open_agent` | the managers | A new tab in an initiative's space, through the initiative's launcher, with the hub and a first message; it returns the new agent's id. |
 | `read_agent` | the managers | A live agent's harness, state and recent conversation, by id. |
 | `close_agent` | the managers | Close an agent's tab by id when its work has landed (never a manager's, never a part's). Closing a run's last tab closes its space. |
+| `notify_when` | the managers | A wait the hub checks instead of the agent: `checks_done` (a pull request's checks all finished, or it was merged or closed; `owner/repo#12` or its URL, through `gh`, every minute), `agent_idle` (an agent it may message is idle or done, or its tab closed; every 5 s) or `stack_running` (an initiative's default-profile parts all run; every 15 s). When it holds, or after `minutes` (60 by default, at most a day) when it never did, one message from `hub`, kind `callback`, comes on the session's own queue with the `note` it gave. `cancel` drops one by id; no arguments lists them. |
 | `herdr_space` | the managers | Its own Herdr space: the tabs (which is shown, which is its own), what each pane holds (agent, terminal, or a mod and its file), and whether the space is on screen. |
 | `herdr_open` | the managers | A file in the doc viewer (markdown, PDF, image, text), its own chat, or the Attention pane: `viewer` (the default: its space's viewer beside the chat or Claude Code, until closed; without a view, a split beside it), `here` (a split beside it in its tab), `new_tab` (in its space; shown only when the space is on screen) or `replace` (the viewer in its tab). A split is refused while another space is on screen. |
 | `herdr_arrange` | the managers | `select` a tab (refused while another space is on screen), `zoom` a pane, `rename` a tab that holds no terminal. |
@@ -683,6 +684,15 @@ itself with `restart`). An agent
 without the hub's tools (a ticket agent) uses the same thing from its shell:
 `python3 <this repo>/core/bin/cos-mcp.py send <id> "<text>"` (and `agents`); every message typed
 into it says so.
+
+**Waiting instead of polling.** A manager that has to wait for something (a worker to finish, a
+PR's checks, a stack to come up) registers it with `notify_when`, writes in `note` what it will do
+then, and ends its turn: it never sleeps or loops in a shell. The hub checks the wait in a thread
+beside its tool calls, so a slow `gh` never holds up a message. A check that fails three times in a
+row (`gh` not logged in, Herdr gone) ends the wait with a message that says why. A session has at
+most 20 open waits, and one wait per event. They are kept in a file per terminal in the hub's
+runtime folder (`waits/<terminal id>`), so a restart in the same tab keeps them; a wait past its
+time by then is checked once more and then given up. Closing the tab ends them.
 
 **Reading an agent.** Call `read_agent` with its Herdr id, for example `{"id":"t1x2"}`.
 From a shell command in the manager's or initiative manager's Herdr terminal, use

@@ -108,7 +108,13 @@ herdr-app do space.new '{"name": "<initiative>", "folder": "<where>", "tab": "<t
 
 ## Following it
 
-- Read its screen: `hc read <t>`; wait until it stops working: `hc wait <t>`.
+- Read it with the hub's `read_agent` (without the hub: `hc read <t>`).
+- **Don't wait for it by hand.** To hear when it stops working, call the hub's `notify_when` with
+  `when: "agent_idle"`, its id as `target`, and in `note` what you will do then ("read its report
+  and close it"); for its pull request's checks, `when: "checks_done"` with `owner/repo#12`. Then
+  end your turn: one message from `hub` (kind `callback`) wakes you when it holds. Never `sleep`,
+  loop in a shell, or `hc wait` to wait. Without the hub, `hc wait <t>` in the background is the
+  fallback.
 - Answer it or nudge it: the hub's `send` to its id. Only without the hub: `hc send <t> "<one line>"`
   (types the line and presses Enter).
 - When it raises something for the owner (the hub's `raise`), their answer doesn't go to it: it

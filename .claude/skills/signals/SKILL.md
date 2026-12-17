@@ -84,6 +84,13 @@ python3 core/bin/signals.py --flush
 
 Handle those lines like a wake (journal them), then brief. It's safe while a watch is running.
 
+## A one-off wait is not a source
+
+To be woken once by one event of your own work (a worker going idle, one pull request's checks
+finishing, an initiative's stack coming up), call the hub's `notify_when` and end your turn: the
+hub checks it and sends you one message (from `hub`, kind `callback`) when it holds. Never sleep or
+loop in a shell for it. A source is for a stream of events that keeps coming.
+
 ## Adding a source
 
 When the owner wants to hear about something new ("tell me when a client emails", "watch the

@@ -51,6 +51,14 @@ Reach for the stack CLI's status or logs in a shell only when that doesn't say e
 without a `health` or `logs` check in `initiative.toml` is named at the end: propose one to the
 manager (a `report` titled `Proposal: …`) when you keep checking that part by hand.
 
+**Waiting is the hub's job, not yours.** When you need to know that something has happened (a
+worker went idle, a pull request's checks finished, your stack is up after a start), call the hub's
+`notify_when` (`agent_idle` with the worker's id, `checks_done` with `owner/repo#12`,
+`stack_running` with your initiative), put what you will do then in `note`, and end your turn. The
+hub sends you one message (from `hub`, kind `callback`) when it holds, or when `minutes` run out.
+Never `sleep`, re-run `gh pr checks`, `status` or `read_agent` in a loop, or `--watch` in a shell to
+wait. `notify_when` with no arguments lists your waits; `cancel` drops one you no longer need.
+
 ## Each wake
 Take every line as the `signals` skill says, with `$MANAGER_HOME/sources/PLAYBOOK.md` for its
 kind: act, journal, re-arm. Your sources watch only your initiative; the watch drops a line tagged
@@ -202,7 +210,8 @@ reaches only you, so what the manager must hear from it goes up through you. A w
 an item doesn't get the owner's answer from the hub: it comes to you, and you relay it (above), so
 a worker that waits on one is waiting on you. A worker whose work changes a process (how something
 ships, releases or deploys) updates every skill and doc that describes it in the same PR: name them
-in its brief, and check them before you merge.
+in its brief, and check them before you merge. To hear when a worker is done or its pull
+request's checks finish, use `notify_when` (above), not a loop.
 
 ## Git in the home
 The home is inside the manager's git repo. The hub's `journal` tool commits your records for you:
