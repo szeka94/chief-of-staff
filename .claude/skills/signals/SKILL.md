@@ -51,6 +51,13 @@ note the line names and follow it; a note that brings a hub tool says how to res
    you know you already raised something: never raise the same thing twice unless it changed.
 4. **Re-arm** the watch.
 
+**Don't repeat what the owner already saw.** When a line or a report is about work they are doing
+themselves in an agent's tab, or an answer they gave there or in Attention, update the records, journal
+it and end the turn without a message, or with one short line. In `read_agent`, a `User:` line in their
+words, after the brief, shows they were there. Write to them only for what is new to them: a correction,
+a problem the agent missed, a decision only they can make. An open Attention item isn't repeated in chat
+either, unless it changed or is urgent.
+
 A kind with no playbook section: handle it by its `→ action`, then add the section (what it
 means, what to do, what reaches the owner) so the next one is routine.
 
