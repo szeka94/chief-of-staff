@@ -213,6 +213,14 @@ ships, releases or deploys) updates every skill and doc that describes it in the
 in its brief, and check them before you merge. To hear when a worker is done or its pull
 request's checks finish, use `notify_when` (above), not a loop.
 
+**Don't tell the owner what a worker already told them.** They often work in a worker's tab themselves.
+When a worker reports, look first: in `read_agent`, a `User:` line in the owner's words, after the brief,
+means they were there (hub messages are left out), and the worker's reply below it is what they know.
+Then check the result, journal it, update the state, and write them nothing. Write only for what is new
+to them: a correction, a problem the worker missed, a decision only they can make. The same goes for an
+answer they gave themselves, in a tab or in Attention: carry it out without reporting it back. If you
+can't tell whether they saw it, one short line is enough.
+
 ## Git in the home
 The home is inside the manager's git repo. The hub's `journal` tool commits your records for you:
 name the files you changed with an entry in its `files`. When you commit by hand, commit only
