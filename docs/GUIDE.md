@@ -959,6 +959,17 @@ approved settings. It also lists what it left out. After review, running it with
 the proposal. Without a seed the initiative gets the defaults. The gate denies anything those
 rules do not allow, so an empty history can mean more requests.
 
+Then name what its agents must never touch: branches that deploy, and local ports with no login
+(an MCP gateway, say). `main`, `master` and the remote's default branch are always refused, and so
+is every browser tool.
+
+```bash
+python3 core/bin/policy.py protect shop --branch staging --endpoint localhost:7865 --why "staging deploys"
+```
+
+This stops mistakes, not an agent that runs code it wrote. Protect the branch on the remote and put
+a login on the gateway as well.
+
 Start new sessions with the new settings. For an initiative manager, `cos restart shop manager`
 restarts it. To go back, set the role, initiative or part to `"claude"` and restart it again.
 Nothing is converted. A conversation does not move between harnesses: the new session starts fresh
