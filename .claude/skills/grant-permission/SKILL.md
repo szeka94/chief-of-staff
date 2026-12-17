@@ -30,7 +30,8 @@ standing rule. The source expires old grants and logs what it removed.
 - Protect a branch that deploys or a local port with no login, for every agent of an initiative:
   `python3 core/bin/policy.py protect shop --branch staging --endpoint localhost:7865 --why 'staging deploys'`.
   A folder with private data the same way: `--path /srv/shop/dumps`. It holds for every tool, wherever
-  the agent starts. No grant opens these, and only the owner takes one off.
+  the agent starts, and refuses a search from above it. For login files inside the code agents search, use
+  `--hide <path>` instead: naming them is refused, a search leaves them out. No grant opens these, and only the owner takes one off.
 - Deny a call for one role: `python3 core/bin/policy.py deny shop --role agent --rule 'Bash(npm publish *)' --why 'By hand'`
   (`--remove` takes it out; `deny shop` alone lists them). Never edit the file by hand.
 - Not sure what a rule does? `python3 core/bin/policy.py explain --initiative shop --role agent '<call>'` answers as

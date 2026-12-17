@@ -130,6 +130,19 @@ def _as_live(ini: initiative.Initiative, folder: Path | None, reach: Mapping[str
     return folder, {**found, **reach}
 
 
+def _add_protect(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    protect = commands.add_parser("protect", help="put branches, addresses or folders on an initiative's never-list")
+    protect.add_argument("initiative")
+    protect.add_argument("--branch", action="append", default=[], help="a branch agents never push to or delete")
+    protect.add_argument("--endpoint", action="append", default=[], metavar="HOST:PORT",
+                         help="an address agents never call (localhost covers every loopback name)")
+    protect.add_argument("--path", action="append", default=[],
+                         help="a folder or file agents never touch, wherever they start, nor search from above")
+    protect.add_argument("--hide", action="append", default=[], metavar="PATH",
+                         help="the same for a path inside a folder they search: a search from above leaves it out")
+    protect.add_argument("--why", required=True)
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--home", type=Path, help="manager home (defaults to MANAGER_HOME)")
@@ -149,14 +162,7 @@ def _parser() -> argparse.ArgumentParser:
             change.add_argument("--until", default="", help="expiry as an ISO 8601 time")
             change.add_argument("--restart", action="store_true", help="resume the agent after a change to its start")
             change.add_argument("--im-may-grant", action="store_true", help="delegate this rule instead of allowing it")
-    protect = commands.add_parser("protect", help="put branches, addresses or folders on an initiative's never-list")
-    protect.add_argument("initiative")
-    protect.add_argument("--branch", action="append", default=[], help="a branch agents never push to or delete")
-    protect.add_argument("--endpoint", action="append", default=[], metavar="HOST:PORT",
-                         help="an address agents never call (localhost covers every loopback name)")
-    protect.add_argument("--path", action="append", default=[],
-                         help="a folder or file agents never touch, wherever they start, nor search from above")
-    protect.add_argument("--why", required=True)
+    _add_protect(commands)
     deny = commands.add_parser("deny", help="add deny rules for a role; with only the initiative, list them")
     deny.add_argument("initiative")
     deny.add_argument("--role", action="append", choices=policy_deny.ROLES, default=[])
@@ -229,7 +235,7 @@ def main(argv: list[str] | None = None) -> int:
             result = {"revoked": policy.revoke(manager, args.initiative, args.role, args.allow,
                                                why=args.why, agent=args.agent)}
         elif args.command == "protect":
-            limits = Limits(tuple(args.branch), tuple(args.endpoint), tuple(args.path))
+            limits = Limits(tuple(args.branch), tuple(args.endpoint), tuple(args.path), tuple(args.hide))
             result = policy.protect(manager, args.initiative, limits, why=args.why)
         elif args.command == "deny":
             result = _deny(manager, args)
