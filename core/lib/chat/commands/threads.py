@@ -1,4 +1,4 @@
-"""List the chat's threads (the manager, each initiative manager) and the team in the hub directory."""
+"""List manager threads, bound agent conversations and the team in the hub directory."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from chat import reply, settings, threads
 from herdr import Herdr
 
 NAME = "threads"
-HELP = "the manager's and each initiative manager's thread, running or not, and every live agent"
+HELP = "manager threads, bound agent conversations and the live team"
 
 
 def arguments(parser: ArgumentParser) -> None:
@@ -28,7 +28,7 @@ def run(args: Namespace, home: Path) -> int:
     at = instance.place_for(home)
     found = threads.directory(home, Herdr(at))
     items = attention.items(attention.queue_dir(home))
-    listed = [threads.listing(t, items, at.hub_dir) for t in threads.threads(home, found)]
+    listed = [threads.listing(t, items, at.hub_dir) for t in threads.threads(home, found, at.hub_dir)]
     text = "\n".join(f"{t['id']:<16} {t['status'] or 'not running':<12} {t['open']} open" for t in listed)
-    reply(args, {"enabled": True, "threads": listed, "team": threads.team(found)}, text)
+    reply(args, {"enabled": True, "threads": listed, "team": threads.team(found, at.hub_dir)}, text)
     return 0

@@ -3,8 +3,7 @@
 A hub message would reach the agent marked as coming from another agent, so the window types into
 the terminal instead, as the owner would at the keyboard. That makes it the most guarded command
 here: only the window (its panel token) may use it, only with chat on, and only into the one live
-terminal the thread names in this home's hub directory. A thread is the manager or one of this
-home's initiatives; the caller names nothing else. Every refusal raises ValueError before anything
+terminal the thread names in this home's hub directory. Every refusal raises ValueError before anything
 is sent, and a failed send is reported, never retried or queued: the window keeps the draft.
 
 An agent at work takes the text in as Claude Code queues what is typed mid-turn: being busy never
@@ -18,10 +17,12 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import agent_read
 import attention
 import hub
 import instance
-from chat import settings
+import paths
+from chat import settings, threads
 from herdr import BLOCKED, DRAFT_HOLD, Herdr, HerdrError
 
 TEXT_MAX = 8000
@@ -44,6 +45,8 @@ def clean(text: str) -> str:
 
 def thread_name(thread: str) -> str:
     """How the owner calls a thread, in a reason they read."""
+    if threads.is_session(thread):
+        return "the selected agent session"
     return "the manager" if thread == MANAGER else f"{thread}'s initiative manager"
 
 
@@ -55,7 +58,7 @@ def _is_thread(agent: hub.Agent, thread: str) -> bool:
 
 def target(home: Path, thread: str, herdr: Herdr) -> hub.Agent:
     """The one live agent `thread` names in this home's hub directory; ValueError when it is none or several."""
-    if thread != MANAGER and thread not in hub.known(home):
+    if not threads.is_session(thread) and thread != MANAGER and thread not in hub.known(home):
         raise ValueError(
             f"there is no thread {thread[:60]!r}: a thread is the manager or one of this home's initiatives"
         )
@@ -63,6 +66,14 @@ def target(home: Path, thread: str, herdr: Herdr) -> hub.Agent:
         directory = hub.discover(herdr, home)
     except HerdrError as exc:
         raise ValueError(f"the Herdr window can't be read: {exc}") from None
+    if threads.is_session(thread):
+        selected = threads.resolve(home, directory, thread, instance.place_for(home).hub_dir)
+        agent = selected.agent
+        if agent is None:
+            raise ValueError("this agent session is no longer attached to its terminal")
+        if agent.status == BLOCKED:
+            raise ValueError("the selected agent is waiting on a prompt in its terminal: answer it there")
+        return agent
     found = sorted((a for a in directory.agents.values() if _is_thread(a, thread)), key=lambda a: a.id)
     name = thread_name(thread)
     if not found:
@@ -103,7 +114,38 @@ def say(home: Path, thread: str, text: str, token: str, *, herdr: Herdr, token_p
     words = clean(text)
     agent = target(home, thread, herdr)
     try:
-        herdr.send(agent.id, words, timeout=SEND_TIMEOUT)
+        if threads.is_session(thread):
+            spool = instance.place_for(home).hub_dir
+            if (
+                agent.app == "codex"
+                and agent_read.record_path(paths.machine()[1].resolve(), agent.app, agent.cwd, agent.session) is None
+            ):
+                raise ValueError("the bound Codex conversation has no verified rollout")
+
+            def check(terminal: dict) -> None:
+                """Recheck the original binding against hc get immediately before handing text to hc."""
+                status = terminal.get("status") or {}
+                labels = terminal.get("labels") or {}
+                fresh = hub.Agent(
+                    agent.id,
+                    agent.role,
+                    app=status.get("app", ""),
+                    cwd=terminal.get("cwd", ""),
+                    session=labels.get("cos.session", ""),
+                )
+                selected = threads.agent_thread(fresh, spool)
+                if (
+                    terminal.get("address") != agent.id
+                    or labels.get("cos") != "1"
+                    or selected is None
+                    or selected.id != thread
+                    or fresh.cwd != agent.cwd
+                ):
+                    raise ValueError("the agent session changed before sending")
+
+            herdr.send(agent.id, words, timeout=SEND_TIMEOUT, check=check)
+        else:
+            herdr.send(agent.id, words, timeout=SEND_TIMEOUT)
     except HerdrError as exc:
         raise ValueError(not_taken(thread, str(exc))) from None
     return agent.id

@@ -1,24 +1,21 @@
-"""The chat's threads: the manager and each initiative manager of one home, running or not.
-
-A thread id is "manager" or the name of an initiative the hub knows (`hub.known`). It resolves only
-through this home's hub directory, read from this home's place (`instance.place_for`): the manager,
-or that initiative's initiative manager. Never a worker, another initiative's agent, or a terminal
-a caller names.
-"""
+"""Manager and initiative threads, plus conversations bound to individual Herdr agents."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
 import attention
+import harness
 import hub
 import initiative as ini_lib
 from herdr import HerdrError
 from hub import Agent, Directory
 
 MANAGER = "manager"
+SESSION_THREAD = re.compile(rf"agent:({hub.TERMINAL_ID.pattern}):(claude-code|codex|pi):({hub.UUID.pattern})")
 ITEM_TEXT = ("id", "kind", "initiative", "title", "about", "decide", "recommendation", "file", "created", "updated")
 ITEM_LISTS = ("options", "questions")
 
@@ -33,6 +30,7 @@ class Thread(NamedTuple):
     space: str
     tab: str
     agent: Agent | None
+    session: str = ""
 
 
 def directory(home: Path, herdr: object) -> Directory:
@@ -43,12 +41,20 @@ def directory(home: Path, herdr: object) -> Directory:
         raise ValueError(f"Herdr: {exc}") from None
 
 
-def threads(home: Path, found: Directory | None) -> list[Thread]:
-    """The manager's thread, then one per initiative the hub knows, in name order. Without a
-    directory, where each thread lives and no agent."""
+def threads(home: Path, found: Directory | None, spool: Path | None = None) -> list[Thread]:
+    """List the manager and initiative threads, then any live bound agent conversations."""
     inis = hub.initiatives(home)
-    out = [Thread(MANAGER, "Manager", hub.MANAGER, "", hub.MANAGER_SPACE, hub.MANAGER_TAB,
-                  found.manager() if found is not None else None)]
+    out = [
+        Thread(
+            MANAGER,
+            "Manager",
+            hub.MANAGER,
+            "",
+            hub.MANAGER_SPACE,
+            hub.MANAGER_TAB,
+            found.manager() if found is not None else None,
+        )
+    ]
     for name in hub.known(home):
         ini = inis.get(name)
         part = ini.parts.get(ini_lib.MANAGER) if ini is not None else None
@@ -63,15 +69,52 @@ def threads(home: Path, found: Directory | None) -> list[Thread]:
                 found.initiative_manager(name) if found is not None else None,
             )
         )
+    if found is not None and spool is not None:
+        out.extend(thread for agent in found.agents.values() if (thread := agent_thread(agent, spool)) is not None)
     return out
 
 
-def resolve(home: Path, found: Directory | None, name: str) -> Thread:
-    """The thread `id` names; a ValueError for any other id."""
+def is_session(name: object) -> bool:
+    """Whether a thread key names one specific agent conversation."""
+    return isinstance(name, str) and SESSION_THREAD.fullmatch(name) is not None
+
+
+def agent_thread(agent: Agent, spool: Path) -> Thread | None:
+    """The conversation identified by this terminal's live harness and COS binding."""
+    if agent.role in (hub.MANAGER, hub.INITIATIVE_MANAGER) or not harness.is_agent(agent.app):
+        return None
+    if not hub.TERMINAL_ID.fullmatch(agent.id) or not agent.cwd.startswith("/"):
+        return None
+    session = session_of(agent, spool)
+    if not hub.UUID.fullmatch(session):
+        return None
+    if agent.app == "claude-code" and hub.read_session(spool, agent.id, hub.CLAUDE_SESSIONS) not in ("", session):
+        return None
+    title = f"{agent.tab or agent.app} ({agent.id})"
+    return Thread(
+        f"agent:{agent.id}:{agent.app}:{session}",
+        title,
+        agent.role,
+        agent.initiative,
+        agent.space,
+        agent.tab,
+        agent,
+        session,
+    )
+
+
+def resolve(home: Path, found: Directory | None, name: str, spool: Path | None = None) -> Thread:
+    """Resolve session keys only while the same conversation is bound to the same terminal."""
+    if match := SESSION_THREAD.fullmatch(name):
+        agent = found.get(match[1]) if found is not None else None
+        thread = agent_thread(agent, spool) if agent is not None and spool is not None else None
+        if thread is not None and thread.id == name:
+            return thread
+        return Thread(name, "Agent session", hub.OTHER, "", "", "", None, match[3])
     for thread in threads(home, found):
         if thread.id == name:
             return thread
-    raise ValueError(f"no thread {name!r}: a thread is the manager or one of this home's initiatives")
+    raise ValueError(f"no thread {name[:120]!r}: use an id from chat.py threads")
 
 
 def session_of(agent: Agent, spool: Path) -> str:
@@ -83,6 +126,8 @@ def session_of(agent: Agent, spool: Path) -> str:
 
 def raised_here(thread: Thread, item: dict[str, object]) -> bool:
     """An item this thread's agent raised: in its role and scope, or in its live session."""
+    if thread.session:
+        return bool(thread.agent and item.get("raised_by") == thread.agent.id and item.get("session") == thread.session)
     session = thread.agent.session if thread.agent is not None else ""
     if session and item.get("session") == session:
         return True
@@ -121,6 +166,8 @@ def item_check(queue: Path, thread: Thread) -> Callable[[str], None]:
             found, _ = attention.find(queue, item_id)
         except OSError as exc:
             raise ValueError(f"the Attention list can't be read: {exc}") from None
+        if thread.session and not raised_here(thread, found):
+            raise ValueError("the item belongs to another conversation")
         why = attention.may_see(thread.role, thread.initiative, me, found)
         if why:
             raise ValueError(why)
@@ -131,7 +178,7 @@ def item_check(queue: Path, thread: Thread) -> Callable[[str], None]:
 def listing(thread: Thread, items: list[dict[str, object]], spool: Path) -> dict[str, object]:
     """A thread as `threads --json` gives it; `open` counts the open items raised in its scope."""
     a = thread.agent
-    return {
+    out: dict[str, object] = {
         "id": thread.id,
         "title": thread.title,
         "role": thread.role,
@@ -144,13 +191,27 @@ def listing(thread: Thread, items: list[dict[str, object]], spool: Path) -> dict
         "tab_id": a.tab_id if a else "",  # Herdr's id of the live tab: what tab.select takes
         "app": a.app if a else "",
         "session": session_of(a, spool) if a else "",
-        "open": sum(1 for i in items if "error" not in i and attention.scope_of(i) == thread.id),
+        "open": sum(
+            1
+            for i in items
+            if "error" not in i and (raised_here(thread, i) if thread.session else attention.scope_of(i) == thread.id)
+        ),
     }
+    if thread.session and a is not None:
+        out.update(space_id=a.space_id, kind="session")
+    return out
 
 
-def team(found: Directory) -> list[dict[str, str]]:
-    """Every agent in the directory, for the window's team rail."""
-    return [
-        {"id": a.id, "role": a.role, "initiative": a.initiative, "tab": a.tab, "status": a.status}
-        for a in found.agents.values()
-    ]
+def team(found: Directory, spool: Path) -> list[dict[str, str]]:
+    """Every agent in the directory, with a chat link or availability for workers."""
+    rows = []
+    for a in found.agents.values():
+        row = {"id": a.id, "role": a.role, "initiative": a.initiative, "tab": a.tab, "status": a.status}
+        if a.role not in (hub.MANAGER, hub.INITIATIVE_MANAGER):
+            thread = agent_thread(a, spool)
+            if thread is not None:
+                row["thread"] = thread.id
+            else:
+                row["chat_unavailable"] = "No session binding" if harness.is_agent(a.app) else "Unsupported or exited"
+        rows.append(row)
+    return rows

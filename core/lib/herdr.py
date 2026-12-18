@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -161,6 +162,10 @@ class Herdr:
 
         [{"pane", "terminal", "mod", "props"}], read from the layout document. An unknown tab has none.
         """
+        return self.panes_by_tab().get(tab_id, [])
+
+    def panes_by_tab(self) -> dict[str, list[dict]]:
+        """Read all tab panes from one layout snapshot."""
         def blocks(node: dict) -> list[dict]:
             if node.get("type") == "block":
                 content = node.get("content") or {}
@@ -168,11 +173,12 @@ class Herdr:
                          "props": content.get("props") or {}}]
             return [b for child in node.get("children") or [] for b in blocks(child)]
 
-        for space in self._layout():
-            for tab in space.get("tabs", []):
-                if tab.get("id") == tab_id:
-                    return blocks(tab.get("root") or {})
-        return []
+        return {
+            tab["id"]: blocks(tab.get("root") or {})
+            for space in self._layout()
+            for tab in space.get("tabs", [])
+            if tab.get("id")
+        }
 
     def zoomed(self, tab_id: str) -> str:
         """The pane zoomed over its tab on this screen, or "" (Herdr keeps zoom per screen, in view.json)."""
@@ -196,7 +202,10 @@ class Herdr:
             raise HerdrError(f"herdr-app shot: {proc.stderr.strip() or proc.stdout.strip()}")
         return proc.stdout.strip().splitlines()[-1] if proc.stdout.strip() else path
 
-    def send(self, address: str, text: str, *, timeout: float = CALL_TIMEOUT) -> dict:
+    def send(
+        self, address: str, text: str, *, timeout: float = CALL_TIMEOUT,
+        check: Callable[[dict], None] | None = None,
+    ) -> dict:
         """Paste `text` into the terminal and press Enter.
 
         hc holds it while a person has an unsent draft there, until they send or clear it, and at
@@ -215,6 +224,8 @@ class Herdr:
         # hc only accepts --if idle or working. A completed turn stays "done"
         # and rejects --if idle, so that case relies on the live app check above.
         condition = [] if state == "done" else ["--if", state]
+        if check is not None:
+            check(terminal)
         return self._call("hc", "send", address, text, *condition, "--json", timeout=timeout)
 
     def keys(self, address: str, *keys: str) -> dict:

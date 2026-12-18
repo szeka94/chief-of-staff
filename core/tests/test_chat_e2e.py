@@ -31,6 +31,9 @@ HARNESS = ROOT / "core/tests/chat_mod/harness.mjs"
 NODE = shutil.which("node")
 MGR = "5a1e0000-0000-4000-8000-000000000001"
 SHOP = "5a1e0000-0000-4000-8000-000000000002"
+WORKER = "01912345-1234-7123-8123-123456789abc"
+AD_HOC = "5a1e0000-0000-4000-8000-000000000003"
+PI_WORKER = "5a1e0000-0000-4000-8000-000000000004"
 HOME_CWD, SHOP_CWD = "/work/ann/home", "/work/ann/shop"
 DROP = ("CLAUDE", "HERDR_", "HC_", "MANAGER_HOME", "COS_")
 
@@ -50,8 +53,31 @@ elif name == "hc" and args[:2] == ["ls", "--json"]:
     out = {{"terminals": [t for t in world["terminals"] if "--label" not in args or t["address"] in world["labels"]]}}
 elif name == "hc" and args[:1] == ["get"]:
     terminal = next(t for t in world["terminals"] if t["address"] == args[1])
-    out = {{"labels": world["labels"].get(args[1], {{}}), "state": terminal["state"],
+    labels = world["labels"].get(args[1], {{}})
+    if args[1] == world.get("switch_on_second_get"):
+        calls = [json.loads(line) for line in Path(world["log"]).read_text().splitlines()]
+        if calls.count([name, *args]) > 1:
+            labels = {{**labels, "cos.session": world["next_session"]}}
+    out = {{"labels": labels, "address": terminal["address"], "state": terminal["state"], "cwd": terminal["cwd"],
            "status": {{"app": terminal["agent"], "state": "working" if args[1] == "t1" else "idle"}}}}
+elif name == "hc" and args == ["connect"]:
+    request = json.loads(sys.stdin.readline())
+    assert request["method"] == "doc.get"
+    out = {{"result": {{"value": {{"spaces": world["spaces"]}}}}}}
+elif name == "herdr-app" and args[0] == "do":
+    command, data = args[1], json.loads(args[2])
+    if command == "tab.new":
+        tabs = next(s["tabs"] for s in world["spaces"] if s["id"] == data["space"])
+        tabs.append({{"name": data["name"], "id": f"chat-{{len(tabs)}}", "terminals": [],
+                     "root": {{"type": "block", "id": f"p-{{len(tabs)}}",
+                               "content": {{"mod": data["mod"], "props": data["props"]}}}}}})
+    elif command == "tab.close":
+        for space in world["spaces"]:
+            space["tabs"] = [t for t in space["tabs"] if t["id"] != data["id"]]
+    else:
+        assert command in ("tab.move", "tab.select")
+    Path({world!r}).write_text(json.dumps(world))
+    out = {{"ok": True}}
 elif name == "hc" and args[:1] == ["send"]:
     out = {{"ok": True}}
 else:
@@ -163,7 +189,8 @@ class EndToEnd(unittest.TestCase):
                 "t2": {"cos": "1", "cos.role": "initiative-manager", "cos.initiative": "shop", "cos.session": SHOP},
             },
         }
-        (root / "world.json").write_text(json.dumps(world), encoding="utf-8")
+        self.world_path = root / "world.json"
+        self.world_path.write_text(json.dumps(world), encoding="utf-8")
         bin_dir = self.user / ".local/bin"
         bin_dir.mkdir(parents=True)
         script = STAND_IN.format(python=sys.executable, world=str(root / "world.json"))
@@ -171,9 +198,9 @@ class EndToEnd(unittest.TestCase):
             (bin_dir / name).write_text(script, encoding="utf-8")
             (bin_dir / name).chmod(0o755)
 
-    def window(self, scenario: str) -> dict:
+    def window(self, scenario: str, *props: str) -> dict:
         r = subprocess.run(
-            [str(NODE), str(HARNESS), scenario, str(self.herdr)],
+            [str(NODE), str(HARNESS), scenario, str(self.herdr), *props],
             capture_output=True,
             text=True,
             timeout=120,
@@ -186,7 +213,7 @@ class EndToEnd(unittest.TestCase):
         self.assertIsNone(out["problem"])
         return out
 
-    def cli(self, *args: str, stdin: str = "") -> dict:
+    def cli(self, *args: str, stdin: str = "", code: int = 0) -> dict:
         r = subprocess.run(
             [sys.executable, str(self.home / "core/bin/chat.py"), "--home", str(self.home), *args, "--json"],
             input=stdin,
@@ -196,7 +223,7 @@ class EndToEnd(unittest.TestCase):
             env=self.env,
             check=False,
         )
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.returncode, code, r.stdout + r.stderr)
         return json.loads(r.stdout)
 
     def herdr_calls(self) -> list[list[str]]:
@@ -311,6 +338,126 @@ class EndToEnd(unittest.TestCase):
         found, _ = attention.find(queue, prompt)
         self.assertEqual(found.get("status"), "open")
         self.assertEqual(list((self.run_dir / "cos-hub").glob(f"{attention.VERDICTS}/*/abcde.json")), [])  # no verdict
+
+    def agent_sessions(self) -> dict:
+        world = json.loads(self.world_path.read_text())
+        shop = world["spaces"][1]
+        shop["tabs"].append({"name": "review", "id": "tab-review", "terminals": []})
+        for tab, tid, app, role, sid in [
+            (shop["tabs"][1], "t3", "codex", "agent", WORKER),
+            (shop["tabs"][1], "t4", "claude-code", "other", AD_HOC),
+            (shop["tabs"][1], "t5", "pi", "agent", PI_WORKER),
+            (shop["tabs"][1], "t6", "codex", "other", ""),
+            (shop["tabs"][1], "t7", "unsupported", "other", AD_HOC),
+        ]:
+            tab["terminals"].append({"terminal": tid, "app": app, "status": "idle"})
+            world["terminals"].append({"address": tid, "state": "live", "agent": app, "cwd": SHOP_CWD})
+            world["labels"][tid] = {"cos": "1", "cos.role": role, "cos.session": sid}
+        self.world_path.write_text(json.dumps(world))
+        codex = self.user / ".codex/sessions/2024/08/05" / f"rollout-test-{WORKER}.jsonl"
+        codex.parent.mkdir(parents=True)
+        rows = [
+            {"type": "session_meta", "payload": {"id": WORKER, "cwd": SHOP_CWD}},
+            {"type": "response_item", "payload": {"type": "reasoning", "text": "PRIVATE-REASONING"}},
+        ]
+        for kind, body in (
+            ("UserMessage", "Review mugs\nHerdr launch ID: " + "1" * 32),
+            ("AgentMessage", "Worker conversation"),
+        ):
+            rows.append(
+                {
+                    "type": "event_msg",
+                    "payload": {
+                        "type": "item_completed",
+                        "item": {
+                            "type": kind,
+                            "content": [{"type": "text", "text": body}],
+                        },
+                    },
+                }
+            )
+        codex.write_text("".join(json.dumps(row) + "\n" for row in rows))
+        claude = self.user / ".claude/projects/-work-ann-shop" / f"{AD_HOC}.jsonl"
+        claude.parent.mkdir(parents=True)
+        claude.write_text(
+            json.dumps(
+                {
+                    "type": "assistant",
+                    "sessionId": AD_HOC,
+                    "cwd": SHOP_CWD,
+                    "uuid": "assistant-1",
+                    "message": {"content": "Ad hoc conversation"},
+                }
+            )
+            + "\n"
+        )
+        pi = self.user / ".pi/agent/sessions/--work-ann-shop--" / f"agent_{PI_WORKER}.jsonl"
+        pi.write_text((FIXTURES / "pi.jsonl").read_text().replace(SHOP, PI_WORKER))
+        hub.save_session(self.run_dir / "cos-hub", "t5", PI_WORKER, hub.PI_SESSIONS)
+        return world
+
+    def test_worker_and_ad_hoc_have_separate_chats_and_send_targets(self) -> None:
+        self.agent_sessions()
+        listed = self.cli("threads")
+        worker = f"agent:t3:codex:{WORKER}"
+        ad_hoc = f"agent:t4:claude-code:{AD_HOC}"
+        pi = f"agent:t5:pi:{PI_WORKER}"
+        session_keys = [row["id"] for row in listed["threads"] if row.get("kind") == "session"]
+        self.assertEqual(session_keys, [worker, ad_hoc, pi])
+        availability = {row["id"]: row.get("chat_unavailable") for row in listed["team"]}
+        self.assertEqual(availability["t6"], "No session binding")
+        self.assertEqual(availability["t7"], "Unsupported or exited")
+
+        out = self.window("real-agent-team")
+        self.assertEqual(out["selected"], "manager")
+        self.assertTrue(any(c[3:6] == ["dock", worker, "--focus"] for c in out["calls"]))
+        docked = self.cli("dock", worker, "--focus")["docked"]
+        ad_hoc_tab = self.cli("dock", "--terminal", "t4", "--focus")["docked"]
+        self.assertNotEqual(docked, ad_hoc_tab)
+
+        for key, tid, own, other in (
+            (worker, "t3", "Worker conversation", "Ad hoc conversation"),
+            (ad_hoc, "t4", "Ad hoc conversation", "Worker conversation"),
+            (pi, "t5", "The discount is set to 10% on mugs.", "Worker conversation"),
+        ):
+            with self.subTest(key=key):
+                out = self.window("real-agent-send", key)
+                self.assertEqual(out["selected"], key)
+                self.assertIn(own, out["texts"])
+                self.assertNotIn(other, out["texts"])
+                self.assertNotIn("PRIVATE-REASONING", json.dumps(out["texts"]))
+                self.assertNotIn("Herdr launch ID", json.dumps(out["texts"]))
+                self.assertIn(["pane.focus", {"terminal": tid}], out["runs"])
+        sends = [c[2:4] for c in self.herdr_calls() if c[:2] == ["hc", "send"]]
+        self.assertEqual(sends, [["t3", "Keep reviewing"], ["t4", "Keep reviewing"], ["t5", "Keep reviewing"]])
+
+        no_token = self.cli("read", worker)
+        self.assertEqual((no_token["detail"], no_token["events"]), ("none", []))
+        refused = self.cli("say", ad_hoc, "--text=Blocked", code=1)
+        self.assertFalse(refused["sent"])
+        self.assertTrue(self.cli("dock", "--terminal", "t6", code=1)["error"])
+        self.assertTrue(self.cli("dock", "--undock", worker)["closed"])
+        self.assertEqual(self.cli("dock", ad_hoc)["docked"], ad_hoc_tab)
+
+    def test_rebound_and_exited_workers_never_use_a_different_conversation(self) -> None:
+        world = self.agent_sessions()
+        worker = f"agent:t3:codex:{WORKER}"
+        token = f"--panel-token={self.token}"
+        world.update(switch_on_second_get="t3", next_session=AD_HOC)
+        self.world_path.write_text(json.dumps(world))
+        self.log.write_text("")
+        send = self.cli("say", worker, token, "--text=Do not send", code=1)
+        self.assertIn("changed before sending", send["reason"])
+
+        world["labels"]["t3"]["cos.session"] = AD_HOC
+        world["terminals"] = [t for t in world["terminals"] if t["address"] != "t4"]
+        self.world_path.write_text(json.dumps(world))
+        hub.save_session(self.run_dir / "cos-hub", "t5", AD_HOC, hub.PI_SESSIONS)
+        for stale in (worker, f"agent:t4:claude-code:{AD_HOC}", f"agent:t5:pi:{PI_WORKER}"):
+            out = self.cli("read", stale, "--read-token-stdin", stdin=f"{self.read_token}\n")
+            self.assertEqual((out["state"], out["session"], out["events"]), ("stopped", "", []))
+            self.assertFalse(self.cli("say", stale, token, "--text=Still do not send", code=1)["sent"])
+        self.assertFalse([c for c in self.herdr_calls() if c[:2] == ["hc", "send"]])
 
 
 if __name__ == "__main__":

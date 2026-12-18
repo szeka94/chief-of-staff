@@ -27,7 +27,7 @@ LIMIT_MAX = 1000
 
 def arguments(parser: ArgumentParser) -> None:
     """The thread, the cursor, how many events, and the window's read token."""
-    parser.add_argument("thread", help='"manager" or an initiative\'s name')
+    parser.add_argument("thread", help="an id from chat.py threads")
     parser.add_argument("--after", default="", help="the cursor a read returned (default: the newest events)")
     parser.add_argument("--limit", type=int, default=200, help=f"at most this many events, 1 to {LIMIT_MAX}")
     parser.add_argument(
@@ -41,7 +41,7 @@ def arguments(parser: ArgumentParser) -> None:
 def _record(thread: threads.Thread, spool: Path) -> transcript.Record | None:
     """The live agent's own session record, as agent_read finds it; None when there is none."""
     agent = thread.agent
-    session = threads.session_of(agent, spool) if agent is not None else ""
+    session = thread.session or (threads.session_of(agent, spool) if agent is not None else "")
     if agent is None or not session:
         return None
     user_home = paths.machine()[1].resolve()
@@ -59,7 +59,7 @@ def run(args: Namespace, home: Path) -> int:
     at = instance.place_for(home)
     token = owner.stdin_token(sys.stdin) if args.read_token_stdin else ""
     full = owner.may_read(home, at.herdr_home, token)
-    thread = threads.resolve(home, threads.directory(home, Herdr(at)), args.thread)
+    thread = threads.resolve(home, threads.directory(home, Herdr(at)), args.thread, at.hub_dir)
     queue = attention.queue_dir(home)
     out: dict[str, object] = {
         "thread": thread.id,

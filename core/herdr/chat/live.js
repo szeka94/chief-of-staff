@@ -21,7 +21,7 @@
 import { exec, appHome, readTextFile, watchFolder, run, checking, spaces, panes, notify } from "herdr";
 import { Voice } from "./voice.js";
 
-export const VERSION = 3;          // what this window needs of chat.py `version`, raised together
+export const VERSION = 5;          // what this window needs of chat.py `version`, raised together
 const POLL_MS = 5000;              // the shown thread is read this often while nothing watches it
 const SLOW_TICKS = 6;              // …and every this many ticks even then; threads, inbox and traffic too
 const LIMIT = 200;                 // events per read
@@ -39,7 +39,10 @@ const CHAT_TAB = "chat";                     // a thread's chat tab in its space
 // (core/herdr/space-view); docked as a tab, the agent's tab is selected.
 export function showTerminal(th, face = false) {
   if (face) run("space-view.terminal");
-  else run("tab.select", { id: th.tab_id });
+  else {
+    run("tab.select", { id: th.tab_id });
+    if (th.kind === "session") run("pane.focus", { terminal: th.agent });
+  }
 }
 
 const STDIN_FROM = 'exec "$@" < "$0"';      // sh -c STDIN_FROM <file> <program> <args…>: the file is its stdin
@@ -396,6 +399,9 @@ export class Live {
     this.team = Array.isArray(out.team) ? out.team : [];
     const pinned = this.view.pinned;
     if (pinned) {
+      if (pinned.startsWith("agent:") && !this.list.some((th) => th.id === pinned)) {
+        this.list.push({ id: pinned, title: "Agent session", kind: "session", running: false });
+      }
       if (!this.list.some((th) => th.id === pinned)) throw plain(`${this.home} has no thread ${pinned}: close this tab.`);
       this.selected = pinned;
     } else if (!this.list.some((th) => th.id === this.selected)) {
@@ -554,11 +560,21 @@ export class Live {
 
   select(id, cx) {
     const th = this.list.find((x) => x.id === id);
-    if (!th) return;
+    if (!th || id === this.selected) return;
+    if (th.kind === "session") {
+      cx.spawn(async (cx) => {
+        try {
+          await this.chat(["dock", th.id, "--focus", "--json"]);
+        } catch (e) {
+          this.note = { text: why(e), error: true };
+          cx.notify();
+        }
+      });
+      return;
+    }
     if (this.view.pinned) {
       // Docked, the tab shows its own thread: another one is shown in its own space's chat tab,
       // else in its agent's tab.
-      if (id === this.selected) return;
       const space = spaces().find((sp) => sp.name === th.space);
       const tab = space?.tabs?.find((tb) => tb.name === CHAT_TAB)?.id || th.tab_id;
       if (tab) run("tab.select", { id: tab });
@@ -626,7 +642,9 @@ export class Live {
     const th = this.thread(), r = this.reads[this.selected];
     if (!th) return null;
     if (r?.error) return { text: r.error, error: true };
-    if (!th.running || r?.state === "stopped") return { text: "Not running: start it from its space." };
+    if (!th.running || r?.state === "stopped") return { text: th.kind === "session"
+      ? "This conversation is no longer attached to its terminal. Open the current session from Team."
+      : "Not running: start it from its space." };
     if (th.status === "blocked") {
       return { text: "Waiting on a prompt in its terminal.", button: th.tab_id ? { id: "chat-open-terminal", label: "Open terminal",
         click: () => showTerminal(th, this.view.face) } : undefined };
@@ -641,6 +659,7 @@ export class Live {
   // Open terminal, docked: the agent's terminal (showTerminal). Null while it has none.
   terminal() {
     const th = this.thread();
+    if (th?.kind === "session" && this.reads[th.id]?.state === "stopped") return null;
     return this.view.pinned && th?.running && th.tab_id ? () => showTerminal(th, this.view.face) : null;
   }
 
@@ -659,7 +678,8 @@ export class Live {
   toggleReadAloud(cx) { this.mic.toggleAloud(cx); }
 
   canSend() {
-    return Boolean(this.thread()?.running) && !this.sending;
+    const th = this.thread();
+    return Boolean(th?.running && (th.kind !== "session" || this.reads[th.id]?.state !== "stopped")) && !this.sending;
   }
 
   // Who an agent id on the hub is, from the directory: {name, initiative, role} in plain words.

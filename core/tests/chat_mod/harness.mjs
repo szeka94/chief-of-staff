@@ -455,6 +455,15 @@ const SCENARIOS = {
     await tick();
   },
   async real() {},
+  async "real-agent-team"(v) {
+    await press(v, "chat-team");
+    await press(v, "team-t3");
+  },
+  async "real-agent-send"(v) {
+    await press(v, "chat-terminal");
+    type(v, "Keep reviewing");
+    await press(v, "chat-send");
+  },
   async "real-shop"(v) { await press(v, "thread-shop"); },
   // The Manager shows its item in a reply: its card is drawn there, so the first option is that one's.
   async "real-answer"(v) {
@@ -667,7 +676,7 @@ const SETUP = {
     reason: "the owner has an unfinished draft in that terminal: nothing was typed" }) } },
   "answer-action": { replies: { "attention show": { ...fixture("show-shop-12"), action: { command: "gh pr merge 7" } } } },
   "traffic-off": { replies: { traffic: { available: false, reason: "this home has no bus log", cursor: 0, messages: [] } } },
-  off: { replies: { version: { version: 3, enabled: false } } },
+  off: { replies: { version: { version: 5, enabled: false } } },
   "old-cli": { replies: { version: { version: 2, enabled: true } } },
   demo: { props: { source: "demo" } },
   docked: { props: { thread: "shop" } },
@@ -683,7 +692,7 @@ const SETUP = {
     : { path: "/herdr/cache/chat/2-bb.jpg", image: "cache/chat/2-bb.jpg" }) } },
 };
 
-const [name, herdrHome] = process.argv.slice(2);
+const [name, herdrHome, thread] = process.argv.slice(2);
 if (name === "tour") {
   const { default: Tour } = await import(new URL("core/demo/herdr/tour/main.js", ROOT).href);
   const tour = new Tour();
@@ -701,7 +710,7 @@ if (!SCENARIOS[name]) {
 }
 if (name.startsWith("real")) world.real = { herdr: herdrHome };
 const setup = SETUP[name] || {};
-const view = await start({ ...setup, linked: name !== "no-home" });
+const view = await start({ ...setup, ...(thread ? { props: { thread } } : {}), linked: name !== "no-home" });
 const before = world.calls.length;
 await SCENARIOS[name](view);
 const out = drawn(draw(view));
