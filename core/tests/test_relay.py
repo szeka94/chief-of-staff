@@ -261,6 +261,48 @@ class Waiting(RelayBase):
             self.look("blocked")
         self.assertEqual(len(attention.items(self.queue)), 1)    # one per agent, kept
 
+    def test_visible_codex_command_approval_surfaces_on_the_first_blocked_poll(self) -> None:
+        screen = (
+            "An unrelated earlier message\n"
+            "  Would you like to run the following command?\n\n"
+            "  Environment: local\n"
+            "  Reason: Check the sample version.\n"
+            "  $ git --version\n"
+            "\u203a 1. Yes, proceed (y)\n"
+            "  2. Yes, and don't ask again (p)\n"
+            "  3. No, and tell Codex what to do differently (esc)\n"
+            "  Press enter to confirm or esc to cancel\n"
+        )
+        self.herdr.screens["t2"] = screen
+        with mock.patch.object(self.herdr, "get", return_value={"status": {"app": "codex", "state": "blocked"}}):
+            self.look("blocked")
+            [item] = attention.items(self.queue)
+            self.assertEqual(item["id"], self.id)
+            self.assertIn("Codex command approval", item["title"])
+            self.assertEqual(item["options"], [])
+            _, body = attention.load(self.queue, self.id)
+            self.assertIn("$ git --version", body)
+            self.assertIn("Reason: Check the sample version.", body)
+            self.assertNotIn("An unrelated earlier message", body)
+            self.assertNotIn("don't ask again", body)
+            self.herdr.screens["t2"] = screen.replace("git --version", "python3 --version")
+            self.look("blocked")
+            [updated] = attention.items(self.queue)
+            self.assertEqual(updated["id"], self.id)
+            _, body = attention.load(self.queue, self.id)
+            self.assertIn("$ python3 --version", body)
+        self.look("working")
+        self.look("working")
+        self.assertEqual(attention.items(self.queue), [])
+        self.assertEqual(self.herdr.keyed, [])
+        self.assertEqual(self.herdr.sent, [])
+
+    def test_unconfirmed_codex_approval_does_not_get_a_fast_item(self) -> None:
+        self.herdr.screens["t2"] = "Would you like to run the following command?\n$ echo probe\n"
+        with mock.patch.object(self.herdr, "get", return_value={"status": {"app": "codex", "state": "blocked"}}):
+            self.look("blocked")
+        self.assertEqual(attention.items(self.queue), [])
+
     def test_idle_at_its_prompt_is_not_waiting(self) -> None:
         for _ in range(30):
             self.look("idle")

@@ -26,6 +26,26 @@ from .base import HubBase
 PERMISSION_REQUEST = "notifications/claude/channel/permission_request"
 
 
+_CODEX_COMMAND = "Would you like to run the following command?"
+_CODEX_OPTIONS = re.compile(r"^[\u203a> ]*1\. Yes, proceed \(y\)")
+
+
+def codex_command_preview(screen: str) -> str:
+    """Extract the visible request, never interpret its text or infer a permission decision."""
+    lines = agent_read.screen_text(screen).splitlines()
+    start = next((i for i in range(len(lines) - 1, -1, -1) if lines[i].strip() == _CODEX_COMMAND), -1)
+    if start < 0:
+        return ""
+    request = lines[start:]
+    options = next((i for i, line in enumerate(request) if _CODEX_OPTIONS.match(line)), 0)
+    if not options or not any(line.lstrip().startswith("$ ") for line in request[:options]):
+        return ""
+    # The footer distinguishes an open permission dialog from text that has only scrolled by.
+    if not any("Press enter to confirm or esc to cancel" in line for line in request[options:]):
+        return ""
+    return "\n".join(line.rstrip() for line in request[:options]).strip()[:4000]
+
+
 class Relay(HubBase):
     """Relay prompts and keep the corresponding Attention items in sync."""
 
@@ -143,10 +163,31 @@ class Relay(HubBase):
         if status == "blocked":
             w["clear"] = 0
             w["since"] = now if w["since"] is None else w["since"]
-            if not w["id"] and not w["closed"] and now - w["since"] >= self.WAIT and not self.covered(queue):
-                w["id"] = self.raise_waiting(queue)
+            if not w["closed"]:
+                self._surface_waiting(queue, now)
         elif status:
             self.moved_on(queue)
+
+    def _surface_waiting(self, queue: Path, now: float) -> None:
+        w = self.waiting
+        prompt = self._codex_prompt()
+        if w["id"]:
+            if prompt and prompt != w.get("preview") and not self.covered(queue):
+                self.raise_waiting(queue, preview=prompt)
+                w["preview"] = prompt
+            return
+        if (prompt or now - w["since"] >= self.WAIT) and not self.covered(queue):
+            w["id"] = self.raise_waiting(queue, preview=prompt)
+            w["preview"] = prompt
+
+    def _codex_prompt(self) -> str:
+        try:
+            status = self.herdr.get(self.me).get("status") or {}
+            if status.get("app") == "codex" and status.get("state") == "blocked":
+                return codex_command_preview(self.herdr.read(self.me, 0))
+        except (HerdrError, OSError):
+            pass
+        return ""
 
     def moved_on(self, queue: Path) -> None:
         """The agent isn't blocked: its item goes after CLEAR_PASSES looks in a row."""
@@ -171,7 +212,7 @@ class Relay(HubBase):
             i.get("raised_by") == self.me and (i.get("relay") or i.get("policy_request"))
             for i in attention.items(queue))
 
-    def raise_waiting(self, queue: Path) -> str:
+    def raise_waiting(self, queue: Path, *, preview: str = "") -> str:
         """Raise the agent's item: one per agent (its key is its terminal's), its screen in the body.
 
         Answering or dropping it closes it and tells nobody (attention.answer_waiting).
@@ -180,16 +221,9 @@ class Relay(HubBase):
         terminal = str(raiser["raised_by"])
         key = ("waiting-" + (re.sub(r"[^a-z0-9-]+", "-", terminal.lower()).strip("-") or "agent"))[:64]
         who = f"{raiser['raised_by_desc'] or 'an agent'} ({terminal})" if terminal else "an agent"
-        try:
-            lines = [ln.rstrip() for ln in agent_read.screen_text(self.herdr.read(self.me, 0)).splitlines()]
-        except HerdrError:
-            lines = []
-        shown = "\n".join([ln for ln in lines if ln.strip()][-self.SCREEN_LINES:]).replace("````", "```")
         stamp = attention.now_iso()
-        title = f"{who} is waiting on you in its terminal"[: attention.TITLE_MAX]
-        item = {"key": key, "kind": "question", "title": title,
-                "about": f"{who} stopped at a question or a permission prompt that shows only in its terminal. "
-                         "It has waited a minute.",
+        title, about, shown = self._waiting_description(who, preview)
+        item = {"key": key, "kind": "question", "title": title[:attention.TITLE_MAX], "about": about,
                 "decide": "Discuss puts its terminal below this item: answer it there. This item goes by itself "
                           "once it is answered; dropping it changes nothing for the agent.",
                 "recommendation": "", "options": [], "questions": [], "file": "",
@@ -197,9 +231,21 @@ class Relay(HubBase):
                 **{k: raiser[k] for k in attention.RAISER if raiser.get(k)},
                 "waiting": {"pid": self.pid, "terminal": terminal}}
         ident = attention.item_id(attention.scope_of(raiser), key)
-        body = f"What its terminal shows:\n\n````\n{shown}\n````" if shown else ""
+        body = f"What its terminal shows:\n\n````\n{shown.replace('````', '```')}\n````" if shown else ""
         attention.write(attention.path_of(queue, ident), item, body)
         return ident
+
+    def _waiting_description(self, who: str, preview: str) -> tuple[str, str, str]:
+        if preview:
+            return f"Codex command approval · {who}", f"{who} is showing a native command approval.", preview
+        try:
+            screen = agent_read.screen_text(self.herdr.read(self.me, 0))
+        except HerdrError:
+            screen = ""
+        shown = "\n".join([ln.rstrip() for ln in screen.splitlines() if ln.strip()][-self.SCREEN_LINES:])
+        title = f"{who} is waiting on you in its terminal"
+        about = f"{who} stopped at a question or permission prompt in its terminal. It has waited a minute."
+        return title, about, shown
 
     def withdraw_waiting(self, why: str) -> None:
         """Take this agent's waiting item away: its session ends."""
