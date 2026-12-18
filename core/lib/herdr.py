@@ -20,6 +20,7 @@ import subprocess
 from pathlib import Path
 from typing import Dict, List, Optional
 
+import harness
 from place import Place, keyed_env
 
 _DROP = re.compile(r"^(CLAUDE.*|HERDR_.*|HC_TERMINAL.*|HC_SCOPE.*|HC_RUNTIME.*|TMUX|TMUX_PANE|SSH_.*)$")
@@ -202,7 +203,19 @@ class Herdr:
         most DRAFT_HOLD seconds after their last key; then it goes in after the draft. A send that
         must outlast that hold gives a longer `timeout`.
         """
-        return self._call("hc", "send", address, text, "--json", timeout=timeout)
+        # A terminal survives a program exit, sometimes with stale COS labels.
+        # Check the app itself, then let hc reject a state change during delivery.
+        terminal = self.get(address)
+        status = terminal.get("status") or {}
+        if terminal.get("state") != "live" or not harness.is_agent(status.get("app")):
+            raise HerdrError(f"hc send {address}: no live coding agent")
+        state = status.get("state")
+        if state not in ("idle", "done", "working"):
+            raise HerdrError(f"hc send {address}: blocked")
+        # hc only accepts --if idle or working. A completed turn stays "done"
+        # and rejects --if idle, so that case relies on the live app check above.
+        condition = [] if state == "done" else ["--if", state]
+        return self._call("hc", "send", address, text, *condition, "--json", timeout=timeout)
 
     def keys(self, address: str, *keys: str) -> dict:
         return self._call("hc", "keys", address, *keys, "--json")

@@ -26,7 +26,7 @@ place a chart, a table, a file or an Attention item in its thread with one tool,
 
 | In the window | Real source |
 |---|---|
-| Owner turns and the agent's replies | the session transcript (`core/lib/agent_read.py` reads Claude Code and pi) |
+| Owner turns and the agent's replies | the session transcript (`core/lib/agent_read.py` reads Claude Code, pi and Codex) |
 | Tool trace | tool calls in the transcript |
 | Hub rows | `send` calls and received hub messages in the transcript |
 | Rich blocks | `show` tool calls in the transcript |
@@ -34,6 +34,13 @@ place a chart, a table, a file or an Attention item in its thread with one tool,
 | Team rail | the hub directory |
 | Inbox rail | the Attention queue (`core/bin/attention.py list --json`) |
 | Traffic rail | `message` entries in the bus log (`<home>/.signals/bus/log/`), when the home has one |
+
+A Codex thread uses the same timeline as the other harnesses. The adapter checks the
+session and folder on every read. A `cx3` cursor records the byte offset and, when needed,
+the event within a row. A request can run several tools. Its activity indicator disappears
+when the request ends. Each completed tool contributes one expandable step with its name,
+duration when available and outcome. Arguments, output, patches and reasoning stay out of
+the trace. A worker keeps its terminal tab and can be followed through `read_agent`.
 
 ## What is decided
 

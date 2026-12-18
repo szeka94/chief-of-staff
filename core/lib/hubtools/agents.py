@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Optional, cast
 import agent_read
 import agent_record
 import attention
+import codex_worker
 import harness as harness_lib
 import hub
 import initiative as ini_lib
@@ -59,7 +60,7 @@ class Agents(HubBase):
         ini = self.load(self.mine(initiative))
         if tab is None:
             raise Refused("give a tab name")
-        if not ini.launcher:
+        if not ini.launcher and harness != "codex" and resume is None:
             raise Refused(f"{initiative}: initiative.toml has no launcher, and an agent never starts as a "
                           "bare claude by default: add `launcher` (plain \"claude\" is fine) (check)")
         if tab in ini.parts or tab == ini_lib.MANAGER or any(p.tab == tab for p in ini.parts.values()):
@@ -82,20 +83,29 @@ class Agents(HubBase):
         if snap.is_live(snap.tab(ini.space, tab)):
             raise Refused(f"{ini.name} has a tab {tab!r} running already (list_agents); pick another name")
         part = ini_lib.Part(tab)
-        part.launcher = " ".join([ini.launcher] + [shlex.quote(a) for a in
-                                                   hub.claude_args(
-                                                       self.manager_home, opened_by=self.me, at=self.place)])
         part.task, part.tab = task, tab
         part.folder = Path(os.path.expanduser(folder)).resolve() if folder else ini.folder
         part.env = dict(ini.env)
         if not part.folder.is_dir():
             raise Refused(f"{part.folder} is not a folder")
+        if harness == "codex":
+            try:
+                argv, prompt = codex_worker.worker_command(self._record_home(), ini, part, self.me)
+                cast("Initiatives", self).cos(
+                    lambda c: 0 if c.start_tab(ini, part, snap, argv, task=prompt) else 1)
+                address = codex_worker.registered_worker(self, ini, part, prompt, opener=self.me)
+            except (OSError, ValueError, HerdrError) as exc:
+                raise Refused(str(exc)) from None
+            return f"{ini.name}: Codex worker running (tab {tab})\nits id: {address}"
+        part.launcher = " ".join([ini.launcher] + [shlex.quote(a) for a in
+                                                   hub.claude_args(
+                                                       self._record_home(), opened_by=self.me, at=self.place)])
         try:
             inst = instance.load(self.manager_home)
             choice = harness_lib.resolve(inst, ini, AGENT, override=harness)
         except (OSError, ValueError) as exc:
             raise Refused(str(exc)) from None
-        out = self.cos(lambda c: 0 if c.start_tab(
+        out = cast("Initiatives", self).cos(lambda c: 0 if c.start_tab(
             ini, part, snap, harness_lib.wrap(c.part_argv(ini, part), choice, ini.name)) else 1)
         after = self.herdr.snapshot()
         live = after.live_terminals(after.tab(ini.space, tab))
@@ -126,6 +136,8 @@ class Agents(HubBase):
             part = ini_lib.Part(tab)
             part.folder, part.tab = folder, tab
             out = cast("Initiatives", self).cos(lambda c: 0 if c.start_tab(ini, part, snap, argv, task="") else 1)
+            if record["harness"] == "codex":
+                codex_worker.registered_worker(self, ini, part, "", resume=session, opener=record["opened_by"])
             address = self._resumed_terminal(ini, tab, record)
         except HerdrError as exc:
             raise Refused(f"Herdr: {exc}") from None
@@ -140,6 +152,19 @@ class Agents(HubBase):
         role = record["role"]
         if role not in (AGENT, hub.TICKET_AGENT):
             raise Refused("only an initiative worker can be resumed here")
+        if record["harness"] == "codex" or harness == "codex":
+            if record["harness"] != "codex" or harness not in (None, "codex") or role != AGENT:
+                raise Refused("the selected harness does not match the saved Codex worker")
+            folder = Path(record["folder"])
+            if not folder.is_dir() or not agent_read.record_path(user_home, "codex", str(folder), record["session"]):
+                raise Refused("the saved Codex conversation was not found in the recorded folder")
+            part = ini_lib.Part(record["tab"])
+            part.folder, part.env = folder, dict(ini.env)
+            argv, _ = codex_worker.worker_command(
+                self._record_home(), ini, part, record["opened_by"], resume=record["session"])
+            return argv, folder
+        if not ini.launcher:
+            raise Refused("this initiative has no launcher for the saved worker")
         choice = harness_lib.resolve(instance.load(self.manager_home), ini, role, override=harness)
         if harness_lib.AGENT_NAMES[choice.name] != record["harness"]:
             raise Refused(f"the selected harness ({choice.name}) does not match the record ({record['harness']})")
@@ -293,7 +318,7 @@ class Agents(HubBase):
 
         if mode == "raw":
             return screen(lines).rstrip() or "(empty screen)"
-        app = {"pi": "Pi", "claude-code": "Claude Code"}.get(a.app, "unknown harness")
+        app = {"pi": "Pi", "claude-code": "Claude Code", "codex": "Codex"}.get(a.app, "unknown harness")
         state = a.status if a.status in ("working", "idle", "blocked") else "unknown state"
         session = a.session
         if a.app == "pi" and session != hub.read_session(self.spool.root, a.id):
@@ -373,15 +398,15 @@ def specs(session: Agents) -> dict[str, ToolSpec]:
     out = []
     if session.manages:
         out += [
-            ("open_agent", ("Open an agent in a new tab of an initiative's space, through the initiative's "
-                "launcher. Give exactly one of task (a first message, usually: Read <brief path> and follow it.) "
+            ("open_agent", ("Open a worker tab in an initiative's space. Use harness codex for native Codex, "
+                "claude or pi for the initiative launcher. Give exactly one of task (its first message) "
                 "and resume (a closed worker's session id, on the same harness and in its recorded folder). "
                 "An agent with the hub can message you and its initiative manager." + mine),
                 _schema({"initiative": S, "tab": {**S, "description": "the tab's name: the topic"},
                          "task": {**S, "description": "its first message, one line (omit on resume)"},
                          "resume": {**S, "description": "session id returned by close_agent (omit task and folder)"},
                          "folder": {**S, "description": "where it starts; default: the initiative's folder"},
-                         "harness": {**S, "enum": list(harness_lib.AGENT_NAMES),
+                         "harness": {**S, "enum": list(harness_lib.WORKER_NAMES),
                                      "description": "override the initiative's setting for this agent"}},
                         ["initiative", "tab"]), session.open_agent),
             ("read_agent", "What an agent is doing: harness, state and recent turns from its conversation, "

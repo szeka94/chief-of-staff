@@ -190,6 +190,11 @@ class Base(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name).resolve()  # macOS: /var/folders is /private/var/folders, as cos prints it
+        # FakeHerdr replaces terminal operations, but manager starts also write
+        # layout files. Keep those writes inside this test's temporary tree.
+        env = mock.patch.dict(os.environ, {"HERDR_APP_HOME": str(root / "herdr-app")})
+        env.start()
+        self.addCleanup(env.stop)
         self.home = root / "home"
         self.folder = root / "shop"
         self.folder.mkdir(parents=True)

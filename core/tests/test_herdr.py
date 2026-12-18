@@ -65,3 +65,23 @@ class Busy(unittest.TestCase):
             with self.subTest(what), patch.object(herdr.Herdr, "_call", return_value=got) as call:
                 self.assertEqual(herdr.Herdr().busy("t1"), wanted)
                 call.assert_called_once_with("hc", "get", "t1", "--json")
+
+
+class AgentDelivery(unittest.TestCase):
+    def test_shell_or_stale_labels_never_receive_an_agent_message(self):
+        ui = herdr.Herdr()
+        for status in (None, {}, {"app": "zsh", "state": "idle"}, {"app": "codex", "state": "blocked"}):
+            terminal = {"state": "live", "labels": {"cos": "1"}, "status": status}
+            with patch.object(ui, "_call", return_value=terminal) as call:
+                with self.assertRaises(herdr.HerdrError):
+                    ui.send("t1", "hello")
+                call.assert_called_once_with("hc", "get", "t1", "--json")
+
+    def test_guard_the_delivery_against_program_exit(self):
+        ui = herdr.Herdr()
+        for app, state in (("pi","idle"), ("claude-code","working"), ("codex","done")):
+            result = {"state":"live", "status":{"app":app, "state":state}}
+            with patch.object(ui, "get", return_value=result), patch.object(ui, "_call") as call:
+                ui.send("t1", "hello", timeout=75)
+                guard = [] if state == "done" else ["--if", state]
+                call.assert_called_once_with("hc", "send", "t1", "hello", *guard, "--json", timeout=75)

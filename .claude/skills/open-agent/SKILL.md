@@ -27,13 +27,14 @@ not only the one the task named.
 
 **With the hub** (the `cos` MCP tools in this session), use its tools; the commands below are the
 same steps by hand, for a session without it. `open_agent` (initiative, tab = the topic, task =
-"Read <brief path> and follow it.", folder when it isn't the initiative's) opens the tab through
-the initiative's launcher in `initiative.toml`, with the hub, and returns the agent's id: it can
-message you and its initiative manager. `list_agents` lists the agents by id; `send` to an id
-answers or nudges one, `read_agent` and `close_agent` take the id (section 4 and "Following it");
-`start` starts an initiative's parts, its initiative manager included. Use `open_agent` for the
-initiative's chosen harness. An agent that needs the browser or a Claude Code connector can be
-opened with `harness: "claude"`. A bare launcher started by hand doesn't pick up the harness setting.
+"Read <brief path> and follow it.", folder when it isn't the initiative's) opens a Herdr worker tab.
+Use the initiative default unless a harness was requested. Set `harness` to `"claude"`, `"pi"`
+or `"codex"` for one worker. Claude Code and pi use the initiative launcher. Native Codex uses
+the project folder, its environment and the signed-in CLI. Check the charter for anything that
+needs the project launcher. If the chosen harness fails, report why before switching.
+Use the returned id with `list_agents`, `send`, `read_agent` and `close_agent`. To resume a
+closed worker, pass its session id in `resume` and the same harness. Omit task and folder.
+Use `start` for the initiative itself, including its manager.
 No `initiative.toml` (`open_agent` refuses): open the agent by hand with the commands below, and
 propose making one.
 

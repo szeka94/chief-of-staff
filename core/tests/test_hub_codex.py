@@ -1,0 +1,150 @@
+"""Exercise both manager roles, using a local rollout and a stand-in Herdr."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from unittest.mock import patch
+from uuid import UUID
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+
+import agent_read
+import codex_worker
+import test_cos_mcp
+
+
+class CodexWorker(test_cos_mcp.Base):
+    def setUp(self):
+        super().setUp()
+        env = patch.dict(os.environ, HOME=str(self.home))
+        env.start()
+        self.addCleanup(env.stop)
+        binary = patch.object(codex_worker.shutil, "which", return_value=sys.executable)
+        binary.start()
+        self.addCleanup(binary.stop)
+        self.sid = "01912345-1234-7123-8123-123456789abc"
+        day = datetime.fromtimestamp((UUID(self.sid).int >> 80) / 1000, timezone.utc)
+        path = self.home / ".codex/sessions" / day.strftime("%Y/%m/%d")
+        path.mkdir(parents=True)
+        self.path = path / f"rollout-test-{self.sid}.jsonl"
+
+    def fake_worker(self):
+        ui = self.herdr
+        previous = ui.do
+        snapshot = ui.snapshot
+        workers = set()
+
+        def do(name, args):
+            previous(name, args)
+            if name != "tab.new":
+                return
+            argv = args["argv"]
+            self.assertIn(sys.executable, argv)
+            self.assertNotIn("--model", argv)
+            self.assertNotIn("--approve-for-me", argv)
+            self.assertNotIn("--channel", " ".join(argv))
+            self.assertNotIn("sh", argv)
+            config = next(a for a in argv if a.startswith("mcp_servers.cos="))
+            params, _ = json.JSONDecoder().raw_decode(config.split("args=", 1)[1])
+            self.assertEqual(
+                params[1:], ["--home", str(self.home), "--agent", "--initiative", "shop", "--opened-by", self.opener]
+            )
+            tid = self.term("shop", args["name"], app="codex")["terminal"]
+            workers.add(tid)
+            ui.cwd[tid] = str(self.folder)
+            ui.label(
+                tid,
+                {
+                    "cos": "1",
+                    "cos.role": "agent",
+                    "cos.initiative": "shop",
+                    "cos.opened_by": self.opener,
+                    "cos.hub": "tools",
+                    "cos.pid": str(os.getpid()),
+                },
+            )
+            if "resume" in argv:
+                self.assertEqual(argv[-2:], ["resume", self.sid])
+                self.assertNotIn("task", args)
+                return
+            self.assertIn("Check the docs", args["task"])
+            with self.path.open("w") as f:
+                print(json.dumps({"type": "session_meta", "payload": {"id": self.sid, "cwd": args["folder"]}}), file=f)
+                for kind, text in [("UserMessage", args["task"]), ("Reasoning", "private"), ("AgentMessage", "Done")]:
+                    item = {"type": kind, "content": [{"type": "text", "text": text}]}
+                    print(
+                        json.dumps({"type": "event_msg", "payload": {"type": "item_completed", "item": item}}), file=f
+                    )
+
+        def running():
+            snap = snapshot()
+            for tid in workers.intersection(snap.live):
+                snap.live[tid]["agent"] = "codex"
+            return snap
+
+        ui.do, ui.snapshot = do, running
+
+    def test_manager_worker_round_trip(self):
+        self.opener = "t1"
+        self.fake_worker()
+        manager = self.hub(self.home, self.opener)
+        result = manager.open_agent("shop", "docs", "Check the docs", harness="codex")
+        tid = result.split("its id: ")[-1]
+        self.assertEqual(self.herdr.labels[tid]["cos.session"], self.sid)
+        text = manager.read_agent(tid)
+        self.assertIn("Assistant: Done", text)
+        self.assertNotIn("private", text)
+        self.assertNotIn("Herdr launch ID", text)
+        self.assertIsNone(agent_read.record_path(self.home, "codex", "/other", self.sid))
+        self.assertIn(self.sid, manager.close_agent(tid))
+        self.assertIn("Resumed session", manager.open_agent("shop", "docs", resume=self.sid, harness="codex"))
+
+    def test_im_and_scope(self):
+        self.opener = "t2"
+        self.fake_worker()
+        im = self.hub(self.shop, self.opener)
+        with self.assertRaises(test_cos_mcp.cos_mcp.Refused):
+            im.open_agent("blog", "docs", "Check the docs", harness="codex")
+        self.assertIn("its id:", im.open_agent("shop", "docs", "Check the docs", harness="codex"))
+
+    def test_bare_shell_is_not_success(self):
+        manager = self.hub(self.home, "t1")
+        with self.assertRaisesRegex(test_cos_mcp.cos_mcp.Refused, "registration"):
+            manager.open_agent("shop", "docs", "Check the docs", harness="codex")
+
+    def test_missing_cli_leaves_the_space_unchanged(self):
+        manager = self.hub(self.home, "t1")
+        with (
+            patch.object(codex_worker.shutil, "which", return_value=None),
+            self.assertRaisesRegex(test_cos_mcp.cos_mcp.Refused, "PATH"),
+        ):
+            manager.open_agent("shop", "docs", "Check the docs", harness="codex")
+        self.assertIsNone(self.herdr.snapshot().tab("shop", "docs"))
+
+    def test_wrong_launch_marker_and_child_threads_cannot_bind(self):
+        task = "Check the docs\nHerdr launch ID: " + "b" * 32
+        head = {"type": "session_meta", "payload": {"id": self.sid, "cwd": str(self.folder)}}
+        item = {"type": "UserMessage", "content": [{"type": "text", "text": task}]}
+        message = {"type": "event_msg", "payload": {"type": "item_completed", "item": item}}
+
+        def write():
+            self.path.write_text(json.dumps(head) + "\n" + json.dumps(message) + "\n")
+
+        write()
+        self.assertEqual(codex_worker.find_session(self.home, self.folder, task + "c"), "")
+        self.assertEqual(codex_worker.find_session(self.home, self.folder, task), self.sid)
+        head["payload"]["parent_thread_id"] = self.sid
+        write()
+        self.assertEqual(codex_worker.find_session(self.home, self.folder, task), "")
+        self.assertIsNone(agent_read.record_path(self.home, "codex", str(self.folder), self.sid))
+
+    def test_manager_home_cannot_be_a_worker_folder(self):
+        manager = self.hub(self.home, "t1")
+        for home in (self.home, self.shop):
+            with self.assertRaisesRegex(test_cos_mcp.cos_mcp.Refused, "folder"):
+                manager.open_agent("shop", "docs", "Check the docs", folder=str(home), harness="codex")
+        self.assertIsNone(self.herdr.snapshot().tab("shop", "docs"))

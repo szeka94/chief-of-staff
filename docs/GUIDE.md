@@ -694,6 +694,24 @@ most 20 open waits, and one wait per event. They are kept in a file per terminal
 runtime folder (`waits/<terminal id>`), so a restart in the same tab keeps them; a wait past its
 time by then is checked once more and then given up. Closing the tab ends them.
 
+**Choosing a worker.** The manager or the initiative manager can open a worker in its
+own Herdr tab. For example, to ask for a Codex review, call `open_agent` with
+
+```json
+{"initiative":"shop","tab":"review","harness":"codex","task":"Read .manager/briefs/review.md and follow it."}
+```
+
+Omit `harness` for the initiative default. The other choices are `claude` and `pi`.
+For Codex, sign in to a CLI that supports `--no-daemon` and make `codex` available on PATH.
+The tab runs in the project folder with the initiative's environment and a worker connection
+to the hub. Its model and approvals come from Codex. The project’s Claude launcher, Claude
+hooks and pi policy do not run. Answer folder trust questions in the terminal.
+
+The hub checks the worker's registration and matches its first message to a local record under
+`~/.codex/sessions`. Use the returned terminal id to follow the worker. After `close_agent`,
+call `open_agent` with the same initiative and harness, a tab and the saved session id in
+`resume`. Omit `task` and `folder`. Specialist jobs keep their own configuration.
+
 **Reading an agent.** Call `read_agent` with its Herdr id, for example `{"id":"t1x2"}`.
 From a shell command in the manager's or initiative manager's Herdr terminal, use
 `python3 core/bin/cos-mcp.py read t1x2`. The CLI uses the same roster and scope checks; it

@@ -191,6 +191,12 @@ class Window(unittest.TestCase):
         for text in texts:
             self.assertIn(text, out["texts"])
 
+    def test_tool_progress_is_transient_and_calls_can_be_expanded(self):
+        out = self.scenario("tool-progress")
+        self.assertTrue(out["mid"])
+        self.assertNotIn("Running tools…", out["texts"])
+        self.assert_drawn(out, "1 tool call", "cos.status", "120 ms", "→ failed")
+
     def test_pasted_text_shows_without_its_tags(self) -> None:
         out = self.scenario("pasted")
         self.assertFalse([x for x in out["texts"] if "pasted_content" in x])

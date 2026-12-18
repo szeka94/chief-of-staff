@@ -117,6 +117,7 @@ class Timeline {
   constructor() {
     this.rows = [];
     this.turn = null;           // the reply being added to
+    this.activity = new Map();  // in-flight requests, separate from the durable tool count
     this.calls = new Map();     // call id → what it drew ({step}, {out}, or {turn, blocks}), until its result comes
     this.pending = [];          // the owner's sent messages the agent hasn't taken in yet (shown dimmed)
   }
@@ -179,6 +180,10 @@ class Timeline {
       const m = this.reply(e);
       m.blocks.push({ type: "md", text: String(e.text ?? "") });
       m.text = m.text ? `${m.text}\n\n${e.text}` : String(e.text ?? "");
+    } else if (e.type === "activity") {
+      if (!e.call) this.activity.clear();
+      else if (e.active) this.activity.set(e.call, { id, at });
+      else this.activity.delete(e.call);
     } else if (e.type === "step") {
       const tr = this.reply(e).trace;
       const step = { kind: "tool", name: String(e.tool ?? ""), args: String(e.summary ?? ""), result: "", status: "", done: false };
@@ -569,12 +574,16 @@ export class Live {
   rows() {
     const r = this.reads[this.selected];
     if (!r) return [];
-    const rows = r.timeline.rows;
+    let rows = r.timeline.rows;
     // The last reply of a working agent, with a call still out, is the one being written.
     const last = rows[rows.length - 1];
     if (last?.from === "reply") {
       const busy = this.thread()?.status === "working" && last.trace.steps.some((s) => !s.done);
       last.status = busy ? "working" : "done";
+    }
+    if (this.thread()?.status === "working" && r.timeline.activity.size) {
+      const current = r.timeline.activity.values().next().value;
+      rows = rows.concat({ ...current, from: "notice", text: "Running tools…" });
     }
     if (!r.timeline.pending.length) return rows;
     r.timeline.lose(this.thread()?.status === "working" ? LOST_WORKING_MS : LOST_MS);

@@ -15,8 +15,13 @@ WRAPPER = str(Path(__file__).resolve().parents[1] / "bin" / "cos-harness.py")
 AGENT_NAMES = {"claude": "claude-code", "pi": "pi"}
 
 
+# Codex uses a native terminal for explicit worker requests. Claude and Pi
+# also support the legacy project-launcher wrapper and specialist jobs.
+WORKER_NAMES = {**AGENT_NAMES, "codex": "codex"}
+
+
 def is_agent(name: object) -> bool:
-    return name in AGENT_NAMES.values()
+    return name in WORKER_NAMES.values()
 
 
 class Choice(NamedTuple):

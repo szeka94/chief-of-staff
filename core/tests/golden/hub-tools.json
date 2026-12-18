@@ -478,7 +478,7 @@
   },
   {
    "name": "open_agent",
-   "description": "Open an agent in a new tab of an initiative's space, through the initiative's launcher. Give exactly one of task (a first message, usually: Read <brief path> and follow it.) and resume (a closed worker's session id, on the same harness and in its recorded folder). An agent with the hub can message you and its initiative manager.",
+   "description": "Open a worker tab in an initiative's space. Use harness codex for native Codex, claude or pi for the initiative launcher. Give exactly one of task (its first message) and resume (a closed worker's session id, on the same harness and in its recorded folder). An agent with the hub can message you and its initiative manager.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -505,7 +505,8 @@
       "type": "string",
       "enum": [
        "claude",
-       "pi"
+       "pi",
+       "codex"
       ],
       "description": "override the initiative's setting for this agent"
      }
@@ -1115,7 +1116,7 @@
   },
   {
    "name": "open_agent",
-   "description": "Open an agent in a new tab of an initiative's space, through the initiative's launcher. Give exactly one of task (a first message, usually: Read <brief path> and follow it.) and resume (a closed worker's session id, on the same harness and in its recorded folder). An agent with the hub can message you and its initiative manager.",
+   "description": "Open a worker tab in an initiative's space. Use harness codex for native Codex, claude or pi for the initiative launcher. Give exactly one of task (its first message) and resume (a closed worker's session id, on the same harness and in its recorded folder). An agent with the hub can message you and its initiative manager.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -1142,7 +1143,8 @@
       "type": "string",
       "enum": [
        "claude",
-       "pi"
+       "pi",
+       "codex"
       ],
       "description": "override the initiative's setting for this agent"
      }
@@ -1752,7 +1754,7 @@
   },
   {
    "name": "open_agent",
-   "description": "Open an agent in a new tab of an initiative's space, through the initiative's launcher. Give exactly one of task (a first message, usually: Read <brief path> and follow it.) and resume (a closed worker's session id, on the same harness and in its recorded folder). An agent with the hub can message you and its initiative manager. (yours: shop)",
+   "description": "Open a worker tab in an initiative's space. Use harness codex for native Codex, claude or pi for the initiative launcher. Give exactly one of task (its first message) and resume (a closed worker's session id, on the same harness and in its recorded folder). An agent with the hub can message you and its initiative manager. (yours: shop)",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -1779,7 +1781,8 @@
       "type": "string",
       "enum": [
        "claude",
-       "pi"
+       "pi",
+       "codex"
       ],
       "description": "override the initiative's setting for this agent"
      }
@@ -3019,7 +3022,7 @@
   },
   {
    "name": "open_agent",
-   "description": "Open an agent in a new tab of an initiative's space, through the initiative's launcher. Give exactly one of task (a first message, usually: Read <brief path> and follow it.) and resume (a closed worker's session id, on the same harness and in its recorded folder). An agent with the hub can message you and its initiative manager. (yours: shop)",
+   "description": "Open a worker tab in an initiative's space. Use harness codex for native Codex, claude or pi for the initiative launcher. Give exactly one of task (its first message) and resume (a closed worker's session id, on the same harness and in its recorded folder). An agent with the hub can message you and its initiative manager. (yours: shop)",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -3046,7 +3049,8 @@
       "type": "string",
       "enum": [
        "claude",
-       "pi"
+       "pi",
+       "codex"
       ],
       "description": "override the initiative's setting for this agent"
      }
@@ -3721,7 +3725,7 @@
   },
   {
    "name": "open_agent",
-   "description": "Open an agent in a new tab of an initiative's space, through the initiative's launcher. Give exactly one of task (a first message, usually: Read <brief path> and follow it.) and resume (a closed worker's session id, on the same harness and in its recorded folder). An agent with the hub can message you and its initiative manager. (yours: shop)",
+   "description": "Open a worker tab in an initiative's space. Use harness codex for native Codex, claude or pi for the initiative launcher. Give exactly one of task (its first message) and resume (a closed worker's session id, on the same harness and in its recorded folder). An agent with the hub can message you and its initiative manager. (yours: shop)",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -3748,7 +3752,8 @@
       "type": "string",
       "enum": [
        "claude",
-       "pi"
+       "pi",
+       "codex"
       ],
       "description": "override the initiative's setting for this agent"
      }
@@ -4355,7 +4360,7 @@
   },
   {
    "name": "open_agent",
-   "description": "Open an agent in a new tab of an initiative's space, through the initiative's launcher. Give exactly one of task (a first message, usually: Read <brief path> and follow it.) and resume (a closed worker's session id, on the same harness and in its recorded folder). An agent with the hub can message you and its initiative manager. (yours: shop)",
+   "description": "Open a worker tab in an initiative's space. Use harness codex for native Codex, claude or pi for the initiative launcher. Give exactly one of task (its first message) and resume (a closed worker's session id, on the same harness and in its recorded folder). An agent with the hub can message you and its initiative manager. (yours: shop)",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -4382,7 +4387,8 @@
       "type": "string",
       "enum": [
        "claude",
-       "pi"
+       "pi",
+       "codex"
       ],
       "description": "override the initiative's setting for this agent"
      }

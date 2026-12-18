@@ -197,6 +197,9 @@ All four fields are required; `created` is local time, from `date +%Y-%m-%dT%H:%
 source is `core/lib/instance.py`.
 
 ## Workers
+If the owner or manager requested a particular harness, pass `harness` to `open_agent` with
+`"claude"`, `"pi"` or `"codex"`. Omit it for your initiative's default.
+
 Agents in the initiative's space, started in the initiative's own folder (the `open-agent` skill:
 the hub's `open_agent`), each with a brief in `$MANAGER_HOME/briefs/`. Follow each to the end and
 close its tab. Never start one in the home: anything started there is a second you. A ticket run

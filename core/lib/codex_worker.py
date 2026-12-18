@@ -1,0 +1,138 @@
+"""Start native Codex workers with their own role and bind them to their terminal."""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import shutil
+import uuid
+from pathlib import Path
+from typing import Protocol
+
+import codex_record
+import paths
+from herdr import Herdr
+from initiative import Initiative, Part
+
+
+class Session(Protocol):
+    """The hub's existing Herdr connection, clock and wait policy."""
+
+    herdr: Herdr
+    poll: float
+
+    def clock(self) -> float:
+        """Return elapsed seconds."""
+        ...
+
+    def sleep(self, seconds: float, /) -> None:
+        """Wait between registration checks."""
+        ...
+
+
+def _command(home: Path, part: Part, initiative: str, opener: str) -> list[str]:
+    """Use the installed CLI's normal login, model and approvals. Never inherit a manager role."""
+    env, _, _, _ = paths.machine()
+    binary = shutil.which("codex", path=env.get("PATH", ""))
+    if not binary:
+        raise ValueError("codex is not on PATH")
+    args = [str(paths.ROOT / "core/bin/cos-mcp.py"), "--home", str(home)]
+    args.extend(["--agent", "--initiative", initiative])
+    if opener:
+        args.extend(["--opened-by", opener])
+    config = (
+        'mcp_servers.cos={command="python3",args='
+        + json.dumps(args, ensure_ascii=False)
+        + ',env_vars=["HC_TERMINAL_ID","MANAGER_HOME","COS_HUB_DIR","HC_SESSION","HERDR_APP_HOME"],required=true}'
+    )
+    return [
+        "env",
+        *(f"{key}={value}" for key, value in part.env.items()),
+        f"MANAGER_HOME={home}",
+        binary,
+        "--no-daemon",
+        "-c",
+        config,
+    ]
+
+
+def worker_command(root: Path, ini: Initiative, part: Part, opener: str, *, resume: str = "") -> tuple[list[str], str]:
+    """Give each new tab an independent marker, even for simultaneous starts in one folder."""
+    if part.folder.resolve() == root.resolve() or (
+        part.folder.resolve() == ini.notes.resolve() and (ini.notes / "manager.toml").is_file()
+    ):
+        raise ValueError("choose a project folder outside the manager home")
+    argv = _command(root, part, ini.name, opener)
+    if resume:
+        return [*argv, "resume", resume], ""
+    task = (
+        f"You are a worker for {ini.name} in Herdr. Use the cos MCP tools to report back. "
+        f"{part.task}\nHerdr launch ID: {uuid.uuid4().hex}"
+    )
+    return argv, task
+
+
+def _match(path: Path, folder: Path, marker: str) -> str:
+    if path.resolve() != path or not path.is_file():
+        return ""
+    with path.open("rb") as src:
+        head = json.loads(src.readline(codex_record.HEADER_MAX))
+        sid = str(uuid.UUID(head["payload"]["id"]))
+        codex_record.validate(head, str(folder), sid)
+        if not path.name.endswith(f"-{sid}.jsonl"):
+            return ""
+        while src.tell() < 2 * codex_record.HEADER_MAX:
+            line = src.readline(codex_record.HEADER_MAX)
+            if not line:
+                break
+            entry = codex_record.item(json.loads(line))
+            if entry.get("type") == "UserMessage":
+                return sid if codex_record.text(entry).rstrip().endswith(marker) else ""
+    return ""
+
+
+def find_session(home: Path, folder: Path, task: str) -> str:
+    """Search recent rollouts by launch marker, never by folder alone."""
+    store = home / ".codex/sessions"
+    marker = task.splitlines()[-1]
+    for path in sorted(store.glob("*/*/*/rollout-*.jsonl"), reverse=True)[:50]:
+        with contextlib.suppress(OSError, ValueError, TypeError, KeyError, AttributeError):
+            if sid := _match(path, folder, marker):
+                return sid
+    return ""
+
+
+def _worker(ui: Herdr, ini: Initiative, part: Part, opener: str) -> str:
+    snap = ui.snapshot()
+    terms = snap.live_terminals(snap.tab(ini.space, part.tab))
+    if len(terms) != 1:
+        return ""
+    tid = str(terms[0]["terminal"])
+    labels = ui.labels_of(tid)
+    if (
+        snap.live[tid].get("agent") == "codex"
+        and labels.get("cos.role") == "agent"
+        and labels.get("cos.initiative") == ini.name
+        and labels.get("cos.opened_by", "") == opener
+    ):
+        return tid
+    return ""
+
+
+def registered_worker(
+    session: Session, ini: Initiative, part: Part, task: str, *, resume: str = "", opener: str = ""
+) -> str:
+    """Require the expected worker registration before accepting a new or resumed conversation."""
+    deadline = session.clock() + 45
+    home = paths.machine()[1]
+    while True:
+        tid = _worker(session.herdr, ini, part, opener)
+        if tid and (sid := resume or find_session(home, part.folder, task)):
+            session.herdr.label(tid, {"cos.session": sid})
+            return tid
+        if session.clock() >= deadline:
+            raise ValueError(
+                f"{part.tab}: Codex worker registration or transcript unavailable. "
+                "Check its terminal for folder trust, login or MCP errors."
+            )
+        session.sleep(max(0.25, session.poll))

@@ -206,6 +206,16 @@ async function arrive(v, { end = false, pill = false } = {}) {
 }
 
 const SCENARIOS = {
+  async "tool-progress"(v) {
+    const timeline = v.source.readOf("manager").timeline;
+    timeline.add([{ id: "p1", type: "activity", call: "outer", active: true }]);
+    world.mid = drawn(draw(v)).texts.includes("Running tools…");
+    timeline.add([{ id: "p2", type: "owner", text: "Check status" },
+      { id: "p3", type: "step", tool: "cos.status", summary: "120 ms", call: "inner" },
+      { id: "p4", type: "step_result", status: "error", call: "inner" },
+      { id: "p5", type: "activity", call: "outer", active: false }]);
+    await press(v, "trace-e-p3");
+  },
   async live(v) { await press(v, "trace-e-3"); },
   async hidden() {},
   async relay() {},

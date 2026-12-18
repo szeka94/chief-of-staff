@@ -10,6 +10,8 @@ from collections import deque
 from pathlib import Path
 from typing import Iterator, Optional
 
+import codex_record
+
 READ_LINES, MAX_LINES, READ_TURNS = 40, 2000, 3
 MODES = ("clean", "transcript", "raw")
 MAX_RECORD = 64 * 1024 * 1024
@@ -32,6 +34,8 @@ def clean_text(text: str) -> str:
 def record_path(home: Path, app: str, cwd: str, session: str) -> Optional[Path]:
     if not isinstance(session, str) or not UUID.fullmatch(session) or not isinstance(cwd, str) or not cwd.startswith("/"):
         return None
+    if app == "codex":
+        return codex_record.locate(home, cwd, session)
     if app == "claude-code":
         # Claude replaces punctuation (including path separators and underscores) with dashes, and
         # keys the folder by the real path: a cwd reached through a symlink is stored under its target.
@@ -205,7 +209,8 @@ def transcript(home: Path, app: str, cwd: str, session: str, turns: Optional[int
         if path is None:
             return None
         rows = records(path)
-        with_rows = pi_messages(rows, cwd, session) if app == "pi" else claude_messages(rows, cwd, session)
+        decoder = {"pi": pi_messages, "codex": codex_record.messages, "claude-code": claude_messages}
+        with_rows = decoder[app](rows, cwd, session)
         try:
             return render(with_rows, turns, lines)
         finally:

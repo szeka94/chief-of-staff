@@ -49,7 +49,9 @@ if name == "herdr-app" and args == ["ls"]:
 elif name == "hc" and args[:2] == ["ls", "--json"]:
     out = {{"terminals": [t for t in world["terminals"] if "--label" not in args or t["address"] in world["labels"]]}}
 elif name == "hc" and args[:1] == ["get"]:
-    out = {{"labels": world["labels"].get(args[1], {{}})}}
+    terminal = next(t for t in world["terminals"] if t["address"] == args[1])
+    out = {{"labels": world["labels"].get(args[1], {{}}), "state": terminal["state"],
+           "status": {{"app": terminal["agent"], "state": "working" if args[1] == "t1" else "idle"}}}}
 elif name == "hc" and args[:1] == ["send"]:
     out = {{"ok": True}}
 else:
@@ -266,7 +268,7 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(out["input"], "")  # sent: the box is cleared
         self.assertIsNone(out["note"])
         sends = [c for c in self.herdr_calls() if c[:2] == ["hc", "send"]]
-        self.assertEqual(sends, [["hc", "send", "t2", "Ship it today", "--json"]])
+        self.assertEqual(sends, [["hc", "send", "t2", "Ship it today", "--if", "idle", "--json"]])
 
     def test_a_cards_option_is_answered_through_attention_with_the_token(self) -> None:
         out = self.window("real-answer")

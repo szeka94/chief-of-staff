@@ -282,7 +282,7 @@ class HubArgv(test_cos_mcp.Base):
         (self.home / "manager.toml").write_text(SETTINGS)
         im = self.hub(self.shop, "t2")
         schema = next(tool["inputSchema"] for tool in im.tools() if tool["name"] == "open_agent")
-        self.assertEqual(schema["properties"]["harness"]["enum"], ["claude", "pi"])
+        self.assertEqual(schema["properties"]["harness"]["enum"], ["claude", "pi", "codex"])
         self.assertNotIn("harness", schema["required"])
         with self.assertRaisesRegex(test_cos_mcp.cos_mcp.Refused, "open_agent harness"):
             im.open_agent("shop", "draft", "Review it.", harness="other")

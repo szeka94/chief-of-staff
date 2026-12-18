@@ -11,8 +11,9 @@ start once per read and leads every pass, so a pass over a few new rows is check
 A pi record is a tree whose current branch can move, so it is read whole (agent_read's size limit)
 and its cursor names the last event sent.
 
-A cursor is opaque to the window: `cc.<session>.<offset>` or `pi.<session>.<event id>`. One that
-names another session, or that the record no longer continues, starts the read over (`reset`).
+A cursor is opaque to the window: `cc.<session>.<offset>`, `pi.<session>.<event id>` or
+`cx3.<session>.<offset>[:skip]`. One that names another session,
+or that the record no longer continues, starts the read over (`reset`).
 """
 
 from __future__ import annotations
@@ -22,19 +23,21 @@ import os
 import re
 import stat
 import sys
+from collections import deque
 from collections.abc import Callable, Generator, Iterator
 from pathlib import Path
 from typing import BinaryIO, NamedTuple, cast
 
 import agent_read
+import codex_record
 from chat.timeline import CLEARED, COMPACTED, COMPACTION, HUB_ROLE, HUMAN, Event, Timeline, is_hub, origin_kind
 
 LINE_MAX = 8 * 1024 * 1024  # a longer row (a pasted image) is skipped, not read
 HEAD_MAX = 16 * 1024 * 1024  # how far from the start a Claude Code conversation must bind to its folder
 CHUNK = 8 * 1024 * 1024  # the most bytes one later read takes; the next read goes on from there
 TAIL_START, TAIL_MAX = 1024 * 1024, 32 * 1024 * 1024  # a first read looks this far back, growing x4
-KINDS = {"claude-code": "cc", "pi": "pi"}
-CURSOR = re.compile(r"(cc|pi)\.([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})\.([A-Za-z0-9_:-]{1,120})")
+KINDS = {"codex": "cx3", "claude-code": "cc", "pi": "pi"}
+CURSOR = re.compile(r"(cc|pi|cx3)\.([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})\.([A-Za-z0-9_:-]{1,120})")
 KEY = re.compile(r"[A-Za-z0-9_-]{1,64}")
 STAMP = re.compile(r"\d{4}-\d\d-\d\dT[0-9:.]+(?:Z|[+-]\d\d:?\d\d)?")
 ENTRY, WHEN = "_chat_entry", "_chat_at"  # what _pi_rows adds to a pi message: its entry's id and time
@@ -91,11 +94,10 @@ def read(record: Record, after: str, *, limit: int, make: Make) -> Read:
     cursor = (
         given if given is not None and (given.kind, given.session) == (KINDS.get(record.app), record.session) else None
     )
-    found = (
-        _pi(record, cursor, limit=limit, make=make)
-        if record.app == "pi"
-        else _claude(record, cursor, limit=limit, make=make)
-    )
+    readers = {"claude-code": _claude, "pi": _pi, "codex": _codex}
+    if record.app not in readers:
+        raise ValueError("unsupported chat harness")
+    found = readers[record.app](record, cursor, limit=limit, make=make)
     cleared = bool(found.events) and found.events[0].get("text") == CLEARED  # says it already
     if given is not None and given.session != record.session and not cleared:
         notice: Event = {"id": f"{record.session}:start", "at": "", "type": "notice", "text": NEW_SESSION}
@@ -325,3 +327,69 @@ def _pi(record: Record, cursor: Cursor | None, *, limit: int, make: Make) -> Rea
         return Read(new, f"pi.{record.session}.{new[-1]['id'] if new else cursor.mark}", reset=False)
     newest = events[-limit:]
     return Read(newest, f"pi.{record.session}.{newest[-1]['id'] if newest else '-'}", reset=cursor is not None)
+
+
+def _codex_row(timeline: Timeline, row: codex_record.Row, key: str) -> None:
+    timeline.begin(key, _at(row))
+    if progress := codex_record.activity(row):
+        timeline.add("activity", call=progress[0], active=progress[1])
+        return
+    entry = codex_record.item(row)
+    if tool := codex_record.step(entry):
+        timeline.add("step", call=key, tool=tool.name, summary=tool.summary)
+        timeline.add("step_result", call=key, status=tool.status, why="")
+    elif body := codex_record.text(entry):
+        role = "user" if entry["type"] == "UserMessage" else "assistant"
+        if role == "user" and body.startswith("You are the installed ") and codex_record.MARKER.search(body):
+            timeline.add("notice", text="Codex session started")
+        else:
+            timeline.message({"role": role, "content": codex_record.MARKER.sub("", body)})
+
+
+def _codex(record: Record, cursor: Cursor | None, *, limit: int, make: Make) -> Read:
+    """A completed call has two events. The optional suffix resumes inside that row."""
+    with _open(record.path) as src:
+        codex_record.validate(json.loads(src.readline(LINE_MAX)), record.cwd, record.session)
+        first = src.tell()
+        size = src.seek(0, 2)
+        mark, _, suffix = cursor.mark.partition(":") if cursor else ("", "", "")
+        start = int(mark) if mark.isdecimal() else 0
+        skip = int(suffix) if suffix.isdecimal() else 0
+        incremental = first <= start <= size and _line_start(src, start) == start
+        if not incremental:
+            start = max(first, _line_start(src, size - TAIL_MAX))
+            skip = 0
+        pos = start
+        events: deque[Event] = deque(maxlen=limit)
+        pending: dict[str, Event] = {}
+        timeline = make()
+        for end, row in _rows(src, start):
+            _codex_row(timeline, row, f"{record.session}-{end}")
+            batch = timeline.events[skip:]
+            timeline.events.clear()
+            if not incremental and batch and batch[0]["type"] == "activity":
+                _pending(pending, batch[0])
+                batch = []
+            if incremental and len(batch) + len(events) > limit:
+                take = limit - len(events)
+                events.extend(batch[:take])
+                return Read(list(events), f"cx3.{record.session}.{pos}:{skip + take}", reset=False)
+            events.extend(batch)
+            pos, skip = end, 0
+            if incremental and (len(events) >= limit or pos - start >= CHUNK):
+                break
+        events.extend(pending.values())
+        if not incremental and events and events[0]["type"] == "step_result":
+            events.popleft()
+        return Read(list(events), f"cx3.{record.session}.{pos}", bool(cursor and not incremental))
+
+
+def _pending(pending: dict[str, Event], event: Event) -> None:
+    """Keep only unfinished wrapper requests when opening a conversation."""
+    call = str(event["call"])
+    if not call:
+        pending.clear()
+    elif event["active"]:
+        pending[call] = event
+    else:
+        pending.pop(call, None)
