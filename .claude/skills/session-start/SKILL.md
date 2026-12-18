@@ -18,6 +18,8 @@ replaces them.
 
 ## A new session
 
+Load the shared feedback skill with cos `feedback_guide` when the tool is available.
+
 1. **Read the records:** `state.md`, today's `journal.md`, and the end of the newest file in
    `archive/journal/` (`ls archive/journal/ | tail -1`). Then `TODO.md`.
 2. **See what's running:** `hc ls --json` (the agents and their state) and `herdr-app ls` (the

@@ -474,7 +474,7 @@ class Probe(unittest.TestCase):
         config["mcpServers"]["cos"].update(lifecycle="keep-alive", directTools=True)
         config["mcpServers"]["blog"] = {"command": "new"}
         self.assertEqual(json.loads(Path(mcp).read_text()), config)
-        global_prompt, = self.values(cmd, "--append-system-prompt")
+        _, global_prompt = self.values(cmd, "--append-system-prompt")
         text = Path(global_prompt).read_text()
         self.assertIn("Read this.\nOne more.", text)
         self.assertIn("A rule.", text)

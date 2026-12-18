@@ -28,6 +28,7 @@ _SESSION = frozenset(
         "inputs",
         "mcp",
         "secrets",
+        "output_schema",
     ]
 )
 _COMMON = frozenset(["name", "schema", "summary", "mode", "skills", "interface"])
@@ -97,6 +98,7 @@ class SpecialistClass:
     inputs: tuple[tuple[str, JobInput], ...] = ()
     mcp: tuple[tuple[str, McpSlot], ...] = ()
     secrets: tuple[str, ...] = ()
+    output_schema: str = ""
 
 
 class LoadResult(NamedTuple):
@@ -307,6 +309,7 @@ class _Session(TypedDict, total=False):
     inputs: tuple[tuple[str, JobInput], ...]
     mcp: tuple[tuple[str, McpSlot], ...]
     secrets: tuple[str, ...]
+    output_schema: str
 
 
 def _session(fields: _Fields, folder: Path, files: dict[str, bytes]) -> _Session:
@@ -323,6 +326,7 @@ def _session(fields: _Fields, folder: Path, files: dict[str, bytes]) -> _Session
     rules, outward = _policy(files[policy]), fields.strings("outward")
     _check_policy(rules, outward, workdir)
     return _Session(
+        output_schema=_output_schema(fields, folder, files),
         lifetime=lifetime,
         mission=mission,
         policy=policy,
@@ -337,6 +341,18 @@ def _session(fields: _Fields, folder: Path, files: dict[str, bytes]) -> _Session
         mcp=_slots(fields.table("mcp")),
         secrets=fields.table("secrets", "names").strings("names"),
     )
+
+
+def _output_schema(fields: _Fields, folder: Path, files: dict[str, bytes]) -> str:
+    name = fields.text("output_schema", "")
+    if not name:
+        return ""
+    name = _relative(name, "output_schema")
+    schema = _entry(folder, name).read_bytes()
+    if not isinstance(json.loads(schema), dict):
+        raise TypeError("output_schema: expected a JSON Schema object")
+    files[name] = schema
+    return name
 
 
 def _skill_tree(root: Path, files: dict[str, bytes]) -> None:

@@ -33,6 +33,8 @@ When they say it delivers or queues signals from the bus, `BUS.md` beside this f
 replaces the watch.
 
 ## Starting (a new session, or after a compaction)
+
+Load the shared feedback skill with cos `feedback_guide` when the tool is available.
 1. `python3 "$MANAGER_HOME/core/bin/archive.py"` (moves earlier days out of the journal).
 2. Read the repo's `CLAUDE.md` if it isn't in your context, then in the home: `charter.md`,
    `state.md`, today's `journal.md`, and the end of the newest `archive/journal/` file. If the hub

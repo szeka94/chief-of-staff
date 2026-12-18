@@ -19,7 +19,7 @@
       "name": "cos",
       "version": "2"
      },
-     "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. A message with a record file from an initiative manager is that initiative_report (the signal skips what was delivered here). Initiative managers' reports are never pushed here: they come as initiative_report lines with your signal watch's next wake or briefing. To show the owner a file or a mod in Herdr, or arrange and close what you opened, use the herdr_ tools (herdr_space first), not herdr-app from the shell: they act in your own space only."
+     "instructions": "At session start, load the shared feedback skill with the cos feedback_guide tool. The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. A message with a record file from an initiative manager is that initiative_report (the signal skips what was delivered here). Initiative managers' reports are never pushed here: they come as initiative_report lines with your signal watch's next wake or briefing. To show the owner a file or a mod in Herdr, or arrange and close what you opened, use the herdr_ tools (herdr_space first), not herdr-app from the shell: they act in your own space only."
     }
    },
    "tools/list": {
@@ -52,6 +52,123 @@
         "required": [
          "to",
          "body"
+        ],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "feedback_guide",
+       "description": "At session start, load the shared feedback skill with the cos feedback_guide tool. Returns the shared skill, including when and how to file feedback.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "feedback",
+       "description": "Capture a real workflow observation in private history for Doctor to investigate. At session start, load the shared feedback skill with the cos feedback_guide tool. Omit secrets and customer data. Link a previous feedback ID for a repeat or follow-up.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string",
+          "description": "Original feedback in the reporter's words"
+         },
+         "harness": {
+          "type": "string",
+          "enum": [
+           "pi",
+           "codex",
+           "claude-code"
+          ]
+         },
+         "initiative": {
+          "type": "string"
+         },
+         "session": {
+          "type": "string",
+          "description": "This conversation's session ID, if known"
+         },
+         "references": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "maxItems": 20
+         },
+         "related": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "maxItems": 20
+         }
+        },
+        "required": [
+         "text"
+        ],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "feedback_history",
+       "description": "Browse or search private feedback, or open one ID and see its follow-ups and triage.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "string"
+         },
+         "query": {
+          "type": "string"
+         },
+         "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+         },
+         "before": {
+          "type": "string"
+         }
+        },
+        "required": [],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "feedback_triage",
+       "description": "Link feedback IDs to a group, an existing task or an outcome. Writes history only.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "sources": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "maxItems": 20
+         },
+         "action": {
+          "type": "string",
+          "enum": [
+           "group",
+           "task",
+           "outcome"
+          ]
+         },
+         "summary": {
+          "type": "string"
+         },
+         "reference": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "sources",
+         "action",
+         "summary"
         ],
         "additionalProperties": false
        }
@@ -685,7 +802,7 @@
       "name": "cos",
       "version": "2"
      },
-     "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. A message with a record file from an initiative manager is that initiative_report (the signal skips what was delivered here). Initiative managers' reports are never pushed here: they come as initiative_report lines with your signal watch's next wake or briefing. To show the owner a file or a mod in Herdr, or arrange and close what you opened, use the herdr_ tools (herdr_space first), not herdr-app from the shell: they act in your own space only."
+     "instructions": "At session start, load the shared feedback skill with the cos feedback_guide tool. The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. A message with a record file from an initiative manager is that initiative_report (the signal skips what was delivered here). Initiative managers' reports are never pushed here: they come as initiative_report lines with your signal watch's next wake or briefing. To show the owner a file or a mod in Herdr, or arrange and close what you opened, use the herdr_ tools (herdr_space first), not herdr-app from the shell: they act in your own space only."
     }
    },
    "tools/list": {
@@ -718,6 +835,123 @@
         "required": [
          "to",
          "body"
+        ],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "feedback_guide",
+       "description": "At session start, load the shared feedback skill with the cos feedback_guide tool. Returns the shared skill, including when and how to file feedback.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "feedback",
+       "description": "Capture a real workflow observation in private history for Doctor to investigate. At session start, load the shared feedback skill with the cos feedback_guide tool. Omit secrets and customer data. Link a previous feedback ID for a repeat or follow-up.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string",
+          "description": "Original feedback in the reporter's words"
+         },
+         "harness": {
+          "type": "string",
+          "enum": [
+           "pi",
+           "codex",
+           "claude-code"
+          ]
+         },
+         "initiative": {
+          "type": "string"
+         },
+         "session": {
+          "type": "string",
+          "description": "This conversation's session ID, if known"
+         },
+         "references": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "maxItems": 20
+         },
+         "related": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "maxItems": 20
+         }
+        },
+        "required": [
+         "text"
+        ],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "feedback_history",
+       "description": "Browse or search private feedback, or open one ID and see its follow-ups and triage.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "string"
+         },
+         "query": {
+          "type": "string"
+         },
+         "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+         },
+         "before": {
+          "type": "string"
+         }
+        },
+        "required": [],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "feedback_triage",
+       "description": "Link feedback IDs to a group, an existing task or an outcome. Writes history only.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "sources": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "maxItems": 20
+         },
+         "action": {
+          "type": "string",
+          "enum": [
+           "group",
+           "task",
+           "outcome"
+          ]
+         },
+         "summary": {
+          "type": "string"
+         },
+         "reference": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "sources",
+         "action",
+         "summary"
         ],
         "additionalProperties": false
        }
@@ -1352,7 +1586,7 @@
       "name": "cos",
       "version": "2"
      },
-     "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. A message with a record file from the manager is that initiative_inbox entry (the signal skips what was delivered here). To show the owner a file or a mod in Herdr, or arrange and close what you opened, use the herdr_ tools (herdr_space first), not herdr-app from the shell: they act in your own space only."
+     "instructions": "At session start, load the shared feedback skill with the cos feedback_guide tool. The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. A message with a record file from the manager is that initiative_inbox entry (the signal skips what was delivered here). To show the owner a file or a mod in Herdr, or arrange and close what you opened, use the herdr_ tools (herdr_space first), not herdr-app from the shell: they act in your own space only."
     }
    },
    "tools/list": {
@@ -1385,6 +1619,62 @@
         "required": [
          "to",
          "body"
+        ],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "feedback_guide",
+       "description": "At session start, load the shared feedback skill with the cos feedback_guide tool. Returns the shared skill, including when and how to file feedback.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "feedback",
+       "description": "Capture a real workflow observation in private history for Doctor to investigate. At session start, load the shared feedback skill with the cos feedback_guide tool. Omit secrets and customer data. Link a previous feedback ID for a repeat or follow-up.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string",
+          "description": "Original feedback in the reporter's words"
+         },
+         "harness": {
+          "type": "string",
+          "enum": [
+           "pi",
+           "codex",
+           "claude-code"
+          ]
+         },
+         "initiative": {
+          "type": "string"
+         },
+         "session": {
+          "type": "string",
+          "description": "This conversation's session ID, if known"
+         },
+         "references": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "maxItems": 20
+         },
+         "related": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "maxItems": 20
+         }
+        },
+        "required": [
+         "text"
         ],
         "additionalProperties": false
        }
@@ -1997,7 +2287,7 @@
       "name": "cos",
       "version": "2"
      },
-     "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself."
+     "instructions": "At session start, load the shared feedback skill with the cos feedback_guide tool. The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself."
     }
    },
    "tools/list": {
@@ -2030,6 +2320,62 @@
         "required": [
          "to",
          "body"
+        ],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "feedback_guide",
+       "description": "At session start, load the shared feedback skill with the cos feedback_guide tool. Returns the shared skill, including when and how to file feedback.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "feedback",
+       "description": "Capture a real workflow observation in private history for Doctor to investigate. At session start, load the shared feedback skill with the cos feedback_guide tool. Omit secrets and customer data. Link a previous feedback ID for a repeat or follow-up.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string",
+          "description": "Original feedback in the reporter's words"
+         },
+         "harness": {
+          "type": "string",
+          "enum": [
+           "pi",
+           "codex",
+           "claude-code"
+          ]
+         },
+         "initiative": {
+          "type": "string"
+         },
+         "session": {
+          "type": "string",
+          "description": "This conversation's session ID, if known"
+         },
+         "references": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "maxItems": 20
+         },
+         "related": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "maxItems": 20
+         }
+        },
+        "required": [
+         "text"
         ],
         "additionalProperties": false
        }
@@ -2230,7 +2576,7 @@
       "name": "cos",
       "version": "2"
      },
-     "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself."
+     "instructions": "At session start, load the shared feedback skill with the cos feedback_guide tool. The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself."
     }
    },
    "tools/list": {
@@ -2263,6 +2609,62 @@
         "required": [
          "to",
          "body"
+        ],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "feedback_guide",
+       "description": "At session start, load the shared feedback skill with the cos feedback_guide tool. Returns the shared skill, including when and how to file feedback.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "feedback",
+       "description": "Capture a real workflow observation in private history for Doctor to investigate. At session start, load the shared feedback skill with the cos feedback_guide tool. Omit secrets and customer data. Link a previous feedback ID for a repeat or follow-up.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string",
+          "description": "Original feedback in the reporter's words"
+         },
+         "harness": {
+          "type": "string",
+          "enum": [
+           "pi",
+           "codex",
+           "claude-code"
+          ]
+         },
+         "initiative": {
+          "type": "string"
+         },
+         "session": {
+          "type": "string",
+          "description": "This conversation's session ID, if known"
+         },
+         "references": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "maxItems": 20
+         },
+         "related": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "maxItems": 20
+         }
+        },
+        "required": [
+         "text"
         ],
         "additionalProperties": false
        }
@@ -2464,7 +2866,7 @@
       "name": "cos",
       "version": "2"
      },
-     "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself."
+     "instructions": "At session start, load the shared feedback skill with the cos feedback_guide tool. The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself."
     }
    },
    "tools/list": {
@@ -2497,6 +2899,62 @@
         "required": [
          "to",
          "body"
+        ],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "feedback_guide",
+       "description": "At session start, load the shared feedback skill with the cos feedback_guide tool. Returns the shared skill, including when and how to file feedback.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "feedback",
+       "description": "Capture a real workflow observation in private history for Doctor to investigate. At session start, load the shared feedback skill with the cos feedback_guide tool. Omit secrets and customer data. Link a previous feedback ID for a repeat or follow-up.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string",
+          "description": "Original feedback in the reporter's words"
+         },
+         "harness": {
+          "type": "string",
+          "enum": [
+           "pi",
+           "codex",
+           "claude-code"
+          ]
+         },
+         "initiative": {
+          "type": "string"
+         },
+         "session": {
+          "type": "string",
+          "description": "This conversation's session ID, if known"
+         },
+         "references": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "maxItems": 20
+         },
+         "related": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "maxItems": 20
+         }
+        },
+        "required": [
+         "text"
         ],
         "additionalProperties": false
        }
@@ -2727,7 +3185,7 @@
       "name": "cos",
       "version": "2"
      },
-     "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. A message with a record file from the manager is that initiative_inbox entry (the signal skips what was delivered here). To show the owner a file or a mod in Herdr, or arrange and close what you opened, use the herdr_ tools (herdr_space first), not herdr-app from the shell: they act in your own space only."
+     "instructions": "At session start, load the shared feedback skill with the cos feedback_guide tool. The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. A message with a record file from the manager is that initiative_inbox entry (the signal skips what was delivered here). To show the owner a file or a mod in Herdr, or arrange and close what you opened, use the herdr_ tools (herdr_space first), not herdr-app from the shell: they act in your own space only."
     }
    },
    "tools/list": {
@@ -2760,6 +3218,62 @@
         "required": [
          "to",
          "body"
+        ],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "feedback_guide",
+       "description": "At session start, load the shared feedback skill with the cos feedback_guide tool. Returns the shared skill, including when and how to file feedback.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "feedback",
+       "description": "Capture a real workflow observation in private history for Doctor to investigate. At session start, load the shared feedback skill with the cos feedback_guide tool. Omit secrets and customer data. Link a previous feedback ID for a repeat or follow-up.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string",
+          "description": "Original feedback in the reporter's words"
+         },
+         "harness": {
+          "type": "string",
+          "enum": [
+           "pi",
+           "codex",
+           "claude-code"
+          ]
+         },
+         "initiative": {
+          "type": "string"
+         },
+         "session": {
+          "type": "string",
+          "description": "This conversation's session ID, if known"
+         },
+         "references": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "maxItems": 20
+         },
+         "related": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "maxItems": 20
+         }
+        },
+        "required": [
+         "text"
         ],
         "additionalProperties": false
        }
@@ -3459,7 +3973,7 @@
       "name": "cos",
       "version": "2"
      },
-     "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. A message with a record file from the manager is that initiative_inbox entry (the signal skips what was delivered here). To show the owner a file or a mod in Herdr, or arrange and close what you opened, use the herdr_ tools (herdr_space first), not herdr-app from the shell: they act in your own space only."
+     "instructions": "At session start, load the shared feedback skill with the cos feedback_guide tool. The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. A message with a record file from the manager is that initiative_inbox entry (the signal skips what was delivered here). To show the owner a file or a mod in Herdr, or arrange and close what you opened, use the herdr_ tools (herdr_space first), not herdr-app from the shell: they act in your own space only."
     }
    },
    "tools/list": {
@@ -3492,6 +4006,62 @@
         "required": [
          "to",
          "body"
+        ],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "feedback_guide",
+       "description": "At session start, load the shared feedback skill with the cos feedback_guide tool. Returns the shared skill, including when and how to file feedback.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "feedback",
+       "description": "Capture a real workflow observation in private history for Doctor to investigate. At session start, load the shared feedback skill with the cos feedback_guide tool. Omit secrets and customer data. Link a previous feedback ID for a repeat or follow-up.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string",
+          "description": "Original feedback in the reporter's words"
+         },
+         "harness": {
+          "type": "string",
+          "enum": [
+           "pi",
+           "codex",
+           "claude-code"
+          ]
+         },
+         "initiative": {
+          "type": "string"
+         },
+         "session": {
+          "type": "string",
+          "description": "This conversation's session ID, if known"
+         },
+         "references": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "maxItems": 20
+         },
+         "related": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "maxItems": 20
+         }
+        },
+        "required": [
+         "text"
         ],
         "additionalProperties": false
        }
@@ -4123,7 +4693,7 @@
       "name": "cos",
       "version": "2"
      },
-     "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. A message with a record file from the manager is that initiative_inbox entry (the signal skips what was delivered here). To show the owner a file or a mod in Herdr, or arrange and close what you opened, use the herdr_ tools (herdr_space first), not herdr-app from the shell: they act in your own space only."
+     "instructions": "At session start, load the shared feedback skill with the cos feedback_guide tool. The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. A message with a record file from the manager is that initiative_inbox entry (the signal skips what was delivered here). To show the owner a file or a mod in Herdr, or arrange and close what you opened, use the herdr_ tools (herdr_space first), not herdr-app from the shell: they act in your own space only."
     }
    },
    "tools/list": {
@@ -4156,6 +4726,62 @@
         "required": [
          "to",
          "body"
+        ],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "feedback_guide",
+       "description": "At session start, load the shared feedback skill with the cos feedback_guide tool. Returns the shared skill, including when and how to file feedback.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "feedback",
+       "description": "Capture a real workflow observation in private history for Doctor to investigate. At session start, load the shared feedback skill with the cos feedback_guide tool. Omit secrets and customer data. Link a previous feedback ID for a repeat or follow-up.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "text": {
+          "type": "string",
+          "description": "Original feedback in the reporter's words"
+         },
+         "harness": {
+          "type": "string",
+          "enum": [
+           "pi",
+           "codex",
+           "claude-code"
+          ]
+         },
+         "initiative": {
+          "type": "string"
+         },
+         "session": {
+          "type": "string",
+          "description": "This conversation's session ID, if known"
+         },
+         "references": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "maxItems": 20
+         },
+         "related": {
+          "type": "array",
+          "items": {
+           "type": "string"
+          },
+          "maxItems": 20
+         }
+        },
+        "required": [
+         "text"
         ],
         "additionalProperties": false
        }

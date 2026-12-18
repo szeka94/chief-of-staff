@@ -11,6 +11,7 @@ skills = []                    # folders under skills/ in this class
 policy = "policy.json"         # class permission policy (session mode only)
 harness = ""                   # "" = home default | "claude" | "pi"
 model = ""                     # optional pi model override (provider/model[:thinking])
+# output_schema = "report.schema.json"  # optional tool-free background result for an owner job
 folder = ""                    # "" = home folder; relative path = third-party repo it never modifies
 path = ["bin"]                 # class folders added to the instance's PATH
 owner_fields = []              # extra owner.toml fields it may see (e.g. ["company"])

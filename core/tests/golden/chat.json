@@ -2,6 +2,10 @@
  "order": {
   "manager_channel": [
    "send",
+   "feedback_guide",
+   "feedback",
+   "feedback_history",
+   "feedback_triage",
    "list_agents",
    "raise",
    "answer",
@@ -27,6 +31,10 @@
   ],
   "manager_without_channel": [
    "send",
+   "feedback_guide",
+   "feedback",
+   "feedback_history",
+   "feedback_triage",
    "list_agents",
    "raise",
    "answer",
@@ -52,6 +60,8 @@
   ],
   "initiative_manager": [
    "send",
+   "feedback_guide",
+   "feedback",
    "list_agents",
    "raise",
    "answer",
@@ -76,6 +86,8 @@
   ],
   "agent": [
    "send",
+   "feedback_guide",
+   "feedback",
    "list_agents",
    "raise",
    "answer",
@@ -84,6 +96,8 @@
   ],
   "ticket_agent": [
    "send",
+   "feedback_guide",
+   "feedback",
    "list_agents",
    "raise",
    "answer",
@@ -92,6 +106,8 @@
   ],
   "pi_agent": [
    "send",
+   "feedback_guide",
+   "feedback",
    "list_agents",
    "raise",
    "answer",
@@ -101,6 +117,8 @@
   ],
   "pi_initiative_manager": [
    "send",
+   "feedback_guide",
+   "feedback",
    "list_agents",
    "raise",
    "answer",
@@ -128,6 +146,8 @@
   ],
   "initiative_manager_with_sessions": [
    "send",
+   "feedback_guide",
+   "feedback",
    "list_agents",
    "raise",
    "answer",
@@ -153,6 +173,8 @@
   ],
   "pi_permission_reviewer": [
    "send",
+   "feedback_guide",
+   "feedback",
    "list_agents",
    "raise",
    "answer",

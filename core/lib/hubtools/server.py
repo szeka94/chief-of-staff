@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import threading
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
@@ -18,7 +19,7 @@ from owner.prompt import instructions as owner_instructions
 
 from .agents import Agents
 from .attention_tools import AttentionTools
-from . import callbacks_tool
+from . import callbacks_tool, feedback_tools, feedback_worker
 from .base import CODE, HubBase, Refused
 from .bus_tools import bus_instructions, bus_listener, bus_settings
 from .initiatives import Initiatives
@@ -41,6 +42,7 @@ class Server:
     def __init__(self, hub: Hub, out=None) -> None:
         self.hub, self.out = hub, out or sys.stdout
         self.write_lock = threading.Lock()
+        self.feedback_started = threading.Event()  # Herdr still owes the launch prompt at MCP initialization.
         self.ready = threading.Event()       # the session has started: what waits for it may go in
         self.messages_ready = threading.Event()
         self.bridge_channel = hub.channel and hub.bridge_session
@@ -102,7 +104,7 @@ class Server:
 
     def instructions(self) -> str:
         """Describe the hub and include only the owner fields for this session's role."""
-        return self._hub_instructions() + owner_instructions(
+        return feedback_tools.STARTUP + " " + self._hub_instructions() + owner_instructions(
             self.hub.manager_home, self.hub.role, os.environ, root=Path("/"), offset=local_offset
         )
 
@@ -164,6 +166,7 @@ class Server:
             tools = [{k: v for k, v in t.items() if k != "handler"} for t in self.hub.tools()]
             return {"jsonrpc": "2.0", "id": mid, "result": {"tools": tools}}
         if method == "tools/call":
+            self.feedback_started.set()
             params = msg.get("params") or {}
             try:
                 text, error = self.hub.call(params.get("name", ""), params.get("arguments") or {}), False
@@ -186,6 +189,7 @@ class Server:
             if self.wait_for_ready and not self.ready.is_set():
                 continue  # Leave messages in the spool until the bridge is listening.
             if self.ready.is_set():
+                feedback_tools.deliver(self.hub, started=self.feedback_started.is_set())
                 try:
                     with self.hub.lock:
                         self.hub.take_pending()  # answers kept while this manager wasn't running
@@ -243,10 +247,17 @@ class Server:
         worker.start()
         return worker
 
-    def serve(self, lines) -> None:
-        stop = threading.Event()
+    def _start_workers(self, stop: threading.Event) -> threading.Thread:
         threading.Thread(target=self.watch, args=(stop,), daemon=True).start()
         threading.Thread(target=callbacks_tool.watch, args=(self.hub, stop, POLL), daemon=True).start()
+        doctor = threading.Thread(target=feedback_worker.watch, args=(self.hub, stop, os.environ), daemon=True)
+        doctor.start()
+        return doctor
+
+    def serve(self, lines: Iterable[str]) -> None:
+        """Serve the wire while delivery and Doctor run independently."""
+        stop = threading.Event()
+        doctor = self._start_workers(stop)
         worker = None
         try:
             for line in lines:
@@ -264,6 +275,7 @@ class Server:
                     worker = self._start_signal_worker(stop)
         finally:
             stop.set()
+            doctor.join(timeout=2)
             if worker is not None and self.bus_signals:
                 worker.join()
             elif worker is not None:

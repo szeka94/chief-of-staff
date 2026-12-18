@@ -1,0 +1,17 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary", "expected", "actual", "impact", "evidence", "gaps", "classification", "basis", "proposed_fix", "verification"],
+  "properties": {
+    "summary": {"type": "string"},
+    "expected": {"type": "string"},
+    "actual": {"type": "string"},
+    "impact": {"type": "string"},
+    "evidence": {"type": "array", "items": {"type": "string"}},
+    "gaps": {"type": "array", "items": {"type": "string"}},
+    "classification": {"type": "string", "enum": ["upstream", "installation", "both"]},
+    "basis": {"type": "string"},
+    "proposed_fix": {"type": "string"},
+    "verification": {"type": "string"}
+  }
+}

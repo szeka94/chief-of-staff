@@ -2,7 +2,7 @@
 manager = ["*"]
 initiative-manager = [
     "initiative-manager", "signals", "records", "open-agent",
-    "command-for-owner", "ask-owner", "attention-answer",
+    "command-for-owner", "ask-owner", "attention-answer", "feedback",
 ]
 agent = []
 ticket-agent = []

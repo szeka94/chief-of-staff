@@ -43,13 +43,15 @@ class PiPromptTests(unittest.TestCase):
                     ["--mcp-config", json.dumps(config)], dict(env), shop, home, home, "shop", {"dropped": []}
                 )
 
-            self.assertNotIn("--append-system-prompt", translate())
+            startup = translate()
+            self.assertIn("feedback_guide", startup[startup.index("--append-system-prompt") + 1])
             (home / "owner.toml").write_text(
                 '[owner]\nname = "Ann"\ncompany = "Acme"\ntimezone = "Etc/UTC"\n', encoding="utf-8"
             )
             cmd = translate()
             prompt = Path(cmd[cmd.index("--append-system-prompt") + 1])
             self.assertIn("Acme", prompt.read_text(encoding="utf-8"))
+            self.assertIn("feedback_guide", prompt.read_text(encoding="utf-8"))
             self.assertIn(str(prompt), translate("--agent"))
             self.assertIn("Ann", prompt.read_text(encoding="utf-8"))
             self.assertNotIn("Acme", prompt.read_text(encoding="utf-8"))

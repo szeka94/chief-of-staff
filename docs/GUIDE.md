@@ -1175,3 +1175,78 @@ data.
 
 Not built: starting a stopped initiative manager from the window, earlier sessions, replies
 streaming word by word, blocks inside `raise`, and threads for worker agents.
+
+## 19. Feedback and Doctor
+
+Cos-connected sessions can use `feedback` to save a real observation and get a stable feedback
+ID immediately. Pass the original words in `text`, including the owner's wording when relaying
+their observation. Give the current `harness`, `initiative` and `session` if known. The hub
+fills trusted metadata and checks supplied values against it. An ad hoc session can omit the
+initiative. If the hub cannot verify the current conversation and working folder, Doctor
+investigates from the account and records the evidence gap. A supplied session ID alone never
+authorizes transcript access.
+
+The startup instruction in the cos MCP connection points to `feedback_guide`, which returns
+the shared skill. Pi also receives the instruction in its launch prompt. Codex uses the MCP
+instruction and tool descriptions without Claude hooks.
+
+### Run Doctor
+
+Doctor is an owner specialist supplied in `core/examples/specialists/doctor/`. Install the
+class in the private specialist store and use the normal class and owner-interface onboarding
+and approvals in section 17. On a manager the owner has authorized to run model-backed
+investigations, configure the trusted Claude Code executable in the installation:
+
+```toml
+[specialists]
+background_claude = "claude"
+```
+
+The background process needs an `ANTHROPIC_API_KEY` supplied to the portfolio MCP process through
+the installation's normal credential mechanism. Keep it out of records and config files.
+The runner uses an empty temporary working directory, no built-in tools, no MCP servers and
+no persisted model session. It supplies only the prepared evidence packet. Feedback waits
+durably while Doctor or the configured runner is unavailable. The manager's startup skill loads
+`feedback_guide` on its first turn, which also lets completion notices wait until the launch
+prompt has arrived. A failed investigation retries up to three times, even across restarts.
+The history shows its attempt count and last failure. After resolving the worker problem, submit
+a linked follow-up or prepare a new direct job to retry a paused investigation. Any installation-specific
+launcher or credentials belong in the private runbook.
+
+Feedback automatically prepares a private Doctor job. The read-only evidence broker matches the
+submitting session and working folder, then includes bounded transcript excerpts and matching
+trace events when available. It keeps distinct sessions and raw records private. The model
+treats the supplied text as evidence and returns a structured report with expected and actual
+behavior, impact, supporting evidence, gaps, proposed fix, verification and an ownership
+recommendation. The worker saves the result under the normal specialist job directory and the
+private feedback history. The portfolio manager receives the original ID, the report pointer
+and proposed work at its idle prompt. A restart can retry pending jobs and notices. If the hub
+exits between the terminal accepting the notice and saving its receipt, the same ID may repeat.
+
+To run Doctor directly, prepare a normal owner specialist job with a `brief.md`, an
+`inputs.toml` declaring `evidence = "evidence.json"` under `[inputs]`, and that evidence file
+inside the job. Call `open_agent` with `specialist: "doctor"` and the job name. The hub returns
+immediately. Doctor uses the same class and report format as feedback jobs. Read the structured
+result in the job's `job.json`. The hub also sends its completion notice to the portfolio manager.
+Direct runs use the evidence you supplied to the job.
+
+### Triage the private history
+
+1. Open a received ID with `feedback_history` to see the original, Doctor's report, related
+   observations and triage links. Search by phrase, initiative or ID and use `before` to
+   continue a page. A follow-up submission with `related` preserves both observations.
+2. Use `feedback_triage` with `action: group` to link repeated source IDs. Review Doctor's
+   classification. Shared framework behavior belongs upstream. Owner-specific configuration,
+   overrides, launch wiring and records belong to the installation. Some fixes need an upstream
+   change and a private rollout or configuration change.
+3. For upstream work, use the normal cos `send` flow to send a `task` to the framework
+   initiative. Include the source feedback IDs, observed impact, scoped fix and verification.
+   Use `feedback_triage` with `action: task` and the private inbox path or durable task
+   reference. Installation work follows its own ownership and approval rules.
+4. Upstream changes go through a PR into `vision`, local trial and installation sync as
+   appropriate, then session load through the owner's launcher. Record the eventual outcome
+   with `feedback_triage` and `action: outcome` against its source IDs.
+
+Use private installation records for real submissions, traces, transcripts, reports and task
+links. Use synthetic data for public tests, docs and PRs. Doctor investigates and proposes work.
+The portfolio manager makes the follow-up decision.

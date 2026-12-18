@@ -1,0 +1,17 @@
+name = "doctor"
+schema = 1
+summary = "Investigate a workflow failure from scoped evidence and propose a fix."
+mode = "session"
+lifetime = "on-demand"
+harness = "claude"
+mission = "mission.md"
+skills = ["investigate-feedback"]
+policy = "policy.json"
+output_schema = "report.schema.json"
+
+[inputs.evidence]
+kind = "file"
+about = "A private evidence packet prepared for this investigation."
+
+[interface]
+check = "python3 check.py"

@@ -1,0 +1,29 @@
+---
+name: feedback
+description: Capture concrete Chief of Staff workflow friction in the private history for Doctor to investigate.
+---
+
+# Feedback
+
+The private feedback history preserves observations and investigations as Chief of Staff evolves.
+The portfolio manager uses that evidence to decide what to improve.
+
+Report a real observation while it is fresh, or at task wrap-up if a workaround let you continue.
+Look for missing tools, repeated or misrouted permission requests, missing visibility, unreliable
+delivery and extra handoff steps. A manager can capture an issue the owner points out in the
+owner's words. If you describe your own experience, include what you tried, expected and saw, why
+it mattered, and any workaround or improvement you can suggest.
+
+Call cos `feedback` with `text` containing the original account. Give the harness, initiative
+and current conversation ID if known. An ad hoc session can omit the initiative. Include
+`references` to permitted private evidence if useful. Omit secrets and customer data.
+
+For example, file `text` “The review tab was idle. I expected my message to wake it, but the
+hub only queued it. Review moved to the next turn. I put the notes in the next launch prompt”
+and `harness` “pi”. Keep the returned feedback ID. For another observation or new evidence,
+submit new text with the earlier ID in `related`.
+
+Doctor investigates asynchronously using available evidence tied to the submitting session and
+notes any gaps. It proposes a fix and verification. The portfolio manager decides whether to
+assign upstream work or route an installation change through its owner. Continue using the usual
+permission and approval processes when work needs authorization.
