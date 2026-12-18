@@ -753,6 +753,19 @@ class Window(unittest.TestCase):
     def test_an_inbox_item_shows_its_thread(self) -> None:
         self.assertEqual(self.scenario("inbox")["selected"], "blog")
 
+    def test_reply_presses_bubble_in_docked_chat_but_do_not_drag_the_preview(self) -> None:
+        self.assertEqual(self.scenario("selection-press")["mid"], {"docked": False, "floating": True})
+
+    def test_a_rendered_link_copies_or_opens_its_full_destination(self) -> None:
+        out = self.scenario("link-actions")["mid"]
+        url = "https://example.test/docs?name=two%20words&mode=copy#section"
+        self.assertEqual(out["copied"], url)
+        self.assertEqual(out["opened"], url)
+        self.assertEqual(out["fullMessage"], f"See [the guide]({url}).")
+        self.assertEqual(out["closed"], ["overlay-1", "overlay-2"])
+        self.assertEqual(out["popup"]["kind"], "popup")
+        self.assertEqual(out["popup"]["at"], {"x": 30, "y": 40})
+
     def test_a_file_offers_its_path_and_folder_never_the_file(self) -> None:
         out = self.scenario("file-folder")
         self.assertIn(out["calls"], ([["xdg-open", "/srv/reports"]], [["open", "/srv/reports"]]))

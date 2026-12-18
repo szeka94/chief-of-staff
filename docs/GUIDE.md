@@ -1094,6 +1094,10 @@ hub's runtime `assembly/` folder. Today this is exact on pi (`--no-skills` plus 
 
 ## 18. Chat: talking to the manager in a window
 
+In docked Chatview, drag to select part of a reply and use your usual copy shortcut. Selections
+in fenced code keep indentation and line breaks. Click a rendered link and choose **Copy link**
+to copy its full address. The floating demo keeps its whole-message **Copy** button.
+
 Chat is a Herdr window in which you read and talk to the manager and to each initiative manager.
 It is a second face of their sessions: what you see is drawn from each session's own transcript,
 and what you type goes into that agent's terminal as your own turn. An agent can show you a chart,

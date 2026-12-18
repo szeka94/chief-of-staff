@@ -26,7 +26,7 @@ import { writeFile, exists } from "fs/promises";
 import { platform } from "os";
 import { SUGGESTIONS, Scripted } from "./demo.js";
 import { Live } from "./live.js";
-import { BLOCKS, icon, markdown, trace, teamGraph, trafficRow, kbd, pill, initiativeColor, decision, viewFile } from "./blocks.js";
+import { BLOCKS, icon, markdown, linkActions, trace, teamGraph, trafficRow, kbd, pill, initiativeColor, decision, viewFile } from "./blocks.js";
 
 const COLUMN = 760;             // the conversation's widest, so a full-screen window still reads well
 const PANEL = 330;              // the side panel's width
@@ -82,6 +82,10 @@ const END_SLACK = 24;   // px from the log's end that still count as at the end 
 export default class Chat extends View {
   init(_props, cx) {
     const p = props() || {};
+    if (typeof p.linkUrl === "string" && p.overlay) {
+      this.linkMenu = { url: p.linkUrl, overlay: p.overlay };
+      return;
+    }
     this.overlay = p.overlay || null;      // set when it is a floating window (the demo's)
     this.pinned = typeof p.thread === "string" && p.thread ? p.thread : null;   // docked: this thread only
     this.face = Boolean(p.face && this.pinned);   // the chat face of its space's view (core/herdr/space-view)
@@ -338,8 +342,9 @@ export default class Chat extends View {
   }
 
   render(cx) {
-    this.autoFocus(cx);
     const t = theme();
+    if (this.linkMenu) return linkActions(this.linkMenu, t);
+    this.autoFocus(cx);
     let root = v_flex().id("chat").size_full().min_h(0).bg(t.background).text_color(t.foreground)
       .text_size(13.5).key_context(CONTEXT)
       .on_size_change((size) => { this.width = size.width; })
@@ -356,8 +361,10 @@ export default class Chat extends View {
     const wide = this.width >= WIDE;
     const many = s.threads().length > 0 && !this.pinned;
     const list = many && this.width >= LIST && (!this.panel || wide);
+    // Let TextView see the press in docked chat. A floating preview treats the same
+    // press as a window drag, so keep its body from dragging the window.
     const body = h_flex().flex_1().min_h(0).items_start()
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation());     // only the header drags the window
+      .when(Boolean(this.overlay), (el) => el.on_mouse_down("left", (_e, cx) => cx.stop_propagation()));
     if (list) body.child(this.threadList(t));
     if (!this.panel || wide) {
       body.child(v_flex().flex_1().min_w(0).h_full()

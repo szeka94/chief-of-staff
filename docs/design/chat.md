@@ -495,6 +495,11 @@ traffic rail (hidden with its reason when unavailable).
   opened on "/" from the session's folders before its first turn and from its record after,
   Down moved the highlight past the box's own binding, Esc closed it, Tab and Enter completed with
   the cursor after the name, and Enter sent a trial skill, which ran and showed as "Ran /<name>".
+- **Copying text.** In docked Chat, drag across part of a rendered reply and press Ctrl+C
+  (Cmd+C on macOS). A selection inside a code block keeps its line breaks and indentation.
+  The floating preview keeps header-only dragging and offers whole-message copy. In either view,
+  **Copy** puts the whole reply on the clipboard as Markdown. Click a web link and choose
+  **Open link** or **Copy link**. **Copy link** includes the URL's query and fragment.
 - **Files.** A file block offers **Copy path** and **Open folder** (its folder, never the file), so a
   click never runs a file an agent named.
 - **Refresh.** The window watches the read's `folder` and the Attention queue's folder. A change
