@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import io
+import json
 from unittest import mock
 
 from test_cos_mcp import Base, cos_mcp, hub
@@ -114,6 +116,56 @@ class WorkerMessages(Base):
         self.assertIn(body, accepted[0])
         self.assertEqual(self.queued("t2"), [])
         self.assertEqual(self.pushed["t2"], [])
+
+    def test_codex_task_to_claude_is_unconfirmed_after_channel_handoff(self) -> None:
+        for mode in ("mailbox", "both"):
+            with self.subTest(mode=mode):
+                fixture = Base()
+                fixture.setUp()
+                try:
+                    self._unconfirmed_claude_handoff(fixture, mode)
+                finally:
+                    fixture.tearDown()
+                    fixture.doCleanups()
+
+    def _unconfirmed_claude_handoff(self, fixture: Base, mode: str) -> None:
+        if mode == "both":
+            (fixture.home / "manager.toml").write_text('[hub]\nmessages = "both"\n', encoding="utf-8")
+        sender = fixture.hub(fixture.shop, "t2", channel=False)
+        worker = fixture.hub(fixture.shop, "t3", agent=True, opened_by="t2")
+        sender.register()
+        worker.register()
+        fixture.herdr.label("t3", {"cos.session": "00000000-0000-4000-8000-000000000003"})
+        fixture.herdr.statuses["t3"] = "idle"
+        snapshot = fixture.herdr.snapshot
+
+        def with_agents():
+            current = snapshot()
+            current.live["t2"]["agent"] = "codex"
+            current.live["t3"]["agent"] = "claude-code"
+            return current
+
+        fixture.herdr.snapshot = with_agents
+        output = io.StringIO()
+        server = cos_mcp.Server(worker, out=output)
+        worker.dispatch.push = server.channel
+
+        reply = sender.send("t3", "Test the synthetic package.", kind="task", title="Package")
+        self.assertIn("queued for t3", reply)
+        self.assertIn("Recipient receipt unconfirmed.", reply)
+        self.assertEqual(output.getvalue(), "")
+        self.assertEqual(sender.dispatch.run_once(), 0)
+        self.assertEqual(worker.dispatch.run_once(), 1)
+
+        # The producer successfully flushed a notification. No harness consumes or acknowledges it.
+        self.assertEqual(worker.dispatch.run_once() + sender.dispatch.run_once(), 0)
+        notification = json.loads(output.getvalue())
+        self.assertEqual(notification["method"], "notifications/claude/channel")
+        self.assertIn("task from t2", notification["params"]["content"])
+        self.assertIn("Test the synthetic package.", notification["params"]["content"])
+        self.assertEqual(fixture.queued("t3"), [])
+        self.assertEqual(fixture.herdr.sent, [])
+        self.assertEqual(fixture.herdr.statuses["t3"], "idle")
 
     def test_an_opened_agent_without_an_initiative_needs_no_copy(self) -> None:
         worker = self.hub(self.home, "t6", agent=True)

@@ -262,7 +262,7 @@ class MessageQueue:
     def transmit(
         self, msg: dict[str, str], address: str | None, spool: Transport, push: Callable[[], None]
     ) -> bool | None:
-        """Acknowledge only after transport succeeds; None means wait behind an older message."""
+        """Advance after transport handoff. None means wait behind an older message."""
         if address is None or address != msg["queue_listener"]:
             return False  # The log still owes it to the original listener, not this terminal.
         seq = int(msg["queue_seq"])

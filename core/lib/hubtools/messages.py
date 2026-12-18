@@ -158,7 +158,7 @@ class Messages(BusTools, HubBase):
             self._stage(queue, d, (endpoint, *copy))
         except OSError:
             return result + ". The runtime spool will retry delivery."
-        return result
+        return result + ". Recipient receipt unconfirmed."
 
     def _stage(self, queue: MessageQueue, directory: Directory, endpoints: tuple[str, ...]) -> None:
         live = addresses(directory.agents.values())
@@ -212,7 +212,7 @@ class Messages(BusTools, HubBase):
         box = self.spool.files(path.parent)
         typed = box and box[0] == path and self.dispatch.type_out({target.id: [path]}, d)
         result = "typed into" if typed else "queued for"
-        return f"{result} {where}" + (f". Filed: {record}" if record else "")
+        return f"{result} {where}. Recipient receipt unconfirmed." + (f" Filed: {record}" if record else "")
 
     def file(self, initiative: str, box: str, kind: str, title: str, body: str) -> str:
         """The mailbox record of a message between the manager and an initiative manager."""

@@ -444,6 +444,10 @@ initiative manager its own and the manager), and `send` takes that id. The mailb
 slow (the signal watch can wait an hour), so a message goes straight into the session: by
 channel, or typed through Herdr.
 
+A send result reports queuing or terminal handoff. A successful channel write or terminal
+paste can advance the transport queue. Recipient receipt remains unconfirmed because the
+transport has no acknowledgment that the harness displayed the message or began a turn.
+
 **What it builds on (Claude Code 2.1, Herdr):**
 - A stdio server inherits `HC_TERMINAL_ID`: each session's hub knows its own address.
 - `initialize` is identical with and without the channels option: a server can't tell whether its
