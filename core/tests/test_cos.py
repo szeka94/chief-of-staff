@@ -124,7 +124,7 @@ class FakeHerdr:
         self.keyed.append((address, keys))
         return {"ok": True}
 
-    def send(self, address, text, *, timeout=30):
+    def send(self, address, text, *, timeout=30, idle_only=False):
         if address in self.blocked:
             raise HerdrError(f"hc send {address}: blocked")
         if address in self.held:          # a person's draft there outlasts the caller's timeout

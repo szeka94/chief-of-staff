@@ -687,6 +687,12 @@ in `repos` (design/cos-cli.md).
 initiative manager sees the manager and its initiative's agents, so often only the manager. Only
 agents are listed: the shells and servers in a space (`term`, `services`) are not.
 
+A queued reply means COS accepted the message. It does not confirm that the receiving agent saw
+it. A Pi bridge can receive channel messages after it confirms readiness for its live hub and
+conversation. Routine messages can use Herdr's typed path while waiting for the bridge or when the
+receiver uses tools only. For Pi and Codex, the typed path waits for idle or finished. A permission
+review waiting on a reviewer does not hold up routine messages to the same agent.
+
 | Tool | Who has it | What it does |
 |---|---|---|
 | `send` | every agent with the hub | A message to an id (or `"manager"`, or an initiative's name for its initiative manager). Between the manager and an initiative manager, a mailbox kind is also filed in the mailbox of section 12 (`task`, `ticket` down; `report`, `escalation`, `decision` up), and a `task` or `ticket` for an initiative manager that isn't running starts it; any other kind (`question`, `fyi`) is only delivered. A `report` to the manager is the exception: low priority, it is filed and queued, never pushed (section 12). |
@@ -1041,12 +1047,12 @@ keeps its existing conversation and harness.
 calls the policy does not allow. It helps prevent mistakes and scope creep and leaves a record. It
 is not an OS sandbox: an agent allowed to run its project's tests can run code it wrote itself.
 
-When a call is blocked, the agent can ask for permission and carry on with other work. The request
-usually goes to its initiative manager, then the manager. A request only you may allow skips the
-initiative manager. If a reviewer is away or does not answer, the request moves up. When it reaches
-you, Attention shows a plain-language item with buttons; the exact call is in its details. Your
-panel click can allow that exact call once. The agent gets the answer as a message. You can also
-tell the manager what you want in your own words.
+When a call is blocked, the agent can request permission and carry on. COS routes it to the
+initiative manager, then the portfolio manager, among live reviewers whose hub has advertised
+`decide_permission`. A request only you may allow skips initiative review. When no eligible
+reviewer can take it, it goes to the existing policy item in Attention. The details show the exact
+call. The panel can allow that call once or deny it. A denial is sent to the requesting Pi
+conversation and the call stays blocked.
 
 **What stays on Claude Code:** the manager, Claude Code plugins and their skills, claude.ai
 connectors, the browser, and subagents. A pi agent can ask the manager for a connector, or its

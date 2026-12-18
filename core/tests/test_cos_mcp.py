@@ -204,7 +204,7 @@ class Rules(Base):
         self.assertIn("t1  manager", out)
         self.assertNotIn("t5", out)
         self.assertIn("queued for t1", sh.send("manager", "hi"))
-        self.assertIn("receipt unconfirmed", sh.send("shop", "PR #4 is up."))
+        self.assertIn("queued for t2", sh.send("shop", "PR #4 is up."))
         with self.assertRaisesRegex(cos_mcp.Refused, "messages the manager and its initiative manager only"):
             sh.send("t5", "hi")
 
@@ -226,7 +226,7 @@ class Rules(Base):
     def test_an_agent_outside_the_initiatives_reaches_the_manager(self) -> None:
         sh = self.shell("t6")
         self.assertEqual(sh.list_agents().count("  t"), 1)
-        self.assertIn("receipt unconfirmed", sh.send("t1", "PR #15 is up."))
+        self.assertIn("queued for t1", sh.send("t1", "PR #15 is up."))
         with self.assertRaisesRegex(cos_mcp.Refused, "outside the initiatives messages the manager"):
             sh.send("t2", "hi")
 

@@ -203,7 +203,7 @@ class StandinTests(unittest.TestCase):
                     {"input": "first"},
                     [
                         {"call": {"name": "send", "arguments": {"to": "shop", "body": "Ping shop", "kind": "fyi"}}},
-                        {"expect": {"contains": "receipt unconfirmed", "is_error": False}},
+                        {"expect": {"contains": "queued for", "is_error": False}},
                     ],
                 )
             ],

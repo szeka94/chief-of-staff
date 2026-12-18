@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import NamedTuple, Optional
 
 import attention
+import hub
 import initiative
 import policy_git
 import policy_hide
@@ -975,6 +976,31 @@ def save_record(root: Path, folder: str, data: dict) -> None:
             temp.replace(path)
         finally:
             temp.unlink(missing_ok=True)
+
+
+SESSION_ENDED = "The Pi session that asked for this call has ended."
+
+
+def same_request_session(root: Path, denial: dict) -> bool:
+    """Check that the terminal still carries the Pi conversation that made the call."""
+    return bool(denial["session"] and hub.read_session(root, denial["agent"]) == denial["session"])
+
+
+def retire_request(home: Path, root: Path, request: dict, denial: dict, now: dt.datetime) -> None:
+    """Close the request under its lock when the requesting session has ended."""
+    if request["reviewer_role"] == attention.OWNER:
+        item = attention.item_id(denial["initiative"], attention.POLICY_PREFIX + request["id"])
+        attention.withdraw(attention.queue_dir(home), item, SESSION_ENDED, now)
+    request.update(state="expired", decided_by="hub", decided=now.timestamp(), note=SESSION_ENDED)
+    save_record(root, "requests", request)
+
+
+def reply_to_request(spool: hub.Spool, denial: dict, request: str, text: str) -> None:
+    """Queue an outcome tied to the Pi session, including for delivery after a restart."""
+    if same_request_session(spool.root, denial):
+        who = denial["agent"]
+        message = hub.message(hub.Agent("hub", "hub"), who, text, "permission", request)
+        spool.put(who, {**message, "permission_session": denial["session"]})
 
 
 def record_denial(root: Path, home: Path, name: str, role: str, call: dict, result: dict, *, cwd: Path,

@@ -7,9 +7,7 @@
     "result": {
      "protocolVersion": "2025-06-18",
      "capabilities": {
-      "tools": {
-       "listChanged": true
-      },
+      "tools": {},
       "experimental": {
        "claude/channel": {},
        "claude/channel/permission": {}
@@ -29,7 +27,7 @@
      "tools": [
       {
        "name": "send",
-       "description": "Message another agent: the one way to reach one. It is pushed into its session, or typed into its terminal (after the owner's unfinished draft, never into a dialog), and wakes it, except a report to the manager (below). to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager. To an initiative manager, kind task or ticket (with a title) is filed in its inbox too, and starts it when it isn't running; any other kind (question, fyi, …) is only delivered.",
+       "description": "Message another agent. A queued receipt means delivery is pending. The hub tries a ready session channel or the terminal when it can accept input (after the owner's draft, never into a dialog), except a report to the manager (below). to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager. To an initiative manager, kind task or ticket (with a title) is filed in its inbox too, and starts it when it isn't running; any other kind (question, fyi, …) is only delivered.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -175,7 +173,7 @@
       },
       {
        "name": "list_agents",
-       "description": "The agents you may message, by initiative: id, role, tab, status, and whether a message is pushed (it has the hub) or typed, with session ids when known. Agents only: the shells and servers in a space are not listed.",
+       "description": "The agents you may message, by initiative: id, role, tab, status, and channel or typed delivery, with session ids when known. Agents only: the shells and servers in a space are not listed.",
        "inputSchema": {
         "type": "object",
         "properties": {},
@@ -773,6 +771,45 @@
          }
         },
         "required": [],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "decide_permission",
+       "description": "Answer a permission request waiting on you. Grant the recorded call at the chosen scope, do it yourself (done; note gives the result), deny it (note explains why and what to do instead), or escalate it one level. The manager escalates to the owner: use note for a plain sentence without the raw call.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "request": {
+          "type": "string"
+         },
+         "verdict": {
+          "type": "string",
+          "enum": [
+           "grant",
+           "done",
+           "deny",
+           "escalate"
+          ]
+         },
+         "note": {
+          "type": "string"
+         },
+         "scope": {
+          "type": "string",
+          "enum": [
+           "once",
+           "task",
+           "always"
+          ]
+         }
+        },
+        "required": [
+         "request",
+         "verdict",
+         "note",
+         "scope"
+        ],
         "additionalProperties": false
        }
       },
@@ -841,9 +878,7 @@
     "result": {
      "protocolVersion": "2025-06-18",
      "capabilities": {
-      "tools": {
-       "listChanged": true
-      },
+      "tools": {},
       "experimental": {
        "claude/channel": {}
       }
@@ -862,7 +897,7 @@
      "tools": [
       {
        "name": "send",
-       "description": "Message another agent: the one way to reach one. It is pushed into its session, or typed into its terminal (after the owner's unfinished draft, never into a dialog), and wakes it, except a report to the manager (below). to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager. To an initiative manager, kind task or ticket (with a title) is filed in its inbox too, and starts it when it isn't running; any other kind (question, fyi, …) is only delivered.",
+       "description": "Message another agent. A queued receipt means delivery is pending. The hub tries a ready session channel or the terminal when it can accept input (after the owner's draft, never into a dialog), except a report to the manager (below). to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager. To an initiative manager, kind task or ticket (with a title) is filed in its inbox too, and starts it when it isn't running; any other kind (question, fyi, …) is only delivered.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -1008,7 +1043,7 @@
       },
       {
        "name": "list_agents",
-       "description": "The agents you may message, by initiative: id, role, tab, status, and whether a message is pushed (it has the hub) or typed, with session ids when known. Agents only: the shells and servers in a space are not listed.",
+       "description": "The agents you may message, by initiative: id, role, tab, status, and channel or typed delivery, with session ids when known. Agents only: the shells and servers in a space are not listed.",
        "inputSchema": {
         "type": "object",
         "properties": {},
@@ -1610,6 +1645,45 @@
        }
       },
       {
+       "name": "decide_permission",
+       "description": "Answer a permission request waiting on you. Grant the recorded call at the chosen scope, do it yourself (done; note gives the result), deny it (note explains why and what to do instead), or escalate it one level. The manager escalates to the owner: use note for a plain sentence without the raw call.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "request": {
+          "type": "string"
+         },
+         "verdict": {
+          "type": "string",
+          "enum": [
+           "grant",
+           "done",
+           "deny",
+           "escalate"
+          ]
+         },
+         "note": {
+          "type": "string"
+         },
+         "scope": {
+          "type": "string",
+          "enum": [
+           "once",
+           "task",
+           "always"
+          ]
+         }
+        },
+        "required": [
+         "request",
+         "verdict",
+         "note",
+         "scope"
+        ],
+        "additionalProperties": false
+       }
+      },
+      {
        "name": "new_initiative",
        "description": "Scaffold initiatives/<name>/ (charter, state, initiative.toml) and open its space (cos new).",
        "inputSchema": {
@@ -1674,9 +1748,7 @@
     "result": {
      "protocolVersion": "2025-06-18",
      "capabilities": {
-      "tools": {
-       "listChanged": true
-      },
+      "tools": {},
       "experimental": {
        "claude/channel": {},
        "claude/channel/permission": {}
@@ -1696,7 +1768,7 @@
      "tools": [
       {
        "name": "send",
-       "description": "Message another agent: the one way to reach one. It is pushed into its session, or typed into its terminal (after the owner's unfinished draft, never into a dialog), and wakes it, except a report to the manager (below). to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager. To the manager, the kind is the priority. report (low): filed in your outbox and queued, never pushed: the manager's signal watch brings it in with its next wake or briefing, so send one whenever your state changes. escalation (high: stuck or failing) and decision (only the owner can decide: your recommendation in the body): filed and pushed in now, waking it. Each needs a title. Any other kind (question, fyi, …) is only delivered.",
+       "description": "Message another agent. A queued receipt means delivery is pending. The hub tries a ready session channel or the terminal when it can accept input (after the owner's draft, never into a dialog), except a report to the manager (below). to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager. To the manager, the kind is the priority. report (low): filed in your outbox and queued, never pushed: the manager's signal watch brings it in with its next wake or briefing, so send one whenever your state changes. escalation (high: stuck or failing) and decision (only the owner can decide: your recommendation in the body): filed and pushed in now, waking it. Each needs a title. Any other kind (question, fyi, …) is only delivered.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -1781,7 +1853,7 @@
       },
       {
        "name": "list_agents",
-       "description": "The agents you may message, by initiative: id, role, tab, status, and whether a message is pushed (it has the hub) or typed, with session ids when known. Agents only: the shells and servers in a space are not listed.",
+       "description": "The agents you may message, by initiative: id, role, tab, status, and channel or typed delivery, with session ids when known. Agents only: the shells and servers in a space are not listed.",
        "inputSchema": {
         "type": "object",
         "properties": {},
@@ -2383,6 +2455,45 @@
        }
       },
       {
+       "name": "decide_permission",
+       "description": "Answer a permission request waiting on you. Grant the recorded call at the chosen scope, do it yourself (done; note gives the result), deny it (note explains why and what to do instead), or escalate it one level. The manager escalates to the owner: use note for a plain sentence without the raw call.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "request": {
+          "type": "string"
+         },
+         "verdict": {
+          "type": "string",
+          "enum": [
+           "grant",
+           "done",
+           "deny",
+           "escalate"
+          ]
+         },
+         "note": {
+          "type": "string"
+         },
+         "scope": {
+          "type": "string",
+          "enum": [
+           "once",
+           "task",
+           "always"
+          ]
+         }
+        },
+        "required": [
+         "request",
+         "verdict",
+         "note",
+         "scope"
+        ],
+        "additionalProperties": false
+       }
+      },
+      {
        "name": "progress",
        "description": "Record a milestone. For a wait name the responsible party and wake condition in next_step. Reuse the returned id on updates. Managers can omit state to list recent jobs or one id's history.",
        "inputSchema": {
@@ -2447,7 +2558,7 @@
      "tools": [
       {
        "name": "send",
-       "description": "Message another agent: the one way to reach one. It is pushed into its session, or typed into its terminal (after the owner's unfinished draft, never into a dialog), and wakes it, except a report to the manager (below). to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager. You can message the manager directly. If you belong to an initiative, its manager gets an FYI copy when running. If it is down, the hub tells you that it skipped the copy.",
+       "description": "Message another agent. A queued receipt means delivery is pending. The hub tries a ready session channel or the terminal when it can accept input (after the owner's draft, never into a dialog), except a report to the manager (below). to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager. You can message the manager directly. If you belong to an initiative, its manager gets an FYI copy when running. If it is down, the hub tells you that it skipped the copy.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -2532,7 +2643,7 @@
       },
       {
        "name": "list_agents",
-       "description": "The agents you may message, by initiative: id, role, tab, status, and whether a message is pushed (it has the hub) or typed, with session ids when known. Agents only: the shells and servers in a space are not listed.",
+       "description": "The agents you may message, by initiative: id, role, tab, status, and channel or typed delivery, with session ids when known. Agents only: the shells and servers in a space are not listed.",
        "inputSchema": {
         "type": "object",
         "properties": {},
@@ -2773,7 +2884,7 @@
      "tools": [
       {
        "name": "send",
-       "description": "Message another agent: the one way to reach one. It is pushed into its session, or typed into its terminal (after the owner's unfinished draft, never into a dialog), and wakes it, except a report to the manager (below). to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager. You can message the manager directly. If you belong to an initiative, its manager gets an FYI copy when running. If it is down, the hub tells you that it skipped the copy.",
+       "description": "Message another agent. A queued receipt means delivery is pending. The hub tries a ready session channel or the terminal when it can accept input (after the owner's draft, never into a dialog), except a report to the manager (below). to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager. You can message the manager directly. If you belong to an initiative, its manager gets an FYI copy when running. If it is down, the hub tells you that it skipped the copy.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -2858,7 +2969,7 @@
       },
       {
        "name": "list_agents",
-       "description": "The agents you may message, by initiative: id, role, tab, status, and whether a message is pushed (it has the hub) or typed, with session ids when known. Agents only: the shells and servers in a space are not listed.",
+       "description": "The agents you may message, by initiative: id, role, tab, status, and channel or typed delivery, with session ids when known. Agents only: the shells and servers in a space are not listed.",
        "inputSchema": {
         "type": "object",
         "properties": {},
@@ -3100,7 +3211,7 @@
      "tools": [
       {
        "name": "send",
-       "description": "Message another agent: the one way to reach one. It is pushed into its session, or typed into its terminal (after the owner's unfinished draft, never into a dialog), and wakes it, except a report to the manager (below). to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager. You can message the manager directly. If you belong to an initiative, its manager gets an FYI copy when running. If it is down, the hub tells you that it skipped the copy.",
+       "description": "Message another agent. A queued receipt means delivery is pending. The hub tries a ready session channel or the terminal when it can accept input (after the owner's draft, never into a dialog), except a report to the manager (below). to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager. You can message the manager directly. If you belong to an initiative, its manager gets an FYI copy when running. If it is down, the hub tells you that it skipped the copy.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -3185,7 +3296,7 @@
       },
       {
        "name": "list_agents",
-       "description": "The agents you may message, by initiative: id, role, tab, status, and whether a message is pushed (it has the hub) or typed, with session ids when known. Agents only: the shells and servers in a space are not listed.",
+       "description": "The agents you may message, by initiative: id, role, tab, status, and channel or typed delivery, with session ids when known. Agents only: the shells and servers in a space are not listed.",
        "inputSchema": {
         "type": "object",
         "properties": {},
@@ -3456,7 +3567,7 @@
      "tools": [
       {
        "name": "send",
-       "description": "Message another agent: the one way to reach one. It is pushed into its session, or typed into its terminal (after the owner's unfinished draft, never into a dialog), and wakes it, except a report to the manager (below). to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager. To the manager, the kind is the priority. report (low): filed in your outbox and queued, never pushed: the manager's signal watch brings it in with its next wake or briefing, so send one whenever your state changes. escalation (high: stuck or failing) and decision (only the owner can decide: your recommendation in the body): filed and pushed in now, waking it. Each needs a title. Any other kind (question, fyi, …) is only delivered.",
+       "description": "Message another agent. A queued receipt means delivery is pending. The hub tries a ready session channel or the terminal when it can accept input (after the owner's draft, never into a dialog), except a report to the manager (below). to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager. To the manager, the kind is the priority. report (low): filed in your outbox and queued, never pushed: the manager's signal watch brings it in with its next wake or briefing, so send one whenever your state changes. escalation (high: stuck or failing) and decision (only the owner can decide: your recommendation in the body): filed and pushed in now, waking it. Each needs a title. Any other kind (question, fyi, …) is only delivered.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -3541,7 +3652,7 @@
       },
       {
        "name": "list_agents",
-       "description": "The agents you may message, by initiative: id, role, tab, status, and whether a message is pushed (it has the hub) or typed, with session ids when known. Agents only: the shells and servers in a space are not listed.",
+       "description": "The agents you may message, by initiative: id, role, tab, status, and channel or typed delivery, with session ids when known. Agents only: the shells and servers in a space are not listed.",
        "inputSchema": {
         "type": "object",
         "properties": {},
@@ -4272,9 +4383,7 @@
     "result": {
      "protocolVersion": "2025-06-18",
      "capabilities": {
-      "tools": {
-       "listChanged": true
-      },
+      "tools": {},
       "experimental": {
        "claude/channel": {},
        "claude/channel/permission": {}
@@ -4294,7 +4403,7 @@
      "tools": [
       {
        "name": "send",
-       "description": "Message another agent: the one way to reach one. It is pushed into its session, or typed into its terminal (after the owner's unfinished draft, never into a dialog), and wakes it, except a report to the manager (below). to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager. To the manager, the kind is the priority. report (low): filed in your outbox and queued, never pushed: the manager's signal watch brings it in with its next wake or briefing, so send one whenever your state changes. escalation (high: stuck or failing) and decision (only the owner can decide: your recommendation in the body): filed and pushed in now, waking it. Each needs a title. Any other kind (question, fyi, …) is only delivered.",
+       "description": "Message another agent. A queued receipt means delivery is pending. The hub tries a ready session channel or the terminal when it can accept input (after the owner's draft, never into a dialog), except a report to the manager (below). to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager. To the manager, the kind is the priority. report (low): filed in your outbox and queued, never pushed: the manager's signal watch brings it in with its next wake or briefing, so send one whenever your state changes. escalation (high: stuck or failing) and decision (only the owner can decide: your recommendation in the body): filed and pushed in now, waking it. Each needs a title. Any other kind (question, fyi, …) is only delivered.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -4379,7 +4488,7 @@
       },
       {
        "name": "list_agents",
-       "description": "The agents you may message, by initiative: id, role, tab, status, and whether a message is pushed (it has the hub) or typed, with session ids when known. Agents only: the shells and servers in a space are not listed.",
+       "description": "The agents you may message, by initiative: id, role, tab, status, and channel or typed delivery, with session ids when known. Agents only: the shells and servers in a space are not listed.",
        "inputSchema": {
         "type": "object",
         "properties": {},
@@ -4998,6 +5107,45 @@
        }
       },
       {
+       "name": "decide_permission",
+       "description": "Answer a permission request waiting on you. Grant the recorded call at the chosen scope, do it yourself (done; note gives the result), deny it (note explains why and what to do instead), or escalate it one level. The manager escalates to the owner: use note for a plain sentence without the raw call.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "request": {
+          "type": "string"
+         },
+         "verdict": {
+          "type": "string",
+          "enum": [
+           "grant",
+           "done",
+           "deny",
+           "escalate"
+          ]
+         },
+         "note": {
+          "type": "string"
+         },
+         "scope": {
+          "type": "string",
+          "enum": [
+           "once",
+           "task",
+           "always"
+          ]
+         }
+        },
+        "required": [
+         "request",
+         "verdict",
+         "note",
+         "scope"
+        ],
+        "additionalProperties": false
+       }
+      },
+      {
        "name": "progress",
        "description": "Record a milestone. For a wait name the responsible party and wake condition in next_step. Reuse the returned id on updates. Managers can omit state to list recent jobs or one id's history.",
        "inputSchema": {
@@ -5042,9 +5190,7 @@
     "result": {
      "protocolVersion": "2025-06-18",
      "capabilities": {
-      "tools": {
-       "listChanged": true
-      },
+      "tools": {},
       "experimental": {
        "claude/channel": {},
        "claude/channel/permission": {}
@@ -5064,7 +5210,7 @@
      "tools": [
       {
        "name": "send",
-       "description": "Message another agent: the one way to reach one. It is pushed into its session, or typed into its terminal (after the owner's unfinished draft, never into a dialog), and wakes it, except a report to the manager (below). to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager. To the manager, the kind is the priority. report (low): filed in your outbox and queued, never pushed: the manager's signal watch brings it in with its next wake or briefing, so send one whenever your state changes. escalation (high: stuck or failing) and decision (only the owner can decide: your recommendation in the body): filed and pushed in now, waking it. Each needs a title. Any other kind (question, fyi, …) is only delivered.",
+       "description": "Message another agent. A queued receipt means delivery is pending. The hub tries a ready session channel or the terminal when it can accept input (after the owner's draft, never into a dialog), except a report to the manager (below). to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager. To the manager, the kind is the priority. report (low): filed in your outbox and queued, never pushed: the manager's signal watch brings it in with its next wake or briefing, so send one whenever your state changes. escalation (high: stuck or failing) and decision (only the owner can decide: your recommendation in the body): filed and pushed in now, waking it. Each needs a title. Any other kind (question, fyi, …) is only delivered.",
        "inputSchema": {
         "type": "object",
         "properties": {
@@ -5149,7 +5295,7 @@
       },
       {
        "name": "list_agents",
-       "description": "The agents you may message, by initiative: id, role, tab, status, and whether a message is pushed (it has the hub) or typed, with session ids when known. Agents only: the shells and servers in a space are not listed.",
+       "description": "The agents you may message, by initiative: id, role, tab, status, and channel or typed delivery, with session ids when known. Agents only: the shells and servers in a space are not listed.",
        "inputSchema": {
         "type": "object",
         "properties": {},

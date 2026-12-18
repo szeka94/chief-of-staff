@@ -27,6 +27,7 @@ CHANGED: list[str] = [
     "journal",  # new: the manager's and initiative managers' journal line
     "feedback_guide", "feedback", "feedback_history", "feedback_triage",
     "progress",  # private work history
+    "decide_permission",  # advertised before assigning Pi permission requests
     "notify_when",  # new: callbacks instead of polling
 ]
 

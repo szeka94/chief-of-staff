@@ -30,7 +30,7 @@ class ShadowSendTests(Base):
         reply = manager.send(" shop ", " Details. ", " TASK ", "Ship   it")
         record = next((self.shop / "inbox").glob("*.md"))
         self.assertEqual(
-            reply, f"queued for t2 (initiative manager of shop, shop / im): receipt unconfirmed. Filed: {record}"
+            reply, f"queued for t2 (initiative manager of shop, shop / im). Filed: {record}"
         )
         self.assertEqual(im.dispatch.run_once(), 1)
         (entry,) = self.log.read()
@@ -67,7 +67,7 @@ class ShadowSendTests(Base):
     def test_worker_to_manager_logs_only_the_copy_that_was_sent(self):
         self.herdr.labels["t3"] = {"cos": "1", "cos.role": "agent", "cos.session": "s-3"}
         worker = self.hub(self.shop, "t3", agent=True)
-        sent = "queued for t1 (manager, 👑 manager / manager): receipt unconfirmed"
+        sent = "queued for t1 (manager, 👑 manager / manager)"
         self.assertEqual(worker.send("manager", "Question?"), sent)
         self.herdr.dead.add(self.tab_id("im"))
         self.assertEqual(
@@ -86,8 +86,7 @@ class ShadowSendTests(Base):
             self.herdr.blocked.add("t3")
             self.assertEqual(
                 manager.send("t3", "Next."),
-                f"queued for {target}: it is waiting on a dialog or the owner's draft; it is typed in as "
-                "soon as it can take it",
+                f"queued for {target}",
             )
         self.assertEqual(err.getvalue().count("could not append to the bus message log"), 2)
         self.assertEqual(len(self.herdr.sent), 1)

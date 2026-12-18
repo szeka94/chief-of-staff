@@ -85,8 +85,9 @@ work needs it. Answer with `decide_permission` (`request`, `verdict`, `note`, `s
 within this initiative's `im_may_grant`, using the smallest useful scope: `once` for the exact call,
 `task` until the worker's session ends, or `always` for this role. Never edit the policy by hand.
 If your own rules let you do it, use `done` and give the result. If it is not needed, use `deny`
-and say what to do instead. Otherwise use `escalate` to pass it to the manager. A request you
-cannot get to in time moves up itself. Never raise a separate Attention item for it.
+and say what to do instead. Otherwise use `escalate`. COS moves an unanswered request to the
+next eligible reviewer or the existing exact policy item in the owner's Attention list. That
+request remains in the same decision flow.
 
 ## Records
 A restart or a compaction must lose nothing: what you did, decided or learned goes in the journal

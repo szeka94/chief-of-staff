@@ -53,6 +53,9 @@ def settle(home: Path, root: Path, name: str, *, now: datetime) -> list[str]:
                 or policy.owner_only(denial)
             ):
                 continue
+            if not policy.same_request_session(root, denial):
+                policy.retire_request(home, root, request, denial, now)
+                continue
             context = policy.denial_context(denial)
             who = denial["agent"]
             result = policy.check(
@@ -64,9 +67,7 @@ def settle(home: Path, root: Path, name: str, *, now: datetime) -> list[str]:
                 _close_item(home, name, request["id"], who, now)
             request.update(state="grant", decided_by="policy", decided=now.timestamp(), note=_COVERED)
             policy.save_record(root, "requests", request)
-            text = f"{_COVERED} Run it again."
-            message = hub.message(hub.Agent("hub", "hub"), who, text, "permission", request["id"])
-            hub.Spool(root).put(who, message)
+            policy.reply_to_request(hub.Spool(root), denial, request["id"], f"{_COVERED} Run it again.")
             closed.append(request["id"])
     return closed
 

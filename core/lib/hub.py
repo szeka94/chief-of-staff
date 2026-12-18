@@ -31,13 +31,11 @@ outside every initiative, the manager. A message says how to answer only when it
 **Delivery.** Every message is a file in the spool (`$XDG_RUNTIME_DIR/cos-hub/mail/<id>/`), so it
 is never lost to a busy or blocked receiver:
 
-- a receiver whose hub listens on a channel (`cos.hub=channel`, its server's pid alive): its own
-  server pushes it in as a Claude Code channel message (`notifications/claude/channel`), which
-  wakes an idle session;
-- any other receiver: it is typed into its terminal (`hc send`: pasted, then Enter). Herdr waits
-  for the owner's unfinished draft and never types into a dialog; a blocked receiver gets it on a
-  later try. Every live hub server tries, each message is claimed by one (a rename), and a
-  receiver that has gone is reported back to the sender.
+- a receiver with a live channel gets a channel notification in its own session. Pi also confirms
+  the current native session before the channel can carry messages.
+- other receivers use Herdr's typed route. Pi and Codex must be idle or done. Herdr waits for
+  the owner's unfinished draft and refuses a dialog. Both routes use the same spool claim.
+  A deferred permission review can wait while later routine messages keep their order.
 
 The mailbox files (docs/GUIDE.md section 12) stay the record between the manager and an initiative
 manager; one written by hand is delivered too, once (the ledger in the spool). An initiative
@@ -68,7 +66,9 @@ from functools import partial
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
+import hub_spool
 from action_grants import hook_settings
+from herdr import AT_REST
 from message_import import configure_messages, legacy_envelope
 from message_log import ShadowLog, listener
 from message_queue import addresses
@@ -97,7 +97,10 @@ MANAGER, INITIATIVE_MANAGER, AGENT, TICKET_AGENT, OTHER = (
 SPECIALIST = "specialist"
 ROLE_NAMES = {SPECIALIST: "specialist", MANAGER: "manager", INITIATIVE_MANAGER: "initiative manager", AGENT: "agent",
               TICKET_AGENT: "ticket agent", OTHER: "agent outside the initiatives"}
-LABELS = ("cos", "cos.role", "cos.initiative", "cos.hub", "cos.pid", "cos.opened_by", "cos.session", "cos.reload.tools")
+PI_READY_LABEL = "cos.pi-ready"
+PERMISSION_REVIEW_LABEL = "cos.permission-review"
+LABELS = ("cos", "cos.role", "cos.initiative", "cos.hub", "cos.pid", "cos.opened_by", "cos.session",
+          "cos.reload.tools", PI_READY_LABEL, PERMISSION_REVIEW_LABEL)
 # Senders that aren't agents, so nobody answers them with send: the hub itself, and the owner's
 # answers from Attention (core/lib/attention.py).
 NO_REPLY = ("hub", "", "owner")
@@ -124,35 +127,30 @@ def claude_args(
     return ["--mcp-config=" + json.dumps(config, separators=(",", ":"), ensure_ascii=False), CHANNELS]
 
 
-def pid_alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
 # --- the agents -----------------------------------------------------------------------------------
 
 class Agent:
     def __init__(self, id: str, role: str, initiative: str = "", space: str = "", tab: str = "",
                  status: str = "", hub: str = "", pid: int = 0, opened_by: str = "",
                  space_id: str = "", tab_id: str = "", app: str = "", cwd: str = "",
-                 session: str = "") -> None:
+                 session: str = "", *, pi_ready: str = "", permission_review: str = "") -> None:
         self.id, self.role, self.initiative = id, role, initiative
         self.space, self.tab, self.status = space, tab, status
         self.hub, self.pid, self.opened_by = hub, pid, opened_by
         self.space_id, self.tab_id = space_id, tab_id      # names repeat across spaces; ids don't
         self.app, self.cwd, self.session = app, cwd, session
+        self.pi_ready, self.permission_review = pi_ready, permission_review
 
     @property
     def listens(self) -> bool:
         """Its own hub pushes messages into it."""
-        return self.hub == "channel" and pid_alive(self.pid)
+        return (self.hub == "channel" and pid_alive(self.pid) and
+                (self.app != "pi" or bool(self.session and self.pi_ready == f"{self.pid}:{self.session}")))
+
+    @property
+    def can_review_permissions(self) -> bool:
+        """This live hub listed the permission decision tool."""
+        return self.permission_review == f"{self.pid}:{self.role}" and pid_alive(self.pid)
 
     def describe(self) -> str:
         role = ROLE_NAMES.get(self.role, self.role)
@@ -383,15 +381,23 @@ def discover(herdr, home: Path, git: Callable[[Path], GitInfo] = git_info) -> Di
                                    term.get("status") or "", labels.get("cos.hub", ""), pid,
                                    labels.get("cos.opened_by", ""), space.get("id") or "", tab.get("id") or "",
                                    app=live.get("agent") or "", cwd=live.get("cwd") or "",
-                                   session=labels.get("cos.session") or ""))
+                                   session=labels.get("cos.session") or "",
+                                   **_capabilities(labels, role)))
     return Directory(found)
+
+
+def _capabilities(labels: dict[str, str], role: str) -> dict[str, str]:
+    if labels.get("cos") != "1" or labels.get("cos.role") != role:
+        return {}
+    return {"pi_ready": labels.get(PI_READY_LABEL, ""), "permission_review": labels.get(PERMISSION_REVIEW_LABEL, "")}
 
 
 def register(herdr, address: str, role: str, channel: bool, opened_by: str = "", initiative: str = "",
              session: str = "") -> None:
     herdr.label(address, {"cos": "1", "cos.role": role, "cos.initiative": initiative,
                           "cos.hub": "channel" if channel else "tools", "cos.pid": str(os.getpid()),
-                          "cos.opened_by": opened_by, "cos.session": session, "cos.reload.tools": ""})
+                          "cos.opened_by": opened_by, "cos.session": session, "cos.reload.tools": "",
+                          PI_READY_LABEL: "", PERMISSION_REVIEW_LABEL: ""})
 
 
 def unregister(herdr: Herdr, address: str, *, extra_labels: tuple[str, ...] = ()) -> None:
@@ -458,93 +464,15 @@ def default_spool(at: Place | None = None) -> Path:
     return instance.hub_dir(at)
 
 
-class Spool:
-    """Messages waiting for their receiver, one JSON file each, in the order they were sent."""
+class Spool(hub_spool.Spool):
+    """The runtime spool, using the local clock for legacy envelope names."""
 
     def __init__(self, root: Path) -> None:
-        self.root = root
-
-    def put(self, to: str, msg: dict, *, name: str = "") -> Path:
-        """Publish a message, optionally under its deterministic handoff name."""
-        box = self.root / "mail" / to
-        box.mkdir(parents=True, exist_ok=True)
-        name = name or f"{time.time_ns()}-{os.getpid()}.json"
-        tmp = box / f".tmp-{name}"
-        tmp.write_text(json.dumps(msg, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, box / name)
-        return box / name
-
-    def waiting(self, now: float) -> Dict[str, List[Path]]:
-        """Receiver → its messages that are due (a retried one waits until its mtime)."""
-        out: Dict[str, List[Path]] = {}
-        mail = self.root / "mail"
-        if not mail.is_dir():
-            return out
-        for box in sorted(mail.iterdir()):
-            if not box.is_dir():
-                continue
-            self.recover(box)
-            files = sorted(p for p in box.iterdir() if p.suffix == ".json" and not p.name.startswith("."))
-            try:
-                if files and files[0].stat().st_mtime <= now:
-                    out[box.name] = files
-            except FileNotFoundError:
-                continue  # Another dispatcher claimed the head. Preserve order until the next pass.
-        return out
-
-    def claim(self, path: Path) -> Optional[Path]:
-        """Take one message for delivery; None when another hub took it first."""
-        claimed = path.with_name(f".claim-{os.getpid()}-{path.name}")
-        try:
-            os.rename(path, claimed)
-        except FileNotFoundError:
-            return None
-        return claimed
-
-    def release(self, claimed: Path, retry_at: Optional[float] = None) -> None:
-        back = claimed.with_name(claimed.name.split("-", 2)[2])
-        os.rename(claimed, back)
-        if retry_at is not None:
-            os.utime(back, (retry_at, retry_at))
-
-    def recover(self, box: Path) -> None:
-        """Claims of a hub that died while delivering go back in the queue."""
-        for p in box.glob(".claim-*"):
-            try:
-                pid = int(p.name.split("-")[1])
-            except (IndexError, ValueError):
-                continue
-            if not pid_alive(pid):
-                try:
-                    self.release(p)
-                except FileNotFoundError:
-                    pass
-
-    def mark(self, key: str) -> bool:
-        """Note `key` as handled; False when it already was (by any hub)."""
-        seen = self.root / "seen"
-        seen.mkdir(parents=True, exist_ok=True)
-        try:
-            fd = os.open(seen / instance.ledger_name(key), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
-            return False
-        os.close(fd)
-        return True
-
-    def baseline(self, home: Path) -> None:
-        """On a spool's first sight of a manager home, its mailbox entries count as handled already."""
-        if self.mark(f"baseline:{home}"):
-            for path in mailbox_entries(home):
-                self.mark(str(path))
+        super().__init__(root, clock=time.time_ns)
 
 
-def mailbox_entries(home: Path) -> List[Path]:
-    out = []
-    for folder in instance.initiative_managers(home).values():
-        for box in (folder / "inbox", folder / "outbox"):
-            if box.is_dir():
-                out += sorted(p for p in box.iterdir() if p.suffix == ".md" and not p.name.startswith("."))
-    return out
+pid_alive = hub_spool.pid_alive
+mailbox_entries = hub_spool.mailbox_entries
 
 
 # --- messages ---------------------------------------------------------------------------------------
@@ -583,7 +511,7 @@ class Dispatcher:
         self.shadow = ShadowLog(home, now)
         self.message_mode = instance.message_mode(home)
         self.queue = configure_messages(home, spool, now, mode=self.message_mode)
-        self.before_typed_review: Optional[Callable[[], bool]] = None
+        self.pi_receiver: Callable[[Agent], bool] | None = None
 
     def run_once(self) -> int:
         """One pass: new mailbox entries, this session's channel, everything typed. Returns how many
@@ -596,11 +524,25 @@ class Dispatcher:
             self.queue.handoff(live, self.spool)
         done = 0
         waiting = self.spool.waiting(self.now())
-        if self.push and self.me in waiting:
-            done += self.push_mine(waiting.pop(self.me))
-        if waiting:
-            done += self.type_out(waiting, directory or discover(self.herdr, self.home))
-        return done
+        if not waiting:
+            return done
+        try:
+            directory = directory or discover(self.herdr, self.home)
+        except (HerdrError, OSError):
+            if self.push and self.pi_receiver is None and self.me in waiting:
+                return self._push_mine(waiting[self.me], None)
+            raise
+        if self.push and self.me in waiting and (self.pi_receiver is None or self._pi_ready(directory.get(self.me))):
+            done += self._push_mine(waiting.pop(self.me), directory)
+        return done + self.type_out(waiting, directory)
+
+    def listens(self, agent: Agent | None) -> bool:
+        """Whether the receiver's channel is available to dispatch."""
+        return (agent is not None and agent.listens and
+                (agent.app != "pi" or agent.session == read_session(self.spool.root, agent.id)))
+
+    def _pi_ready(self, agent: Agent | None) -> bool:
+        return bool(agent and self.pi_receiver and self.pi_receiver(agent) and self.listens(agent))
 
     def can_answer(self, receiver: str, msg: dict, directory: Optional[Directory]) -> bool:
         """Whether the receiver may message the sender back: only then does the message say how."""
@@ -609,91 +551,140 @@ class Dispatcher:
         to, sender = directory.get(receiver), directory.get(msg["from"])
         return to is None or sender is None or not may_message(to, sender)
 
-    def push_mine(self, files: List[Path]) -> int:
-        push = typing.cast("Callable[[str, dict[str, str]], None]", self.push)
-        try:
-            directory: Optional[Directory] = discover(self.herdr, self.home)
-        except (HerdrError, OSError):
-            directory = None
+    def _push_mine(self, files: list[Path], directory: Directory | None) -> int:
+        return self._deliver_box(self.me, files, directory, typed=False)
+
+    def type_out(self, waiting: dict[str, list[Path]], directory: Directory) -> int:
+        """Try typed delivery for the selected recipients."""
+        return sum(self._deliver_box(to, files, directory, typed=True) for to, files in waiting.items())
+
+    def _deliver_box(self, to: str, files: list[Path], directory: Directory | None, *, typed: bool) -> int:
+        agent = directory.get(to) if directory is not None else None
+        if typed and self.listens(agent):
+            return 0
+        box = files[0].parent
+        with self.spool.delivery(box) as acquired:
+            if not acquired:
+                return 0
+            return self._deliver_files(to, files, directory, agent, typed=typed)
+
+    def _deliver_files(
+        self, to: str, files: list[Path], directory: Directory | None, agent: Agent | None, *, typed: bool,
+    ) -> int:
         n = 0
-        for path in files:
-            pending = self._claim_message(path)
-            if pending is None:
-                continue
-            claimed, msg = pending
-            meta = {"sender": msg["from"], "kind": msg["kind"]}
-            if msg.get("file"):
-                meta["file"] = msg["file"]
-            if self.queue is not None and "queue_id" in msg:
-                meta["message_id"] = msg["queue_id"]
-            content = render(msg, typed=False, receiver_has_hub=True,
-                             can_answer=self.can_answer(self.me, msg, directory))
-            sent = self._transmit(msg, directory, claimed, partial(push, content, meta))
+        allowed = set(files)
+        for path in self.spool.files(files[0].parent):
+            if path not in allowed:
+                break  # This pass did not see the older message.
+            claimed = self.spool.claim(path)
+            if claimed is None:
+                break
+            try:
+                msg = json.loads(claimed.read_text(encoding="utf-8"))
+                sent: bool | None
+                if self.message_mode == "log" and legacy_envelope(self.home, msg):
+                    sent = False
+                else:
+                    sent = self._send_claim(to, msg, directory, agent, claimed, typed=typed)
+            except Exception:
+                self.spool.release(claimed)
+                raise
             if sent is None:
                 self.spool.release(claimed)
+                if msg.get("permission_review") or msg.get("permission_session"):
+                    continue
                 break
             claimed.unlink()
+            if sent and agent is not None and agent.app in ("pi", "codex"):
+                route = "typed" if typed else "channel"
+                sys.stderr.write(f"cos-mcp: {route} delivered {msg.get('queue_id', path.stem)} to {to}\n")
             n += sent
         return n
 
-    def _claim_message(self, path: Path) -> tuple[Path, dict[str, str]] | None:
-        claimed = self.spool.claim(path)
-        if claimed is None:
-            return None
-        msg = json.loads(claimed.read_text(encoding="utf-8"))
-        if self.message_mode == "log" and legacy_envelope(self.home, msg):
-            claimed.unlink()
-            return None
-        return claimed, msg
-
-    def type_out(self, waiting: Dict[str, List[Path]], directory: Directory) -> int:
-        n = 0
-        for to, files in waiting.items():
-            agent = directory.get(to)
-            if agent is not None and agent.listens and to != self.me:
-                continue                        # its own hub pushes these
-            for path in files:
-                pending = self._claim_message(path)
-                if pending is None:
-                    continue
-                claimed, msg = pending
-                if agent is None:
-                    if self.queue is not None and "queue_listener" in msg:
-                        claimed.unlink()
-                        continue
-                    self.bounce(msg, "its agent has ended", recipient=directory.get(msg["from"]))
-                    claimed.unlink()
-                    continue
-                if (msg.get("permission_review") and agent.hub == "tools" and pid_alive(agent.pid) and
-                        (to != self.me or not self.before_typed_review or not self.before_typed_review())):
-                    # Let the reviewer's hub announce the change before waking it.
-                    self.spool.release(claimed)
-                    break
-                try:
-                    content = render(msg, typed=True, receiver_has_hub=bool(agent.hub),
-                                     can_answer=self.can_answer(to, msg, directory))
-                    sent = self._transmit(msg, directory, claimed, partial(self.herdr.send, to, content))
-                except HerdrError:              # blocked on a dialog, or busy with the owner's draft
-                    self.spool.release(claimed, retry_at=self.now() + RETRY)
-                    break                       # keep the order: the rest waits behind it
-                if sent is None:
-                    self.spool.release(claimed)
-                    break
-                claimed.unlink()
-                n += sent
-        return n
-
-    def _transmit(self, msg: dict, directory: Directory | None, claimed: Path, send: Callable[[], None]) -> bool | None:
-        if self.queue is not None and "queue_listener" in msg:
-            if directory is None:
+    def _send_claim(
+        self, to: str, msg: dict, directory: Directory | None, agent: Agent | None, claimed: Path, *, typed: bool,
+    ) -> bool | None:
+        if typed and agent is None:
+            if not msg.get("permission_review") and not (self.queue is not None and "queue_listener" in msg):
+                self.bounce(msg, "its agent has ended", recipient=directory.get(msg["from"]) if directory else None)
+            return False
+        if expected := msg.get("permission_session"):
+            native = read_session(self.spool.root, to)
+            if native and native != expected:
+                return False
+            if not native or (agent and (agent.app != "pi" or agent.session not in ("", native))):
                 return None
-            try:
-                return self.queue.transmit(msg, listener(directory.get(msg["to"])), self.spool, send)
-            except Exception as exc:
-                if not isinstance(exc, HerdrError):
-                    self.spool.release(claimed)
+        if msg.get("permission_review"):
+            return self._send_review(to, msg, directory, agent, claimed, typed=typed)
+        return self._send_ready(to, msg, directory, agent, claimed, typed=typed)
+
+    def _send_review(
+        self, to: str, msg: dict, directory: Directory | None, agent: Agent | None, claimed: Path, *, typed: bool,
+    ) -> bool | None:
+        reviewer_role = self.spool.current_review(to, msg)
+        if reviewer_role == "":
+            return False
+        if agent is None or agent.role != reviewer_role or not agent.can_review_permissions:
+            return None
+        if typed and agent.app == "pi":
+            return None
+        return self._send_ready(to, msg, directory, agent, claimed, typed=typed)
+
+    def _pi_ready_now(self, agent: Agent) -> bool:
+        labels = self.herdr.labels_of(agent.id)
+        native = read_session(self.spool.root, agent.id)
+        return bool(native and labels.get("cos") == "1" and labels.get("cos.hub") == "channel"
+                    and labels.get("cos.pid") == str(agent.pid) and labels.get("cos.session") == native
+                    and labels.get(PI_READY_LABEL) == f"{agent.pid}:{native}" and pid_alive(agent.pid))
+
+    def _typed_sender(self, agent: Agent, msg: dict, directory: Directory | None) -> Callable[[], None] | None:
+        idle_only = agent.app in ("pi", "codex")
+        if idle_only and agent.status not in AT_REST:
+            return None
+        content = render(msg, typed=True, receiver_has_hub=bool(agent.hub),
+                         can_answer=self.can_answer(agent.id, msg, directory))
+        if idle_only:
+            return partial(self.herdr.send, agent.id, content, idle_only=True)
+        return partial(self.herdr.send, agent.id, content)
+
+    def _sender(
+        self, to: str, msg: dict, directory: Directory | None, agent: Agent | None, *, typed: bool,
+    ) -> Callable[[], None] | None:
+        if typed and agent is not None:
+            if agent.app == "pi" and self._pi_ready_now(agent):
+                return None
+            return self._typed_sender(agent, msg, directory)
+        if self.pi_receiver and not (self._pi_ready(agent) and agent and self._pi_ready_now(agent)):
+            return None
+        meta = {"sender": msg["from"], "kind": msg["kind"]}
+        if msg.get("file"):
+            meta["file"] = msg["file"]
+        if self.queue is not None and "queue_id" in msg:
+            meta["message_id"] = msg["queue_id"]
+        content = render(msg, typed=False, receiver_has_hub=True,
+                         can_answer=self.can_answer(to, msg, directory))
+        return partial(typing.cast("Callable[[str, dict[str, str]], None]", self.push), content, meta)
+
+    def _send_ready(
+        self, to: str, msg: dict, directory: Directory | None, agent: Agent | None, claimed: Path, *, typed: bool,
+    ) -> bool | None:
+        if claimed.stat().st_mtime > self.now():
+            return None
+        send = self._sender(to, msg, directory, agent, typed=typed)
+        if send is None:
+            return None
+        try:
+            if self.queue is not None and "queue_listener" in msg:
+                if directory is None:
+                    return None
+                return self.queue.transmit(msg, listener(directory.get(to)), self.spool, send)
+            send()
+        except HerdrError:
+            if not typed:
                 raise
-        send()
+            retry_at = self.now() + RETRY
+            os.utime(claimed, (retry_at, retry_at))
+            return None
         self.delivered(msg)
         return True
 

@@ -51,13 +51,14 @@ export default function (pi: ExtensionAPI) {
   pi.on("session_start", async (_event, ctx) => {
     stopListening?.();
     stopListening = undefined;
+    const nativeSession = ctx.sessionManager.getSessionId();
     const { COS_HUB_DIR, XDG_RUNTIME_DIR, XDG_STATE_HOME, HC_TERMINAL_ID } = process.env;
     if (HC_TERMINAL_ID && /^[A-Za-z0-9_-]+$/.test(HC_TERMINAL_ID)) {
       // Same location as instance.hub_dir().
       try {
         if (COS_HUB_DIR && !isAbsolute(COS_HUB_DIR)) throw new Error("COS_HUB_DIR must be an absolute path");
         const root = COS_HUB_DIR || join(XDG_RUNTIME_DIR || XDG_STATE_HOME || join(homedir(), ".local", "state"), "cos-hub");
-        saveSession(root, HC_TERMINAL_ID, ctx.sessionManager.getSessionId());
+        saveSession(root, HC_TERMINAL_ID, nativeSession);
       } catch (error) {
         console.error(`cos-bridge: writing the session id: ${error}`);
       }
@@ -96,7 +97,7 @@ export default function (pi: ExtensionAPI) {
           pi.sendMessage({ customType: "cos-channel", content: channelText(content, meta), display: true }, FOLLOW_UP);
         });
         // MCP initialization has already happened; only now can the hub start pushing.
-        if (process.env.CLAUDE_CODE_SESSION_ID === undefined) await session.request(READY, {});
+        if (process.env.CLAUDE_CODE_SESSION_ID === undefined) await session.request(READY, { session: nativeSession });
         reported = false;
         void watch.closed.then(reconnect);
       } catch (error) {

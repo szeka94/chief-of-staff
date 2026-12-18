@@ -43,6 +43,14 @@ class Permissions(Base):
         self.manager.register()
         self.im.register()
         self.agent = self.pi_hub("t3", SESSION)
+        for reviewer in (self.manager, self.im):
+            self.advertise_tools(reviewer)
+
+    def advertise_tools(self, reviewer):
+        server = cos_mcp.Server(reviewer, out=io.StringIO())
+        reply = server.handle({"method": "tools/list", "id": 1})
+        server.write(reply)
+        return {tool["name"] for tool in reply["result"]["tools"]}
 
     def pi_hub(self, terminal, session):
         path = self.spool.root / "sessions" / terminal
@@ -99,139 +107,108 @@ class Permissions(Base):
             for reviewer in (self.manager, self.im):
                 server = cos_mcp.Server(reviewer, out=io.StringIO())
                 reply = server.handle({"method": "tools/list", "id": 1})
-                self.assertNotIn("decide_permission", {t["name"] for t in reply["result"]["tools"]})
+                self.assertIn("decide_permission", {t["name"] for t in reply["result"]["tools"]})
             validate.assert_not_called()
 
-    def test_claude_lists_the_review_tool_for_a_waiting_pi_request(self):
-        def names(reviewer):
-            server = cos_mcp.Server(reviewer, out=io.StringIO())
-            reply = server.handle({"method": "tools/list", "id": 1})
-            return {tool["name"] for tool in reply["result"]["tools"]}
-
-        # A pi launch override can send a request even with Claude Code settings.
-        self.request()
-        self.assertIn("decide_permission", names(self.im))
-        self.assertNotIn("decide_permission", names(self.manager))
-
-    def test_a_claude_reviewer_is_told_when_the_review_tool_becomes_available(self):
-        for channel in (True, False):
-            with self.subTest(channel=channel):
-                reviewer = self.hub(self.shop, "t2", channel=channel)
-                reviewer.register()
-                out = io.StringIO()
-                server = cos_mcp.Server(reviewer, out=out)
-                init = server.handle({"method": "initialize", "id": 1})
-                first = server.handle({"method": "tools/list", "id": 2})
-                self.assertNotIn("decide_permission", {t["name"] for t in first["result"]["tools"]})
-
-                request = self.request()
-                stop = mock.Mock()
-                stop.wait.side_effect = [False, True]
-                server.watch(stop)
-                messages = [json.loads(line) for line in out.getvalue().splitlines()]
-                methods = [msg["method"] for msg in messages]
-                expected = ["notifications/tools/list_changed"]
-                if channel:
-                    expected.append("notifications/claude/channel")
-                self.assertEqual(methods, expected)
-                self.assertTrue(init["result"]["capabilities"]["tools"]["listChanged"])
-                if channel:
-                    self.assertIn(request, messages[1]["params"]["content"])
-                else:
-                    self.assertIn(request, self.herdr.sent[-1][1])
-
-                refreshed = server.handle({"method": "tools/list", "id": 3})
-                self.assertIn("decide_permission", {t["name"] for t in refreshed["result"]["tools"]})
-                server.write(refreshed)
-                reply = server.handle({"method": "tools/call", "id": 4, "params": {
-                    "name": "decide_permission", "arguments": {"request": request, "verdict": "deny",
-                                                               "note": "Use the record.", "scope": "always"}}})
-                self.assertFalse(reply["result"]["isError"], reply)
-                later = server.handle({"method": "tools/list", "id": 5})
-                self.assertIn("decide_permission", {t["name"] for t in later["result"]["tools"]})
-
-    def test_typed_manager_to_pi_and_back_across_ready_and_held_input(self):
-        reviewer = self.hub(self.shop, "t2", channel=False)
-        reviewer.register()
-        out = io.StringIO()
-        server = cos_mcp.Server(self.agent, out=out)
-
-        def tick():
-            server.watch(mock.Mock(**{"wait.side_effect": [False, True]}))
-
-        self.assertIn("receipt unconfirmed", reviewer.send("t3", "Check the build"))
-        tick()
-        self.assertNotIn("Check the build", out.getvalue())
-        server.handle({"method": "claude/channel/ready", "id": 2})
-        tick()
-        tick()
-        self.assertEqual(out.getvalue().count("Check the build"), 1)
-        self.herdr.held.add("t2")
-        self.assertIn("queued", self.agent.send("t2", "The build passed"))
-        self.assertEqual(self.herdr.sent, [])
-        self.herdr.held.clear()
-        self.t[0] += hub.RETRY + 1
-        reviewer.dispatch.run_once()
-        tick()
-        self.assertEqual([to for to, _ in self.herdr.sent], ["t2"])
-        self.assertIn("The build passed", self.herdr.sent[0][1])
-
-    def test_unregistered_reviewer_is_skipped(self):
-        self.herdr.labels.pop("t2")
-        self.request(reviewer="t1")
-        self.assertIn("decide_permission", self.last_message("t1"))
-
-    def test_codex_manager_can_answer_from_its_initial_cached_catalog(self):
-        reviewer = self.hub(self.shop, "t2", channel=False)
-        reviewer.register()
-        server = cos_mcp.Server(reviewer, out=io.StringIO())
-        server.handle({"method": "initialize", "id": 1, "params": {"clientInfo": {"name": "codex-mcp-client"}}})
-        first = server.handle({"method": "tools/list", "id": 2})
-        self.assertIn("decide_permission", {t["name"] for t in first["result"]["tools"]})
-        request = self.request()
-        server.watch(mock.Mock(**{"wait.side_effect": [False, True]}))
-        self.assertIn(request, self.herdr.sent[-1][1])
-        reply = server.handle({"method": "tools/call", "id": 3, "params": {
-            "name": "decide_permission", "arguments": {"request": request, "verdict": "deny",
-                                                       "note": "Use the record.", "scope": "once"}}})
-        self.assertFalse(reply["result"]["isError"], reply)
-
-    def test_typed_review_and_question_wake_a_reviewer_with_a_cached_tool_list(self):
-        config = self.shop / "initiative.toml"
-        config.write_text('harness = "pi"\nmodel = "acme/shop"\n' + config.read_text(encoding="utf-8").replace(
-            'tab = "im"', 'tab = "im", harness = "claude"'), encoding="utf-8")
+    def test_the_tool_is_listed_from_startup_and_only_a_flushed_list_marks_capability(self):
         reviewer = self.hub(self.shop, "t2", channel=False)
         reviewer.register()
         out = io.StringIO()
         server = cos_mcp.Server(reviewer, out=out)
-        server.handle({"method": "initialize", "id": 1})
-        first = server.handle({"method": "tools/list", "id": 2})
-        self.assertNotIn("decide_permission", {t["name"] for t in first["result"]["tools"]})
+        reply = server.handle({"method": "tools/list", "id": 1})
+        self.assertIn("decide_permission", {tool["name"] for tool in reply["result"]["tools"]})
+        key = "cos.permission-review"
+        self.assertFalse(self.herdr.labeled()["t2"].get(key))
+        with mock.patch.object(out, "flush", side_effect=OSError("test stream closed")), self.assertRaises(OSError):
+            server.write(reply)
+        self.assertFalse(self.herdr.labeled()["t2"].get(key))
+        server.write(reply)
+        self.assertEqual(self.herdr.labeled()["t2"][key], f"{reviewer.pid}:{reviewer.role}")
         request = self.request()
-        self.agent.send("t2", "Where is the shop result?", kind="question")
-        self.agent.dispatch.run_once()
-        self.assertEqual(self.herdr.sent, [])
+        self.assertIn(request, self.last_message("t2"))
 
-        send = self.herdr.send
-
-        def typed_send(to, text):
-            self.assertIn("notifications/tools/list_changed", out.getvalue())
-            send(to, text)
-
-        # The client does not refresh its cached tool list until it is woken.
-        stop = mock.Mock()
-        stop.wait.side_effect = [False, False, True]
-        with mock.patch.object(self.herdr, "send", side_effect=typed_send):
-            server.watch(stop)
-        self.assertIn("notifications/tools/list_changed", out.getvalue())
-        self.assertEqual([to for to, _ in self.herdr.sent], ["t2", "t2"])
-        self.assertIn(request, self.herdr.sent[0][1])
-        self.assertIn("refresh the cos tools", self.herdr.sent[0][1])
-        self.assertIn("Where is the shop result?", self.herdr.sent[1][1])
+    def test_live_reviewers_without_matching_evidence_are_skipped(self):
+        for reviewer in (self.im, self.manager):
+            self.herdr.label(reviewer.me, {"cos.hub": "tools", "cos.permission-review": ""})
+        self.herdr.label("t2", {"cos.permission-review": f"{self.im.pid + 1}:{self.im.role}"})
+        self.herdr.label("t1", {"cos.permission-review": f"{self.manager.pid}:{self.im.role}"})
+        request = self.request(reviewer="the owner")
+        self.assertEqual(self.owner_item()[0]["policy_request"]["id"], request)
+        self.assertEqual(self.queued("t1"), [])
         self.assertEqual(self.queued("t2"), [])
 
-        refreshed = server.handle({"method": "tools/list", "id": 3})
-        self.assertIn("decide_permission", {t["name"] for t in refreshed["result"]["tools"]})
+    def test_a_stranded_review_is_routed_to_an_available_reviewer_then_the_owner(self):
+        request = self.request()
+        original = policy.record(self.spool.root, "requests", request)
+        self.herdr.label("t2", {"cos.permission-review": ""})
+        self.agent.permission_pass()
+        self.assertIn(request, self.last_message("t1"))
+        self.herdr.label("t1", {"cos.permission-review": ""})
+        self.agent.permission_pass()
+        self.assertEqual(self.owner_item()[0]["policy_request"]["id"], request)
+        current = policy.record(self.spool.root, "requests", request)
+        self.assertEqual((current["identity"], current["denial"]), (original["identity"], original["denial"]))
+        self.assertEqual(current["reviewer_role"], attention.OWNER)
+
+    def test_a_closed_requester_retires_a_request_before_it_can_be_rerouted(self):
+        request = self.request()
+        self.herdr.dead.add(self.tab_id("review"))
+        self.herdr.label("t2", {"cos.permission-review": ""})
+        self.agent.permission_pass()
+        self.assertEqual(policy.record(self.spool.root, "requests", request)["state"], "expired")
+        self.assertEqual(self.queued("t1"), [])
+        self.assertEqual(self.queued("t3"), [])
+        self.assertEqual(attention.items(attention.queue_dir(self.home)), [])
+
+    def test_an_owner_allow_after_the_requester_switches_sessions_expires_the_request(self):
+        self.herdr.dead.update((self.tab_id("im"), self.tab_id("manager")))
+        request = self.request(reviewer="the owner")
+        self.pi_hub("t3", NEXT)
+        self.assertIn("expired", self.panel())
+        self.assertEqual(policy.record(self.spool.root, "requests", request)["state"], "expired")
+        self.assertEqual(attention.items(attention.queue_dir(self.home)), [])
+        self.assertEqual(self.queued("t3"), [])
+        self.assertEqual(self.check_at(), "deny")
+        self.assertEqual(self.check_at(session=NEXT), "deny")
+
+    def test_a_standing_grant_cannot_be_issued_after_the_requester_switches_sessions(self):
+        self.ceiling("Bash(printf *)")
+        request = self.request()
+        self.pi_hub("t3", NEXT)
+        self.assertIn("expired", self.decide(self.im, request, scope="always"))
+        self.assertEqual(self.queued("t3"), [])
+        self.assertEqual(self.check_at(session=NEXT), "deny")
+
+    def deny_as_owner(self, calls):
+        for reviewer in (self.im, self.manager):
+            self.herdr.label(reviewer.me, {"cos.hub": "tools", "cos.permission-review": ""})
+        requests = [self.request(self.check(call)["denial"], scope="once", reviewer="the owner") for call in calls]
+        self.assertEqual(len(set(requests)), len(calls))
+        queue = attention.queue_dir(self.home)
+        for request, call in zip(requests, calls):
+            item = next(item for item in attention.items(queue) if item["policy_request"]["id"] == request)
+            self.panel(choice="Not yet", item=item["id"])
+            row = policy.record(self.spool.root, "requests", request)
+            self.assertEqual(row["state"], "deny")
+            blocked = policy.record(self.spool.root, "denials", row["denial"])
+            self.assertEqual(blocked["call"], call)
+            self.assertEqual(self.check_at(call), "deny")
+        self.assertEqual(attention.items(queue), [])
+        outcomes = [json.loads(path.read_text(encoding="utf-8")) for path in self.queued("t3")]
+        self.assertCountEqual([msg["title"] for msg in outcomes], requests)
+        self.assertTrue(all(msg["permission_session"] == SESSION and
+                            msg["body"] == "No: the owner did not allow this call." for msg in outcomes))
+
+    def test_owner_denial_does_not_authorize_an_exact_retry(self):
+        self.deny_as_owner([CALL])
+
+    def test_four_denials_stay_separate_and_none_authorize_a_retry(self):
+        self.deny_as_owner([
+            {"tool": "read", "input": {"path": "notes/shop.md", "offset": 1, "limit": 200}},
+            {"tool": "read", "input": {"path": "notes/shop.md", "offset": 1, "limit": 180}},
+            CALL,
+            {"tool": "bash", "input": {"command": "printf catalog"}},
+        ])
 
     def test_denial_record_and_the_review_message_include_the_exact_call(self):
         result = self.check()
@@ -486,9 +463,10 @@ class Permissions(Base):
                 self.term(spaces[tab], tab, terminal=new)
                 reviewer = self.hub(home, new)
                 reviewer.register()
+                self.advertise_tools(reviewer)
                 self.agent.permission_pass()
                 self.assertIn(request, self.last_message(new))
-                self.assertTrue(reviewer.reviews_pi_permissions())
+                self.assertTrue(reviewer.directory().get(new).can_review_permissions)
                 self.assertNotIn("gone_since", policy.record(self.spool.root, "requests", request))
         self.assertEqual(attention.items(attention.queue_dir(self.home)), [])
         self.decide(reviewer, request)
@@ -653,13 +631,14 @@ class Permissions(Base):
         self.assertEqual(self.owner_item()[0]["policy_request"]["id"], request)
         self.assertEqual(self.check_at(), "deny")
 
-    def panel(self, click=True):
+    def panel(self, click=True, *, choice="Allow once", item=None):
         path = self.user / attention.TOKEN
         if not path.exists():
             attention.make_token(path)
-        item, _ = self.owner_item()
+        if item is None:
+            item = self.owner_item()[0]["id"]
         now = dt.datetime.fromtimestamp(self.t[0]).astimezone()
-        return attention.respond(self.home, attention.queue_dir(self.home), item["id"], {"choice": "Allow once"},
+        return attention.respond(self.home, attention.queue_dir(self.home), item, {"choice": choice},
                                  False, "panel", self.herdr, self.spool, now=now,
                                  panel_token=attention.read_token(path) if click else "", panel_token_path=path)
 
