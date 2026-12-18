@@ -28,6 +28,7 @@ from .bus_tools import PromptBusyError, bus_instructions, bus_listener, bus_sett
 from .initiatives import Initiatives
 from .messages import Messages
 from .pi_permissions import PiPermissions
+from .codex_models import advance_pending
 from .relay import PERMISSION_REQUEST, Relay
 
 
@@ -291,6 +292,7 @@ class Server:
             try:
                 with self.hub.lock:
                     self._dispatch_messages()
+                    advance_pending(self.hub)
             except Exception as exc:  # one bad message must not end the delivery
                 print(f"cos-mcp: delivering: {exc}", file=sys.stderr)
             if self.hub.channel or self.hub.me:     # a dialog nothing relays: on the channel or not

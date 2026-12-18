@@ -50,9 +50,11 @@ class ClosedError(EOFError):
 class Socket:
     """One WebSocket connection: `send` from any thread, `recv` from one."""
 
-    def __init__(self, host: str, path: str, headers: dict[str, str], opener: Opener = tls) -> None:
+    def __init__(self, host: str, path: str, headers: dict[str, str], opener: Opener = tls, *,
+                 max_message: int | None = None) -> None:
         self._s = opener(host, CONNECT_TIMEOUT)
         self._lock = threading.Lock()
+        self._max_message = max_message
         nonce = base64.b64encode(os.urandom(16)).decode()
         lines = [f"GET {path} HTTP/1.1", f"Host: {host}", "Upgrade: websocket", "Connection: Upgrade"]
         lines += [f"Sec-WebSocket-Key: {nonce}", "Sec-WebSocket-Version: 13"]
@@ -68,6 +70,10 @@ class Socket:
         parts = status.split(" ")
         self.status = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
         self._s.settimeout(None)
+
+    def settimeout(self, seconds: float) -> None:
+        """Bound subsequent reads and writes on this connection."""
+        self._s.settimeout(seconds)
 
     def send(self, data: str | bytes, opcode: int = TEXT) -> None:
         """One frame, masked as a client's must be."""
@@ -103,6 +109,8 @@ class Socket:
                 n = int.from_bytes(self._exact(2), "big")
             elif n == _MEDIUM:
                 n = int.from_bytes(self._exact(8), "big")
+            if self._max_message is not None and n + len(parts) > self._max_message:
+                raise ClosedError("the message exceeds the configured limit")
             data = self._exact(n)
             if opcode == PING:
                 self.send(data, PONG)

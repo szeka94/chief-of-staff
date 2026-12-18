@@ -535,3 +535,19 @@ the manager's own repository, say) would otherwise claim every worktree of that 
 2. **A hub in a session that ignores channels** (an org without `channelsEnabled`) still says it
    listens, and its messages are pushed into nothing. Accepted: it is the owner's own setup; the
    alternative is to type into every session and give up the channel.
+
+
+### Changing a registered Codex manager’s model
+
+The portfolio manager can call `set_codex_model` with an initiative, an exact
+model ID and an explicit reasoning effort. This requires an existing Codex
+app-server connection for the target. In the private installation, set the
+initiative’s entry in `[codex_control]` to the absolute path of its private
+Unix socket. COS checks the registered target and Codex’s model catalog, waits
+for the thread to be idle and reads back the effective settings. The change
+applies to subsequent turns in the same conversation.
+
+Call the tool with the initiative alone to check the latest request. A
+pending request lives in the current portfolio MCP process and expires if
+that process exits. An unconfirmed result requires inspecting Codex before
+retrying. A standalone Codex TUI can use its native `/model` command directly.

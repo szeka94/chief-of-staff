@@ -9,6 +9,7 @@ import re
 import sys
 import threading
 import time
+import typing
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from functools import lru_cache
@@ -28,6 +29,9 @@ from hub import AGENT, INITIATIVE_MANAGER, MANAGER, Agent, Directory
 
 from . import catalog, specialist_role
 from .catalog import ToolSpec
+
+if typing.TYPE_CHECKING:
+    from .codex_models import Change
 
 CODE = paths.ROOT
 COS_PATH = CODE / "core" / "bin" / "cos.py"
@@ -87,6 +91,7 @@ class HubBase:
                  *, Herdr: Callable[[place.Place], Herdr] = Herdr) -> None:
         self.inst = instance.load(home)
         self.manager_home = home if self.inst.kind == "manager" else self.inst.parent
+        self.codex_model_changes: dict[str, Change] = {}
         self.place = place.current(self.manager_home)
         self.herdr = herdr if herdr is not None else Herdr(self.place)
         env = os.environ

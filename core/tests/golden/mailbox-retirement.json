@@ -22,6 +22,7 @@
    "start",
    "stop",
    "restart",
+   "set_codex_model",
    "open_agent",
    "read_agent",
    "close_agent",

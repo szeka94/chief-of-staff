@@ -613,6 +613,28 @@
        }
       },
       {
+       "name": "set_codex_model",
+       "description": "Portfolio manager only. Update the exact registered Codex initiative manager at an idle turn boundary through its configured app-server. No restart. Omit model and effort to check the latest request.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "initiative": {
+          "type": "string"
+         },
+         "model": {
+          "type": "string"
+         },
+         "effort": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "initiative"
+        ],
+        "additionalProperties": false
+       }
+      },
+      {
        "name": "check",
        "description": "Validate initiative.toml after you edit it (cos check).",
        "inputSchema": {
@@ -1479,6 +1501,28 @@
          }
         },
         "required": [],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "set_codex_model",
+       "description": "Portfolio manager only. Update the exact registered Codex initiative manager at an idle turn boundary through its configured app-server. No restart. Omit model and effort to check the latest request.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "initiative": {
+          "type": "string"
+         },
+         "model": {
+          "type": "string"
+         },
+         "effort": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "initiative"
+        ],
         "additionalProperties": false
        }
       },

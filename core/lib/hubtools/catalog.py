@@ -32,6 +32,7 @@ ORDER = (
     "stop",
     "ready_to_stop",
     "restart",
+    "set_codex_model",
     "check",
     "open_agent",
     "read_agent",

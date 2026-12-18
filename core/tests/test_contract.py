@@ -29,6 +29,7 @@ CHANGED: list[str] = [
     "progress",  # private work history
     "decide_permission",  # advertised before assigning Pi permission requests
     "notify_when",  # new: callbacks instead of polling
+    "set_codex_model",
 ]
 
 
