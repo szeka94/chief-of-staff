@@ -38,6 +38,7 @@ function adopt(result, where) {
 function asyncCx() {
   const cx = {
     notify() {},
+    focus_handle: () => ({}),
     spawn(body) { adopt(body(cx), "task"); return task; },
     timer: {
       after(ms, f) {
@@ -361,6 +362,7 @@ const SCENARIOS = {
     const chat = { space: "s1", tab: "chat", pane: "p1" };
     const terminal = { space: "s1", tab: "terminal", pane: "p2" };
     world.spaces = [{ id: "s1", tabs: [{ id: "chat", name: "Chat · worker" }] }];
+    world.panes = [{ pane: "p1", tab: "chat", mod: "chat", focused: true }];
     let focus = 0;
     v.input.focus = () => { focus++; };
     world.focused = chat;
@@ -380,6 +382,25 @@ const SCENARIOS = {
     draw(v);
     await tick();
     world.mid = { initial, whileAway, returned, insideChat: focus };
+  },
+  "type-to-composer"(v) {
+    type(v, "two words");
+    v.input.set_selected_range({ start: 4, end: 9 });
+    let focus = 0, handled = 0;
+    v.input.focus = () => { focus++; v.input.handlers.focus(); };
+    const handler = find(draw(v), "chat").on.on_key_down;
+    const key = (key_char, modifiers = {}) => handler({ key_char, modifiers }, {
+      stop_propagation: () => { handled++; },
+    });
+    key("c", { control: true });
+    key("x", { platform: true });
+    key("t", { alt: true });
+    key("f", { function: true });
+    key(undefined);
+    key("\n");
+    key("É", { shift: true });
+    key("b");   // Now the native composer owns the key.
+    world.mid = { focus, handled };
   },
   "selection-press"(v) {
     const stoppedByChat = () => {

@@ -100,12 +100,32 @@ export default class Chat extends View {
     // The composer grows with what is typed, one line to eight, then scrolls inside.
     this.input = TextareaState.new({ placeholder: this.source.placeholder, rows: 1 });
     this.input.set_auto_grow(1, 8);
+    this.paneKeys = cx.focus_handle();
+    this.input.on("focus", () => {
+      this.inComposer = true;
+      this.watchFront?.cancel();
+      this.watchFront = null;
+    });
+    this.input.on("blur", (_e, cx) => {
+      this.inComposer = false;
+      // Herdr retains hidden views without rendering them. While the reply owns the keyboard,
+      // watch for leaving the tab so a return can still focus the composer.
+      if (this.pinned && this.shown && !this.watchFront) {
+        this.watchFront = cx.timer.every(40, () => {
+          if (this.isFront()) return;
+          this.shown = false;
+          this.watchFront?.cancel();
+          this.watchFront = null;
+        });
+      }
+    });
     this.typed = { before: "", now: "", at: 0 };   // the last edit, so Enter can tell its own newline
-    this.input.on("submit", (e, cx) => this.pressEnter(e, cx));
-    // Hidden mod panes are retained but are not rendered on the way out of a tab.
+    // Hidden mod panes are retained but are not rendered on the way out of a tab: check once at once,
+    // and the blur watch above keeps checking while the reply owns the keyboard.
     this.input.on("blur", (_e, cx) => cx.timer.after(0, () => {
       if (!this.isFront()) this.shown = false;
     }));
+    this.input.on("submit", (e, cx) => this.pressEnter(e, cx));
     this.input.on("change", (_e, cx) => {   // the Send button and the command list follow it
       this.typed = { before: this.typed.now, now: this.input.value(), at: Date.now() };
       this.typing(cx);
@@ -116,7 +136,7 @@ export default class Chat extends View {
     this.images = [];           // what the composer will send with the text: {path, image} (chat.py image)
     if (checking()) return;
     this.bind(cx);
-    cx.timer.after(0, () => this.input.focus());
+    if (!this.pinned) cx.timer.after(0, () => this.input.focus());
     this.source.start(cx);
   }
 
@@ -323,6 +343,9 @@ export default class Chat extends View {
 
   // --- drawing -------------------------------------------------------------------------------------
 
+  // A docked chat puts the keyboard in its composer each time it comes to the front: in a space's view,
+  // when the header (core/herdr/space-view) shows its chat face; docked as a tab, when its tab is shown.
+  // focused(), spaces(), panes() and shared() are live: reading them here re-renders on a switch.
   isFront() {
     if (!this.pinned || checking() || window()?.active === false) return false;
     const f = focused();
@@ -330,22 +353,21 @@ export default class Chat extends View {
     const all = spaces();
     if (this.dockTab && this.dockSpace) {
       const dock = all.find((sp) => sp.id === this.dockSpace);
-      return Boolean(dock?.tabs.some((tb) => tb.id === f.tab && tb.name === this.dockTab));
+      return Boolean(dock?.tabs.some((tb) => tb.id === f.tab && tb.name === this.dockTab)
+        && panes().some((p) => p.pane === f.pane && p.mod === "chat"));
     }
-    const th = this.source.list.find((x) => x.id === this.pinned);
-    const space = th && all.find((sp) => th.space_id ? sp.id === th.space_id : sp.name === th.space);
+    const th = (this.source.list || []).find((x) => x.id === this.pinned);
+    const space = th ? all.find((sp) => th.space_id ? sp.id === th.space_id : sp.name === th.space) : null;
     if (!space || (f.space !== space.id && f.space !== space.name)) return false;
     const front = shared(FACE);
     return this.face ? front?.space === space.name && front?.face === "chat"
-      : panes().some((p) => p.tab === f.tab && p.mod === "chat");
+      : panes().some((p) => p.pane === f.pane && p.mod === "chat");
   }
 
-  // Focus on tab or face activation. Recheck after layout so a quick switch cannot focus a hidden
-  // input. The poll also resets visibility for retained chats that did not get a blur or render.
   autoFocus(cx) {
-    const shown = this.isFront();
+    const shown = this.canType() && this.isFront();
     if (shown && !this.shown) cx.timer.after(0, () => {
-      if (this.isFront() && !this.source.voice) this.input.focus();
+      if (this.isFront() && this.canType()) this.input.focus();
     });
     this.shown = shown;
   }
@@ -358,12 +380,30 @@ export default class Chat extends View {
     this.togglePanel(cx);
   }
 
+  canType() {
+    return !this.source.voice && !this.source.problem && (this.source.demo || !this.source.connecting)
+      && (!this.panel || this.width >= WIDE);
+  }
+
+  typeInComposer(event, cx) {
+    const { control, alt, platform, function: fn } = event.modifiers;
+    const text = event.key_char;
+    if (this.inComposer || !this.canType() || control || alt || platform || fn
+      || !text || /[\u0000-\u001f\u007f]/u.test(text)) return;
+    // The native text input did not receive this key. Insert it once at the saved selection.
+    this.input.focus();
+    this.input.replace(text);
+    cx.stop_propagation();
+  }
+
   render(cx) {
     const t = theme();
     if (this.linkMenu) return linkActions(this.linkMenu, t);
     this.autoFocus(cx);
     let root = v_flex().id("chat").size_full().min_h(0).bg(t.background).text_color(t.foreground)
       .text_size(13.5).key_context(CONTEXT)
+      .when(!this.overlay, (el) => el.track_focus(this.paneKeys)
+        .on_key_down((event, cx) => this.typeInComposer(event, cx)))
       .on_size_change((size) => { this.width = size.width; })
       .when(!this.face, (el) => el.child(this.header(t)));   // in a view, the row over it is the header
     this.teamPressed(cx);

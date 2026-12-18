@@ -678,3 +678,8 @@ without opening a window. Nothing here starts an agent or touches a live Herdr w
 
 A test that cannot fail is not a check: for at least one test per package, break the code it
 covers, see the test fail, and restore it.
+
+
+In a docked chat, start typing from the conversation to move to the composer.
+The first printable key goes in at the saved cursor or selection. Copy and
+other shortcuts still go to the focused control.

@@ -794,6 +794,12 @@ class Window(unittest.TestCase):
     def test_an_inbox_item_shows_its_thread(self) -> None:
         self.assertEqual(self.scenario("inbox")["selected"], "blog")
 
+    def test_typing_in_the_reply_forwards_the_first_character_only(self) -> None:
+        out = self.scenario("type-to-composer")
+        self.assertEqual(out["input"], "two É")
+        self.assertEqual(out["selection"], {"start": 5, "end": 5})
+        self.assertEqual(out["mid"], {"focus": 1, "handled": 1})
+
     def test_reply_presses_bubble_in_docked_chat_but_do_not_drag_the_preview(self) -> None:
         self.assertEqual(self.scenario("selection-press")["mid"], {"docked": False, "floating": True})
 
