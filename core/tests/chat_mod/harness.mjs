@@ -17,7 +17,7 @@ import { element } from "./gpui-kit.mjs";
 import { world } from "./herdr.mjs";
 
 register("./hooks.mjs", import.meta.url);
-globalThis.window = { paint_path: () => element() };     // blocks.js paints its charts' lines through it
+globalThis.window = { paint_path: () => element(), mouse_position: () => ({ x: 30, y: 40 }) };
 const ROOT = new URL("../../../", import.meta.url);
 const FIXTURES = new URL("fixtures/", import.meta.url);
 const HOME = "/srv/cos-home";
@@ -65,6 +65,7 @@ function oneCall(call) {
     notify: guard(() => {}),
     spawn: guard((body) => { adopt(body(inner), "task"); return task; }),
     stop_propagation: guard(() => {}),
+    open_url: guard((url) => { world.openedUrl = url; }),
     write_to_clipboard: guard((text) => { world.clipboard = text; }),
   };
   Object.defineProperty(cx, "timer", { get: guard(() => inner.timer) });
@@ -84,13 +85,16 @@ async function tick(times = 1) {
   }
 }
 
-function find(el, id) {
+function find(el, id, ancestors) {
   const node = el?.node;
   if (!node) return null;
   if (node.id === id) return node;
   for (const kid of node.kids) {
-    const found = find(kid, id);
-    if (found) return found;
+    const found = find(kid, id, ancestors);
+    if (found) {
+      ancestors?.push(node);
+      return found;
+    }
   }
   return null;
 }
@@ -287,6 +291,43 @@ const SCENARIOS = {
   async panel(v) { await press(v, "chat-team"); },
   async "traffic-off"(v) { await press(v, "chat-team"); },
   async inbox(v) { await press(v, "chat-team"); await press(v, "inbox-blog-3"); },
+  "selection-press"(v) {
+    const stoppedByChat = () => {
+      const ancestors = [];
+      if (!find(draw(v), "b-e-3-0", ancestors)) throw new Error("no reply Markdown");
+      let stopped = false;
+      const cx = { stop_propagation: () => { stopped = true; } };
+      for (const node of ancestors) {
+        node.on.on_mouse_down?.({ button: "left" }, cx);
+        if (stopped) return true;
+      }
+      return false;
+    };
+    const docked = stoppedByChat();
+    v.overlay = "preview";
+    world.mid = { docked, floating: stoppedByChat() };
+  },
+  async "link-actions"(v) {
+    const url = "https://example.test/docs?name=two%20words&mode=copy#section";
+    const text = `See [the guide](${url}).`;
+    const reply = v.theirs({ id: "guide", status: "done", at: 0, text, blocks: [{ type: "md", text }] }, {});
+    const link = find(reply, "b-guide-0");
+    const activate = () => oneCall((cx) => link.on.on_link_click(url, cx));
+    const showMenu = () => {
+      const overlay = activate();
+      world.props = { ...world.overlays.at(-1).props, overlay };
+      const popup = new v.constructor();
+      popup.init(world.props, asyncCx());
+      return popup;
+    };
+    await press(showMenu(), "chat-copy-link");
+    const copied = world.clipboard;
+    await press(showMenu(), "chat-open-link");
+    const opened = world.openedUrl;
+    const message = find(reply, "copy-guide");
+    oneCall((cx) => message.on.on_click({}, cx));
+    world.mid = { copied, opened, fullMessage: world.clipboard, closed: world.closed, popup: world.overlays[0] };
+  },
   async "file-folder"(v) { await press(v, "b-e-3-5-folder"); await press(v, "b-e-3-5-copy"); },
   // The shown tab t1 holds this chat (p1) and a viewer (p2); tab t2 has its own chat and viewer, focused.
   async "file-view"(v) {

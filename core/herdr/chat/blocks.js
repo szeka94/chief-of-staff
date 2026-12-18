@@ -5,7 +5,7 @@
 // anything outside the window itself.
 import { div, svg, PathBuilder } from "gpui-kit";
 import { v_flex, h_flex, TextView, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "gpui-base";
-import { settings, spaces, shared, run, panes, focused } from "herdr";
+import { settings, spaces, shared, run, panes, focused, openOverlay, closeOverlay } from "herdr";
 import { TEAM, LINKS, TRAFFIC, KIND_COLOR, SHORTCUTS, DEMO_COLORS, stateColor } from "./demo.js";
 
 const ICONS = "mods/chat/icons";
@@ -90,7 +90,21 @@ function withUnit(value, unit) {
 
 // An agent's Markdown: HTML in it shows as the text it is, never as markup.
 export function markdown(id, text, t) {
-  return TextView.markdown(id, text).raw_html(false).selectable(true).w_full().text_size(13.5).text_color(t.foreground);
+  return TextView.markdown(id, text).raw_html(false).selectable(true).w_full().text_size(13.5).text_color(t.foreground)
+    .on_link_click((url) => openOverlay({ mod: "chat", kind: "popup", at: globalThis.window.mouse_position(),
+      width: 205, height: 44, props: { linkUrl: url } }));
+}
+
+export function linkActions({ url, overlay }, t) {
+  return h_flex().size_full().p(7).gap(6).items_center().justify_center().bg(t.surface)
+    .child(button(t, "chat-open-link", "Open link", null, (cx) => {
+      cx.open_url(url);
+      closeOverlay(overlay);
+    }))
+    .child(button(t, "chat-copy-link", "Copy link", "copy", (cx) => {
+      cx.write_to_clipboard(url);
+      closeOverlay(overlay);
+    }).tooltip(url));
 }
 
 // --- the thinking trace: tool calls and thoughts, live while it works, folded when done ------------
