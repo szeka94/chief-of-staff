@@ -1,4 +1,4 @@
-# Design: Chat, a real conversation window with the Manager and the initiative managers
+# Design: Chat with agents in Herdr
 
 A design record: what the chat window is, the `show` tool, the CLI behind the window, and the
 decisions behind them. The guide (section 18) says how an owner switches it on.
@@ -172,7 +172,7 @@ checks those rules. Commands marked *token* refuse, or return less, without thei
 
 ### `version`
 
-`python3 core/bin/chat.py version --json` gives `{"version": 3, "enabled": true, "voice": {"enabled":
+`python3 core/bin/chat.py version --json` gives `{"version": 5, "enabled": true, "voice": {"enabled":
 false, "send": false}}` (`enabled` is `false` with chat off; a `[chat] enabled` that is not a boolean
 is an error). The window shows a microphone only when `voice.enabled` is true, so an older CLI
 without `voice` means no microphone, not an error. The window checks
@@ -206,6 +206,15 @@ window's **Open terminal** selects it. `session` is the live session's id; a pi 
 when the hub's bridge agrees on it. `open` counts the open Attention items in that thread's scope
 (`attention.scope_of`), so it includes items the initiative's workers raised. `team` is every agent
 in the hub directory.
+
+After those threads, the list includes live worker and ad hoc conversations with a trusted session
+binding. Each has `kind: "session"`, the current `space_id`, and a key of the form
+`agent:<terminal-address>:<harness>:<session-id>`. Pass that key as returned by `threads`. The Team
+row includes `thread` when Chat can open it or `chat_unavailable` with the reason. The key must
+still match the live terminal for each read and send. Two terminals in one working folder have
+independent keys. An old key returns `stopped` with an empty timeline after the terminal exits or
+the binding changes. A worker thread shows Attention items raised by that terminal in that
+session.
 
 ### `read`
 
@@ -313,6 +322,12 @@ read as an option. It:
   again"), or hc's own words for anything else;
 - never sends keys and never answers a terminal dialog;
 - takes its target from this home's hub directory, never from the caller beyond the thread id.
+
+For a worker or ad hoc chat, `say` checks the foreground harness, its current binding and the
+working folder again on the final `hc get`, before passing the message to `hc send`. Herdr can
+guard delivery on idle or working status. It has no atomic check of the conversation ID at the
+moment the text is pasted. A conversation switch after the final check, including while Herdr
+holds the message for a draft, can still race with delivery.
 
 ### `slash`
 
@@ -425,10 +440,33 @@ to send says "Demo: nothing was sent."
 The home is the one Herdr's `cos-home` file names; with none, the live source says so and stops.
 ## Where it shows: in the space's view, or docked by hand
 
-The live chat is the main surface, not a floating window. With chat on, each thread's space shows
-it in its view (below, and docs/design/views.md); starts build the views and no longer dock it.
+With chat on, the manager and initiative manager chats appear in their space views. Starts build
+those views. Worker and ad hoc conversations open in their own tabs through **Team**. Click the
+agent's row to open its chat, or use its live terminal address from `hc ls --json`:
 
-Docked by hand (`chat.py dock <thread> [--focus]`, `core/lib/chat/dock.py`), a thread's space has
+```sh
+python3 core/bin/chat.py dock --terminal t7 --focus
+```
+
+Run it from the manager home, or pass that home with `--home` before `dock`. From a shell with
+`HC_TERMINAL_ID` set, pass `--terminal "$HC_TERMINAL_ID"`. The address is looked up in this home's
+Herdr place. You can also use `dock <thread-id> --focus` with the exact ID returned by `threads`.
+The chat's **Open terminal** selects the live tab and focuses that terminal's pane. Worker chats
+have their own file viewer split. The space dashboard's **Chat | Terminal** switch still belongs to
+its manager or initiative manager.
+
+For workers and ad hoc agents, Chat requires a live Claude Code, Codex or Pi terminal with a
+`cos.session` binding. The Pi bridge must agree, and any Claude Code SessionStart record for the
+terminal must agree. Codex workers launched or resumed by COS get their binding from the launch
+registration and need a verified rollout before sending. Chat has no native Codex conversation ID beyond that binding, so a change made
+inside Codex that leaves the label stale is invisible to Chat. Start or resume the worker through
+COS to refresh it before using Chat again. A standalone session without a trusted binding is
+unavailable in Team, even if a transcript exists in the same folder. There is no bind-by-path or
+bind-by-transcript command. If the binding exists but the transcript cannot be validated, the
+chat shows that it cannot read the conversation. To remove an old worker chat, close its tab or
+use `dock <thread-id> --undock`.
+
+For a manager thread docked by hand (`chat.py dock <thread> [--focus]`, `core/lib/chat/dock.py`), a thread's space has
 a tab named `chat` whose only pane is the mod, with props `{"thread": "<id>"}` (Herdr's `tab.new
 {mod, props}`), right after the agent's own tab; the agent's terminal stays in that tab. Docking
 again finds the tab by its name. `cos stop` of some parts keeps the chat tab while the initiative
@@ -547,7 +585,7 @@ without opening a window. Nothing here starts an agent or touches a live Herdr w
   absent with chat off and present with it on (`core/tests/golden/chat.json`), and every command
   file is listed by `chat.py --help`. `git diff --stat <base> -- core/tests/golden/hub-tools.json`
   prints nothing. `python3 core/bin/chat.py --home <a home with [chat] enabled = true> version --json`
-  prints `{"version": 3, "enabled": true, "voice": {"enabled": false, "send": false}}`.
+  prints `{"version": 5, "enabled": true, "voice": {"enabled": false, "send": false}}`.
 - **Read side** (`threads`, `read`, `traffic`): `T core/tests/test_chat_read.py
   core/tests/test_chat_threads.py`. The reader runs over a Claude Code record and a pi record in
   `core/tests/chat_read/` and the events match the expected JSON there (the Claude Code record

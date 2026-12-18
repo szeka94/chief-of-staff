@@ -42,6 +42,8 @@ def run(args: Namespace, home: Path) -> int:
     if args.close or not args.path:
         raise ValueError("give the file to show (--close is for --overlay)")
     path = Path(args.path).expanduser().resolve()
+    if any(secret in path.parts for secret in policy.OWNER_SECRETS) and threads.is_session(args.thread):
+        raise ValueError("that file is the owner's secret")
     if not path.is_file():
         raise ValueError(f"no file at {path}")
     try:
@@ -53,6 +55,8 @@ def run(args: Namespace, home: Path) -> int:
 
 
 def _overlay(args: Namespace, home: Path) -> int:
+    if threads.is_session(args.thread):
+        raise ValueError("agent session files open beside their chat tab")
     space = threads.resolve(home, None, args.thread).space
     herdr = Herdr(instance.place_for(home))
     if args.close:

@@ -17,7 +17,7 @@ HELP = "type the owner's text into a thread's terminal (the window's token only;
 
 def arguments(parser: ArgumentParser) -> None:
     """The thread, the text, the window's token and the output format."""
-    parser.add_argument("thread", help="manager, or an initiative's name")
+    parser.add_argument("thread", help="an id from chat.py threads")
     parser.add_argument("--text", required=True, help="what the owner typed; give it as --text=TEXT")
     parser.add_argument(
         "--image", action="append", default=[], help="an image the window kept (`image`), sent after the text"

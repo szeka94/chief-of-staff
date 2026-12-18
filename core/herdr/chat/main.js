@@ -84,6 +84,8 @@ export default class Chat extends View {
     const p = props() || {};
     this.overlay = p.overlay || null;      // set when it is a floating window (the demo's)
     this.pinned = typeof p.thread === "string" && p.thread ? p.thread : null;   // docked: this thread only
+    this.dockTab = p.dockTab;
+    this.dockSpace = p.dockSpace;
     this.face = Boolean(p.face && this.pinned);   // the chat face of its space's view (core/herdr/space-view)
     this.teamN = this.face ? shared(TEAM)?.n : undefined;   // a press before this copy started isn't for it
     this.source = p.source === "demo" ? new Scripted(this) : new Live(this);
@@ -317,11 +319,14 @@ export default class Chat extends View {
     if (!this.pinned || checking()) return;
     const f = focused();
     const th = (this.source.list || []).find((x) => x.id === this.pinned);
-    const space = th ? spaces().find((sp) => sp.name === th.space) : null;
+    const space = th ? spaces().find((sp) => th.space_id ? sp.id === th.space_id : sp.name === th.space) : null;
+    const sessionTab = this.dockTab && spaces().find((sp) => sp.id === this.dockSpace)?.tabs
+      ?.find((tb) => tb.id === f?.tab && tb.name === this.dockTab);
     const here = Boolean(f && space && (f.space === space.id || f.space === space.name));
     const front = shared(FACE);
     const shown = this.face ? here && front?.space === space.name && front?.face === "chat"
-      : here && panes().some((p) => p.tab === f.tab && p.mod === "chat");
+      : th?.kind === "session" ? Boolean(sessionTab)
+        : here && panes().some((p) => p.tab === f.tab && p.mod === "chat");
     if (shown && !this.shown) {
       if (cx?.timer) cx.timer.after(0, () => this.input.focus());
       else this.input.focus();
@@ -830,7 +835,9 @@ export default class Chat extends View {
         .child(div().flex_none().size(7).rounded_full().bg(t[STATUS[a.status] || "unknown"]))
         .child(div().flex_none().font_medium().text_color(initiativeColor(who.initiative, t)).child(who.name))
         .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(who.role))
-        .child(div().flex_none().text_size(10.5).text_color(t.dim).child(a.status || "")));
+        .child(div().flex_none().text_size(10.5).text_color(t.dim).child(a.chat_unavailable || a.status || ""))
+        .when(Boolean(a.thread), (el) => el.cursor_pointer().tooltip("Open this agent’s chat")
+          .hover((st) => st.bg(t.hover)).on_click((_e, cx) => this.source.select(a.thread, cx))));
     }
     return col;
   }

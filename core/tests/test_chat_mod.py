@@ -730,7 +730,7 @@ class Window(unittest.TestCase):
             "off": "Chat is off in /srv/cos-home: set [chat] enabled = true in its manager.toml.",
             "no-home": "No chief-of-staff home is linked to this Herdr: "
             "run core/bin/chat.py install-mod in your manager home.",
-            "old-cli": "This window and /srv/cos-home are different releases (window v3, CLI v2): pull /srv/cos-home, "
+            "old-cli": "This window and /srv/cos-home are different releases (window v5, CLI v2): pull /srv/cos-home, "
             "then reload the mod.",
         }
         for scenario, sentence in cases.items():

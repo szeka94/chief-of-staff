@@ -23,7 +23,7 @@ HELP = "what a thread's agent can run with /: its harness's commands and its ski
 
 def arguments(parser: ArgumentParser) -> None:
     """The thread and the output format."""
-    parser.add_argument("thread", help='"manager" or an initiative\'s name')
+    parser.add_argument("thread", help="an id from chat.py threads")
     parser.add_argument("--json", action="store_true", help="print a JSON record")
 
 
@@ -33,7 +33,7 @@ def run(args: Namespace, home: Path) -> int:
     if not settings.enabled(home):
         raise ValueError("chat is off ([chat] enabled = true in manager.toml turns it on)")
     at = instance.place_for(home)
-    thread = threads.resolve(home, threads.directory(home, Herdr(at)), args.thread)
+    thread = threads.resolve(home, threads.directory(home, Herdr(at)), args.thread, at.hub_dir)
     agent = thread.agent
     source = "none"
     listed: list[dict[str, str]] = []
