@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 import hub
+import reload_receipt
 import watch
 from skillstore import context
 from herdr import AT_REST, HerdrError
@@ -95,6 +96,12 @@ class Server:
             if self.review_tool_changes and any(t["name"] == "decide_permission"
                                                 for t in message.get("result", {}).get("tools", [])):
                 self.review_tool_announced = True
+        tools = message.get("result", {}).get("tools")
+        if tools and self.hub.role and self.hub.registered_session is not None:
+            reload_receipt.report_tools(
+                self.hub.herdr, self.hub.me, self.hub.pid, self.hub.role, self.hub.inst.home.resolve(),
+                [tool["name"] for tool in tools],
+            )
 
     def announce_review_tool(self) -> bool:
         if not self.ready.is_set():

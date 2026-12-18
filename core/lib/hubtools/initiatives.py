@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Callable, List, Optional
 
 import initiative as ini_lib
+import managed_reload
 import paths
 import space_status
 import stack_health
@@ -130,7 +131,8 @@ class Initiatives(HubBase):
     def restart_text(self) -> str:
         text = ("Close a tab and open it again on the same conversation (cos restart), so the session "
                 "comes back with the hub's new tools and the skills as they are now, and its context: "
-                "when a news note says a change needs a restart. ")
+                "when a news note says a change needs a restart. Use status to read the managed reload "
+                "receipt. Managed reload requires owner policy and an idle target. Force is for legacy launchers. ")
         if self.role == MANAGER:
             return text + ("With an initiative: its initiative manager (not while it is working, unless "
                            "force; ask it to restart itself instead when it can choose the moment). "
@@ -141,12 +143,26 @@ class Initiatives(HubBase):
                        "Journal first, call it last in your turn, then end the turn: it happens once the "
                        "turn has ended, and you come back with a message saying so.")
 
-    def restart(self, initiative: str = "", force: bool = False) -> str:
+    def restart(self, initiative: str = "", *, force: bool = False, status: bool = False, new: bool = False) -> str:
+        """Reload a manager within the requester's scope or show its receipt."""
         if self.inst.kind == "initiative":
             name: Optional[str] = self.mine(initiative or self.inst.initiative)
         else:
             name = self.mine(initiative) if initiative else None
+        if status:
+            if force or new:
+                raise Refused("restart status takes only the target")
+            return self.cos(lambda c: c.reload_status(name))
+        if not self.me:
+            raise Refused("restart needs the requesting session's Herdr terminal")
+        if new:
+            return self.cos(lambda c: self._new_reload(c, name, force=force))
         return self.cos(lambda c: c.restart(name, [], force=force))
+
+    def _new_reload(self, command: managed_reload.Runtime, name: str | None, *, force: bool) -> int:
+        options = managed_reload.Options(force=force, fresh=True)
+        result = managed_reload.dispatch(command, name, [], options, os.environ)
+        return 1 if result is None else result
 
     def check(self, initiative: str = "") -> str:
         if self.inst.kind == "initiative":
@@ -274,7 +290,9 @@ def specs(session: Initiatives) -> dict[str, ToolSpec]:
                                       ["initiative"]), session.stop),
             ("restart", session.restart_text(),
                 _schema({"initiative": {**S, "description": restart_who},
-                         "force": {"type": "boolean", "default": False}}, []), session.restart),
+                         "force": {"type": "boolean", "default": False},
+                         "status": {"type": "boolean", "default": False},
+                         "new": {"type": "boolean", "default": False}}, []), session.restart),
         ]
         if session.dispatch.message_mode != "log":
             out.append(("check", "Validate initiative.toml after you edit it (cos check)" + mine + ".",

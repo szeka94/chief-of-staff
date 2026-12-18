@@ -1,0 +1,8 @@
+id = "managed-reload"
+version = "0.1.0"
+kind = "ask"
+question = "Enable verified reloads for the portfolio manager in this installation?"
+why = "Where the owner has installed a fleet reload adapter, a reload can reopen the same conversation and verify the replacement's actual role-scoped tools."
+recommended = "Leave it off until the adapter has been checked on this installation. Then set enabled = true under [reload] in manager.toml. Set manager_may_reload_initiatives = true only if the portfolio manager should also reload initiative managers. See Managed reload in docs/GUIDE.md."
+record_to = "manager.toml"
+done_when = "PYTHONPATH=core/lib python3 -c 'from pathlib import Path; from flat_toml import loads; raise SystemExit(loads(Path(\"manager.toml\").read_text()).get(\"reload\", {}).get(\"enabled\") is not True)'"

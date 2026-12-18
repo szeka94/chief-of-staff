@@ -12,9 +12,11 @@ For `legacy`, load `migrate-install` and stop here. Continue only for a split ho
 A restart or a compaction must lose nothing: everything you need is in the records. Read them
 before you say anything about the state of things.
 
-A new session is always fresh: `cos start --manager` (the launcher, the window's Start manager
-chip, or `cos restart --manager` when your tab was gone) never resumes an old conversation. What
-the last session didn't write down is gone, so read the records before you guess.
+`cos start --manager` and the window's Start manager chip start a fresh conversation. The records
+are the handoff from the previous session. To use managed fleet reload after a sync, journal first.
+If the owner has delegated portfolio reload, request `restart()` at the end of your turn. Check
+`restart(status=true)` after the handoff for registration and verified tools. If delegation or
+launcher evidence is missing, leave the session open and report the blocker.
 
 The hub delivers queued signals. Use `read_messages` at startup and after compaction.
 For the bus engine, follow `BUS.md` beside this file.

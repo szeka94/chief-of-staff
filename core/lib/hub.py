@@ -97,7 +97,7 @@ MANAGER, INITIATIVE_MANAGER, AGENT, TICKET_AGENT, OTHER = (
 SPECIALIST = "specialist"
 ROLE_NAMES = {SPECIALIST: "specialist", MANAGER: "manager", INITIATIVE_MANAGER: "initiative manager", AGENT: "agent",
               TICKET_AGENT: "ticket agent", OTHER: "agent outside the initiatives"}
-LABELS = ("cos", "cos.role", "cos.initiative", "cos.hub", "cos.pid", "cos.opened_by", "cos.session")
+LABELS = ("cos", "cos.role", "cos.initiative", "cos.hub", "cos.pid", "cos.opened_by", "cos.session", "cos.reload.tools")
 # Senders that aren't agents, so nobody answers them with send: the hub itself, and the owner's
 # answers from Attention (core/lib/attention.py).
 NO_REPLY = ("hub", "", "owner")
@@ -391,7 +391,7 @@ def register(herdr, address: str, role: str, channel: bool, opened_by: str = "",
              session: str = "") -> None:
     herdr.label(address, {"cos": "1", "cos.role": role, "cos.initiative": initiative,
                           "cos.hub": "channel" if channel else "tools", "cos.pid": str(os.getpid()),
-                          "cos.opened_by": opened_by, "cos.session": session})
+                          "cos.opened_by": opened_by, "cos.session": session, "cos.reload.tools": ""})
 
 
 def unregister(herdr: Herdr, address: str, *, extra_labels: tuple[str, ...] = ()) -> None:

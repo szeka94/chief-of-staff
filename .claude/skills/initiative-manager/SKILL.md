@@ -64,11 +64,14 @@ Take every line as the `signals` skill says, with `$MANAGER_HOME/sources/PLAYBOO
 kind: act and journal. Your sources watch only your initiative; the watch drops a line tagged
 for another one.
 
-A `news` line is a release note (`core/news/`): read the note it names and follow it. When it
-brings a hub tool, restart yourself to get it: at a quiet moment (no worker waiting on you, nothing
-mid-flight), journal first, then `cos restart <your initiative> manager` from your shell (or the
-hub's `restart`) as the last thing in your turn, and end the turn. You come back on this
-conversation a few seconds later. The hub resumes delivery.
+A `news` line is a release note (`core/news/`): read the note it names and follow it. When a managed
+fleet session needs new hub tools, journal the handoff and tell the portfolio manager when your
+turn and any worker handoffs are finished. The portfolio manager can request the exact initiative
+reload if the owner delegated it. In installations using legacy restart, at a quiet moment (no
+worker waiting on you, nothing mid-flight), journal first, then `cos restart <your initiative>
+manager` from your shell (or the hub's `restart`) as the last thing in your turn, and end the turn.
+You come back on this conversation a few seconds later. After either reload, the hub resumes
+delivery.
 
 When a wind-down `task` from `cos stop` arrives and you have `ready_to_stop`, close your workers,
 stop your loops, journal progress, and put the pick-up point under `## Now` in `state.md`. Commit

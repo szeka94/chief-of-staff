@@ -600,7 +600,8 @@ cos run shop agent             # one part (and what it needs)
 cos run shop full              # a profile: a named list of parts
 cos stop shop apps             # the same words in reverse
 cos restart shop manager       # shop's initiative manager, back on the same conversation
-cos restart --manager          # the manager's own tab (only after you say yes)
+cos restart --manager          # the manager's own tab (with owner authorization)
+cos restart --manager --status # the managed reload receipt for that target
 cos start --manager            # a fresh manager, when none runs (the chip's Start manager)
 cos status [shop]              # what runs (with shop: where, pane by pane)
 cos new <i> [--folder F]       # initiatives/<i>/: charter, state, initiative.toml, and its space
@@ -618,20 +619,39 @@ and which of the two shows first; section 18); `cos views --build` puts a change
 `cos stop` touches only the parts it names: never a tab no part names, and an agent that is
 working only with `--force`.
 
-`cos restart` closes an initiative manager's tab (or, with `--manager`, the manager's) and opens it
-again with `--resume`, on the same conversation, so the session gets new hub tools and the current
-skills and keeps its context. The session id is the one its hub registered. Run from inside that
-session (the hub's `restart`, or its own shell), it waits until the session's turn has ended, then
-restarts it from a process of its own. An initiative manager restarts itself only at a quiet moment;
-the manager only after you say yes. A launcher that refuses `--resume` gets `resume = false` on its
-part, and comes back fresh, with its first message; one that refuses without the key is seen (its tab
-runs no Claude Code) and started fresh too. A restart that leaves no Claude Code in the tab tells the
-manager (`restart_failed`). Design: [design/cos-cli.md](design/cos-cli.md).
+`cos restart` reloads the portfolio manager (`--manager`) or one initiative manager (for example
+`shop`). It can load newly synced hub tools and skills into the same conversation.
 
-`cos start --manager` starts the manager when none runs: always a fresh session that loads
-`session-start`, in the background, so the launcher, the chip or a shell that asked can go away. It
-does nothing while the manager runs, or while a start or restart of it is under way; `cos restart
---manager` with no tab left calls it. Design: [design/manager-start.md](design/manager-start.md).
+### Managed fleet reload
+
+A fleet installation needs a trusted adapter for its registered launcher. The owner can delegate
+portfolio self-reload with `[reload] enabled = true` in the installation's `manager.toml`. Add
+`manager_may_reload_initiatives = true` to allow the portfolio manager to reload initiative
+managers too. Both settings default to off. Protect the adapter, configuration and access to Herdr
+with your installation's normal authority controls.
+
+Use the portfolio's MCP `restart()` to queue a self-reload, then end the turn. Use
+`restart(initiative="shop")` to queue an exact initiative-manager reload. A trusted host shell can
+use `cos restart --manager --when-idle` or `cos restart shop --when-idle`. Managed reload requires a
+positively idle or finished target. A blocked prompt, wait timeout, ambiguous identity or
+unverified launcher leaves the current session open. The adapter resumes the same native harness
+and conversation. For example, a Codex session with no verifiable native launcher is left open.
+
+Check `restart(status=true)` or `cos restart --manager --status` for the receipt. An initiative
+receipt takes the same initiative name as the request. The receipt distinguishes a queued reload,
+a replacement registration, and the fresh replacement's verified MCP tool inventory. It records
+failure or uncertainty if a launch or verification cannot be completed. Inspect an uncertain result
+before attempting recovery. Use `new=true` or `--new` when deliberately requesting another reload
+after a successful one, for example after the next sync. The first use after upgrading an older
+running hub may need the newly synced CLI from the trusted host or the owner's normal fleet launcher.
+
+### Installations with legacy launchers
+
+The legacy restart path still uses `--resume` through the configured launcher. A legacy part can
+set `resume = false` to come back on a new conversation with its first message. A launcher that
+rejects resume can also come back fresh under the legacy path. Use `cos start --manager` when the
+portfolio manager is absent and you intend to start a fresh session. See
+[design/cos-cli.md](design/cos-cli.md) and [design/manager-start.md](design/manager-start.md).
 
 ## 14. The hub: how agents talk to each other, and start agents
 
@@ -677,7 +697,7 @@ agents are listed: the shells and servers in a space (`term`, `services`) are no
 | `read_messages` | the managers, and workers with a durable listener | Takes waiting messages in `both` or `log`, including quiet reports. Shows newest mailbox entries to managers unless in `log`. |
 | `journal` | the managers | Appends `HH:MM [tag] text` under today's heading in its own `journal.md`, the time from the clock, and commits it with the files named in `files` (its own home only, by explicit path; what others staged stays staged). Never pushes. |
 | `status`, `start`, `stop`, `check` | the managers | `cos status`, `cos run`, `cos stop`, `cos check` (section 13). In log mode, `check` is only available from the shell. `status` with `health` and one initiative also runs each command part's own `health` and `logs` checks from `initiative.toml` (or shows the end of its tab) and counts error lines: the stack's health in one call. With one initiative it ends with what runs where in its spaces (its own, and a ticket run's or worktree's): each agent's role, status and session id, each shell's folder and what runs in front, each viewer's file (design/cos-cli.md). Look at it before a stop, a restart or a cleanup. |
-| `restart` | the managers | `cos restart` (section 13): yourself, once your turn has ended; the manager also an initiative manager. |
+| `restart` | the managers | Request an authorized reload or read its receipt with `status=true`. See section 13 for managed and legacy launcher behavior. |
 | `new_initiative` | the manager | `cos new`. |
 | `open_agent` | the managers | A new tab in an initiative's space, through the initiative's launcher, with the hub and a first message; it returns the new agent's id. |
 | `read_agent` | the managers | A live agent's harness, state and recent conversation, by id. |
@@ -1006,10 +1026,10 @@ search all day: naming it is refused, and an `rg` or `grep -r` from above runs w
 This stops mistakes, not an agent that runs code it wrote. Protect the branch on the remote and put
 a login on the gateway as well.
 
-Start new sessions with the new settings. For an initiative manager, `cos restart shop manager`
-restarts it. To go back, set the role, initiative or part to `"claude"` and restart it again.
-Nothing is converted. A conversation does not move between harnesses: the new session starts fresh
-and reads its records. Agents already running keep their current harness until they are reopened.
+Start new sessions with the new settings. For an initiative manager using a legacy launcher,
+use `cos restart shop manager`. To switch harnesses in a managed fleet, use the fleet launcher to
+start a fresh session on the chosen harness. The new session reads its records. A managed reload
+keeps its existing conversation and harness.
 
 **The gate is a guard, not a wall.** It checks each pi tool call against the policy and blocks
 calls the policy does not allow. It helps prevent mistakes and scope creep and leaves a record. It

@@ -100,9 +100,9 @@ model = "openrouter/openai/gpt-6.2-sol:high"
 - **`open_agent`** (the hub tool) takes an optional `harness`. An initiative manager on pi uses it
   to open one agent on Claude Code for a task that needs something pi lacks (the browser, a
   claude.ai connector). Without it the agent gets the setting.
-- **Going back** is the same setting: set `claude`, then `cos restart`. Nothing is converted, so
-  nothing needs converting back. A conversation does not move between harnesses: the restarted
-  agent starts fresh and reads its records, as after any new session.
+- **Going back** uses the same setting. Set `claude`, then use legacy `cos restart` or your fleet
+  launcher for a fresh session on the chosen harness. A managed fleet reload keeps the current
+  harness and conversation. A fresh session reads its records.
 
 One function decides, `harness.resolve(instance, initiative, part_or_role)` in a new
 `core/lib/harness.py`. Nothing else reads these keys.

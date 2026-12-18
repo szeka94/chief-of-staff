@@ -49,6 +49,7 @@ import harness  # noqa: E402
 import hub  # noqa: E402
 import initiative as ini_lib  # noqa: E402
 import instance  # noqa: E402
+import managed_reload
 import manager_start
 import paths
 import place
@@ -506,6 +507,10 @@ class Cos:
                                    options=standing.RestartOptions(session, when_idle, force))
         if handled is not None:
             return handled
+        options = managed_reload.Options(session, when_idle, force)
+        managed = managed_reload.dispatch(self, name, words, options, os.environ)
+        if managed is not None:
+            return managed
         target = self.restart_target(name, words)
         if target is None:
             return 1
@@ -544,17 +549,18 @@ class Cos:
             self.say(f"{label}: its agent is working in tab {part.tab}; left it (--when-idle waits, "
                      f"--force restarts it now)")
             return 1
+        return self._legacy_reopen(ini, part, argv, home, session)
+
+    def _legacy_reopen(self, ini: Initiative, part: Part, argv: list[str], home: Path, session: str) -> int:
+        label = f"{ini.name} {part.name}"
         snap = self.herdr.snapshot()
         tab = snap.tab(ini.space, part.tab)
-        position = 1 if part.name == ini_lib.MANAGER else 0      # where it comes back: the manager's first
+        me = self.place.terminal(self.me, os.environ)
         if tab is not None and me and me in {t["terminal"] for t in snap.live_terminals(tab)}:
             self.say(f"{label}: tab {part.tab} holds this command's own terminal ({me}); closing it "
                      f"would end this restart before the tab opens again. Nothing done")
             return 1
         if tab is not None:
-            if not position:
-                ids = [t.get("id") for t in (snap.space(ini.space) or {}).get("tabs", [])]
-                position = ids.index(tab["id"]) + 1
             self.herdr.do("tab.close", {"id": tab["id"], "confirmed": True})
             self.say(f"{label}: closed tab {part.tab}")
         self.end_old_watch(home, label)
@@ -570,18 +576,18 @@ class Cos:
                 resumed = MIGRATION_TASK
             ok, why = self.start_claude(ini, part, argv + [f"--resume={session}"], resumed)
             if ok:
-                self.keep_place(ini, part, label, position)
+                self.keep_place(ini, part, label, 1)
                 return 0
             self.say(f"{label}: it didn't come back on its conversation ({why}); starting it afresh, "
                      f"NOT on {session}, with its first message. If its launcher refuses --resume, "
                      f"set resume = false on parts.{part.name} in initiative.toml")
         ok, why = self.start_claude(ini, part, argv)
         if ok:
-            self.keep_place(ini, part, label, position)
+            self.keep_place(ini, part, label, 1)
             if session:
                 self.say(f"{label}: came back fresh, not resumed: its old conversation is {session}")
             return 0
-        self.restart_failed(name, part, label, why)
+        self.restart_failed(None if ini.name == "👑" else ini.name, part, label, why)
         return 1
 
     def restart_from_inside(self, name: str | None, words: list[str], ini: Initiative, part: Part,
@@ -667,6 +673,10 @@ class Cos:
         except (OSError, ValueError) as exc:
             self.say(f"{label}: could NOT tell the manager's signal watch: {exc}")
 
+    def reload_status(self, name: str | None) -> int:
+        """Show the last managed reload receipt for the selected scope."""
+        return managed_reload.show_status(self, name or "")
+
     def restart_target(self, name: Optional[str], words: List[str]):
         """(initiative, part, argv without --resume, the session's home) of what restart acts on;
         None when it can't."""
@@ -695,7 +705,7 @@ class Cos:
             self.say(f"cos: {name}: {exc} (cos check {name})")
             return None
 
-    def end_old_watch(self, home: Path, label: str) -> None:
+    def end_old_watch(self, home: Path, label: str, *, expected_pid: str | None = None) -> None:
         """A signal watch the closed session left running still holds its home's lock: the new
         session's watch would exit 3, and the old one's lines would go nowhere. Only that session
         runs its home's watch, so end the old classic watch. It saved its queue before it waited.
@@ -711,6 +721,8 @@ class Cos:
                 pass
             fh.seek(0)
             pid = fh.read().strip()
+        if expected_pid is not None and pid != expected_pid:
+            return
         try:
             args = subprocess.run(["ps", "-o", "args=", "-p", pid], capture_output=True, text=True,
                                   timeout=10).stdout if pid.isdigit() else ""
@@ -1031,6 +1043,7 @@ def main(argv=None) -> int:
     p.add_argument("--session", default="", help="the conversation to resume (default: the one its hub registered)")
     p.add_argument("--when-idle", action="store_true", help=f"wait until its turn has ended (at most {IDLE_WAIT} s)")
     p.add_argument("--force", action="store_true", help="restart it even while it is working")
+    managed_reload.arguments(p)
     p.add_argument("--detached", action="store_true", help=argparse.SUPPRESS)   # a self-restart's copy
     p = sub.add_parser("start", help="start the manager when none runs: a fresh session, in the background")
     p.add_argument("--manager", action="store_true", required=True, help="the manager (initiatives: cos run)")
@@ -1066,6 +1079,9 @@ def _start_or_restart(ap: argparse.ArgumentParser, args: argparse.Namespace, cos
         return manager_start.start(cos, [sys.executable, str(CODE / "core/bin/cos.py")])
     if bool(args.manager) == bool(args.initiative):
         ap.error("restart: name an initiative, or --manager for the manager's own tab")
+    result = managed_reload.cli(ap, args, cos, os.environ)
+    if result is not None:
+        return result
     mark = manager_start.marked if args.manager and args.detached else None   # the chip shows it
     with mark(manager_start.folder(cos.place), os.getpid()) if mark else contextlib.nullcontext():
         return cos.restart(None if args.manager else args.initiative, args.words, args.session,

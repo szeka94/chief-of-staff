@@ -23,7 +23,7 @@ for every initiative, and one file per initiative says what those words mean the
 cos run <i> [word…] [--light]   start the parts the words name; no words = the default profile
 cos stop <i> [word…]    stop them, in reverse order; no words = the default profile
 cos restart <i> [manager]   close <i>'s initiative manager's tab, open it again on its conversation
-cos restart --manager   the same for the manager's own tab (👑 manager); with no tab, a fresh start
+cos restart --manager   the same for the portfolio manager; legacy installations can start it fresh
 cos start --manager [--status]   a fresh manager session in the background, when none runs
 cos status [<i>]        what runs: every initiative, one line each, or one initiative part by part
                         and pane by pane
@@ -312,6 +312,40 @@ chip: `running`, `starting` or `down` (and whether the last start failed, and wh
 result and log are in the hub's `restart/` folder. Design: [manager-start.md](manager-start.md).
 
 ## `cos restart`
+
+### Managed launcher protocol
+
+Managed reload is selected for an installation with reload configuration, an installed adapter or
+a managed receipt for the target. An observed native Codex manager also requires the managed path.
+The owner configures the scopes described in the [guide](../GUIDE.md#managed-fleet-reload). The
+on-disk CLI runs the same coordinator as the MCP tool. A request from a registered Herdr session
+hands off to a detached process. The host command outside Herdr runs synchronously. A shared
+`~/.cache/cos-fleet.lock` serializes reload with the installation's fleet launcher. Fleet launchers
+that support reload should take the same lock.
+
+The coordinator runs the installation-owned `overrides/herdr-launchers/reload.py` with Python and
+passes one JSON object on stdin. The request has `version` 1, `home`, `role`, `initiative`, `harness`,
+`session`, `cwd`, `terminal`, `tab`, `space`, `pid`, `space_name` and `tab_name`. The adapter must
+verify that the reported launcher, session and identity agree with the live target and installed
+configuration. Planning must leave the session and Herdr layout alone. A plan returns
+`{version: 1, harness, argv, task}` with the same harness. The argv is invoked directly in the
+original slot. Set `task` to an empty string if argv already includes the startup prompt. Do not
+return credentials or depend on a shell.
+
+An adapter can also return a `verification` value for native resume. COS resends that value with
+`action="verify"` and the replacement registration while retaining the original session ID. Return
+`{version: 1, harness, pending: true}` while verified evidence is still being established, or
+`{version: 1, harness, session}` after proving that exact conversation. An adapter with an independently
+verified native binding may omit the extra phase. A nonzero exit, invalid response, wrong harness or
+wrong session produces a refusal or uncertain receipt, according to whether the old tab was closed.
+
+The receipt at `.signals/reload/manager.json` or `.signals/reload/initiative-<name>.json` records the job and
+the observed replacement. A matching live registration alone does not establish tools-ready.
+The coordinator observes the replacement's flushed MCP `tools/list` response and records the
+role-appropriate inventory. Use `--status` to read the receipt in another process. Treat the
+configuration, adapter, state folder and Herdr socket as part of the trusted installation.
+
+### Legacy launcher path
 
 Why: a release can add a hub tool, and a manager or initiative manager that runs all day would
 only get it at its next start. Stopping and starting it loses its context; `--resume` keeps it.
