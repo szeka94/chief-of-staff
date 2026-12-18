@@ -27,6 +27,25 @@ if TYPE_CHECKING:
     from .initiatives import Initiatives
 
 
+def _options(specialist_fields: dict[str, object], resume: str | None) -> tuple[str, bool]:
+    model = specialist_fields.pop("model", "")
+    preview = specialist_fields.pop("preview", False)
+    if extra := specialist_fields.keys() - {"specialist", "job"}:
+        raise TypeError(f"unexpected open_agent argument: {min(extra)!r}")
+    if not isinstance(preview, bool) or not isinstance(model, str):
+        raise Refused("preview must be boolean and model must be text")
+    if (specialist_fields or resume is not None) and (model or preview):
+        raise Refused("model and preview apply only to new ordinary workers")
+    return model, preview
+
+
+def _first_message(task: str | None) -> str:
+    message = " ".join((task or "").split())
+    if not message:
+        raise Refused("task is empty: the agent needs a first message")
+    return message
+
+
 class Agents(HubBase):
     """Operate only on agents the caller may manage."""
 
@@ -41,15 +60,15 @@ class Agents(HubBase):
 
     def open_agent(self, initiative: str = "", tab: str | None = None, task: str | None = None, folder: str = "", *,
                    harness: str | None = None, resume: str | None = None,
-                   **specialist_fields: str | None) -> str:
+                   **specialist_fields: object) -> str:
         """Start an initiative worker with a brief or reopen its saved conversation."""
-        if extra := specialist_fields.keys() - {"specialist", "job"}:
-            raise TypeError(f"unexpected open_agent argument: {min(extra)!r}")
+        model, preview = _options(specialist_fields, resume)
         if specialist_fields:
             if folder or harness is not None:
                 raise Refused("a specialist job does not take folder or harness")
             request = specialist_launch.Request(
-                initiative, tab or "", specialist_fields.get("specialist") or "", specialist_fields.get("job") or "",
+                initiative, tab or "", str(specialist_fields.get("specialist") or ""),
+                str(specialist_fields.get("job") or ""),
                 task, resume,
             )
             return specialist_launch.open_job(
@@ -69,13 +88,20 @@ class Agents(HubBase):
             if folder:
                 raise Refused("resume uses the recorded folder; omit folder")
             return self._resume(ini, tab, resume, harness=harness, user_home=self.resume_user_home or Path.home())
-        return self._open(ini, tab, task or "", folder=folder, harness=harness)
+        task = _first_message(task)
+        plan = self._plan(ini, harness, model)
+        if preview:
+            return plan.describe()
+        return self._open(ini, tab, task, folder=folder, plan=plan)
+
+    def _plan(self, ini: ini_lib.Initiative, harness: str | None, model: str) -> harness_lib.WorkerPlan:
+        try:
+            return harness_lib.worker_plan(instance.load(self.manager_home), ini, harness, model)
+        except (OSError, ValueError) as exc:
+            raise Refused(str(exc)) from None
 
     def _open(self, ini: ini_lib.Initiative, tab: str, task: str, *, folder: str,
-              harness: str | None) -> str:
-        task = " ".join(task.split())
-        if not task:
-            raise Refused("task is empty: the agent needs a first message")
+              plan: harness_lib.WorkerPlan) -> str:
         try:
             snap = self.herdr.snapshot()
         except HerdrError as exc:
@@ -88,9 +114,11 @@ class Agents(HubBase):
         part.env = dict(ini.env)
         if not part.folder.is_dir():
             raise Refused(f"{part.folder} is not a folder")
-        if harness == "codex":
+        choice = plan.choice
+        if choice.name == "codex":
             try:
-                argv, prompt = codex_worker.worker_command(self._record_home(), ini, part, self.me)
+                argv, prompt = codex_worker.worker_command(
+                    self._record_home(), ini, part, self.me, model=choice.model)
                 cast("Initiatives", self).cos(
                     lambda c: 0 if c.start_tab(ini, part, snap, argv, task=prompt) else 1)
                 address = codex_worker.registered_worker(self, ini, part, prompt, opener=self.me)
@@ -100,11 +128,8 @@ class Agents(HubBase):
         part.launcher = " ".join([ini.launcher] + [shlex.quote(a) for a in
                                                    hub.claude_args(
                                                        self._record_home(), opened_by=self.me, at=self.place)])
-        try:
-            inst = instance.load(self.manager_home)
-            choice = harness_lib.resolve(inst, ini, AGENT, override=harness)
-        except (OSError, ValueError) as exc:
-            raise Refused(str(exc)) from None
+        if choice.name == "claude" and choice.model:
+            part.launcher += " --model " + shlex.quote(choice.model)
         out = cast("Initiatives", self).cos(lambda c: 0 if c.start_tab(
             ini, part, snap, harness_lib.wrap(c.part_argv(ini, part), choice, ini.name)) else 1)
         after = self.herdr.snapshot()
@@ -406,6 +431,8 @@ def specs(session: Agents) -> dict[str, ToolSpec]:
                          "task": {**S, "description": "its first message, one line (omit on resume)"},
                          "resume": {**S, "description": "session id returned by close_agent (omit task and folder)"},
                          "folder": {**S, "description": "where it starts; default: the initiative's folder"},
+                         "model": {**S, "description": "one model identifier for a new worker only"},
+                         "preview": {"type": "boolean", "description": "show the worker plan without starting it"},
                          "harness": {**S, "enum": list(harness_lib.WORKER_NAMES),
                                      "description": "override the initiative's setting for this agent"}},
                         ["initiative", "tab"]), session.open_agent),

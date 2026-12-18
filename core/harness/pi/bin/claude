@@ -247,6 +247,8 @@ def translate(argv, env: dict, folder: Path, home: Path, run: Path, terminal: st
 
 def main() -> int:
     env, argv = dict(os.environ), sys.argv[1:]
+    # Never let a parent Claude tab disable the Pi bridge handshake or bind its session.
+    env.pop("CLAUDE_CODE_SESSION_ID", None)
     probe = env.get("COS_HARNESS_PROBE") == "1"
     terminal = env.get("HC_TERMINAL_ID", "")
     if not re.fullmatch(r"[A-Za-z0-9_-]+", terminal):

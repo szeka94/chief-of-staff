@@ -56,7 +56,9 @@ def _command(home: Path, part: Part, initiative: str, opener: str) -> list[str]:
     ]
 
 
-def worker_command(root: Path, ini: Initiative, part: Part, opener: str, *, resume: str = "") -> tuple[list[str], str]:
+def worker_command(
+    root: Path, ini: Initiative, part: Part, opener: str, *, resume: str = "", model: str = "",
+) -> tuple[list[str], str]:
     """Give each new tab an independent marker, even for simultaneous starts in one folder."""
     if part.folder.resolve() == root.resolve() or (
         part.folder.resolve() == ini.notes.resolve() and (ini.notes / "manager.toml").is_file()
@@ -65,6 +67,8 @@ def worker_command(root: Path, ini: Initiative, part: Part, opener: str, *, resu
     argv = _command(root, part, ini.name, opener)
     if resume:
         return [*argv, "resume", resume], ""
+    if model:
+        argv.extend(["--model", model])
     task = (
         f"You are a worker for {ini.name} in Herdr. Use the cos MCP tools to report back. "
         f"{part.task}\nHerdr launch ID: {uuid.uuid4().hex}"

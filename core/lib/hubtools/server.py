@@ -164,6 +164,15 @@ class Server:
                 text += " Wakes are typed into your Codex prompt when it is idle."
         return text
 
+    def _initial_catalog(self, msg: dict) -> None:
+        # Codex caches the initial tool list. Advertise the reviewer before a
+        # request arrives. The handler still checks the registered reviewer.
+        client = (msg.get("params") or {}).get("clientInfo")
+        name = str(client.get("name", "")) if isinstance(client, dict) else ""
+        if self.hub.manages and not self.hub.channel and "codex" in name.lower():
+            self.hub.review_tool_enabled = True
+            self.review_tool_changes = False
+
     def handle(self, msg: dict) -> Optional[dict]:
         method, mid = msg.get("method"), msg.get("id")
         if self.bridge_channel and method == "claude/channel/ready":
@@ -181,6 +190,7 @@ class Server:
         if mid is None:                       # a notification: nothing to answer
             return None
         if method == "initialize":
+            self._initial_catalog(msg)
             version = (msg.get("params") or {}).get("protocolVersion") or PROTOCOL
             return {"jsonrpc": "2.0", "id": mid, "result": {
                 "protocolVersion": version,
@@ -258,6 +268,9 @@ class Server:
         h = self.hub
         try:
             snap = h.herdr.snapshot()
+            identity = h.herdr.labels_of(h.me)
+            if identity.get("cos.pid") != str(h.pid) or identity.get("cos.role") != h.role:
+                return False
             if snap.live.get(h.me, {}).get("agent") != "codex":
                 return False
             at_rest = any(

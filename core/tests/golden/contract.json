@@ -653,6 +653,14 @@
           "type": "string",
           "description": "where it starts; default: the initiative's folder"
          },
+         "model": {
+          "type": "string",
+          "description": "one model identifier for a new worker only"
+         },
+         "preview": {
+          "type": "boolean",
+          "description": "show the worker plan without starting it"
+         },
          "harness": {
           "type": "string",
           "enum": [
@@ -785,6 +793,40 @@
         "required": [
          "name"
         ],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "progress",
+       "description": "Record a milestone. For a wait name the responsible party and wake condition in next_step. Reuse the returned id on updates. Managers can omit state to list recent jobs or one id's history.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "state": {
+          "type": "string",
+          "enum": [
+           "started",
+           "working",
+           "waiting",
+           "blocked",
+           "done",
+           "acknowledged"
+          ]
+         },
+         "summary": {
+          "type": "string"
+         },
+         "next_step": {
+          "type": "string"
+         },
+         "id": {
+          "type": "string"
+         },
+         "initiative": {
+          "type": "string"
+         }
+        },
+        "required": [],
         "additionalProperties": false
        }
       }
@@ -1444,6 +1486,14 @@
           "type": "string",
           "description": "where it starts; default: the initiative's folder"
          },
+         "model": {
+          "type": "string",
+          "description": "one model identifier for a new worker only"
+         },
+         "preview": {
+          "type": "boolean",
+          "description": "show the worker plan without starting it"
+         },
          "harness": {
           "type": "string",
           "enum": [
@@ -1576,6 +1626,40 @@
         "required": [
          "name"
         ],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "progress",
+       "description": "Record a milestone. For a wait name the responsible party and wake condition in next_step. Reuse the returned id on updates. Managers can omit state to list recent jobs or one id's history.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "state": {
+          "type": "string",
+          "enum": [
+           "started",
+           "working",
+           "waiting",
+           "blocked",
+           "done",
+           "acknowledged"
+          ]
+         },
+         "summary": {
+          "type": "string"
+         },
+         "next_step": {
+          "type": "string"
+         },
+         "id": {
+          "type": "string"
+         },
+         "initiative": {
+          "type": "string"
+         }
+        },
+        "required": [],
         "additionalProperties": false
        }
       }
@@ -2175,6 +2259,14 @@
           "type": "string",
           "description": "where it starts; default: the initiative's folder"
          },
+         "model": {
+          "type": "string",
+          "description": "one model identifier for a new worker only"
+         },
+         "preview": {
+          "type": "boolean",
+          "description": "show the worker plan without starting it"
+         },
          "harness": {
           "type": "string",
           "enum": [
@@ -2284,6 +2376,40 @@
          "cancel": {
           "type": "string",
           "description": "a wait's id, to drop it"
+         }
+        },
+        "required": [],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "progress",
+       "description": "Record a milestone. For a wait name the responsible party and wake condition in next_step. Reuse the returned id on updates. Managers can omit state to list recent jobs or one id's history.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "state": {
+          "type": "string",
+          "enum": [
+           "started",
+           "working",
+           "waiting",
+           "blocked",
+           "done",
+           "acknowledged"
+          ]
+         },
+         "summary": {
+          "type": "string"
+         },
+         "next_step": {
+          "type": "string"
+         },
+         "id": {
+          "type": "string"
+         },
+         "initiative": {
+          "type": "string"
          }
         },
         "required": [],
@@ -2579,6 +2705,43 @@
         "required": [],
         "additionalProperties": false
        }
+      },
+      {
+       "name": "progress",
+       "description": "Record a milestone. For a wait name the responsible party and wake condition in next_step. Reuse the returned id on updates. Managers can omit state to list recent jobs or one id's history.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "state": {
+          "type": "string",
+          "enum": [
+           "started",
+           "working",
+           "waiting",
+           "blocked",
+           "done",
+           "acknowledged"
+          ]
+         },
+         "summary": {
+          "type": "string"
+         },
+         "next_step": {
+          "type": "string"
+         },
+         "id": {
+          "type": "string"
+         },
+         "initiative": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "state",
+         "summary"
+        ],
+        "additionalProperties": false
+       }
       }
      ]
     }
@@ -2866,6 +3029,43 @@
          }
         },
         "required": [],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "progress",
+       "description": "Record a milestone. For a wait name the responsible party and wake condition in next_step. Reuse the returned id on updates. Managers can omit state to list recent jobs or one id's history.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "state": {
+          "type": "string",
+          "enum": [
+           "started",
+           "working",
+           "waiting",
+           "blocked",
+           "done",
+           "acknowledged"
+          ]
+         },
+         "summary": {
+          "type": "string"
+         },
+         "next_step": {
+          "type": "string"
+         },
+         "id": {
+          "type": "string"
+         },
+         "initiative": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "state",
+         "summary"
+        ],
         "additionalProperties": false
        }
       }
@@ -3184,6 +3384,43 @@
          "denial",
          "why",
          "scope"
+        ],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "progress",
+       "description": "Record a milestone. For a wait name the responsible party and wake condition in next_step. Reuse the returned id on updates. Managers can omit state to list recent jobs or one id's history.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "state": {
+          "type": "string",
+          "enum": [
+           "started",
+           "working",
+           "waiting",
+           "blocked",
+           "done",
+           "acknowledged"
+          ]
+         },
+         "summary": {
+          "type": "string"
+         },
+         "next_step": {
+          "type": "string"
+         },
+         "id": {
+          "type": "string"
+         },
+         "initiative": {
+          "type": "string"
+         }
+        },
+        "required": [
+         "state",
+         "summary"
         ],
         "additionalProperties": false
        }
@@ -3782,6 +4019,14 @@
           "type": "string",
           "description": "where it starts; default: the initiative's folder"
          },
+         "model": {
+          "type": "string",
+          "description": "one model identifier for a new worker only"
+         },
+         "preview": {
+          "type": "boolean",
+          "description": "show the worker plan without starting it"
+         },
          "harness": {
           "type": "string",
           "enum": [
@@ -3979,6 +4224,40 @@
          "note",
          "scope"
         ],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "progress",
+       "description": "Record a milestone. For a wait name the responsible party and wake condition in next_step. Reuse the returned id on updates. Managers can omit state to list recent jobs or one id's history.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "state": {
+          "type": "string",
+          "enum": [
+           "started",
+           "working",
+           "waiting",
+           "blocked",
+           "done",
+           "acknowledged"
+          ]
+         },
+         "summary": {
+          "type": "string"
+         },
+         "next_step": {
+          "type": "string"
+         },
+         "id": {
+          "type": "string"
+         },
+         "initiative": {
+          "type": "string"
+         }
+        },
+        "required": [],
         "additionalProperties": false
        }
       }
@@ -4578,6 +4857,14 @@
           "type": "string",
           "description": "where it starts; default: the initiative's folder"
          },
+         "model": {
+          "type": "string",
+          "description": "one model identifier for a new worker only"
+         },
+         "preview": {
+          "type": "boolean",
+          "description": "show the worker plan without starting it"
+         },
          "harness": {
           "type": "string",
           "enum": [
@@ -4704,6 +4991,40 @@
          "cancel": {
           "type": "string",
           "description": "a wait's id, to drop it"
+         }
+        },
+        "required": [],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "progress",
+       "description": "Record a milestone. For a wait name the responsible party and wake condition in next_step. Reuse the returned id on updates. Managers can omit state to list recent jobs or one id's history.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "state": {
+          "type": "string",
+          "enum": [
+           "started",
+           "working",
+           "waiting",
+           "blocked",
+           "done",
+           "acknowledged"
+          ]
+         },
+         "summary": {
+          "type": "string"
+         },
+         "next_step": {
+          "type": "string"
+         },
+         "id": {
+          "type": "string"
+         },
+         "initiative": {
+          "type": "string"
          }
         },
         "required": [],
@@ -5306,6 +5627,14 @@
           "type": "string",
           "description": "where it starts; default: the initiative's folder"
          },
+         "model": {
+          "type": "string",
+          "description": "one model identifier for a new worker only"
+         },
+         "preview": {
+          "type": "boolean",
+          "description": "show the worker plan without starting it"
+         },
          "harness": {
           "type": "string",
           "enum": [
@@ -5457,6 +5786,40 @@
          "note",
          "scope"
         ],
+        "additionalProperties": false
+       }
+      },
+      {
+       "name": "progress",
+       "description": "Record a milestone. For a wait name the responsible party and wake condition in next_step. Reuse the returned id on updates. Managers can omit state to list recent jobs or one id's history.",
+       "inputSchema": {
+        "type": "object",
+        "properties": {
+         "state": {
+          "type": "string",
+          "enum": [
+           "started",
+           "working",
+           "waiting",
+           "blocked",
+           "done",
+           "acknowledged"
+          ]
+         },
+         "summary": {
+          "type": "string"
+         },
+         "next_step": {
+          "type": "string"
+         },
+         "id": {
+          "type": "string"
+         },
+         "initiative": {
+          "type": "string"
+         }
+        },
+        "required": [],
         "additionalProperties": false
        }
       }

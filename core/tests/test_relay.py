@@ -197,7 +197,7 @@ class Answering(RelayBase):
         self.assertEqual(attention.items(self.queue), [])
         [c] = self.closed()
         self.assertEqual((c["status"], c["decided_by"], c["answer"]["note"]),
-                         ("dropped", "hub", "Answered in the agent's terminal."))
+                         ("dropped", "hub", "Terminal prompt cleared. No verdict was observed."))
         self.assertEqual(self.verdicts(), [])
 
     def test_never_seen_blocked_it_stays(self) -> None:
@@ -284,7 +284,7 @@ class Waiting(RelayBase):
         self.assertEqual(attention.items(self.queue), [])
         [c] = self.closed()
         self.assertEqual((c["status"], c["decided_by"], c["answer"]["note"]),
-                         ("dropped", "hub", "Answered in the agent's terminal."))
+                         ("dropped", "hub", "Terminal prompt cleared. No verdict was observed."))
 
     def test_a_relayed_prompt_already_says_it(self) -> None:
         self.srv.handle(request())

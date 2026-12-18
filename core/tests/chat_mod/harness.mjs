@@ -189,7 +189,7 @@ async function lostRow(view) {
   type(view, "Merge it");
   await press(view, "chat-send");
   for (const p of view.source.readOf("manager").timeline.pending) p.at -= 3600000;
-  if (!drawn(draw(view)).texts.some((x) => x.endsWith("not delivered"))) throw new Error("not marked not delivered");
+  if (!drawn(draw(view)).texts.some((x) => x.endsWith("receipt unconfirmed"))) throw new Error("missing receipt warning");
 }
 
 // Typed as a person would: the textarea reports the change.
@@ -210,6 +210,57 @@ async function arrive(v, { end = false, pill = false } = {}) {
 }
 
 const SCENARIOS = {
+  async "slow-read"(v) {
+    const s = v.source, r = s.readOf("manager"), cx = asyncCx();
+    const path = r.watching;
+    const event = (id) => ({ id, type: "owner", text: "Turn " + id });
+    r.timeline.add(Array.from({ length: 400 }, (_, n) => event(n)));
+    r.transcript = path + "/active";
+    type(v, "Keep this draft");
+    let finish, calls = 0;
+    const result = (events) => ({ ...fixture("read-manager-after"), transcript: r.transcript, events });
+    s.reading = async () => ++calls === 1 ? new Promise((resolve) => { finish = resolve; }) : result([event(401)]);
+    for (let i = 0; i < 8; i++) {
+      world.changes.get(path)([path + "/other-" + i]);
+      await Promise.resolve();
+    }
+    const unrelated = calls;
+    world.changes.get(path)([r.transcript]);
+    await idle();
+    for (let i = 0; i < 20; i++) {
+      world.changes.get(path)([r.transcript]);
+      await Promise.resolve();
+    }
+    await tick();
+    const during = calls;
+    finish(result([event(400)]));
+    await idle();
+    world.mid = [unrelated, during, calls];
+  },
+  async "burst"(v) {
+    let count = 0;
+    const holder = {};
+    const watch = (path) => v.source.watch(holder, path, () => count++, asyncCx());
+    const change = async (path) => { world.changes.get(path)([path]); await idle(); };
+    holder.transcript = "/first/active.jsonl";
+    watch("/first");
+    world.changes.get("/first")(["/first/unrelated.jsonl"]);
+    await idle();
+    if (count) throw new Error("unrelated transcript caused a reload");
+    await change("/first");
+    const immediate = count;
+    await change("/first");
+    await change("/first");
+    const burst = count;
+    await tick();
+    const trailing = count;
+    await change("/first");
+    watch("/second");
+    await tick();
+    const stale = count;
+    await change("/second");
+    world.mid = [immediate, burst, trailing, stale, count];
+  },
   async "tool-progress"(v) {
     const timeline = v.source.readOf("manager").timeline;
     timeline.add([{ id: "p1", type: "activity", call: "outer", active: true }]);
@@ -289,6 +340,21 @@ const SCENARIOS = {
   async "not-running"(v) { await press(v, "thread-blog"); type(v, "hello"); await press(v, "chat-send"); },
   async blocked(v) { await press(v, "thread-shop"); await press(v, "chat-open-terminal"); },
   async panel(v) { await press(v, "chat-team"); },
+  async "work"(v) {
+    await press(v, "chat-team");
+    await press(v, "work-123456789");
+    await press(v, "chat-team");
+    world.cli = fixtureCli({ traffic: { available: false, work: [{ ...v.source.work[0], seq: "2" }] } });
+    await press(v, "chat-team");
+  },
+  async "say-race"(v) {
+    world.cli = fixtureCli({ say: () => {
+      v.source.readOf("manager").timeline.add([{ id: "fast", type: "owner", text: "Fast turn", at: new Date().toISOString() }]);
+      return ok({ sent: true });
+    } });
+    type(v, "Fast turn");
+    await press(v, "chat-send");
+  },
   async "traffic-off"(v) { await press(v, "chat-team"); },
   async inbox(v) { await press(v, "chat-team"); await press(v, "inbox-blog-3"); },
   "selection-press"(v) {
@@ -336,11 +402,11 @@ const SCENARIOS = {
       { pane: "p3", tab: "t2", mod: "chat", focused: true }, { pane: "p4", tab: "t2", mod: "doc", focused: false }];
     await press(v, "b-e-3-5-view"); await press(v, "b-e-3-5-name"); await press(v, "b-e-3-6-file");
   },
-  // A sent message the agent never took in: "not delivered" once it has waited too long, then Resend
+  // A sent message the agent never took in: "receipt unconfirmed" once it has waited too long, then Resend
   // types it in again (a new waiting row) or the x dismisses it.
   async "say-lost"(v) { await lostRow(v); await press(v, drawn(draw(v)).ids.find((i) => i.startsWith("resend-"))); },
   async "say-lost-dismiss"(v) { await lostRow(v); await press(v, drawn(draw(v)).ids.find((i) => i.startsWith("dismiss-"))); },
-  // A new session: what was sent to the old one is "not delivered" at once.
+  // A new session: what was sent to the old one is "receipt unconfirmed" at once.
   async "say-restart"(v) {
     type(v, "Merge it");
     await press(v, "chat-send");
@@ -357,7 +423,7 @@ const SCENARIOS = {
     v.source.read("manager", asyncCx());
     await idle();
   },
-  // /clear sent: the session changes (what was waiting is "not delivered" at once), and the new
+  // /clear sent: the session changes (what was waiting is "receipt unconfirmed" at once), and the new
   // conversation opens with the /clear notice, which settles it.
   async "say-clear"(v) {
     type(v, "Merge it");
@@ -675,8 +741,11 @@ const SETUP = {
   "say-refused": { replies: { say: () => refused({ sent: false,
     reason: "the owner has an unfinished draft in that terminal: nothing was typed" }) } },
   "answer-action": { replies: { "attention show": { ...fixture("show-shop-12"), action: { command: "gh pr merge 7" } } } },
+  work: { replies: { traffic: { available: false, work: [{ seq: "1", id: "123456789", initiative: "shop",
+    reporter: "t2", state: "waiting", summary: "Build queued", next_step: "CI will wake me",
+    at: "2026-12-01T11:03:00+00:00" }] } } },
   "traffic-off": { replies: { traffic: { available: false, reason: "this home has no bus log", cursor: 0, messages: [] } } },
-  off: { replies: { version: { version: 5, enabled: false } } },
+  off: { replies: { version: { version: 6, enabled: false } } },
   "old-cli": { replies: { version: { version: 2, enabled: true } } },
   demo: { props: { source: "demo" } },
   docked: { props: { thread: "shop" } },

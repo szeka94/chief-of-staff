@@ -172,12 +172,13 @@ checks those rules. Commands marked *token* refuse, or return less, without thei
 
 ### `version`
 
-`python3 core/bin/chat.py version --json` gives `{"version": 5, "enabled": true, "voice": {"enabled":
+`python3 core/bin/chat.py version --json` gives `{"version": 6, "enabled": true, "voice": {"enabled":
 false, "send": false}}` (`enabled` is `false` with chat off; a `[chat] enabled` that is not a boolean
 is an error). The window shows a microphone only when `voice.enabled` is true, so an older CLI
 without `voice` means no microphone, not an error. The window checks
 `version` against its own and stops with one sentence when they differ. Version 2 added `slash`;
-version 3 the voice helper's calls (`serve`, `wait`). With voice on, `voice` also has `python`, the
+version 3 the voice helper's calls (`serve`, `wait`). Version 4 adds the bound transcript path
+to authorized reads and a work snapshot to traffic. Upgrade the CLI and the mod together. With voice on, `voice` also has `python`, the
 CLI's own interpreter: the window runs the voice calls with it, without a launcher in between.
 
 With chat off, `threads` answers `{"enabled": false, "threads": [], "team": []}` without asking
@@ -240,6 +241,8 @@ session.
   label, which the hub moves on `/clear` and `/resume` (GUIDE, "The cos hub"). Claude Code records are read from a byte offset (a first read looks back at most 32 MiB,
   a later one reads at most 8 MiB); a pi record is read whole.
 - `folder` is the folder of the session record, `""` when there is none. The window watches it.
+  `transcript` is the full path of a successfully read record. It is omitted on state-only reads.
+  A watch can then ignore writes to other transcripts in the same folder.
 - `events` are oldest first, each with `id` (stable within the session), `at` (ISO time or `""`)
   and a `type`:
 
@@ -257,7 +260,7 @@ session.
   A slash command run in the terminal is recorded as a row of `<command-name>` tags, not the
   owner's words: it is a quiet notice ("Conversation cleared", "Ran /model"), and the window
   settles the message it sent with that command, the oldest one whose first word it is, even one
-  the new session `/clear` started had marked not delivered.
+  the new session `/clear` started had marked receipt unconfirmed.
 
   An event's `id` is the record entry's id and its place in the entry, so it stays the same
   across reads. Text is cut at 20000 characters, a hub message's body at 8000.
@@ -295,7 +298,11 @@ refused, as `agent_read` does. With chat off, `read` is an error.
 
 Messages come oldest first, without their bodies. `from` is the sender's agent id, `at` the time
 in UTC. `available` is `false` with a plain `reason` when chat is off, the token is missing or
-wrong, or the home has no bus log.
+wrong, or the home has no bus log. The response also carries `work` (the latest progress
+row per job, up to 40) and `work_error` (empty on success). Work and traffic share the read
+token but are fetched independently. An authorized window can show work without a bus log.
+The panel displays up to ten rows. Each row has a job id and an event sequence so the window
+can mark changes since the panel was last closed, including two updates in the same second.
 
 ### `say` (token)
 
@@ -540,13 +547,19 @@ traffic rail (hidden with its reason when unavailable).
   **Open link** or **Copy link**. **Copy link** includes the URL's query and fragment.
 - **Files.** A file block offers **Copy path** and **Open folder** (its folder, never the file), so a
   click never runs a file an agent named.
-- **Refresh.** The window watches the read's `folder` and the Attention queue's folder. A change
-  in the record's folder reads the thread again after a pause of one second (a burst of writes is
-  one read), and only while that thread is the one shown and the window is visible. While it is
+- **Refresh.** The window watches the read's `folder` and the Attention queue's folder. The first
+  relevant change starts a read immediately. During bursts another read can start every 100 ms.
+  While a read is in flight, additional requests set a single flag for a follow-up read.
+  Switching threads cancels the old watch and invalidates pending timers. A change while hidden
+  marks the thread for the next visible tick. Unchanged reads skip the redraw. While it is
   visible it reads the shown thread every 5 seconds when its folder isn't watched, and every 30
   seconds it reads the shown thread and the thread list again, the inbox when its folder isn't
   watched, and the traffic while the side panel is open. It keeps each thread's cursor between
   reads.
+- **Receipts.** Reserve a match before starting `say` so an early transcript event cannot create a
+  duplicate. Terminal acceptance shows a pending row. Matching the owner text and image count
+  marks it recorded. A restart or timeout without a match leaves receipt unconfirmed. Verify
+  the action in the terminal before using Resend.
 
 | State | What the owner reads |
 |---|---|
@@ -590,7 +603,7 @@ without opening a window. Nothing here starts an agent or touches a live Herdr w
   absent with chat off and present with it on (`core/tests/golden/chat.json`), and every command
   file is listed by `chat.py --help`. `git diff --stat <base> -- core/tests/golden/hub-tools.json`
   prints nothing. `python3 core/bin/chat.py --home <a home with [chat] enabled = true> version --json`
-  prints `{"version": 5, "enabled": true, "voice": {"enabled": false, "send": false}}`.
+  prints `{"version": 6, "enabled": true, "voice": {"enabled": false, "send": false}}`.
 - **Read side** (`threads`, `read`, `traffic`): `T core/tests/test_chat_read.py
   core/tests/test_chat_threads.py`. The reader runs over a Claude Code record and a pi record in
   `core/tests/chat_read/` and the events match the expected JSON there (the Claude Code record

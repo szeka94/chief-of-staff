@@ -168,7 +168,7 @@ class WithoutInitiativeToml(Base):
 
     def test_the_manager_reaches_it_by_name(self) -> None:
         manager, im = self.hub(self.home, "t1"), self.hub(self.shop, "t2")
-        self.assertIn("sent to t2", manager.send("shop", "Details.", "task", "Ship it"))
+        self.assertIn("queued for t2", manager.send("shop", "Details.", "task", "Ship it"))
         self.assertEqual(im.dispatch.run_once(), 1)
         self.assertIn("t3  ticket agent of shop", im.list_agents())
 
@@ -203,8 +203,8 @@ class Rules(Base):
         self.assertIn("t2  initiative manager of shop", out)
         self.assertIn("t1  manager", out)
         self.assertNotIn("t5", out)
-        self.assertIn("sent to t1", sh.send("manager", "hi"))
-        self.assertIn("its hub pushes it in", sh.send("shop", "PR #4 is up."))
+        self.assertIn("queued for t1", sh.send("manager", "hi"))
+        self.assertIn("receipt unconfirmed", sh.send("shop", "PR #4 is up."))
         with self.assertRaisesRegex(cos_mcp.Refused, "messages the manager and its initiative manager only"):
             sh.send("t5", "hi")
 
@@ -213,20 +213,20 @@ class Rules(Base):
         a = self.hub(self.shop, "t3", agent=True, channel=False, opened_by="t6")
         self.assertEqual(
             [t["name"] for t in a.tools()],
-            ["send", "feedback_guide", "feedback", "list_agents", "raise", "answer", "attention"]
+            ["send", "feedback_guide", "feedback", "list_agents", "raise", "answer", "attention", "progress"]
         )
         out = a.list_agents()
         self.assertIn("t1  manager", out)
         self.assertIn("t2  initiative manager of shop", out)
         self.assertIn("t6  agent outside the initiatives", out)
-        self.assertIn("sent to t1", a.send("t1", "Done: the draft is in /x."))
+        self.assertIn("queued for t1", a.send("t1", "Done: the draft is in /x."))
         with self.assertRaisesRegex(cos_mcp.Refused, "its initiative manager and whoever opened it"):
             a.send("t5", "hi")
 
     def test_an_agent_outside_the_initiatives_reaches_the_manager(self) -> None:
         sh = self.shell("t6")
         self.assertEqual(sh.list_agents().count("  t"), 1)
-        self.assertIn("its hub pushes it in", sh.send("t1", "PR #15 is up."))
+        self.assertIn("receipt unconfirmed", sh.send("t1", "PR #15 is up."))
         with self.assertRaisesRegex(cos_mcp.Refused, "outside the initiatives messages the manager"):
             sh.send("t2", "hi")
 
@@ -243,7 +243,7 @@ class Delivery(Base):
     def test_manager_and_initiative_manager_by_channel_with_a_record(self) -> None:
         manager, im = self.hub(self.home, "t1"), self.hub(self.shop, "t2")
         out = manager.send("shop", "Details.", "task", "Ship the checkout")
-        self.assertIn("sent to t2 (initiative manager of shop", out)
+        self.assertIn("queued for t2 (initiative manager of shop", out)
         self.assertEqual(manager.dispatch.run_once(), 0)          # t2's own hub pushes it, not t1's
         self.assertEqual(im.dispatch.run_once(), 1)
         content, meta = self.pushed["t2"][-1]
@@ -275,7 +275,7 @@ class Delivery(Base):
     def test_only_a_mailbox_kind_is_filed(self) -> None:
         manager, im = self.hub(self.home, "t1"), self.hub(self.shop, "t2")
         out = manager.send("t2", "Is #4 merged?", "question")             # by id, not a mailbox kind
-        self.assertIn("sent to t2", out)
+        self.assertIn("queued for t2", out)
         self.assertNotIn("Filed", out)
         self.assertFalse((self.shop / "inbox").exists())
         im.dispatch.run_once()
@@ -608,7 +608,7 @@ class RunSpaces(Base):
         self.herdr.screens[mine] = "rebasing"
         self.assertEqual(im.read_agent(mine, mode="raw"), "rebasing")
         self.assertIn(f"{mine}  ticket agent of shop · conflict-pr-12 / web", im.list_agents())
-        self.assertIn("sent to t2", self.shell(mine).send("shop", "Merged.", "fyi"))
+        self.assertIn("queued for t2", self.shell(mine).send("shop", "Merged.", "fyi"))
         with self.assertRaisesRegex(cos_mcp.Refused, "outside shop"):
             im.close_agent(theirs)
         self.assertIn("closed", im.close_agent(mine))
@@ -672,7 +672,7 @@ class Protocol(Base):
         self.assertIn("restart", names(*self.server(self.shop, "t2")))
         self.assertEqual(
             names(*self.server(self.home, "t6", agent=True)),
-            ["send", "feedback_guide", "feedback", "list_agents", "raise", "answer", "attention"],
+            ["send", "feedback_guide", "feedback", "list_agents", "raise", "answer", "attention", "progress"],
         )
 
     def test_a_push_is_a_channel_notification(self) -> None:

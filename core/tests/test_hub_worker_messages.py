@@ -17,7 +17,7 @@ class WorkerMessages(Base):
             (self.hub(self.shop, "t3", agent=True, opened_by="t2"), "t1", "agent"),
         ):
             with self.subTest(role=role):
-                self.assertIn("sent to t1", worker.send(target, "Checkout is ready.", "question", "Checkout"))
+                self.assertIn("queued for t1", worker.send(target, "Checkout is ready.", "question", "Checkout"))
                 self.assertEqual(manager.dispatch.run_once(), 1)
                 text, meta = self.pushed["t1"][-1]
                 self.assertIn(f"question from t3 ({role} of shop", text)
@@ -38,7 +38,7 @@ class WorkerMessages(Base):
         worker = self.shell("t3")
         with mock.patch.object(worker, "wake", side_effect=AssertionError("must not start a copy recipient")):
             out = worker.send("manager", "Checkout is blocked.")
-        self.assertIn("sent to t1", out)
+        self.assertIn("queued for t1", out)
         self.assertIn("No copy: shop's initiative manager isn't running.", out)
         self.assertFalse((self.spool.root / "mail" / "t2").exists())
         self.assertEqual(self.herdr.calls, [])
@@ -59,7 +59,7 @@ class WorkerMessages(Base):
     def test_an_opened_agent_without_an_initiative_needs_no_copy(self) -> None:
         worker = self.hub(self.home, "t6", agent=True)
         out = worker.send("manager", "The draft is ready.")
-        self.assertIn("sent to t1", out)
+        self.assertIn("queued for t1", out)
         self.assertNotIn("No copy", out)
         self.assertEqual(self.queued("t2"), [])
         self.assertEqual(self.hub(self.home, "t1").dispatch.run_once(), 1)

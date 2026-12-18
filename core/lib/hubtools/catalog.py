@@ -41,6 +41,7 @@ ORDER = (
     "request_permission",
     "decide_permission",
     "new_initiative",
+    "progress",
 )
 
 

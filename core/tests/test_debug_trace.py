@@ -28,6 +28,19 @@ cli = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(cli)
 
 
+class Titles(unittest.TestCase):
+    def test_spinner_is_quiet_but_identity_and_progress_survive(self):
+        titles = debug_trace._Titles()
+        event = {"term": "t1", "ev": "hc.title", "title": "⠋ build"}
+        self.assertTrue(titles.keep(event))
+        self.assertFalse(titles.keep(dict(event, title="⠙ build")))
+        self.assertTrue(titles.keep(dict(event, term="t2")))
+        self.assertTrue(titles.keep(dict(event, title="⠙ test")))
+        self.assertTrue(titles.keep(dict(event, ev="hc.removed")))
+        self.assertTrue(titles.keep(dict(event, title="⠹ test")))
+        self.assertEqual(titles.skipped, 1)
+
+
 class TraceCase(unittest.TestCase):
     def setUp(self) -> None:
         folder = TemporaryDirectory()

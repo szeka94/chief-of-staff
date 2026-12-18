@@ -50,6 +50,14 @@
      "type": "string",
      "description": "where it starts; default: the initiative's folder"
     },
+    "model": {
+     "type": "string",
+     "description": "one model identifier for a new worker only"
+    },
+    "preview": {
+     "type": "boolean",
+     "description": "show the worker plan without starting it"
+    },
     "harness": {
      "type": "string",
      "enum": [

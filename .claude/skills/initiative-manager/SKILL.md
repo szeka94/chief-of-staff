@@ -242,6 +242,10 @@ its own files; anything else staged in that repo is not yours, so leave it as it
 initiative's own repo follows its own rules (its `CLAUDE.md`).
 
 ## Getting better
+For a reproducible framework problem, check `feedback_history` for the same symptom, and send
+`feedback` with expected behavior, observed behavior and a sanitized reproduction (follow the
+shared feedback skill). Keep owner decisions in Attention.
+
 When you do something by hand twice, when a correction from the owner changes how you work, or
 when a signal is missing or noisy, propose the fix to the manager: a `report` titled
 `Proposal: <what>`, with the change (a skill, a signal source, a doc, a line of your mission). The

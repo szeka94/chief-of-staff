@@ -243,7 +243,7 @@ def _argv(ctx: Context, target: _Target, at: Place, env: Mapping[str, str]) -> t
     ref, room, cls, prepared = target.ref, target.room, target.cls, target.job
     harness = import_module("harness")
     inst = import_module("instance").load(ctx.home)
-    choice = cast("Choice", harness.resolve(inst, room, ROLE, override=cls.harness or None, specialist_model=cls.model))
+    choice = cast("Choice", harness.resolve(inst, room, ROLE, override=cls.harness or None, model_override=cls.model))
     command, launch_env = shlex.split(room.launcher), _launch_env(ctx, target, env)
     _conversation_args(ctx, target, choice.name, command, env=launch_env)
     session = assembly.Session(ctx.home, ROLE, ref.initiative, cls.name, choice.name, user_home=ctx.user_home)

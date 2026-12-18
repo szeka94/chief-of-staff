@@ -47,6 +47,20 @@ says "Blocked by policy". pi loads the extension only when the trace is on as th
 turning it on reaches pi agents opened afterwards. `sid` is pi's session id; `session.start` names
 its file. The `--no-extensions` pi of another launcher isn't traced.
 
+## Slow Chat updates
+
+Open the team panel with Alt T. The read timing is the 95th percentile of up to 50 successful
+read calls in this window for this thread. It includes the token lookup and CLI round trip.
+The last send time ends when the terminal accepts the input and includes any wait for a draft.
+These times use the window clock and stay in memory. They exclude paint and model response time.
+
+Check whether the panel says watch or poll. Compare a quiet thread to one receiving a burst.
+A slow read points to the CLI or transcript path. If reads are quick, check the interval to the
+first transcript event and compare rendering of short and long histories. A slow native frame
+requires a host profile. The trace follower counts repeated terminal titles, including leading
+Braille spinner changes, in `hc.title.coalesced` about every 30 seconds and on exit. This reduces
+trace writes. The terminal still produces the events.
+
 ## Reading it: `cos logs`
 
 ```sh

@@ -485,8 +485,11 @@ class Spool:
                 continue
             self.recover(box)
             files = sorted(p for p in box.iterdir() if p.suffix == ".json" and not p.name.startswith("."))
-            if files and files[0].stat().st_mtime <= now:
-                out[box.name] = files
+            try:
+                if files and files[0].stat().st_mtime <= now:
+                    out[box.name] = files
+            except FileNotFoundError:
+                continue  # Another dispatcher claimed the head. Preserve order until the next pass.
         return out
 
     def claim(self, path: Path) -> Optional[Path]:

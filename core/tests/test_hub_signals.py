@@ -164,6 +164,9 @@ class HubSignals(Base):
             self.assertRegex(health, r"broken +every +1 s · down")
 
             self.herdr.statuses["t1"] = "idle"
+            with mock.patch.object(self.herdr, "labels_of", return_value={"cos.pid": "0"}):
+                self.assertFalse(srv.type_signals(["private signal"]))
+                self.assertEqual(self.herdr.sent, [])
             self.herdr.held.add("t1")
             restarted = self.server(channel=False)
 

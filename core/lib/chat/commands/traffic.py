@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import sqlite3
 import sys
 from argparse import ArgumentParser, Namespace
 from pathlib import Path
 
 import attention
 import instance
+import worklog
 from chat import owner, reply, settings, traffic
 
 NAME = "traffic"
@@ -33,8 +35,6 @@ def _unavailable(home: Path, token: str) -> str:
         return "chat is off ([chat] enabled = true in manager.toml turns it on)"
     if not owner.may_read(home, instance.place_for(home).herdr_home, token):
         return "only the owner's window sees the traffic: the window's read token is missing or wrong"
-    if not traffic.folder(home).is_dir():
-        return "this home has no bus log (.signals/bus/log), so there is no traffic to show"
     return ""
 
 
@@ -44,6 +44,15 @@ def run(args: Namespace, home: Path) -> int:
         raise ValueError(f"--after is 0 or more and --limit 1 to {LIMIT_MAX}")
     attention.check_home(home)
     reason = _unavailable(home, owner.stdin_token(sys.stdin) if args.read_token_stdin else "")
+    work: list[dict[str, str]] = []
+    work_error = ""
+    if not reason:
+        try:
+            work = worklog.recent(home, "progress")
+        except (OSError, sqlite3.Error, ValueError):
+            work_error = "Work history unavailable"
+        if not traffic.folder(home).is_dir():
+            reason = "this home has no bus log (.signals/bus/log), so there is no traffic to show"
     found: list[traffic.Message] = []
     cursor: int = args.after
     if not reason:
@@ -52,6 +61,7 @@ def run(args: Namespace, home: Path) -> int:
         except (OSError, EOFError, ValueError) as exc:
             reason = f"the bus log can't be read: {exc}"
     record = {"available": not reason, "reason": reason, "cursor": cursor, "messages": found}
+    record.update(work=work, work_error=work_error)
     text = reason or "\n".join(
         f"{m['seq']} {m['at']} {m['from']} -> {m['to']} {m['kind']}: {m['title']}" for m in found
     )

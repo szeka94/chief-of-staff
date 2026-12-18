@@ -510,7 +510,32 @@ def _cap_app_log() -> None:
         pass
 
 
-def _record_event(line: bytes, home: Path) -> None:
+class _Titles:
+    """Track only the leading spinner, retaining meaningful title changes per terminal."""
+
+    def __init__(self) -> None:
+        self.last: dict[str, str] = {}
+        self.skipped = 0
+
+    def keep(self, rec: Record) -> bool:
+        term = str(rec["term"])
+        if rec["ev"] == "hc.title":
+            title = re.sub(r"^[⠀-⣿]\s*", "", str(rec["title"]))
+            if self.last.get(term) == title:
+                self.skipped += 1
+                return False
+            self.last[term] = title
+        elif rec["ev"] in ("hc.removed", "hc.finished", "hc.created"):
+            self.last.pop(term, None)
+        return True
+
+    def report(self, home: Path) -> None:
+        if self.skipped:
+            append("herdr", {"t": now_iso(), "ev": "hc.title.coalesced", "count": self.skipped}, home)
+            self.skipped = 0
+
+
+def _record_event(line: bytes, home: Path, titles: _Titles | None = None) -> None:
     try:
         event = json.loads(line)
     except ValueError:
@@ -523,7 +548,7 @@ def _record_event(line: bytes, home: Path) -> None:
         append("herdr", {"t": now_iso(), "ev": "hc.snapshot", "live": len(live), "terminals": roles}, home)
         return
     rec = herdr_record(event)
-    if rec is not None:
+    if rec is not None and (titles is None or titles.keep(rec)):
         append("herdr", rec, home)
 
 
@@ -553,8 +578,20 @@ class _Window:
 
 def _pump(stream: IO[bytes], window: _Window, home: Path) -> None:
     """Record one `hc events` connection until it ends or the switch goes off."""
+    titles = _Titles()
+    try:
+        _consume(stream, window, home, titles)
+    finally:
+        titles.report(home)
+
+
+def _consume(stream: IO[bytes], window: _Window, home: Path, titles: _Titles) -> None:
     pending = b""
+    report = time.monotonic() + 30
     while window.tick():
+        if time.monotonic() >= report:
+            titles.report(home)
+            report = time.monotonic() + 30
         ready, _, _ = select.select([stream], [], [], 30)
         if not ready:
             continue
@@ -564,7 +601,7 @@ def _pump(stream: IO[bytes], window: _Window, home: Path) -> None:
         pending += chunk
         *lines, pending = pending.split(b"\n")
         for line in lines:
-            _record_event(line, home)
+            _record_event(line, home, titles)
 
 
 def follow(home: Path = ROOT) -> int:

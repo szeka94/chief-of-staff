@@ -21,7 +21,7 @@
 import { exec, appHome, readTextFile, watchFolder, run, checking, spaces, panes, notify } from "herdr";
 import { Voice } from "./voice.js";
 
-export const VERSION = 5;          // what this window needs of chat.py `version`, raised together
+export const VERSION = 6;          // what this window needs of chat.py `version`, raised together
 const POLL_MS = 5000;              // the shown thread is read this often while nothing watches it
 const SLOW_TICKS = 6;              // …and every this many ticks even then; threads, inbox and traffic too
 const LIMIT = 200;                 // events per read
@@ -29,8 +29,8 @@ const MAX_ROWS = 400;              // rows kept per thread: older ones leave the
 const TRAFFIC_KEEP = 50;
 const BODY_MAX = 8000;             // a hub message's body shown, at most (as much as `read` gives)
 const MAX_IMAGES = 5;              // images with one message, as `say` takes them
-const WATCH_PAUSE_MS = 1000;       // after a watched folder changes, this long before reading again
-const LOST_MS = 60000;             // a sent message the agent hasn't taken in after this long: "not delivered"
+const WATCH_PAUSE_MS = 100;        // bound burst reads, without delaying the first change
+const LOST_MS = 60000;             // a sent message the agent hasn't taken in after this long: "receipt unconfirmed"
 const LOST_WORKING_MS = 300000;    // …or this long while it is working (it takes messages in between steps)
 const READ_TOKEN = "cos-chat-read-token";   // chat/owner.py READ_FILE, made by chat.py install-mod
 const CHAT_TAB = "chat";                     // a thread's chat tab in its space (core/lib/chat/dock.py TAB)
@@ -125,18 +125,20 @@ class Timeline {
     this.pending = [];          // the owner's sent messages the agent hasn't taken in yet (shown dimmed)
   }
 
-  // A message `say` typed in: shown at once, until the agent's record has it (Claude Code writes a
-  // message typed mid-turn only when the agent takes it in, between its steps).
-  sent(text, images = []) {
-    this.pending.push({ id: `p-${Date.now()}-${this.pending.length}`, from: "you", text, images, at: Date.now(),
-      pending: true });
+  // The watch can read the owner's turn before say returns. Reserve a match now,
+  // but leave the draft alone and the row hidden until the terminal accepts it.
+  reserve(text, images) {
+    const row = { id: `p-${Date.now()}-${this.pending.length}`, from: "you", text, images, at: Date.now(),
+      pending: true, submitting: true };
+    this.pending.push(row);
+    return row;
   }
 
   // Sent messages still not in the record after `wait` ms (or all of them, `wait` 0: the session
-  // changed) are "not delivered": typed into a terminal that wasn't taking them (a suspended Claude
+  // changed) are "receipt unconfirmed": typed into a terminal that wasn't taking them (a suspended Claude
   // Code, say). They stay until the owner resends or dismisses them; one that lands still settles.
   lose(wait, now = Date.now()) {
-    for (const p of this.pending) if (!p.lost && now - p.at >= wait) p.lost = true;
+    for (const p of this.pending) if (!p.lost && (!p.submitting || !wait) && now - p.at >= wait) p.lost = true;
   }
 
   drop(row) {
@@ -176,8 +178,8 @@ class Timeline {
       const was = n >= 0 ? this.pending.splice(n, 1)[0] : null;
       // The agent takes sent messages in, in order, together when they queued: any still waiting that
       // was sent before this one was recorded came in with it (or as part of it), and waits no more.
-      if (at) this.pending = this.pending.filter((p) => p.at > at + SETTLE_SLACK_MS);
-      this.push({ id: was?.id || id, from: "you", text: said.text, images: was?.images.length ? was.images : said.images, at });
+      if (at) this.pending = this.pending.filter((p) => p.submitting || p.at > at + SETTLE_SLACK_MS);
+      this.push({ id: was?.id || id, from: "you", recorded: Boolean(was), text: said.text, images: was?.images.length ? was.images : said.images, at });
     }
     else if (e.type === "assistant") {
       const m = this.reply(e);
@@ -273,6 +275,7 @@ export class Live {
     this.home = null;
     this.list = [];             // threads, from `threads`
     this.team = [];
+    this.work = [];
     this.selected = null;       // a thread id
     this.reads = {};            // thread id → what was read of it
     this.slash = {};            // thread id → {list, asking}: what its agent can run with "/"
@@ -326,7 +329,7 @@ export class Live {
     if (this.problem || this.connecting || !this.view.visible()) return;
     const slow = ++this.ticks % SLOW_TICKS === 0;
     const shown = this.reads[this.selected];
-    if (this.selected && (slow || !shown?.watching)) this.read(this.selected, cx);
+    if (this.selected && (slow || !shown?.watching || shown.missed)) this.read(this.selected, cx);
     if (!slow) return;
     cx.spawn(async (cx) => {
       try { await this.loadThreads(); } catch (e) { if (e.plain) this.problem = e.message; }   // else: the list as it was
@@ -421,12 +424,22 @@ export class Live {
   read(id, cx) {
     const r = this.readOf(id);
     if (r.reading) { r.again = true; return; }
+    r.missed = false;
     r.reading = true;
+    let changed = true;
     cx.spawn(async (cx) => {
       try {
         const args = ["read", id, "--json", "--limit", String(LIMIT)];
         if (r.cursor) args.push("--after", r.cursor);
+        const started = Date.now();
         const out = await this.reading(args);
+        // Keep only durations, in memory. This measures the CLI round trip, not paint.
+        r.durations ??= [];
+        r.durations.push(Math.max(0, Date.now() - started));
+        if (r.durations.length > 50) r.durations.shift();
+        changed = !r.loaded || r.error || out.reset || out.events?.length ||
+          r.session !== out.session || r.state !== out.state || r.detail !== out.detail ||
+          JSON.stringify(r.attention) !== JSON.stringify(out.attention || []);
         // A new session (a restart): what was sent to the old one won't come.
         if (typeof out.session === "string" && out.session) {
           if (r.session && out.session !== r.session) r.timeline.lose(0);
@@ -446,31 +459,78 @@ export class Live {
         r.attention = Array.isArray(out.attention) ? out.attention : [];
         r.error = null;
         r.loaded = true;
-        if (typeof out.folder === "string" && out.folder.startsWith("/")) {
+        r.transcript = out.transcript || null;
+        if (id === this.selected && typeof out.folder === "string" && out.folder.startsWith("/")) {
           // The session record's folder: read again on a change while the thread is the one shown.
-          this.watch(r, out.folder, (cx) => { if (id === this.selected && this.view.visible()) this.read(id, cx); }, cx);
-        }
+          this.watch(r, out.folder, (cx) => {
+            if (id !== this.selected) return;
+            if (this.view.visible()) this.read(id, cx);
+            else r.missed = true;
+          }, cx);
+        } else this.stopWatch(r);
         if (id === this.selected && out.events?.length) this.view.follow();
       } catch (e) {
         r.error = `This thread can't be read: ${why(e)}`;
       } finally {
         r.reading = false;
-        cx.notify();
+        if (changed || r.error) cx.notify();
         if (r.again) { r.again = false; this.read(id, cx); }
       }
     });
   }
 
-  // Read again when something under `folder` changes, after a pause that gathers a burst of writes
-  // into one read; the timer reads anyway if the watch fails.
+  readTiming() {
+    const r = this.reads[this.selected];
+    if (!r?.durations?.length) return "";
+    const sorted = [...r.durations].sort((a, b) => a - b);
+    const p95 = sorted[Math.ceil(sorted.length * 0.95) - 1];
+    const send = r.lastSend == null ? "" : ` · last send ${r.lastSend} ms`;
+    return `Chat reads · p95 ${p95} ms · ${sorted.length} sample${sorted.length === 1 ? "" : "s"} · ${r.watching ? "watch" : "poll"}${send}`;
+  }
+
+  stopWatch(holder) {
+    if (!holder) return;
+    holder.watching = null;
+    holder.watchCall?.cancel();
+    holder.watchCall = null;
+  }
+
+  // Keep the watch armed during a burst. Read immediately, then at most once per
+  // interval while dirty. read() also coalesces events during a slow CLI call.
   watch(holder, folder, reload, cx) {
     if (holder.watching === folder) return;
+    this.stopWatch(holder);
     holder.watching = folder;
+    const generation = holder.generation = (holder.generation || 0) + 1;
+    const current = () => generation === holder.generation && holder.watching === folder;
     cx.spawn(async (cx) => {
-      while (holder.watching === folder) {
-        try { await watchFolder(folder); } catch { holder.watching = null; return; }
-        await new Promise((resolve) => cx.timer.after(WATCH_PAUSE_MS, resolve));
-        if (holder.watching === folder) reload(cx);
+      let cooling = false, dirty = false;
+      const flush = (cx) => {
+        if (!current()) return;
+        cooling = dirty;
+        if (!dirty) return;
+        dirty = false;
+        cx.timer.after(WATCH_PAUSE_MS, flush);
+        reload(cx);
+      };
+      while (current()) {
+        try {
+          holder.watchCall = watchFolder(folder);
+          const paths = await holder.watchCall;
+          if (!current()) return;
+          // All Codex sessions started on a day can share one directory.
+          // Herdr reports the folder itself when a batch overflows.
+          if (holder.transcript && paths?.length && !paths.includes(folder) &&
+              !paths.includes(holder.transcript)) continue;
+        } catch {
+          if (current()) {
+            holder.watching = null;
+            if (dirty) reload(cx);
+          }
+          return;
+        }
+        dirty = true;
+        if (!cooling) flush(cx);
       }
     });
   }
@@ -497,6 +557,8 @@ export class Live {
         const args = ["traffic", "--json"];
         if (this.trafficCursor !== null) args.push("--after", String(this.trafficCursor));
         const out = await this.reading(args);
+        this.workError = out.work_error;
+        this.work = Array.isArray(out.work) ? out.work : [];
         if (!out.available) {
           this.traffic = null;
           this.trafficReason = out.reason || "The hub's traffic isn't available.";
@@ -507,6 +569,8 @@ export class Live {
           this.trafficReason = "";
         }
       } catch (e) {
+        this.workError = "Work history unavailable";
+        this.work = [];
         this.trafficReason = `The hub's traffic can't be read: ${why(e)}`;
       }
       cx.notify();
@@ -580,6 +644,7 @@ export class Live {
       if (tab) run("tab.select", { id: tab });
       return;
     }
+    if (this.selected !== id) this.stopWatch(this.reads[this.selected]);
     this.selected = id;
     this.note = null;
     try { localStorage.setItem("chat.thread", id); } catch { /* not remembered */ }
@@ -603,7 +668,7 @@ export class Live {
     }
     if (!r.timeline.pending.length) return rows;
     r.timeline.lose(this.thread()?.status === "working" ? LOST_WORKING_MS : LOST_MS);
-    return rows.concat(r.timeline.pending);
+    return rows.concat(r.timeline.pending.filter((p) => !p.submitting));
   }
 
   loaded() {
@@ -705,7 +770,7 @@ export class Live {
     });
   }
 
-  // A "not delivered" message, typed in again: it waits as a new one.
+  // A "receipt unconfirmed" message, typed in again: it waits as a new one.
   resend(row, cx) {
     const tl = this.reads[this.selected]?.timeline;
     if (tl) this.deliver(row.text, (row.images || []).filter((img) => img.path), cx, () => tl.drop(row));
@@ -720,7 +785,8 @@ export class Live {
     if ((!text && !images.length) || !th || !this.canSend()) return;
     this.sending = true;
     this.note = { text: `Sending to ${th.title}…`, error: false };
-    const attempt = {};
+    const thread = this.readOf(th.id);
+    const attempt = thread.timeline.reserve(text, images);
     this.attempt = attempt;
     // Still going: hc is holding it for someone's unsent text in that terminal (not the agent being busy).
     cx.timer.after(HELD_MS, (cx) => {
@@ -735,12 +801,16 @@ export class Live {
           ...images.map((img) => `--image=${img.path}`), "--json"]), SAY_TIMEOUT_MS);
         if (out.sent !== true) throw new Error(out.reason || "it wasn't sent");
         onSent();
-        this.readOf(th.id).timeline.sent(text, images);
+        attempt.submitting = false;
+        const now = Date.now();
+        thread.lastSend = Math.max(0, now - attempt.at);
+        attempt.at = now;
         if (th.id === this.selected) this.view.follow(true);
         this.note = null;
         cx.timer.after(1000, (cx) => this.read(th.id, cx));
-        cx.timer.after(LOST_MS + 1000, (cx) => cx.notify());   // say "not delivered" even when nothing else redraws
+        cx.timer.after(LOST_MS + 1000, (cx) => cx.notify());   // say "receipt unconfirmed" even when nothing else redraws
       } catch (e) {
+        thread.timeline.drop(attempt);
         this.note = { text: `Not sent: ${why(e)}`, error: true };
       } finally {
         this.sending = false;

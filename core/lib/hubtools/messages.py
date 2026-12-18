@@ -158,7 +158,7 @@ class Messages(BusTools, HubBase):
             self._stage(queue, d, (endpoint, *copy))
         except OSError:
             return result + ". The runtime spool will retry delivery."
-        return result + (": its hub pushes it in" if target is not None and target.listens else "")
+        return result + (": receipt unconfirmed" if target is not None and target.listens else "")
 
     def _stage(self, queue: MessageQueue, directory: Directory, endpoints: tuple[str, ...]) -> None:
         live = addresses(directory.agents.values())
@@ -210,14 +210,18 @@ class Messages(BusTools, HubBase):
         path = self.spool.put(target.id, msg)
         where = f"{target.id} ({target.describe()}, {target.space} / {target.tab})"
         if target.listens and target.id != self.me:
-            return f"sent to {where}: its hub pushes it in" + (f". Filed: {record}" if record else "")
+            return f"queued for {where}: receipt unconfirmed" + (f". Filed: {record}" if record else "")
         queue = sorted(p for p in path.parent.iterdir() if p.suffix == ".json" and not p.name.startswith("."))
-        if queue[0] == path and queue[0].stat().st_mtime <= self.now():
-            self.dispatch.type_out({target.id: [path]}, d)
+        try:
+            due = bool(queue and queue[0] == path and path.stat().st_mtime <= self.now())
+        except FileNotFoundError:
+            due = False
+        submitted = due and self.dispatch.type_out({target.id: [path]}, d)
         if path.exists():
             return (f"queued for {where}: it is waiting on a dialog or the owner's draft; it is typed in as "
                     "soon as it can take it" + (f". Filed: {record}" if record else ""))
-        return f"typed into {where}" + (f". Filed: {record}" if record else "")
+        status = f"typed into {where}" if submitted else f"claimed for {where}: receipt unconfirmed"
+        return status + (f". Filed: {record}" if record else "")
 
     def file(self, initiative: str, box: str, kind: str, title: str, body: str) -> str:
         """The mailbox record of a message between the manager and an initiative manager."""

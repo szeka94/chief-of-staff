@@ -223,13 +223,19 @@ export default class SpaceView extends View {
   }
 
   async read(cx) {
-    this.m.config = parse(await readTextFile(`${appHome()}/${CONFIG}`));
-    const file = this.config().file;
-    if (file) {
-      this.m.text = await readTextFile(file);
-      this.m.overlays = parse(this.m.text);
+    const raw = await readTextFile(`${appHome()}/${CONFIG}`);
+    const changed = this.m.raw !== raw;
+    if (changed) {
+      this.m.raw = raw;
+      this.m.config = parse(raw);
     }
-    cx.notify();
+    const file = this.config().file;
+    const text = file ? await readTextFile(file) : null;
+    if (changed || text !== this.m.text) {
+      this.m.text = text;
+      this.m.overlays = parse(text);
+      cx.notify();
+    }
   }
 
   at() { return where(spaces(), this.config().views); }

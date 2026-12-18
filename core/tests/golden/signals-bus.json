@@ -29,7 +29,8 @@
    "read_agent",
    "close_agent",
    "notify_when",
-   "new_initiative"
+   "new_initiative",
+   "progress"
   ],
   "tools": [
    {
@@ -138,7 +139,8 @@
    "read_agent",
    "close_agent",
    "notify_when",
-   "new_initiative"
+   "new_initiative",
+   "progress"
   ],
   "tools": [
    {
@@ -244,7 +246,8 @@
    "open_agent",
    "read_agent",
    "close_agent",
-   "notify_when"
+   "notify_when",
+   "progress"
   ],
   "tools": [
    {
@@ -332,7 +335,8 @@
    "list_agents",
    "raise",
    "answer",
-   "attention"
+   "attention",
+   "progress"
   ],
   "tools": []
  }

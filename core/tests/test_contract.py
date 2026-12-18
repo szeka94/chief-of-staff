@@ -26,6 +26,7 @@ CHANGED: list[str] = [
     "herdr_space", "herdr_open", "herdr_arrange", "herdr_close", "herdr_shot",  # own-space Herdr tools (managers)
     "journal",  # new: the manager's and initiative managers' journal line
     "feedback_guide", "feedback", "feedback_history", "feedback_triage",
+    "progress",  # private work history
     "notify_when",  # new: callbacks instead of polling
 ]
 

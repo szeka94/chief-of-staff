@@ -24,6 +24,13 @@ PERMISSION_VERDICTS = ("grant", "done", "deny", "escalate")
 RETURN_WAIT = 60  # seconds a request waits for a reviewer whose session ended: a restart takes a few
 
 
+def _reviewer(agent: Agent | None) -> Agent | None:
+    """An inferred manager tab without a living hub cannot call decide_permission."""
+    if agent and agent.hub in ("channel", "tools") and hub.pid_alive(agent.pid):
+        return agent
+    return None
+
+
 class PiPermissions(HubBase):
     """Move pi permission requests through their reviewers."""
 
@@ -92,7 +99,7 @@ class PiPermissions(HubBase):
                       if me.role != INITIATIVE_MANAGER and not policy.owner_only(blocked) else None)
             pending = dict(id=f"r-{uuid.uuid4().hex}", denial=denial, identity=identity, why=why.strip(),
                            scope=scope, state="pending", when=self.now())
-            self.route_permission(pending, blocked, target or d.manager())
+            self.route_permission(pending, blocked, _reviewer(target) or _reviewer(d.manager()))
         return self.permission_waiting(pending)
 
     @staticmethod
@@ -141,7 +148,7 @@ class PiPermissions(HubBase):
                             raise Refused("manager.toml [pi] escalate_after must be a positive number of minutes")
                         d = self.directory()
                     role = pending["reviewer_role"]
-                    reviewer = d.get(pending["reviewer"])
+                    reviewer = _reviewer(d.get(pending["reviewer"]))
                     running = (reviewer is not None and reviewer.role == role and
                                (role != INITIATIVE_MANAGER or reviewer.initiative == blocked["initiative"]))
                     skip_im = role == INITIATIVE_MANAGER and policy.owner_only(blocked)
@@ -161,9 +168,9 @@ class PiPermissions(HubBase):
     def next_reviewer(d: Directory, pending: dict, blocked: dict, *, gone: bool = False) -> Agent | None:
         """One level up, None for the owner; for one that is gone, its restarted session, None for none yet."""
         if gone and pending["reviewer_role"] == INITIATIVE_MANAGER:
-            return d.initiative_manager(blocked["initiative"])
+            return _reviewer(d.initiative_manager(blocked["initiative"]))
         if gone or pending["reviewer_role"] == INITIATIVE_MANAGER or not pending["reviewer"]:
-            return d.manager()
+            return _reviewer(d.manager())
         return None
 
     def waited_for_return(self, pending: dict) -> bool:

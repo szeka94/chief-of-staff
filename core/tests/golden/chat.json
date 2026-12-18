@@ -27,7 +27,8 @@
    "read_agent",
    "close_agent",
    "notify_when",
-   "new_initiative"
+   "new_initiative",
+   "progress"
   ],
   "manager_without_channel": [
    "send",
@@ -56,7 +57,8 @@
    "read_agent",
    "close_agent",
    "notify_when",
-   "new_initiative"
+   "new_initiative",
+   "progress"
   ],
   "initiative_manager": [
    "send",
@@ -82,7 +84,8 @@
    "open_agent",
    "read_agent",
    "close_agent",
-   "notify_when"
+   "notify_when",
+   "progress"
   ],
   "agent": [
    "send",
@@ -92,7 +95,8 @@
    "raise",
    "answer",
    "attention",
-   "show"
+   "show",
+   "progress"
   ],
   "ticket_agent": [
    "send",
@@ -102,7 +106,8 @@
    "raise",
    "answer",
    "attention",
-   "show"
+   "show",
+   "progress"
   ],
   "pi_agent": [
    "send",
@@ -113,7 +118,8 @@
    "answer",
    "attention",
    "show",
-   "request_permission"
+   "request_permission",
+   "progress"
   ],
   "pi_initiative_manager": [
    "send",
@@ -142,7 +148,8 @@
    "restart_agent",
    "notify_when",
    "request_permission",
-   "decide_permission"
+   "decide_permission",
+   "progress"
   ],
   "initiative_manager_with_sessions": [
    "send",
@@ -169,7 +176,8 @@
    "read_agent",
    "close_agent",
    "restart_agent",
-   "notify_when"
+   "notify_when",
+   "progress"
   ],
   "pi_permission_reviewer": [
    "send",
@@ -196,7 +204,8 @@
    "read_agent",
    "close_agent",
    "notify_when",
-   "decide_permission"
+   "decide_permission",
+   "progress"
   ]
  },
  "show": [

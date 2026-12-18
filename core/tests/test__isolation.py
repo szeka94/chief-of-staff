@@ -44,6 +44,7 @@ class SuiteIsolated(unittest.TestCase):
 
     def test_the_goldens_can_still_be_rewritten(self) -> None:
         self.assertIsNone(conftest._SESSION.match("COS_GOLDEN_WRITE"))
+        self.assertIsNone(conftest._SESSION.match("COS_TEST_PI_ADAPTER"))
         self.assertIsNotNone(conftest._SESSION.match("COS_HUB_DIR"))
 
     def test_the_real_places_are_guarded(self) -> None:

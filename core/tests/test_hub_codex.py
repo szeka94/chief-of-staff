@@ -32,7 +32,7 @@ class CodexWorker(test_cos_mcp.Base):
         path.mkdir(parents=True)
         self.path = path / f"rollout-test-{self.sid}.jsonl"
 
-    def fake_worker(self):
+    def fake_worker(self, model=None):
         ui = self.herdr
         previous = ui.do
         snapshot = ui.snapshot
@@ -44,7 +44,10 @@ class CodexWorker(test_cos_mcp.Base):
                 return
             argv = args["argv"]
             self.assertIn(sys.executable, argv)
-            self.assertNotIn("--model", argv)
+            if model:
+                self.assertEqual(argv[argv.index("--model") + 1], model)
+            else:
+                self.assertNotIn("--model", argv)
             self.assertNotIn("--approve-for-me", argv)
             self.assertNotIn("--channel", " ".join(argv))
             self.assertNotIn("sh", argv)
@@ -102,6 +105,26 @@ class CodexWorker(test_cos_mcp.Base):
         self.assertIsNone(agent_read.record_path(self.home, "codex", "/other", self.sid))
         self.assertIn(self.sid, manager.close_agent(tid))
         self.assertIn("Resumed session", manager.open_agent("shop", "docs", resume=self.sid, harness="codex"))
+
+    def test_model_reaches_native_cli_without_changing_approvals(self):
+        self.opener = "t2"
+        self.fake_worker(model="acme/model")
+        im = self.hub(self.shop, self.opener)
+        result = im.open_agent("shop", "docs", "Check the docs", harness="codex", model="acme/model")
+        self.assertIn("its id:", result)
+
+    def test_plans_are_side_effect_free_and_reject_flags(self):
+        manager = self.hub(self.home, "t1")
+        for name, via in (("pi", "Pi gate"), ("codex", "terminal"), ("claude", "Claude settings")):
+            plan = manager.open_agent("shop", "docs", "Check", harness=name, model="acme/model", preview=True)
+            self.assertIn(via, plan)
+            self.assertIn("acme/model (override)", plan)
+            self.assertIn("Resume with the same harness", plan)
+            with self.assertRaisesRegex(test_cos_mcp.cos_mcp.Refused, "empty"):
+                manager.open_agent("shop", "docs", "  ", harness=name, model="acme/model", preview=True)
+            with self.assertRaisesRegex(test_cos_mcp.cos_mcp.Refused, "identifier"):
+                manager.open_agent("shop", "docs", "Check", harness=name, model="--other")
+        self.assertIsNone(self.herdr.snapshot().tab("shop", "docs"))
 
     def test_im_and_scope(self):
         self.opener = "t2"

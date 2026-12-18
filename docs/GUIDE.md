@@ -737,8 +737,14 @@ own Herdr tab. For example, to ask for a Codex review, call `open_agent` with
 Omit `harness` for the initiative default. The other choices are `claude` and `pi`.
 For Codex, sign in to a CLI that supports `--no-daemon` and make `codex` available on PATH.
 The tab runs in the project folder with the initiative's environment and a worker connection
-to the hub. Its model and approvals come from Codex. The project’s Claude launcher, Claude
+to the hub. Its default model and approvals come from Codex. The project’s Claude launcher, Claude
 hooks and pi policy do not run. Answer folder trust questions in the terminal.
+
+For a new ordinary worker, add `"preview":true` to the same call to see the harness, model
+or launcher default, transport, permission system and session binding without opening a tab.
+Optionally pass a single model identifier in `model`. Preview validates the selection only.
+The launcher still needs a working executable, provider access and any required approvals.
+Omit both fields on resume and for specialist jobs. A model choice never changes the harness.
 
 The hub checks the worker's registration and matches its first message to a local record under
 `~/.codex/sessions`. Use the returned terminal id to follow the worker. After `close_agent`,
@@ -1049,6 +1055,14 @@ manager can open an agent with `open_agent` and `harness: "claude"`.
 
 Managers receive queued signals through the hub automatically.
 
+For a Codex manager in Herdr, set `COS_HUB_SIGNALS=typed` in the cos MCP server's environment
+and pass the manager's `HC_TERMINAL_ID` through to that server. In classic signal mode, the
+hub polls the home's configured sources using the server's own permissions and types wakes into
+its Codex prompt when it is idle. A busy prompt or failed send leaves the batch on disk for retry,
+including after a hub restart. Use `signals.py --list` in the manager's home to check source health.
+The hub announces when it owns the watch and starts it on the manager's first cos tool call.
+Have the launcher ask the manager to make a cos tool call during startup and skip the shell watch.
+
 ## 17. Specialists and the skill store
 
 A **specialist** is a packaged kind of agent onboarded into cos once and customized per home:
@@ -1286,3 +1300,42 @@ Direct runs use the evidence you supplied to the job.
 Use private installation records for real submissions, traces, transcripts, reports and task
 links. Use synthetic data for public tests, docs and PRs. Doctor investigates and proposes work.
 The portfolio manager makes the follow-up decision.
+
+## 20. Work updates
+
+Open Chat's team panel with **Alt T**. Recent work shows up to ten jobs, newest update first.
+Select a row for the full summary, time and id. A new marker compares the current update to
+the last time you closed the panel in this window. A job stays visible after the worker leaves.
+A report reflects what an agent recorded. Check the underlying artifact before relying on it.
+
+**From a worker** with hub tools, call `progress` when you start a delegated task.
+
+```json
+{"state":"started","summary":"Checking the release build"}
+```
+
+Save the id returned by the tool. Include it in the report to the opener and reuse it for
+milestones. Use `working` for a material change, `waiting` or `blocked` with a required
+`next_step`, and `done` with the artifact and checks. For example, substitute the returned id
+in this update.
+
+```json
+{"id":"<id>","state":"waiting","summary":"Build submitted","next_step":"CI finishes, then the manager checks the result"}
+```
+
+Recording a wait leaves the wake to `notify_when`. Keep using `send` for a handoff and
+Attention for decisions. A queued or claimed message with an unconfirmed receipt may still
+arrive. A typed message has reached the terminal. Check the recipient or the actual result
+before repeating an action.
+
+**From a manager**, call `progress` with `{}` for recent jobs or `{"id":"<id>"}` for a job's
+updates, up to 40 rows newest first. After checking a `done` result, record `acknowledged`
+with its id and a summary of the checks. The portfolio manager supplies `initiative` when
+writing to an initiative's job. Initiative managers have access to their own initiative.
+Workers can update their own session's jobs. They cannot browse history. When ownership
+changes, the manager can continue the record with the same id.
+
+`progress` appends to `.signals/work/history.sqlite` in the manager home. It does not scan
+past sessions. For a problem with Chief of Staff itself, use `feedback` (section 19). Keep
+secrets out of work updates. Summaries allow 800 characters and next steps 400. Repeating the latest
+identical update with the same id adds no row. Keep the id, since omitting it creates a new job.

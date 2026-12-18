@@ -150,6 +150,52 @@ class Permissions(Base):
                 later = server.handle({"method": "tools/list", "id": 5})
                 self.assertIn("decide_permission", {t["name"] for t in later["result"]["tools"]})
 
+    def test_typed_manager_to_pi_and_back_across_ready_and_held_input(self):
+        reviewer = self.hub(self.shop, "t2", channel=False)
+        reviewer.register()
+        out = io.StringIO()
+        server = cos_mcp.Server(self.agent, out=out)
+
+        def tick():
+            server.watch(mock.Mock(**{"wait.side_effect": [False, True]}))
+
+        self.assertIn("receipt unconfirmed", reviewer.send("t3", "Check the build"))
+        tick()
+        self.assertNotIn("Check the build", out.getvalue())
+        server.handle({"method": "claude/channel/ready", "id": 2})
+        tick()
+        tick()
+        self.assertEqual(out.getvalue().count("Check the build"), 1)
+        self.herdr.held.add("t2")
+        self.assertIn("queued", self.agent.send("t2", "The build passed"))
+        self.assertEqual(self.herdr.sent, [])
+        self.herdr.held.clear()
+        self.t[0] += hub.RETRY + 1
+        reviewer.dispatch.run_once()
+        tick()
+        self.assertEqual([to for to, _ in self.herdr.sent], ["t2"])
+        self.assertIn("The build passed", self.herdr.sent[0][1])
+
+    def test_unregistered_reviewer_is_skipped(self):
+        self.herdr.labels.pop("t2")
+        self.request(reviewer="t1")
+        self.assertIn("decide_permission", self.last_message("t1"))
+
+    def test_codex_manager_can_answer_from_its_initial_cached_catalog(self):
+        reviewer = self.hub(self.shop, "t2", channel=False)
+        reviewer.register()
+        server = cos_mcp.Server(reviewer, out=io.StringIO())
+        server.handle({"method": "initialize", "id": 1, "params": {"clientInfo": {"name": "codex-mcp-client"}}})
+        first = server.handle({"method": "tools/list", "id": 2})
+        self.assertIn("decide_permission", {t["name"] for t in first["result"]["tools"]})
+        request = self.request()
+        server.watch(mock.Mock(**{"wait.side_effect": [False, True]}))
+        self.assertIn(request, self.herdr.sent[-1][1])
+        reply = server.handle({"method": "tools/call", "id": 3, "params": {
+            "name": "decide_permission", "arguments": {"request": request, "verdict": "deny",
+                                                       "note": "Use the record.", "scope": "once"}}})
+        self.assertFalse(reply["result"]["isError"], reply)
+
     def test_typed_review_and_question_wake_a_reviewer_with_a_cached_tool_list(self):
         config = self.shop / "initiative.toml"
         config.write_text('harness = "pi"\nmodel = "acme/shop"\n' + config.read_text(encoding="utf-8").replace(

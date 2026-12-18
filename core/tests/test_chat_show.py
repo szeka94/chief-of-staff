@@ -123,11 +123,11 @@ class Cli(unittest.TestCase):
         off = self.chat("version", "--json")
         voice_off = {"enabled": False, "send": False}
         self.assertEqual(off.returncode, 0)
-        self.assertEqual(json.loads(off.stdout), {"version": 5, "enabled": False, "voice": voice_off})
+        self.assertEqual(json.loads(off.stdout), {"version": 6, "enabled": False, "voice": voice_off})
         (self.home / "manager.toml").write_text("[chat]\nenabled = true\n", encoding="utf-8")
         on = self.chat("version", "--json")
-        self.assertEqual(on.stdout, '{"version": 5, "enabled": true, "voice": {"enabled": false, "send": false}}\n')
-        self.assertEqual(self.chat("version").stdout, "chat protocol 5: on\n")
+        self.assertEqual(on.stdout, '{"version": 6, "enabled": true, "voice": {"enabled": false, "send": false}}\n')
+        self.assertEqual(self.chat("version").stdout, "chat protocol 6: on\n")
 
     def test_an_error_is_exit_1_and_plain_words(self) -> None:
         (self.home / "manager.toml").write_text('[chat]\nenabled = "yes"\n', encoding="utf-8")
@@ -184,7 +184,7 @@ class Discovery(unittest.TestCase):
         with tempfile.TemporaryDirectory() as home, redirect_stdout(out), redirect_stderr(err):
             self.assertEqual(cli.main(["--home", home, "version", "--json"]), 0)
         voice_off = {"enabled": False, "send": False}
-        self.assertEqual(json.loads(out.getvalue()), {"version": 5, "enabled": False, "voice": voice_off})
+        self.assertEqual(json.loads(out.getvalue()), {"version": 6, "enabled": False, "voice": voice_off})
 
 
 if __name__ == "__main__":

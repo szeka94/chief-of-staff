@@ -99,7 +99,7 @@ class Relay(HubBase):
                 p["clear"] += 1
                 if p["clear"] >= self.CLEAR_PASSES:
                     self.prompts.pop(rid)
-                    attention.withdraw(queue, p["id"], "Answered in the agent's terminal.")
+                    attention.withdraw(queue, p["id"], "Terminal prompt cleared. No verdict was observed.")
 
     # --- an agent stopped at a dialog that nothing relays -------------------------------------
     #
@@ -155,7 +155,7 @@ class Relay(HubBase):
         if w["id"]:
             w["clear"] += 1
             if w["clear"] >= self.CLEAR_PASSES:
-                attention.withdraw(queue, w["id"], "Answered in the agent's terminal.")
+                attention.withdraw(queue, w["id"], "Terminal prompt cleared. No verdict was observed.")
                 w.update(id="", clear=0)
 
     def sweep_waiting(self, queue: Path) -> None:

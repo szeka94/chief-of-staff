@@ -74,7 +74,9 @@ export function readTextFile(path) {
 
 export function watchFolder(path) {
   world.watched.push(path);
-  return Object.assign(new Promise(() => {}), { cancel() {} });
+  return Object.assign(new Promise((resolve) => {
+    (world.changes ??= new Map()).set(path, resolve);
+  }), { cancel() {} });
 }
 
 export const appHome = () => world.real?.herdr ?? "/herdr";
