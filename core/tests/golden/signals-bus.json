@@ -1,8 +1,12 @@
 {
  "manager_channel": {
-  "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. The signals bus delivers through this hub. Use read_messages for waiting work and mailbox entries, and resolve for owned events. signals lists your sources' health and what waits without taking it; signals(flush) takes it. Do not start or re-arm signals.py --wait.",
+  "instructions": "At session start, load the shared feedback skill with the cos feedback_guide tool. The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. The signals bus delivers through this hub. Use read_messages for waiting work and mailbox entries, and resolve for owned events. signals lists your sources' health and what waits without taking it; signals(flush) takes it. Do not start or re-arm signals.py --wait.",
   "order": [
    "send",
+   "feedback_guide",
+   "feedback",
+   "feedback_history",
+   "feedback_triage",
    "list_agents",
    "raise",
    "answer",
@@ -105,9 +109,13 @@
   ]
  },
  "manager_without_channel": {
-  "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. The signals bus queues your work. Use read_messages for waiting work and mailbox entries, and resolve for owned events. signals lists your sources' health and what waits without taking it; signals(flush) takes it. Do not start or re-arm signals.py --wait.",
+  "instructions": "At session start, load the shared feedback skill with the cos feedback_guide tool. The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. The signals bus queues your work. Use read_messages for waiting work and mailbox entries, and resolve for owned events. signals lists your sources' health and what waits without taking it; signals(flush) takes it. Do not start or re-arm signals.py --wait.",
   "order": [
    "send",
+   "feedback_guide",
+   "feedback",
+   "feedback_history",
+   "feedback_triage",
    "list_agents",
    "raise",
    "answer",
@@ -210,9 +218,11 @@
   ]
  },
  "initiative_manager": {
-  "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. The signals bus delivers through this hub. Use read_messages for waiting work and mailbox entries, and resolve for owned events. signals lists your sources' health and what waits without taking it; signals(flush) takes it. Do not start or re-arm signals.py --wait.",
+  "instructions": "At session start, load the shared feedback skill with the cos feedback_guide tool. The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. The signals bus delivers through this hub. Use read_messages for waiting work and mailbox entries, and resolve for owned events. signals lists your sources' health and what waits without taking it; signals(flush) takes it. Do not start or re-arm signals.py --wait.",
   "order": [
    "send",
+   "feedback_guide",
+   "feedback",
    "list_agents",
    "raise",
    "answer",
@@ -314,9 +324,11 @@
   ]
  },
  "agent": {
-  "instructions": "The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself.",
+  "instructions": "At session start, load the shared feedback skill with the cos feedback_guide tool. The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself.",
   "order": [
    "send",
+   "feedback_guide",
+   "feedback",
    "list_agents",
    "raise",
    "answer",

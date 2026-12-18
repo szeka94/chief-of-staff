@@ -30,6 +30,123 @@
    }
   },
   {
+   "name": "feedback_guide",
+   "description": "At session start, load the shared feedback skill with the cos feedback_guide tool. Returns the shared skill, including when and how to file feedback.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "feedback",
+   "description": "Capture a real workflow observation in private history for Doctor to investigate. At session start, load the shared feedback skill with the cos feedback_guide tool. Omit secrets and customer data. Link a previous feedback ID for a repeat or follow-up.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string",
+      "description": "Original feedback in the reporter's words"
+     },
+     "harness": {
+      "type": "string",
+      "enum": [
+       "pi",
+       "codex",
+       "claude-code"
+      ]
+     },
+     "initiative": {
+      "type": "string"
+     },
+     "session": {
+      "type": "string",
+      "description": "This conversation's session ID, if known"
+     },
+     "references": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 20
+     },
+     "related": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 20
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "feedback_history",
+   "description": "Browse or search private feedback, or open one ID and see its follow-ups and triage.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "query": {
+      "type": "string"
+     },
+     "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 50
+     },
+     "before": {
+      "type": "string"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "feedback_triage",
+   "description": "Link feedback IDs to a group, an existing task or an outcome. Writes history only.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "sources": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 20
+     },
+     "action": {
+      "type": "string",
+      "enum": [
+       "group",
+       "task",
+       "outcome"
+      ]
+     },
+     "summary": {
+      "type": "string"
+     },
+     "reference": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "sources",
+     "action",
+     "summary"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
    "name": "list_agents",
    "description": "The agents you may message, by initiative: id, role, tab, status, and whether a message is pushed (it has the hub) or typed, with session ids when known. Agents only: the shells and servers in a space are not listed.",
    "inputSchema": {
@@ -663,6 +780,123 @@
     "required": [
      "to",
      "body"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "feedback_guide",
+   "description": "At session start, load the shared feedback skill with the cos feedback_guide tool. Returns the shared skill, including when and how to file feedback.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "feedback",
+   "description": "Capture a real workflow observation in private history for Doctor to investigate. At session start, load the shared feedback skill with the cos feedback_guide tool. Omit secrets and customer data. Link a previous feedback ID for a repeat or follow-up.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string",
+      "description": "Original feedback in the reporter's words"
+     },
+     "harness": {
+      "type": "string",
+      "enum": [
+       "pi",
+       "codex",
+       "claude-code"
+      ]
+     },
+     "initiative": {
+      "type": "string"
+     },
+     "session": {
+      "type": "string",
+      "description": "This conversation's session ID, if known"
+     },
+     "references": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 20
+     },
+     "related": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 20
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "feedback_history",
+   "description": "Browse or search private feedback, or open one ID and see its follow-ups and triage.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "query": {
+      "type": "string"
+     },
+     "limit": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 50
+     },
+     "before": {
+      "type": "string"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "feedback_triage",
+   "description": "Link feedback IDs to a group, an existing task or an outcome. Writes history only.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "sources": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 20
+     },
+     "action": {
+      "type": "string",
+      "enum": [
+       "group",
+       "task",
+       "outcome"
+      ]
+     },
+     "summary": {
+      "type": "string"
+     },
+     "reference": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "sources",
+     "action",
+     "summary"
     ],
     "additionalProperties": false
    }
@@ -1306,6 +1540,62 @@
    }
   },
   {
+   "name": "feedback_guide",
+   "description": "At session start, load the shared feedback skill with the cos feedback_guide tool. Returns the shared skill, including when and how to file feedback.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "feedback",
+   "description": "Capture a real workflow observation in private history for Doctor to investigate. At session start, load the shared feedback skill with the cos feedback_guide tool. Omit secrets and customer data. Link a previous feedback ID for a repeat or follow-up.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string",
+      "description": "Original feedback in the reporter's words"
+     },
+     "harness": {
+      "type": "string",
+      "enum": [
+       "pi",
+       "codex",
+       "claude-code"
+      ]
+     },
+     "initiative": {
+      "type": "string"
+     },
+     "session": {
+      "type": "string",
+      "description": "This conversation's session ID, if known"
+     },
+     "references": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 20
+     },
+     "related": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 20
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
    "name": "list_agents",
    "description": "The agents you may message, by initiative: id, role, tab, status, and whether a message is pushed (it has the hub) or typed, with session ids when known. Agents only: the shells and servers in a space are not listed.",
    "inputSchema": {
@@ -1924,6 +2214,62 @@
    }
   },
   {
+   "name": "feedback_guide",
+   "description": "At session start, load the shared feedback skill with the cos feedback_guide tool. Returns the shared skill, including when and how to file feedback.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "feedback",
+   "description": "Capture a real workflow observation in private history for Doctor to investigate. At session start, load the shared feedback skill with the cos feedback_guide tool. Omit secrets and customer data. Link a previous feedback ID for a repeat or follow-up.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string",
+      "description": "Original feedback in the reporter's words"
+     },
+     "harness": {
+      "type": "string",
+      "enum": [
+       "pi",
+       "codex",
+       "claude-code"
+      ]
+     },
+     "initiative": {
+      "type": "string"
+     },
+     "session": {
+      "type": "string",
+      "description": "This conversation's session ID, if known"
+     },
+     "references": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 20
+     },
+     "related": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 20
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
    "name": "list_agents",
    "description": "The agents you may message, by initiative: id, role, tab, status, and whether a message is pushed (it has the hub) or typed, with session ids when known. Agents only: the shells and servers in a space are not listed.",
    "inputSchema": {
@@ -2131,6 +2477,62 @@
    }
   },
   {
+   "name": "feedback_guide",
+   "description": "At session start, load the shared feedback skill with the cos feedback_guide tool. Returns the shared skill, including when and how to file feedback.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "feedback",
+   "description": "Capture a real workflow observation in private history for Doctor to investigate. At session start, load the shared feedback skill with the cos feedback_guide tool. Omit secrets and customer data. Link a previous feedback ID for a repeat or follow-up.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string",
+      "description": "Original feedback in the reporter's words"
+     },
+     "harness": {
+      "type": "string",
+      "enum": [
+       "pi",
+       "codex",
+       "claude-code"
+      ]
+     },
+     "initiative": {
+      "type": "string"
+     },
+     "session": {
+      "type": "string",
+      "description": "This conversation's session ID, if known"
+     },
+     "references": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 20
+     },
+     "related": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 20
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
    "name": "list_agents",
    "description": "The agents you may message, by initiative: id, role, tab, status, and whether a message is pushed (it has the hub) or typed, with session ids when known. Agents only: the shells and servers in a space are not listed.",
    "inputSchema": {
@@ -2333,6 +2735,62 @@
     "required": [
      "to",
      "body"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "feedback_guide",
+   "description": "At session start, load the shared feedback skill with the cos feedback_guide tool. Returns the shared skill, including when and how to file feedback.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "feedback",
+   "description": "Capture a real workflow observation in private history for Doctor to investigate. At session start, load the shared feedback skill with the cos feedback_guide tool. Omit secrets and customer data. Link a previous feedback ID for a repeat or follow-up.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string",
+      "description": "Original feedback in the reporter's words"
+     },
+     "harness": {
+      "type": "string",
+      "enum": [
+       "pi",
+       "codex",
+       "claude-code"
+      ]
+     },
+     "initiative": {
+      "type": "string"
+     },
+     "session": {
+      "type": "string",
+      "description": "This conversation's session ID, if known"
+     },
+     "references": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 20
+     },
+     "related": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 20
+     }
+    },
+    "required": [
+     "text"
     ],
     "additionalProperties": false
    }
@@ -2569,6 +3027,62 @@
     "required": [
      "to",
      "body"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "feedback_guide",
+   "description": "At session start, load the shared feedback skill with the cos feedback_guide tool. Returns the shared skill, including when and how to file feedback.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "feedback",
+   "description": "Capture a real workflow observation in private history for Doctor to investigate. At session start, load the shared feedback skill with the cos feedback_guide tool. Omit secrets and customer data. Link a previous feedback ID for a repeat or follow-up.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string",
+      "description": "Original feedback in the reporter's words"
+     },
+     "harness": {
+      "type": "string",
+      "enum": [
+       "pi",
+       "codex",
+       "claude-code"
+      ]
+     },
+     "initiative": {
+      "type": "string"
+     },
+     "session": {
+      "type": "string",
+      "description": "This conversation's session ID, if known"
+     },
+     "references": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 20
+     },
+     "related": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 20
+     }
+    },
+    "required": [
+     "text"
     ],
     "additionalProperties": false
    }
@@ -3277,6 +3791,62 @@
    }
   },
   {
+   "name": "feedback_guide",
+   "description": "At session start, load the shared feedback skill with the cos feedback_guide tool. Returns the shared skill, including when and how to file feedback.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "feedback",
+   "description": "Capture a real workflow observation in private history for Doctor to investigate. At session start, load the shared feedback skill with the cos feedback_guide tool. Omit secrets and customer data. Link a previous feedback ID for a repeat or follow-up.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string",
+      "description": "Original feedback in the reporter's words"
+     },
+     "harness": {
+      "type": "string",
+      "enum": [
+       "pi",
+       "codex",
+       "claude-code"
+      ]
+     },
+     "initiative": {
+      "type": "string"
+     },
+     "session": {
+      "type": "string",
+      "description": "This conversation's session ID, if known"
+     },
+     "references": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 20
+     },
+     "related": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 20
+     }
+    },
+    "required": [
+     "text"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
    "name": "list_agents",
    "description": "The agents you may message, by initiative: id, role, tab, status, and whether a message is pushed (it has the hub) or typed, with session ids when known. Agents only: the shells and servers in a space are not listed.",
    "inputSchema": {
@@ -3907,6 +4477,62 @@
     "required": [
      "to",
      "body"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "feedback_guide",
+   "description": "At session start, load the shared feedback skill with the cos feedback_guide tool. Returns the shared skill, including when and how to file feedback.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "feedback",
+   "description": "Capture a real workflow observation in private history for Doctor to investigate. At session start, load the shared feedback skill with the cos feedback_guide tool. Omit secrets and customer data. Link a previous feedback ID for a repeat or follow-up.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "text": {
+      "type": "string",
+      "description": "Original feedback in the reporter's words"
+     },
+     "harness": {
+      "type": "string",
+      "enum": [
+       "pi",
+       "codex",
+       "claude-code"
+      ]
+     },
+     "initiative": {
+      "type": "string"
+     },
+     "session": {
+      "type": "string",
+      "description": "This conversation's session ID, if known"
+     },
+     "references": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 20
+     },
+     "related": {
+      "type": "array",
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 20
+     }
+    },
+    "required": [
+     "text"
     ],
     "additionalProperties": false
    }

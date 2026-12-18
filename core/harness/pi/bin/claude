@@ -15,6 +15,7 @@ CORE = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(CORE / "lib"))
 
 import debug_trace
+import feedback
 import harness  # noqa: E402
 import instance  # noqa: E402
 import place
@@ -159,9 +160,11 @@ def _owner_prompt(server: object, env: dict[str, str]) -> str:
 
 
 def _owner_args(servers: dict, env: dict[str, str], run: Path, terminal: str) -> list[str]:
-    if text := _owner_prompt(servers.get("cos"), env):
-        return ["--append-system-prompt", str(put(run / f"{terminal}.owner.md", text))]
-    return []
+    if "cos" not in servers:
+        return []
+    if text := _owner_prompt(servers["cos"], env):
+        return ["--append-system-prompt", str(put(run / f"{terminal}.owner.md", text + "\n" + feedback.STARTUP))]
+    return ["--append-system-prompt", feedback.STARTUP]
 
 
 def translate(argv, env: dict, folder: Path, home: Path, run: Path, terminal: str, log: dict) -> list:

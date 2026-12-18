@@ -235,3 +235,38 @@ def _manifest(data: dict[str, object], live: AgentRecord, hub_dir: Path) -> str:
     if path.resolve() != path or not path.is_file():
         raise ValueError("the job's launch manifest was not found")
     return path.read_text(encoding="utf-8")
+
+
+def background_result(prepared: Job) -> dict[str, object] | None:
+    """Read the result of a completed background job, if it has one."""
+    if not prepared.record.is_file():
+        return None
+    data = _record(prepared, "closed")
+    result = data.get("result")
+    if data.get("execution") != "background" or not isinstance(result, dict):
+        raise ValueError("job has a different execution record")
+    return cast(dict[str, object], result)
+
+
+def record_background(prepared: Job, result: dict[str, object], *, at: str, class_sha: str) -> None:
+    """Publish a completed headless job atomically, alongside its original brief and inputs."""
+    _write(prepared, {"state": "closed", "execution": "background", "closed_at": at,
+                      "class_sha": class_sha, "result": result}, first=True)
+
+
+def background_input(prepared: Job, maximum: int) -> tuple[str, str]:
+    """Read only the brief and a bounded, real job-local evidence file."""
+    values = _inputs(prepared.folder / "inputs.toml")
+    value = values.get("evidence")
+    if not isinstance(value, str):
+        raise TypeError("background jobs need an evidence file")
+    path = prepared.folder / value
+    if path.resolve() != path or prepared.folder not in path.parents or not path.is_file():
+        raise ValueError("evidence must be a regular file inside the job")
+    data = []
+    for source in (prepared.brief, path):
+        with source.open(encoding="utf-8") as stream:
+            data.append(stream.read(maximum + 1))
+        if len(data[-1]) > maximum:
+            raise ValueError("the background job input is too large")
+    return data[0], data[1]

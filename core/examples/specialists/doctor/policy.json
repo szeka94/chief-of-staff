@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "allow": [],
+  "ask": [],
+  "deny": ["Bash", "Read", "Write", "Edit", "mcp__*__*"],
+  "may_grant": []
+}

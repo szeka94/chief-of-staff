@@ -24,6 +24,7 @@ CHANGED: list[str] = [
     "stop", "ready_to_stop",  # L1 (opt-in)
     "herdr_space", "herdr_open", "herdr_arrange", "herdr_close", "herdr_shot",  # own-space Herdr tools (managers)
     "journal",  # new: the manager's and initiative managers' journal line
+    "feedback_guide", "feedback", "feedback_history", "feedback_triage",
     "notify_when",  # new: callbacks instead of polling
 ]
 

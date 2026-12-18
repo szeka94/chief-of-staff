@@ -334,11 +334,25 @@ def open_job(session: Session, req: Request, *, user_home: Path, env: Mapping[st
     ctx = Context(session.manager_home, session.spool.root, root, user_home, session.me, at)
     try:
         cls = _available(ctx, ref, req.specialist)
+        if cls.output_schema:
+            return _queue_background(ctx, ref, req, cls)
         target = _target(ctx, ref, req, cls)
         out, address = _start(session, ctx, target, env)
     except (OSError, ValueError, TypeError, import_module("herdr").HerdrError) as exc:
         raise _refused(str(exc)) from None
     return out + (f"\nits id: {address}" if address else "")
+
+
+def _queue_background(ctx: Context, ref: store.HomeRef, req: Request, cls: manifest.SpecialistClass) -> str:
+    if not ref.is_owner or req.resume is not None or req.task is not None or req.tab:
+        raise ValueError("background specialists take an owner job with a prepared brief and inputs")
+    if "-feedback-fb-" in req.job:
+        raise ValueError("feedback-generated job names are reserved")
+    runner = import_module("specialists.background")
+    prepared = job.load(ctx.home, ref, cls, req.job)
+    job.background_input(prepared, runner.INPUT_LIMIT)
+    runner.enqueue(prepared)
+    return f"Queued {cls.name} job {req.job}. The report will be in {prepared.record}."
 
 
 def _target(ctx: Context, ref: store.HomeRef, req: Request, cls: manifest.SpecialistClass) -> _Target:

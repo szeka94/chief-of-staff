@@ -49,6 +49,10 @@ class CatalogTests(unittest.TestCase):
         with TemporaryDirectory() as tmp, patch.dict("os.environ", {}, clear=True):
             home = Path(tmp)
             h = Hub(home, role=AGENT, herdr=Mock(), spool=Spool(home / "hub"))
-            self.assertEqual(h.tools(), catalog.tools(h))
-            self.assertEqual([t["name"] for t in h.tools()], ["send", "list_agents", "raise", "answer", "attention"])
+            specs = catalog.tools(h)
+            names = [tool["name"] for tool in specs]
+            self.assertEqual(names, [tool["name"] for tool in h.tools()])
+            self.assertEqual(
+                names, ["send", "feedback_guide", "feedback", "list_agents", "raise", "answer", "attention"]
+            )
             self.assertEqual(h.tools()[0]["handler"], h.send)

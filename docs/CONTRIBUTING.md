@@ -96,7 +96,10 @@ means the guard could not run (`--help` has the rest).
 
 ## Changes
 
-- A branch off `main` and a pull request into it. Never push to `main`.
+- Branch from `vision` and open your pull request into `vision`. Test the change and try it
+  against a local installation when it changes how sessions run. The maintainers decide what
+  moves into `main`. Use the installation's normal sync and session launcher to load new hub
+  tools or startup instructions after the change lands.
 - Commit subjects are "Area: sentence" (`Hub: a question is delivered, not filed`), the area
   being the part you changed: `Hub`, `cos`, `Docs`, `Install`, `Signals`, …
 - Docs in the existing voice: plain, short sentences, no marketing.
