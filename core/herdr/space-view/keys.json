@@ -1,1 +1,1 @@
-{ "layout:attention": { "ctrl-`": "space-view.toggle" } }
+{ "layout:attention": { "ctrl-`": "space-view.toggle", "ctrl-tab": "space-view.next-tab", "ctrl-shift-tab": "space-view.prev-tab" } }

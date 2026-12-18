@@ -147,7 +147,7 @@ export class Voice {
       const took = `heard ${out.seconds} s, all in ${(Number(out.latency_ms) / 1000).toFixed(1)} s after you stopped`;
       if (this.send) {
         this.note(null);
-        this.live.deliver(text, [], cx, () => {});
+        this.live.deliver(text, [], cx);
       } else {
         this.fill(text, true);
         this.note(`${took[0].toUpperCase()}${took.slice(1)}: Enter sends it.`);

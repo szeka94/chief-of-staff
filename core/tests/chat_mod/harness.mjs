@@ -188,7 +188,7 @@ function type(view, text) {
 async function lostRow(view) {
   type(view, "Merge it");
   await press(view, "chat-send");
-  for (const p of view.source.readOf("manager").timeline.pending) p.at -= 3600000;
+  for (const p of view.source.readOf("manager").timeline.pending) p.acceptedAt -= 3600000;
   if (!drawn(draw(view)).texts.some((x) => x.endsWith("receipt unconfirmed"))) throw new Error("missing receipt warning");
 }
 
@@ -357,6 +357,30 @@ const SCENARIOS = {
   },
   async "traffic-off"(v) { await press(v, "chat-team"); },
   async inbox(v) { await press(v, "chat-team"); await press(v, "inbox-blog-3"); },
+  async "focus-return"(v) {
+    const chat = { space: "s1", tab: "chat", pane: "p1" };
+    const terminal = { space: "s1", tab: "terminal", pane: "p2" };
+    world.spaces = [{ id: "s1", tabs: [{ id: "chat", name: "Chat · worker" }] }];
+    let focus = 0;
+    v.input.focus = () => { focus++; };
+    world.focused = chat;
+    draw(v);
+    await tick();
+    const initial = focus;
+    world.focused = terminal;
+    oneCall((cx) => v.input.handlers.blur({}, cx));
+    await tick();
+    const whileAway = focus;
+    world.focused = chat;
+    draw(v);
+    await tick();
+    const returned = focus;
+    oneCall((cx) => v.input.handlers.blur({}, cx));
+    await tick();
+    draw(v);
+    await tick();
+    world.mid = { initial, whileAway, returned, insideChat: focus };
+  },
   "selection-press"(v) {
     const stoppedByChat = () => {
       const ancestors = [];
@@ -435,17 +459,43 @@ const SCENARIOS = {
     v.source.read("manager", asyncCx());
     await idle();
   },
-  // A send hc holds for someone's unsent text in the terminal: after HELD_MS it says so, then it
-  // goes in and waits for the agent like any other.
+  // Keep the command in flight so an actual render observes the optimistic message before `say` returns.
   async "say-held"(v) {
     let release;
     world.cli = fixtureCli({ say: () => new Promise((resolve) => { release = () => resolve(ok({ sent: true })); }) });
     type(v, "Merge it");
     await press(v, "chat-send");
-    world.mid = { note: v.source.note?.text ?? null, before: true };
+    const before = drawn(draw(v));
+    const id = before.ids.find((i) => i.startsWith("msg-p-"));
+    const input = v.input.value();
     await tick();
-    world.mid = { note: v.source.note?.text ?? null, error: v.source.note?.error ?? null,
-      texts: drawn(draw(v)).texts };
+    const held = drawn(draw(v));
+    world.mid = { before, held, id, input };
+    release();
+    await idle();
+  },
+  async "say-before-ack"(v) {
+    let release;
+    world.cli = fixtureCli({ say: () => new Promise((resolve) => { release = () => resolve(ok({ sent: true })); }),
+      read: () => ok({ ...fixture("read-manager-after"), events: [{ id: "early", at: new Date().toISOString(),
+        type: "owner", text: "Merge it" }] }) });
+    type(v, "Merge it");
+    await press(v, "chat-send");
+    world.mid = { id: drawn(draw(v)).ids.find((i) => i.startsWith("msg-p-")) };
+    v.source.read("manager", asyncCx());
+    await idle();
+    release();
+    await idle();
+    world.mid.count = v.source.rows().filter((row) => row.from === "you" && row.text === "Merge it").length;
+  },
+  async "say-refused-after-edit"(v) {
+    let release;
+    world.cli = fixtureCli({ say: () => new Promise((resolve) => {
+      release = () => resolve(ok({ sent: false, reason: "the terminal exited" }));
+    }) });
+    type(v, "Merge it");
+    await press(v, "chat-send");
+    type(v, "Another draft");
     release();
     await idle();
   },
@@ -749,6 +799,7 @@ const SETUP = {
   "old-cli": { replies: { version: { version: 2, enabled: true } } },
   demo: { props: { source: "demo" } },
   docked: { props: { thread: "shop" } },
+  "focus-return": { props: { thread: "shop", dockTab: "Chat · worker", dockSpace: "s1" } },
   face: { props: { thread: "shop", face: true } },
   "face-file": { props: { thread: "manager", face: true } },
   "docked-other": { props: { thread: "shop" } },

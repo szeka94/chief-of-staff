@@ -102,6 +102,10 @@ export default class Chat extends View {
     this.input.set_auto_grow(1, 8);
     this.typed = { before: "", now: "", at: 0 };   // the last edit, so Enter can tell its own newline
     this.input.on("submit", (e, cx) => this.pressEnter(e, cx));
+    // Hidden mod panes are retained but are not rendered on the way out of a tab.
+    this.input.on("blur", (_e, cx) => cx.timer.after(0, () => {
+      if (!this.isFront()) this.shown = false;
+    }));
     this.input.on("change", (_e, cx) => {   // the Send button and the command list follow it
       this.typed = { before: this.typed.now, now: this.input.value(), at: Date.now() };
       this.typing(cx);
@@ -319,25 +323,30 @@ export default class Chat extends View {
 
   // --- drawing -------------------------------------------------------------------------------------
 
-  // A docked chat puts the keyboard in its composer each time it comes to the front: in a space's view,
-  // when the header (core/herdr/space-view) shows its chat face; docked as a tab, when its tab is shown.
-  // focused(), spaces(), panes() and shared() are live: reading them here re-renders on a switch.
-  autoFocus(cx) {
-    if (!this.pinned || checking()) return;
+  isFront() {
+    if (!this.pinned || checking() || window()?.active === false) return false;
     const f = focused();
-    const th = (this.source.list || []).find((x) => x.id === this.pinned);
-    const space = th ? spaces().find((sp) => th.space_id ? sp.id === th.space_id : sp.name === th.space) : null;
-    const sessionTab = this.dockTab && spaces().find((sp) => sp.id === this.dockSpace)?.tabs
-      ?.find((tb) => tb.id === f?.tab && tb.name === this.dockTab);
-    const here = Boolean(f && space && (f.space === space.id || f.space === space.name));
-    const front = shared(FACE);
-    const shown = this.face ? here && front?.space === space.name && front?.face === "chat"
-      : th?.kind === "session" ? Boolean(sessionTab)
-        : here && panes().some((p) => p.tab === f.tab && p.mod === "chat");
-    if (shown && !this.shown) {
-      if (cx?.timer) cx.timer.after(0, () => this.input.focus());
-      else this.input.focus();
+    if (!f) return false;
+    const all = spaces();
+    if (this.dockTab && this.dockSpace) {
+      const dock = all.find((sp) => sp.id === this.dockSpace);
+      return Boolean(dock?.tabs.some((tb) => tb.id === f.tab && tb.name === this.dockTab));
     }
+    const th = this.source.list.find((x) => x.id === this.pinned);
+    const space = th && all.find((sp) => th.space_id ? sp.id === th.space_id : sp.name === th.space);
+    if (!space || (f.space !== space.id && f.space !== space.name)) return false;
+    const front = shared(FACE);
+    return this.face ? front?.space === space.name && front?.face === "chat"
+      : panes().some((p) => p.tab === f.tab && p.mod === "chat");
+  }
+
+  // Focus on tab or face activation. Recheck after layout so a quick switch cannot focus a hidden
+  // input. The poll also resets visibility for retained chats that did not get a blur or render.
+  autoFocus(cx) {
+    const shown = this.isFront();
+    if (shown && !this.shown) cx.timer.after(0, () => {
+      if (this.isFront() && !this.source.voice) this.input.focus();
+    });
     this.shown = shown;
   }
 
@@ -584,13 +593,15 @@ export default class Chat extends View {
     const pulse = (el) => el.transition("opacity", { duration: 300, easing: "ease-out" })
       .when(m.pending && !m.lost, (e) => e.loop("opacity", { from: 0.4, to: 0.75, period: 1400 }))
       .when(Boolean(m.lost), (e) => e.opacity(0.55));
+    let status = "";
+    if (m.sending) status = m.held ? "held · unfinished draft in the terminal" : "sending";
+    else if (m.pending) status = "waiting for the agent";
     return v_flex().id(`msg-${m.id}`).w_full().max_w(COLUMN).gap(4).items_end()
       .when(Boolean(m.images?.length), (el) => el.child(pulse(this.pictures(m, t))))
       .when(Boolean(m.text), (el) => el.child(pulse(div().max_w("80%").px(13).py(9).rounded(14).line_height("20px")
         .bg(t.accent).text_color(t.accent_foreground).child(m.text))))
       .child(m.lost ? this.lost(m, t)
-        : div().text_size(10.5).text_color(t.dim).child(m.pending
-          ? `${clock(m.at)} · typed · waiting for the agent`
+        : div().text_size(10.5).text_color(t.dim).child(status ? `${clock(m.at)} · ${status}`
           : m.recorded ? `${clock(m.at)} · recorded` : clock(m.at)));
   }
 
@@ -598,7 +609,7 @@ export default class Chat extends View {
   lost(m, t) {
     const s = this.source;
     return h_flex().gap(8).items_center().text_size(10.5)
-      .child(div().text_color(t.blocked).child(`${clock(m.at)} · receipt unconfirmed`))
+      .child(div().text_color(t.blocked).child(m.failure || `${clock(m.at)} · receipt unconfirmed`))
       .child(h_flex().id(`resend-${m.id}`).h(20).px(8).gap(4).items_center().rounded(10).border_1().border_color(t.border)
         .text_color(t.foreground).cursor_pointer().hover((st) => st.bg(t.hover)).tooltip("Check the terminal first. Sending again could repeat the action.")
         .on_click((_e, cx) => { s.resend(m, cx); cx.notify(); }).child(icon("send", 11)).child("Resend"))

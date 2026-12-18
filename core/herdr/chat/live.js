@@ -125,11 +125,11 @@ class Timeline {
     this.pending = [];          // the owner's sent messages the agent hasn't taken in yet (shown dimmed)
   }
 
-  // The watch can read the owner's turn before say returns. Reserve a match now,
-  // but leave the draft alone and the row hidden until the terminal accepts it.
-  reserve(text, images) {
-    const row = { id: `p-${Date.now()}-${this.pending.length}`, from: "you", text, images, at: Date.now(),
-      pending: true, submitting: true };
+  // Show the owner's message before `say` returns. Its transcript event settles it in place, even
+  // when the watch reads the owner's turn before `say` returns.
+  outgoing(text, images) {
+    const at = Date.now();
+    const row = { id: `p-${at}-${this.pending.length}`, from: "you", text, images, at, pending: true, sending: true };
     this.pending.push(row);
     return row;
   }
@@ -138,7 +138,9 @@ class Timeline {
   // changed) are "receipt unconfirmed": typed into a terminal that wasn't taking them (a suspended Claude
   // Code, say). They stay until the owner resends or dismisses them; one that lands still settles.
   lose(wait, now = Date.now()) {
-    for (const p of this.pending) if (!p.lost && (!p.submitting || !wait) && now - p.at >= wait) p.lost = true;
+    for (const p of this.pending) {
+      if (!p.sending && !p.lost && now - (p.acceptedAt ?? p.at) >= wait) p.lost = true;
+    }
   }
 
   drop(row) {
@@ -174,11 +176,12 @@ class Timeline {
       // The row it was waiting in keeps its id, so it settles in place instead of appearing again,
       // and its thumbnails where the record has only "[Image #1]".
       const words = loose(said.text);
-      const n = this.pending.findIndex((p) => loose(unwrapPasted(p.text)) === words && p.images.length === said.images.length);
+      const n = this.pending.findIndex((p) => (!at || at >= p.at - SETTLE_SLACK_MS)
+        && loose(unwrapPasted(p.text)) === words && p.images.length === said.images.length);
       const was = n >= 0 ? this.pending.splice(n, 1)[0] : null;
       // The agent takes sent messages in, in order, together when they queued: any still waiting that
       // was sent before this one was recorded came in with it (or as part of it), and waits no more.
-      if (at) this.pending = this.pending.filter((p) => p.submitting || p.at > at + SETTLE_SLACK_MS);
+      if (at) this.pending = this.pending.filter((p) => p.sending || p.failure || p.at > at + SETTLE_SLACK_MS);
       this.push({ id: was?.id || id, from: "you", recorded: Boolean(was), text: said.text, images: was?.images.length ? was.images : said.images, at });
     }
     else if (e.type === "assistant") {
@@ -224,7 +227,8 @@ class Timeline {
       // delivered by the new session /clear starts. Only that one: a command runs at once, while a
       // message sent before it may still wait for the agent's turn to end.
       if (typeof e.command === "string" && e.command) {
-        const n = this.pending.findIndex((p) => loose(unwrapPasted(p.text)).split(" ")[0] === e.command);
+        const n = this.pending.findIndex((p) => (!at || at >= p.at - SETTLE_SLACK_MS)
+          && loose(unwrapPasted(p.text)).split(" ")[0] === e.command);
         if (n >= 0) this.pending.splice(n, 1);
       }
       this.push({ id, from: "notice", text: String(e.text ?? ""), at, kind: String(e.kind ?? ""), detail, open: false });
@@ -288,7 +292,6 @@ export class Live {
     this.trafficReason = "";
     this.note = null;           // the composer's {text, error}: a refused message's reason
     this.sending = false;
-    this.attempt = null;        // the send in flight, while `say` runs
     this.mic = new Voice(this);  // the microphone and read-aloud, when [chat] voice is on
     this.ticks = 0;
   }
@@ -326,6 +329,7 @@ export class Live {
   // Each tick, while the window shows: the thread shown, unless its folder is watched; every
   // SLOW_TICKS, everything.
   tick(cx) {
+    this.view.autoFocus(cx);
     if (this.problem || this.connecting || !this.view.visible()) return;
     const slow = ++this.ticks % SLOW_TICKS === 0;
     const shown = this.reads[this.selected];
@@ -668,7 +672,7 @@ export class Live {
     }
     if (!r.timeline.pending.length) return rows;
     r.timeline.lose(this.thread()?.status === "working" ? LOST_WORKING_MS : LOST_MS);
-    return rows.concat(r.timeline.pending.filter((p) => !p.submitting));
+    return rows.concat(r.timeline.pending);
   }
 
   loaded() {
@@ -759,40 +763,46 @@ export class Live {
 
   // --- what the owner does -------------------------------------------------------------------------
 
-  // The message, typed into the thread's terminal by the CLI (`say`): sent once, never retried; a
-  // refusal keeps the draft and says why.
+  // Clear the composer as the message enters the log. A refusal can restore its draft if the
+  // owner has not started another one. Otherwise the failed row retains the message and images.
   submit(raw, cx) {
     const text = raw.trim();
+    const input = this.view.input.value();
     const images = this.view.images.slice();
-    this.deliver(text, images, cx, () => {
-      if (this.view.input.value().trim() === text) this.view.input.set_value("");
-      this.view.images = this.view.images.filter((img) => !images.includes(img));
-    });
+    const thread = this.selected;
+    const fromInput = input.trim() === text;
+    const outgoing = this.deliver(text, images, cx, { restore: () => {
+      if (this.selected !== thread || this.view.input.value() || this.view.images.length) return false;
+      if (fromInput) this.view.input.set_value(input);
+      this.view.images = images;
+      return fromInput || Boolean(images.length);
+    } });
+    if (!outgoing) return;
+    if (fromInput) this.view.input.set_value("");
+    this.view.images = [];
   }
 
   // A "receipt unconfirmed" message, typed in again: it waits as a new one.
   resend(row, cx) {
-    const tl = this.reads[this.selected]?.timeline;
-    if (tl) this.deliver(row.text, (row.images || []).filter((img) => img.path), cx, () => tl.drop(row));
+    this.deliver(row.text, (row.images || []).filter((img) => img.path), cx, { previous: row });
   }
 
   dismiss(row) {
     this.reads[this.selected]?.timeline.drop(row);
   }
 
-  deliver(text, images, cx, onSent) {
+  deliver(text, images, cx, { previous, restore } = {}) {
     const th = this.thread();
-    if ((!text && !images.length) || !th || !this.canSend()) return;
+    if ((!text && !images.length) || !th || !this.canSend()) return false;
     this.sending = true;
-    this.note = { text: `Sending to ${th.title}…`, error: false };
-    const thread = this.readOf(th.id);
-    const attempt = thread.timeline.reserve(text, images);
-    this.attempt = attempt;
-    // Still going: hc is holding it for someone's unsent text in that terminal (not the agent being busy).
+    this.note = null;
+    const read = this.readOf(th.id);
+    if (previous) read.timeline.drop(previous);
+    const row = read.timeline.outgoing(text, images);
+    this.view.follow(true);
     cx.timer.after(HELD_MS, (cx) => {
-      if (this.attempt !== attempt) return;
-      this.note = { text: `Held: there is unsent text in ${th.title}'s terminal (someone typing there). Yours goes in `
-        + "once it is sent or cleared, within a minute.", error: false };
+      if (!row.sending || !read.timeline.pending.includes(row)) return;
+      row.held = true;
       cx.notify();
     });
     cx.spawn(async (cx) => {
@@ -800,24 +810,29 @@ export class Live {
         const out = await this.chat(await this.withToken(["say", th.id, `--text=${text}`,
           ...images.map((img) => `--image=${img.path}`), "--json"]), SAY_TIMEOUT_MS);
         if (out.sent !== true) throw new Error(out.reason || "it wasn't sent");
-        onSent();
-        attempt.submitting = false;
-        const now = Date.now();
-        thread.lastSend = Math.max(0, now - attempt.at);
-        attempt.at = now;
-        if (th.id === this.selected) this.view.follow(true);
-        this.note = null;
+        row.acceptedAt = Date.now();
+        read.lastSend = Math.max(0, row.acceptedAt - row.at);
         cx.timer.after(1000, (cx) => this.read(th.id, cx));
         cx.timer.after(LOST_MS + 1000, (cx) => cx.notify());   // say "receipt unconfirmed" even when nothing else redraws
       } catch (e) {
-        thread.timeline.drop(attempt);
-        this.note = { text: `Not sent: ${why(e)}`, error: true };
+        if (read.timeline.pending.includes(row)) {
+          const failure = `Not sent: ${why(e)}`;
+          if (restore?.()) {
+            read.timeline.drop(row);
+            this.note = { text: failure, error: true };
+          } else {
+            row.failure = failure;
+            row.lost = true;
+          }
+        }
       } finally {
+        row.sending = false;
         this.sending = false;
-        this.attempt = null;
         cx.notify();
       }
     });
+    cx.notify();
+    return true;
   }
 
   // Ctrl+V with an image on the clipboard: the CLI keeps it where the window can draw it.

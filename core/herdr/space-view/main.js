@@ -209,7 +209,16 @@ export default class SpaceView extends View {
     // The leader puts the layout right after each command and each poll, not only when Herdr draws it
     // again: an idle copy isn't redrawn, so a face asked for, or a pane split in, would wait for the
     // agent's next status change.
-    cx.spawn(async (cx) => { for (;;) { const c = await nextCommand(); if (this.leads()) { await this.command(c, cx); this.sync(this.at()); } cx.notify(); } });
+    cx.spawn(async (cx) => {
+      for (;;) {
+        const c = await nextCommand();
+        if (this.leads()) {
+          if (c === "next-tab" || c === "prev-tab") this.cycle(this.at(), c === "next-tab" ? 1 : -1);
+          else { await this.command(c, cx); this.sync(this.at()); }
+        }
+        cx.notify();
+      }
+    });
     cx.timer.every(POLL_MS, (cx) => {
       if (this.leads() || !this.m.config) this.read(cx).then(() => this.sync(this.at()));
     });
@@ -262,6 +271,24 @@ export default class SpaceView extends View {
     const now = at.home ? face(this.m.faces, at.view) : "terminal";
     if (c === "toggle") this.m.faces[at.view.space] = now === "chat" ? "terminal" : "chat";
     else if (c === "chat" || c === "terminal") this.m.faces[at.view.space] = c;
+  }
+
+  // The host changes the selected tab before the header gets a render. On the way into a dashboard
+  // chat, select its layout child first so the manager's terminal never occupies the slot in between.
+  cycle(at, direction) {
+    const tabs = at.space?.tabs || [];
+    const index = tabs.findIndex((tab) => tab.id === at.tab?.id);
+    const native = direction > 0 ? "tab.next" : "tab.prev";
+    if (index < 0 || !at.view?.child) { run(native); return; }
+    let target;
+    for (let offset = 1; offset < tabs.length; offset++) {
+      const tab = tabs[(index + offset * direction + tabs.length) % tabs.length];
+      if (!tab.settled) { target = tab; break; }
+    }
+    if (target?.name !== at.view.tab || face(this.m.faces, at.view) !== "chat") { run(native); return; }
+    const { ids } = this.config();
+    run("layout.select", { stack: ids.stack, child: at.view.child });
+    run("tab.select", { id: target.id });
   }
 
   // Take what a space's viewer shows away, from the file too so it doesn't come back.

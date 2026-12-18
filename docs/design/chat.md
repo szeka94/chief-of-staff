@@ -460,7 +460,13 @@ Run it from the manager home, or pass that home with `--home` before `dock`. Fro
 Herdr place. You can also use `dock <thread-id> --focus` with the exact ID returned by `threads`.
 The chat's **Open terminal** selects the live tab and focuses that terminal's pane. Worker chats
 have their own file viewer split. The space dashboard's **Chat | Terminal** switch still belongs to
-its manager or initiative manager.
+its manager or initiative manager. Returning to a chat focuses its composer. In Attention, Ctrl+Tab
+and Ctrl+Shift+Tab select a dashboard chat before switching to its underlying tab so the terminal
+stays out of the transition.
+
+A sent message appears at once in the conversation while the CLI hands it to the terminal. The
+status under the message shows if a terminal draft holds it or the agent has yet to take it in.
+A refused send preserves the original message and any draft you have started in the meantime.
 
 For workers and ad hoc agents, Chat requires a live Claude Code, Codex or Pi terminal with a
 `cos.session` binding. The Pi bridge must agree, and any Claude Code SessionStart record for the

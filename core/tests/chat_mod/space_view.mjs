@@ -223,6 +223,26 @@ const hidden = () => ({ side: world.layout.children[1].hidden, viewer: world.lay
   out.fromAnotherTab = { runs: world.runs.slice(), face: memory().faces[M] };
 }
 
+// Native tab cycling is kept except when entering a dashboard chat, where the layout leads the tab.
+{
+  const current = space(M, "tb-d", [["tb-m", "manager"], ["tb-s", "settled"], ["tb-d", "chat"], ["tb-x", "other"]]);
+  current.tabs[1].settled = true;
+  reset([current]);
+  const head = copy({ pane: "p-d" });
+  await head.read(cx);
+  head.cycle(head.at(), -1);
+  const backwards = world.runs.splice(0);
+  world.spaces = [space(M, "tb-x", [["tb-m", "manager"], ["tb-x", "other"]])];
+  head.cycle(head.at(), 1);
+  const wrap = world.runs.splice(0);
+  memory().faces[M] = "terminal";
+  head.cycle(head.at(), 1);
+  const terminal = world.runs.splice(0);
+  world.spaces = [space(M, "tb-d", [["tb-m", "manager"], ["tb-d", "chat"], ["tb-x", "other"]])];
+  head.cycle(head.at(), 1);
+  out.cycle = { backwards, wrap, terminal, other: world.runs.slice() };
+}
+
 // The side panes: the shown space's, on its agent's tab only.
 {
   reset([space("shop", "tb-s", [["tb-s", "im"], ["tb-w", "worker"]])], [], [{ pane: "p-s", tab: "tb-s" }]);
