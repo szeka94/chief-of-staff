@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Run one command for the owner and tell the manager how it went (the command-for-owner skill's pane).
 
-    for-owner.py [--home <dir>] '<command>'
+    for-owner.py [--home <dir>] --open '<command>'   open beside the calling manager
+    for-owner.py [--home <dir>] '<command>'          run inside the owner pane
     for-owner.py --help             this text; writes nothing
 
 Shows the command and waits for Enter on the terminal (Ctrl+C or Ctrl+D: it is not run). Runs it
@@ -32,6 +33,7 @@ import sys
 import termios
 import time
 import tty
+from importlib import import_module
 from pathlib import Path
 from typing import List, Optional, Tuple
 
@@ -200,11 +202,22 @@ def now() -> str:
 
 def main(argv: List[str]) -> int:
     explicit, argv = split_home(argv)
-    if len(argv) != 2 or not argv[1].strip():
-        print("usage: for-owner.py [--home <dir>] '<command>'", file=sys.stderr)
+    opening = argv[1:2] == ["--open"]
+    args = argv[2:] if opening else argv[1:]
+    if len(args) != 1 or not args[0].strip():
+        print("usage: for-owner.py [--home <dir>] [--open] '<command>'", file=sys.stderr)
         return 2
-    command = argv[1]
-    state = paths.home(explicit=explicit, called=__file__) / ".signals"
+    home = paths.home(explicit=explicit, called=__file__)
+    if opening:
+        return import_module("owner_pane").request(
+            home.absolute(), args[0], os.environ, sys.stdout, sys.stderr, sleep=time.sleep,
+        )
+    return run_in_pane(home, args[0])
+
+
+def run_in_pane(home: Path, command: str) -> int:
+    """Wait for Enter and report the outcome to the requesting home."""
+    state = home / ".signals"
     name = f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}.txt"
     record = state / "for-owner" / name
     started, t0 = now(), time.time()
@@ -248,7 +261,7 @@ def main(argv: List[str]) -> int:
 
 if __name__ == "__main__":
     status = main(sys.argv)
-    if status == 0 and sys.stdin.isatty():
+    if status == 0 and split_home(sys.argv)[1][1:2] != ["--open"] and sys.stdin.isatty():
         signal.signal(signal.SIGHUP, signal.SIG_DFL)
         signal.signal(signal.SIGTERM, signal.SIG_DFL)
         shell = os.environ.get("SHELL") or "sh"

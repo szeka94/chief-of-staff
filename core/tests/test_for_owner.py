@@ -16,9 +16,13 @@ import time
 import unittest
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
+from unittest.mock import Mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "core" / "lib"))
+
+from herdr import HerdrError, Snapshot
+from owner_pane import open_pane
 
 RUNNER = ROOT / "core" / "bin" / "for-owner.py"
 LOADER = SourceFileLoader("for_owner", str(RUNNER))
@@ -64,6 +68,66 @@ class PureTest(unittest.TestCase):
         long = for_owner.describe("y" * 500, False, None, 1, "why", [], rec)
         self.assertLess(len(long.text), 120)
 
+
+
+class OpenPaneTest(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.herdr = Mock()
+        self.focus = {"id": "tb-other", "terminals": [{"terminal": "t2", "pane": "p-focused"}]}
+        self.tab = {"id": "tb-manager", "terminals": [{"terminal": "t1", "pane": "p-manager"}]}
+        self.herdr.snapshot.side_effect = self.snapshot
+        self.herdr.do.side_effect = self.split
+        self.herdr.labels_of.return_value = {"cos": "1", "cos.role": "manager", "cos.pid": str(os.getpid())}
+        self.misplace = False
+
+    def snapshot(self):
+        return Snapshot(
+            [{"id": "space-other", "tabs": [self.focus]}, {"id": "space-manager", "tabs": [self.tab]}],
+            {pane["terminal"]: {} for tab in (self.focus, self.tab) for pane in tab["terminals"]},
+        )
+
+    def split(self, _action, args):
+        # The stand-in targets the other space whenever the split has no explicit pane.
+        destination = self.focus if self.misplace or not args.get("pane") else self.tab
+        result = {"terminal": "t3", "pane": "p-owner"}
+        destination["terminals"].append(result)
+        return result
+
+    def open(self):
+        return open_pane(self.herdr, self.home, "t1", "printf harmless", sleep=lambda _: None)
+
+    def test_portfolio_and_initiative_handoffs_ignore_focus_in_another_space(self) -> None:
+        for role in ("manager", "initiative-manager"):
+            with self.subTest(role=role):
+                self.tab["terminals"][:] = [{"terminal": "t1", "pane": "p-manager"}]
+                if role == "initiative-manager":
+                    (self.home / "manager.toml").write_text(
+                        f'[instance]\nkind = "initiative"\ninitiative = "shop"\nparent = "{self.home.parent}"\n'
+                    )
+                    self.herdr.labels_of.return_value.update({"cos.role": role, "cos.initiative": "shop"})
+                self.assertEqual(self.open(), {"space": "space-manager", "tab": "tb-manager",
+                                               "pane": "p-owner", "terminal": "t3"})
+                self.assertEqual(self.herdr.do.call_args.args, (
+                    "pane.split", {"direction": "down", "pane": "p-manager",
+                                   "argv": [sys.executable, str(self.home / "core/bin/for-owner.py"),
+                                            "--home", str(self.home), "printf harmless"]},
+                ))
+                self.assertEqual(len(self.focus["terminals"]), 1)
+
+    def test_wrong_placement_fails_verification_without_another_split(self) -> None:
+        self.misplace = True
+        with self.assertRaisesRegex(HerdrError, "could not verify owner terminal t3"):
+            self.open()
+        self.herdr.do.assert_called_once()
+
+    def test_unregistered_terminal_never_splits(self) -> None:
+        self.herdr.labels_of.return_value["cos.role"] = "agent"
+        with self.assertRaisesRegex(HerdrError, "not registered"):
+            self.open()
+        self.herdr.do.assert_not_called()
 
 def drive(argv: list, env: dict, *keys: bytes, hangup: bool = False,
           then: tuple = (b"", b"")) -> str:
@@ -258,36 +322,29 @@ class InitiativePaneTest(unittest.TestCase):
         self.assert_in_the_initiative_home()
 
     def split_argv(self, cwd: Path, **env: str) -> list:
-        """What the skill's snippet hands herdr-app, run as written in SKILL.md."""
+        """Run the skill's shell snippet and capture its arguments to the opener."""
         skill = (ROOT / ".claude/skills/command-for-owner/SKILL.md").read_text()
         snippet = skill.split("```bash\n", 1)[1].split("```", 1)[0]
         fake = Path(self.tmp.name) / "bin"
         fake.mkdir(exist_ok=True)
-        (fake / "herdr-app").write_text('#!/bin/sh\nprintf %s "$3" > "$OUT"\n')
-        (fake / "herdr-app").chmod(0o755)
-        out = Path(self.tmp.name) / "split.json"
+        (fake / "python3").write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+        (fake / "python3").chmod(0o755)
         environ = {k: v for k, v in os.environ.items() if k != "MANAGER_HOME"}
-        environ.update(env, PATH=f"{fake}{os.pathsep}{environ['PATH']}", OUT=str(out))
-        r = subprocess.run(["bash", "-c", snippet.replace("<the command>", "gh auth login")], cwd=cwd,
-                           env=environ, capture_output=True, text=True, timeout=30)
+        environ.update(env, PATH=f"{fake}{os.pathsep}{environ['PATH']}")
+        r = subprocess.run(["bash", "-c", snippet.replace("<the command>", "printf harmless")], cwd=cwd,
+                           env=environ, capture_output=True, text=True, timeout=30, check=False)
         self.assertEqual(r.returncode, 0, r.stderr)
-        split = json.loads(out.read_text())
-        self.assertEqual(split["direction"], "down")
-        return split["argv"]
+        return r.stdout.splitlines()
 
     def test_the_skill_passes_the_initiative_managers_home(self) -> None:
-        argv = self.split_argv(self.repo, MANAGER_HOME=str(self.home))   # its session runs in the repo
-        self.assertEqual(argv, ["python3", str(self.home / "core/bin/for-owner.py"), "--home", str(self.home),
-                                "gh auth login"])
-        drive(argv[1:], {}, b"\x03")                                      # the pane: no MANAGER_HOME
-        self.assert_in_the_initiative_home()
+        argv = self.split_argv(self.repo, MANAGER_HOME=str(self.home))
+        self.assertEqual(argv, [str(self.home / "core/bin/for-owner.py"), "--home", str(self.home),
+                                "--open", "printf harmless"])
 
     def test_the_skill_passes_the_managers_folder_when_no_home_is_set(self) -> None:
         argv = self.split_argv(self.manager)
-        self.assertEqual(argv, ["python3", str(self.manager / "core/bin/for-owner.py"), "--home",
-                                str(self.manager), "gh auth login"])
-        drive(argv[1:], {}, b"\x03")
-        self.assertEqual((self.landed(self.manager), self.landed(self.home)), ((1, 1), (0, 0)))
+        self.assertEqual(argv, [str(self.manager / "core/bin/for-owner.py"), "--home", str(self.manager),
+                                "--open", "printf harmless"])
 
 
 if __name__ == "__main__":
