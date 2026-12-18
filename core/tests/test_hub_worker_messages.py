@@ -56,6 +56,65 @@ class WorkerMessages(Base):
         self.assertIn("Answer through it", by_recipient["t1"])
         self.assertIn("Copy of what t3 sent the manager", by_recipient["t2"])
 
+    def test_claude_report_retries_to_codex_when_the_owner_clears_the_blocker(self) -> None:
+        worker = self.hub(self.shop, "t3", agent=True, opened_by="t2")
+        receiver = self.hub(self.shop, "t2", channel=False)
+        worker.register()
+        receiver.register()
+        snapshot = self.herdr.snapshot
+
+        def with_agents():
+            current = snapshot()
+            current.live["t2"]["agent"] = "codex"
+            current.live["t3"]["agent"] = "claude-code"
+            return current
+
+        self.herdr.snapshot = with_agents
+        transport = hub.Herdr()
+        self.assertEqual(hub.discover(self.herdr, self.home).get("t3").app, "claude-code")
+        self.assertEqual(hub.discover(self.herdr, self.home).get("t2").app, "codex")
+        for blocker in ("dialog", "draft"):
+            with self.subTest(blocker=blocker):
+                self._report_during_blocker(worker, receiver, transport, blocker)
+
+    def _report_during_blocker(self, worker, receiver, transport, blocker: str) -> None:
+        body = f"Synthetic progress report during {blocker}"
+        terminal = {"state": "live", "status": {"app": "codex", "state": "idle"}}
+        owner_prompt = {"dialog": "Confirm harmless selection?", "draft": "unfinished owner text"}[blocker]
+        if blocker == "dialog":
+            terminal["status"]["state"] = "blocked"  # opened between the directory read and `hc get`
+        accepted = []
+
+        def paste(*argv, **_):
+            self.assertEqual(argv[:3], ("hc", "send", "t2"))
+            self.assertEqual(argv[4:], ("--if", "idle", "--json"))
+            if owner_prompt:
+                raise hub.HerdrError("recipient has an unfinished draft")
+            accepted.append(argv[3])
+            return {"ok": True}
+
+        with mock.patch.object(self.herdr, "send", wraps=transport.send), \
+             mock.patch.object(transport, "get", return_value=terminal), \
+             mock.patch.object(transport, "_call", side_effect=paste) as native:
+            self.assertIn("queued for t2", worker.send("shop", body, kind="report", title="Progress"))
+            self.assertEqual(native.call_count, int(blocker == "draft"))
+            self.assertEqual(len(self.queued("t2")), 1)
+            self.t[0] += hub.RETRY + 1
+            self.assertEqual(receiver.dispatch.run_once(), 0)
+            self.assertEqual(accepted, [])
+            self.assertEqual(len(self.queued("t2")), 1)
+            self.assertEqual(self.herdr.keyed, [])
+            owner_prompt = ""  # only the owner clears the draft or dialog
+            terminal["status"]["state"] = "idle"
+            self.t[0] += hub.RETRY + 1
+            self.assertEqual(receiver.dispatch.run_once(), 1)
+            self.assertEqual(worker.dispatch.run_once() + receiver.dispatch.run_once(), 0)
+        self.assertEqual(len(accepted), 1)
+        self.assertIn("report from t3", accepted[0])
+        self.assertIn(body, accepted[0])
+        self.assertEqual(self.queued("t2"), [])
+        self.assertEqual(self.pushed["t2"], [])
+
     def test_an_opened_agent_without_an_initiative_needs_no_copy(self) -> None:
         worker = self.hub(self.home, "t6", agent=True)
         out = worker.send("manager", "The draft is ready.")
