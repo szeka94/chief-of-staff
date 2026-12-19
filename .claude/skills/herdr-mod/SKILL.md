@@ -22,7 +22,3 @@ moment a file is saved. In an installed manager's home, that is the owner's wind
 6. **Before you stop.** Relink from the manager's home (`python3 <home>/core/bin/chat.py install-mod`
    or `attention.py install-mod`), then `install-mod --check`, `herdr-app status` with no errors, and
    a `herdr-app shot` that shows the mod. Never remove a folder a link still points into.
-
-## Your fork's own rules
-If `overrides/herdr-mod.md` exists in this repo, read it now: it holds this fork's additions to this
-skill, and where the two differ, it wins.

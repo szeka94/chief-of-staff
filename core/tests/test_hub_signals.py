@@ -6,6 +6,7 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import sys
 import textwrap
 import threading
@@ -122,6 +123,79 @@ class HubSignals(Base):
         with watch.watch_lock(self.state) as held:
             self.assertTrue(held)
 
+    def test_codex_wake_survives_busy_prompt_and_hub_recovery(self):
+        self.source("check", """\
+            from watch import Signal, Source, URGENT
+
+            class Check(Source):
+                every = 1
+                def poll(self, memory):
+                    if not memory:
+                        memory["seen"] = True
+                        return [Signal("note", "harmless check", level=URGENT)]
+                    return []
+            """)
+        self.source("broken", """\
+            from watch import Source
+
+            class Broken(Source):
+                every = 1
+                def poll(self, memory):
+                    raise OSError("read unavailable")
+            """)
+        snapshot = self.herdr.snapshot
+
+        def codex_snapshot():
+            state = snapshot()
+            state.live["t1"]["agent"] = "codex"
+            return state
+
+        with mock.patch.dict(os.environ, {"COS_HUB_SIGNALS": "typed"}), \
+                mock.patch.object(self.herdr, "snapshot", side_effect=codex_snapshot):
+            srv = self.server(channel=False)
+            self.assertIn("when it is idle", srv.instructions())
+            self.herdr.statuses["t1"] = "working"
+            srv.watch_signals(Stop(self.t, watch.DOWN_AFTER))
+            self.assertEqual(self.herdr.sent, [])
+            self.assertEqual({row["kind"] for row in self.pending()}, {"note", "source_down"})
+            health = subprocess.check_output(
+                [sys.executable, str(ROOT / "core/bin/signals.py"), "--list"], text=True
+            )
+            self.assertRegex(health, r"broken +every +1 s · down")
+
+            self.herdr.statuses["t1"] = "idle"
+            self.herdr.held.add("t1")
+            restarted = self.server(channel=False)
+
+            def clear_draft():
+                self.herdr.held.discard("t1")
+
+            restarted.watch_signals(Stop(self.t, 3, clear_draft))
+            self.assertEqual(self.pending(), [])
+            self.assertIn("typed signals still pending", self.err.getvalue())
+
+        (terminal, prompt), = self.herdr.sent
+        self.assertEqual(terminal, "t1")
+        self.assertTrue(prompt.startswith("[cos hub] signals from signals"))
+        self.assertIn("URGENT note: harmless check", prompt)
+        self.assertIn("IMPORTANT source_down: signal source broken failing", prompt)
+        self.assertEqual(self.out.getvalue(), "")
+
+    def test_codex_watch_waits_for_the_first_tool_call(self):
+        with mock.patch.dict(os.environ, {"COS_HUB_SIGNALS": "typed"}):
+            srv = self.server(channel=False)
+        srv._start_signal_worker = mock.Mock()
+
+        def requests():
+            yield '{"id":1,"method":"initialize"}'
+            yield '{"method":"notifications/initialized"}'
+            yield '{"id":2,"method":"tools/list"}'
+            srv._start_signal_worker.assert_not_called()
+            yield '{"id":3,"method":"tools/call","params":{"name":"list_agents","arguments":{}}}'
+            srv._start_signal_worker.assert_called_once()
+
+        srv.serve(requests())
+
     def test_bad_sources_do_not_stop_the_worker_in_the_initiative_home(self):
         self.source("a_bad_file", 'raise RuntimeError("cannot load")', self.shop)
         self.source("b_bad_poll", """\
@@ -195,7 +269,7 @@ class HubSignals(Base):
         self.assertIn("checking...", stderr.read_text())
         self.assertIn("cannot poll", stderr.read_text())
 
-    def test_flag_off_is_quiet_and_ineligible_sessions_say_why_once(self):
+    def test_queue_is_default_and_only_own_managers_can_listen(self):
         def assert_no_worker(srv):
             srv.watch_signals = mock.Mock()
             self.assertNotIn("runs in the hub", srv.instructions())
@@ -205,9 +279,9 @@ class HubSignals(Base):
 
         with mock.patch.dict(os.environ):
             del os.environ["COS_HUB_SIGNALS"]
-            assert_no_worker(self.server())
+            self.assertTrue(self.server().hub_signals)
         self.assertEqual(self.err.getvalue(), "")
-        assert_no_worker(self.server(channel=False))
+        self.assertTrue(self.server(channel=False).typed_signals)
         assert_no_worker(self.server(agent=True))
         for role in (hub.TICKET_AGENT, hub.OTHER):
             h = self.hub(self.home, "t1")
@@ -216,9 +290,8 @@ class HubSignals(Base):
         with mock.patch.dict(os.environ, {"MANAGER_HOME": str(self.shop)}):
             assert_no_worker(self.server())
         lines = self.err.getvalue().splitlines()
-        self.assertEqual(len(lines), 5)
+        self.assertEqual(len(lines), 1)
         self.assertTrue(all("not watching signals:" in line for line in lines))
-        self.assertIn("no push path", lines[0])
         self.assertIn("not the home's own session", lines[-1])
 
     def test_serve_starts_a_separate_worker_and_writes_the_channel_message(self):

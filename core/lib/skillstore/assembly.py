@@ -81,7 +81,15 @@ def _write_files(folder: Path, session: Session, files: LaunchFiles, skills: lis
     for skill in skills:
         if skill.name in {"", ".", ".."} or Path(skill.name).name != skill.name:
             raise ValueError(f"invalid skill name: {skill.name!r}")
-        (links / skill.name).symlink_to(skill.path.resolve(), target_is_directory=True)
+        target = links / skill.name
+        if skill.extension is None:
+            target.symlink_to(skill.path.resolve(), target_is_directory=True)
+            continue
+        target.mkdir()
+        (target / "SKILL.md").write_text(skill.text(), encoding="utf-8")
+        for companion in skill.path.iterdir():
+            if companion.name != "SKILL.md":
+                (target / companion.name).symlink_to(companion.resolve())
     settings = dict(files.settings or {})
     if files.mission is not None:
         name = session.specialist or session.role
@@ -136,7 +144,15 @@ def assemble(session: Session, root: Path, key: str, hub_dir: Path, *, files: La
                     "specialist": session.specialist,
                     "harness": session.harness,
                 },
-                "skills": [{"name": s.name, "path": str(s.path), "source": s.source} for s in skills],
+                "skills": [
+                    {
+                        "name": s.name,
+                        "path": str(s.path),
+                        "source": s.source,
+                        **({"extension": str(s.extension)} if s.extension else {}),
+                    }
+                    for s in skills
+                ],
                 "refused": dict(files.refused or {}),
                 "flags": flags,
             },

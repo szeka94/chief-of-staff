@@ -1,6 +1,6 @@
 ---
 name: signals
-description: "The manager's signal watch - how to arm it in the background, what to do with each line when it wakes (act, keep for the briefing, journal, re-arm), how the levels and waits decide when it wakes, how to flush what's waiting at a briefing, and how to add a new source when the owner wants something watched. Use every time the watch exits, before re-arming it, when a line reads `URGENT|IMPORTANT|INFO [tag] kind: … → …`, at every briefing, and when the owner asks to be told about something new."
+description: Handle queued signals, brief the owner and maintain sources. Use on each signal batch.
 ---
 
 # Signals
@@ -14,24 +14,11 @@ it's quiet it costs nothing.
 When the hub's instructions say it delivers or queues signals from the bus, `BUS.md` beside this
 file replaces the watch steps below.
 
-## Arm it
+## Delivery
 
-If the hub's instructions say it is watching signals, treat messages from `signals` (kind `signals`) as wakes and skip arming and re-arming below.
-
-At session start, and again after every wake, run it **in the background** (the harness wakes you
-when it exits):
-
-```bash
-python3 core/bin/signals.py --wait
-```
-
-- Exit 0 with lines: a wake. Handle them (below), then arm it again.
-- Exit 3, "already running": a watch is already armed for this repo. Nothing to do; don't retry.
-- Any other exit: read its stderr, fix what you can, tell the owner in one line if you can't.
-- Always arm it: core's default sources run in every fork (`ask_owner` brings the questions in
-  `asks/` to the briefing), and a command waiting on the owner (the `command-for-owner` skill)
-  reports back through it. Offer a first source of your own when the owner mentions something
-  they want to hear about.
+The hub polls sources and pushes queued batches. Handle messages from `signals` as wakes.
+Never start a listener or re-arm one. Use `read_messages` for waiting messages.
+Report a missing hub connection.
 
 ## Each line
 
@@ -49,7 +36,6 @@ note the line names and follow it; a note that brings a hub tool says how to res
    owner now (mission principle 3).
 3. **Journal it**: `HH:MM [tag] kind: what you did, or "kept for the briefing"`. The journal is how
    you know you already raised something: never raise the same thing twice unless it changed.
-4. **Re-arm** the watch.
 
 **Don't repeat what the owner already saw.** When a line or a report is about work they are doing
 themselves in an agent's tab, or an answer they gave there or in Attention, update the records, journal
@@ -83,7 +69,7 @@ owner's command this way (`owner_command`), and `core/bin/secret.py` a missing l
 In log mode, call `read_messages` at the briefing to take waiting messages, including quiet
 reports. Follow the report pointers and journal the work that matters.
 
-Before briefing, flush what's waiting so it's in the picture:
+Before briefing, check queued messages so it's in the picture:
 
 ```bash
 python3 core/bin/signals.py --flush
@@ -111,15 +97,10 @@ shop's orders"), that's a source:
    second shows only what's new). Nothing is saved.
 3. Add a section per kind to `sources/PLAYBOOK.md`.
 4. Commit both by explicit path, journal `[global] signals: added <name>`, and tell the owner in one
-   line what will now reach them and how fast. Restart the watch (stop the running one, arm again)
-   so it loads the new source.
+   line what will now reach them and how fast. New sources load on the next hub start.
 
 **Changing a default source:** `core/sources/<name>.py` is upstream's. Write
 `sources/<name>.py` and it replaces the default (an empty file of that name turns it off). Two
 sources with the same name otherwise stop the watch with an error.
 
 `python3 core/bin/signals.py --list` shows every source, its interval and its health.
-
-## Your fork's own rules
-If `overrides/signals.md` exists in this repo, read it now: it holds this fork's additions to this
-skill, and where the two differ, it wins.

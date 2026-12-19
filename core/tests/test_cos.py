@@ -913,7 +913,8 @@ class StatusCheckNew(StackBase):
     def test_new(self) -> None:
         self.assertEqual(self.cos.new("acme", str(self.folder)), 0)
         notes = self.home / "initiatives" / "acme"
-        self.assertEqual(sorted(p.name for p in notes.iterdir()), ["charter.md", "initiative.toml", "state.md"])
+        self.assertEqual(sorted(p.name for p in notes.iterdir()),
+                         ["charter.md", "initiative.toml", "playbook.md", "state.md"])
         self.assertTrue((notes / "charter.md").read_text().startswith("# Acme\n"))
         self.assertIn(f"`{self.folder}`", (notes / "charter.md").read_text())
         self.assertIn(("space.new", {"name": "acme", "folder": str(self.folder), "tab": "term", "focus": False}),

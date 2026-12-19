@@ -20,6 +20,14 @@ class Skill(NamedTuple):
     name: str
     path: Path
     source: str
+    extension: Path | None = None
+
+    def text(self) -> str:
+        """Render the base once, retaining its frontmatter and supporting files."""
+        base = (self.path / "SKILL.md").read_text(encoding="utf-8")
+        if self.extension is None:
+            return base
+        return base.rstrip() + "\n\n## Local rules\n\n" + self.extension.read_text(encoding="utf-8")
 
 
 class RefusedError(ValueError):
@@ -120,6 +128,27 @@ def _unique(skills: list[Skill]) -> list[Skill]:
     return skills
 
 
+def _customize(skills: list[Skill], folder: Path) -> list[Skill]:
+    """One explicit operation per skill, scoped to this manager home."""
+    by_name = {s.name: s for s in skills}
+    changed: set[str] = set()
+    for operation in ("add", "extend", "replace"):
+        for path in sorted((folder / operation).glob("*/SKILL.md")):
+            name = path.parent.name
+            if not _NAME.fullmatch(name) or name in changed or path.resolve() != path.absolute():
+                raise ValueError(f"invalid or conflicting local skill: {path}")
+            changed.add(name)
+            if (name in by_name) == (operation == "add"):
+                raise ValueError(f"cannot {operation} skill {name!r} in {folder}")
+            if not path.read_text(encoding="utf-8").strip():
+                raise ValueError(f"empty skill: {path}")
+            if operation == "extend":
+                by_name[name] = by_name[name]._replace(extension=path)
+            else:
+                by_name[name] = Skill(name, path.parent, operation)
+    return list(by_name.values())
+
+
 def skills_for(
     role: str,
     home: Path,
@@ -146,4 +175,9 @@ def skills_for(
     elif not ref.is_owner:
         for name in _class_names(home):
             skills.extend(_specialist_skills(home, ref, name, mode="skills", user_home=user_home))
-    return _unique(skills)
+    skills = _unique(skills)
+    if role == "manager":
+        return _customize(skills, home / "skills")
+    if role == "initiative-manager" and initiative:
+        return _customize(skills, home / "initiatives" / initiative / "skills")
+    return skills

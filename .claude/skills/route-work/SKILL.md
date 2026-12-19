@@ -49,7 +49,3 @@ Go down the list; the first that fits wins.
   didn't ask for.
 - **Follow it to the end:** journal what you started, check it's actually working, and close the
   loop (the report or pull request linked, the tab closed) when it lands.
-
-## Your fork's own rules
-If `overrides/route-work.md` exists in this repo, read it now: it holds this fork's additions to this
-skill, and where the two differ, it wins.

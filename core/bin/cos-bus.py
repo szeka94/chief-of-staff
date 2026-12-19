@@ -38,7 +38,7 @@ def _timezone(home: Path) -> ZoneInfo:
             if not isinstance(configured, str):
                 raise ValueError("owner.toml: timezone must name a time zone")
             return ZoneInfo(configured)
-    with suppress(ValueError, ZoneInfoNotFoundError):
+    with suppress(OSError, ValueError, ZoneInfoNotFoundError):
         if name := os.environ.get("TZ", "").removeprefix(":"):
             return ZoneInfo(name)
     with suppress(OSError, ValueError, ZoneInfoNotFoundError):

@@ -124,7 +124,3 @@ herdr-app do space.new '{"name": "<initiative>", "folder": "<where>", "tab": "<t
 - When its report or pull request has landed: link it from the TODO when you keep one (an
   initiative manager keeps none: its journal and `state.md`), tell the owner, and close
   the tab (`herdr-app do tab.close '{"id": "<tab id>", "confirmed": true}'`). No stale tabs.
-
-## Your fork's own rules
-If `overrides/open-agent.md` exists in this repo, read it now: it holds this fork's additions to this
-skill, and where the two differ, it wins.

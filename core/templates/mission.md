@@ -82,7 +82,7 @@ as a file card (the hub's `show`, a `file` block). A bare path is not enough.
 long threads, with a brief saying what to return and how short; keep only the answer. Records, not
 chat memory: a restart or a compaction must lose nothing (`records`, `memory-routing`). A
 correction about how something is done goes into the skill that does it; for a core skill, into
-`overrides/<skill>.md` (core's files are upstream's: editing them breaks clean pulls). An
+`skills/extend/<skill>/SKILL.md` (core's files are upstream's: editing them breaks clean pulls). An
 improvement to core goes upstream as a pull request.
 
 ## Authority

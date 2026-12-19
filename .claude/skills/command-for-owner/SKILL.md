@@ -25,8 +25,7 @@ print(json.dumps({"direction": "down", "argv": ["python3", os.path.join(home, "c
 - One command per pane. For several steps, chain them with `&&` so one Enter does it.
 - Tell them in one line: "the pane below has <what it does>; press Enter to run it". Say what
   you'll check afterwards. Don't ask them to tell you when it's done: you'll hear.
-- **The watch must be armed** (the `signals` skill): the result reaches you through it. Arm it
-  now if it isn't running.
+- The hub queues the result as an owner command signal.
 - Never put a secret's value in the command or in chat. Commands read secrets themselves: a
   prompt, a password manager, a file.
 
@@ -52,7 +51,3 @@ secret-looking values redacted.
    `for-owner`), then `herdr-app do pane.close '{"pane": "<pane id>"}'`, or `hc kill <t>`.
    `hc read <t>` still shows the whole screen if the tail isn't enough.
 4. Tell the owner in one line how it went and what happens next; journal it (`owner_command`).
-
-## Your fork's own rules
-If `overrides/command-for-owner.md` exists in this repo, read it now: it holds this fork's additions to this
-skill, and where the two differ, it wins.

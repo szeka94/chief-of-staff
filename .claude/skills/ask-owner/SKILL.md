@@ -109,7 +109,3 @@ line per outage, again after an hour if there's still no session.
    `python3 core/bin/secret.py session` exits 0.
 3. Tell whoever was waiting: an agent's tab (`hc send`), or nothing for a source (it reads again
    on its next poll). Journal it.
-
-## Your fork's own rules
-If `overrides/ask-owner.md` exists in this repo, read it now: it holds this fork's additions to this
-skill, and where the two differ, it wins.

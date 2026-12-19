@@ -12,7 +12,8 @@ from typing import Callable, Dict, List, Optional
 
 import hub
 import watch
-from herdr import HerdrError
+from skillstore import context
+from herdr import AT_REST, HerdrError
 from hub import INITIATIVE_MANAGER, MANAGER
 from owner.clock import local_offset
 from owner.prompt import instructions as owner_instructions
@@ -21,7 +22,7 @@ from .agents import Agents
 from .attention_tools import AttentionTools
 from . import callbacks_tool, feedback_tools, feedback_worker
 from .base import CODE, HubBase, Refused
-from .bus_tools import bus_instructions, bus_listener, bus_settings
+from .bus_tools import PromptBusyError, bus_instructions, bus_listener, bus_settings
 from .initiatives import Initiatives
 from .messages import Messages
 from .pi_permissions import PiPermissions
@@ -53,26 +54,29 @@ class Server:
         hub.notify = self.channel
         hub.verdict = self.permission
         self.bus_session = bus_listener(hub) is not None
-        self.bus_signals = self.bus_session and bool(hub.channel)
+        self.typed_signals = (
+            not hub.channel and hub.manages and not hub.bridge_session and bool(hub.me)
+        )
+        self.bus_signals = self.bus_session and (hub.channel or self.typed_signals)
         self.hub_signals = bus_settings(hub) is None and self.wants_signal_watch()
         if self.hub_signals:
             self.signal_delivery = threading.Lock()
 
     def wants_signal_watch(self) -> bool:
-        if os.environ.get("COS_HUB_SIGNALS") != "1":
-            return False
         h = self.hub
         home = os.environ.get("MANAGER_HOME")
         own_role = MANAGER if h.inst.kind == "manager" else INITIATIVE_MANAGER
         if not h.manages:
-            why = "only a manager or initiative manager watches signals"
-        elif h.role != own_role or h.opened_by or (home and Path(home).resolve() != h.inst.home.resolve()):
+            return False
+        if h.role != own_role or h.opened_by or (home and Path(home).resolve() != h.inst.home.resolve()):
             why = "this is not the home's own session"
-        elif not h.channel:
+        elif self.typed_signals and not hub.TERMINAL_ID.fullmatch(h.me):
+            why = "typed signals require a Herdr terminal id"
+        elif not h.channel and not self.typed_signals:
             why = "this session has no push path (--channel)"
         else:
             return True
-        print(f"cos-mcp: not watching signals: {why}; use the classic watch", file=sys.stderr)
+        sys.stderr.write(f"cos-mcp: not watching signals: {why}\n")
         return False
 
     def write(self, message: dict) -> None:
@@ -104,9 +108,14 @@ class Server:
 
     def instructions(self) -> str:
         """Describe the hub and include only the owner fields for this session's role."""
+        extra = ""
+        home = self.hub.inst.home
+        own = not self.hub.session_home or Path(self.hub.session_home).resolve() == home.resolve()
+        if own and self.hub.manages and not self.hub.opened_by and (home / "mission.md").is_file():
+            extra = "\n\n" + context.compose(self.hub.inst.home, CODE, profile=False)
         return feedback_tools.STARTUP + " " + self._hub_instructions() + owner_instructions(
             self.hub.manager_home, self.hub.role, os.environ, root=Path("/"), offset=local_offset
-        )
+        ) + extra
 
     def _hub_instructions(self) -> str:
         text = ("The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" "
@@ -133,7 +142,9 @@ class Server:
                      "herdr_ tools (herdr_space first), not herdr-app from the shell: they act in your own space only.")
         if self.hub_signals:
             text += (" Your signal watch runs in the hub: handle messages from signals (kind signals) as "
-                     "wakes; do not start or re-arm signals.py --wait.")
+                     "wakes. The hub owns the queue. Never launch a separate listener.")
+            if self.typed_signals:
+                text += " Wakes are typed into your Codex prompt when it is idle."
         return text
 
     def handle(self, msg: dict) -> Optional[dict]:
@@ -217,6 +228,35 @@ class Server:
         if self.hub.durable_messages and not self.hub.messages_waiting_to_push():
             self.messages_ready.set()
 
+    def type_signals(self, lines: list[str]) -> bool:
+        """Keep busy terminal batches in the queue."""
+        return self._type_batch("\n".join(lines), "signals", "signals")
+
+    def _bus_push(self, content: str, meta: dict[str, str]) -> None:
+        if not self._type_batch(content, meta["sender"], meta["kind"]):
+            raise PromptBusyError
+
+    def _type_batch(self, content: str, sender: str, kind: str) -> bool:
+        """Leave the batch on disk until the manager's own Codex prompt can take it."""
+        h = self.hub
+        try:
+            snap = h.herdr.snapshot()
+            if snap.live.get(h.me, {}).get("agent") != "codex":
+                return False
+            at_rest = any(
+                term.get("terminal") == h.me and term.get("status") in AT_REST
+                for space in snap.spaces for tab in space.get("tabs", [])
+                for term in snap.live_terminals(tab)
+            )
+            if not at_rest:
+                return False
+            msg = hub.message(hub.Agent(sender, sender), h.me, content, kind)
+            h.herdr.send(h.me, hub.render(msg, typed=True, receiver_has_hub=True, can_answer=False))
+        except HerdrError as exc:
+            sys.stderr.write(f"cos-mcp: typed signals still pending: {exc}\n")
+            return False
+        return True
+
     def watch_signals(self, stop: threading.Event) -> None:
         home = self.hub.inst.home
 
@@ -231,17 +271,22 @@ class Server:
             defaults = (CODE / "core" / "sources",) if (home / "core" / "sources").is_dir() else ()
             sources = watch.load_sources(*defaults, home / "sources", home=home, log=log)
             watch.Watch(sources, home / ".signals", clock=self.hub.now, log=log,
-                        scope=self.hub.inst.scope).wait(push, stop=stop, delivery=self.signal_delivery)
+                        scope=self.hub.inst.scope).wait(
+                            self.type_signals if self.typed_signals else push,
+                            stop=stop, delivery=self.signal_delivery,
+                        )
         except Exception as exc:  # a failed push leaves the batch pending; the hub still serves
             print(f"cos-mcp: signal watch stopped: {exc}", file=sys.stderr)
 
     def _start_signal_worker(self, stop: threading.Event) -> threading.Thread:
-        target = self.hub.start_bus_connector if self.bus_signals else self.watch_signals
         def after_messages() -> None:
             while self.hub.durable_messages and not self.messages_ready.is_set():
                 if stop.wait(POLL):
                     return
-            target(stop)
+            if self.bus_signals:
+                self.hub.start_bus_connector(stop, self._bus_push if self.typed_signals else None)
+            else:
+                self.watch_signals(stop)
 
         worker = threading.Thread(target=after_messages, daemon=True)
         worker.start()
@@ -271,7 +316,11 @@ class Server:
                 reply = self.handle(msg) if isinstance(msg, dict) else None
                 if reply is not None:
                     self.write(reply)
-                if (self.hub_signals or self.bus_signals) and worker is None and self.ready.is_set():
+                # Herdr still has to submit the launch prompt when MCP first connects.
+                started = not self.typed_signals or (
+                    isinstance(msg, dict) and msg.get("method") == "tools/call"
+                )
+                if (self.hub_signals or self.bus_signals) and worker is None and self.ready.is_set() and started:
                     worker = self._start_signal_worker(stop)
         finally:
             stop.set()

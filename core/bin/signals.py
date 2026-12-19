@@ -1,11 +1,8 @@
 #!/usr/bin/env python3
 """The manager's signal watch (the engine is core/lib/watch.py; how it works is in its docstring).
 
-    signals.py --wait          poll the sources (core/sources/, then the fork's sources/, where a file
-                               of the same name replaces core's) until a pending signal is due, then print
-                               every pending line (urgent first) and exit 0. Run it in the background:
-                               it prints nothing and costs nothing while quiet. Exit 3: another watch
-                               is already running for this repo (nothing to do).
+    signals.py --wait          standalone source tests only. Installed managers receive queued
+                               batches from the hub automatically.
     signals.py --flush         print every pending line now and empty the queue (at a briefing, so
                                what was waiting rides along). Polls due sources first.
     signals.py --try <name>    poll one source once, print what it would send, save nothing. For
@@ -58,6 +55,8 @@ def main() -> int:
     mode.add_argument("--tags", action="store_true")
     mode.add_argument("--classify", nargs="?", const=20, type=int, metavar="N")
     args = ap.parse_args()
+    if args.wait and (HOME / "manager.toml").is_file():
+        ap.exit(3, "signals: the hub owns signal delivery for this home. Use read_messages in the manager session.\n")
     if args.classify is not None:
         if args.classify < 0:
             ap.error("--classify needs a non-negative count")

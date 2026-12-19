@@ -22,11 +22,7 @@ Logs first, code second. `docs/DEBUGGING.md` lists every log and its fields.
    - Window or mod: `herdr-app status`, `cos logs --only-herdr --ev app.errors`, `herdr-app check`,
      `herdr-app shot`; the `herdr-mod` skill for the fix.
 5. **Fix where it belongs.** `core/` changes go upstream (CONTRIBUTING.md); a fork's own rule in
-   `overrides/`. A test that reproduces the failure comes before the fix.
+   `skills/`. A test that reproduces the failure comes before the fix.
 
 Never read or print the window's token files, secrets or `.env` files to debug; the trace never
 holds them either.
-
-## Your fork's own rules
-If `overrides/debug-cos.md` exists in this repo, read it now: it holds this fork's additions to this
-skill, and where the two differ, it wins.

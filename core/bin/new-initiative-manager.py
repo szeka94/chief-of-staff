@@ -165,7 +165,7 @@ def check(initiative: str, repo: Path, home: Path) -> None:
 
 
 def make(initiative: str, repo: Path, owner: str):
-    """Add what is missing in initiatives/<initiative>/; (paths added, paths kept), relative to HOME."""
+    """Scaffold missing files and keep existing records."""
     home = HOME / "initiatives" / initiative
     check(initiative, repo, home)
     templates = HOME / "core" / "templates"
@@ -174,6 +174,7 @@ def make(initiative: str, repo: Path, owner: str):
     mission = re.sub(r"(?s)\n<!--.*?-->\n", "", (templates / "initiative-mission.md").read_text(encoding="utf-8"))
     files = {
         "mission.md": lambda: fill(mission, values),
+        "playbook.md": lambda: (templates / "playbook.md").read_text(encoding="utf-8"),
         "manager.toml": lambda: scoped_toml(initiative, repo),
         "journal.md": lambda: fill((templates / "journal.md").read_text(encoding="utf-8"), values),
         "sources/PLAYBOOK.md": lambda: fill((templates / "PLAYBOOK.md").read_text(encoding="utf-8"), values),
@@ -181,9 +182,8 @@ def make(initiative: str, repo: Path, owner: str):
     }
     links = {"core": Path(os.path.relpath(HOME / "core", home)),
              f".claude/agents/{AGENT}.md": Path("../../mission.md")}
-    for skill in SKILLS:
-        links[f".claude/skills/{skill}"] = Path(os.path.relpath(HOME / ".claude" / "skills" / skill,
-                                                                home / ".claude" / "skills"))
+    for name in SKILLS:
+        links[f".claude/skills/{name}"] = Path(os.path.relpath(HOME / ".claude/skills" / name, home / ".claude/skills"))
     added, kept = [], []
     for box in (() if instance.message_mode(HOME) == "log" else MAILBOXES):
         folder = home / box

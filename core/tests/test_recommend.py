@@ -128,15 +128,12 @@ class RecommendTest(unittest.TestCase):
         self.assertEqual(self.open_ids(), ["initiative-start-shop"])
         ask = asks.find(self.home, "initiative-start-shop")
         self.assertIn("3 days", ask["question"])
-        overrides = self.notes("shop") / "overrides"
-        overrides.mkdir()
-        (overrides / "initiative-manager.md").write_text("# Shop's additions\n")
+        (self.notes("shop") / "playbook.md").write_text("# Shop's additions\n")
         self.assertTrue(asks.done_passes(self.home, ask))
 
     def test_none_with_rules_already(self) -> None:
         notes = self.give_manager("shop", days=5)
-        (notes / "overrides").mkdir()
-        (notes / "overrides" / "initiative-manager.md").write_text("")
+        (notes / "playbook.md").write_text("")
         self.source.poll({})
         self.assertEqual(self.open_ids(), [])
 

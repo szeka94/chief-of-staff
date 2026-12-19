@@ -43,13 +43,13 @@ Three things the owner asked for shape everything below:
 | How an initiative's launcher reaches pi | Unchanged launchers. cos puts a `claude` stand-in first on `PATH` for a pi session; the launcher's final `exec claude …` runs it, and it translates the arguments and starts pi. |
 | The hub on pi | The same `core/bin/cos-mcp.py` over stdio, through pi-mcp-adapter, started with the session and kept alive (not lazily). |
 | Messages into a pi session | A small pi extension (`cos-bridge`) turns the hub's channel push into a message that starts a turn. |
-| The signal watch | Runs inside the hub and arrives as a pushed message, behind `COS_HUB_SIGNALS=1`. Off by default for Claude sessions; always on for pi, which has no other way. |
+| The signal watch | Runs inside the hub and arrives as a pushed message for every eligible manager. |
 | Permissions on pi | Deny by default, with an allowlist seeded from history. A pi extension (`cos-gate`) asks one script, `core/bin/policy.py`, before every tool call. |
 | Asking for more | A hub tool, `request_permission`. It goes to an agent, never straight to the owner: agent → initiative manager → manager → owner. |
 | What the owner sees | An Attention item in plain words with two or three buttons. Never a raw command to read. |
 | The OS sandbox | Not in the first version. Opt-in per initiative afterwards ([The box](#the-box-an-os-sandbox-later-and-opt-in)). |
 | Models | Any `provider/model` pi can reach, set per role in `manager.toml` `[pi]`: one heavy, one middle, one light. |
-| Upstream | Every part is off until switched on. A fork that never sets `harness = "pi"` or `COS_HUB_SIGNALS` runs exactly as before. |
+| Upstream | Every part is off until switched on. A fork that never sets `harness = "pi"` runs exactly as before. |
 
 ## Words
 
@@ -238,16 +238,9 @@ build step: pi loads TypeScript itself. Nothing is installed into anyone's pi.
 
 ## The signal watch in the hub
 
-Today a manager or initiative manager runs `python3 core/bin/signals.py --wait` as a background
-task. It polls the sources and exits when a line is due; the harness wakes the agent; the agent
-handles the lines and must start the watch again. pi has no background task that wakes the agent,
-and "forgot to start it again" is a known failure on Claude Code too.
+The hub owns the pending queue for managers and initiative managers. Delivery starts
+after channel readiness or the first tool call in a Codex terminal.
 
-With `COS_HUB_SIGNALS=1` in a session's environment, the hub does the watching:
-
-- **No background process.** The agent does not start `signals.py --wait`. The hub's MCP
-  instructions say so, and the three skills that mention arming the watch (`signals`,
-  `session-start`, `initiative-manager`) each get one conditional sentence.
 - **A thread in the hub** runs the same engine (`core/lib/watch.py`): poll the sources; when a
   line is due, flush and push once. Its own thread, so a slow source never delays message
   delivery. The levels and waits are unchanged: urgent at once, important within ten minutes, info
@@ -262,16 +255,11 @@ With `COS_HUB_SIGNALS=1` in a session's environment, the hub does the watching:
   that is a `cos-mcp.py` alone: it ends with its session.
 - **Only where it makes sense.** The role is `manager` or `initiative-manager`, the session is the
   home's own (an `agent`'s `--home` is the manager's and must never watch it), and the hub has a
-  push path (`--channel`). Otherwise the hub says on stderr that it isn't watching, and the classic
-  watch is used.
+  channel or an idle Codex prompt in Herdr. The hub retains a batch when the prompt is busy.
 - **Nothing is lost.** Lines go to `.signals/log` as now. `signals.py --flush` at a briefing still
   works: the state file is locked per change.
 - **A timer source.** `core/sources/timer.py` fires a line every N minutes for a home that asks
   for it. It gives pi agents the periodic wake that Claude Code's `/loop` gives.
-
-The flag is off by default, so a fork that doesn't set it is unchanged. The stand-in sets it for a
-pi initiative manager. An owner can set it for Claude sessions too (`env` in the home's
-`.claude/settings.json`).
 
 ## Permissions for pi agents
 
@@ -639,7 +627,7 @@ Nothing. Each part is behind its own switch:
 | Part | Off unless |
 |---|---|
 | The stand-in, the wrapper, `core/pi/` | a role, initiative or part has `harness = "pi"` |
-| The watch in the hub | `COS_HUB_SIGNALS=1` in the session's environment |
+| The watch in the hub | Automatic for manager sessions |
 | The policy, the gate, `request_permission` | the session runs on pi (`request_permission` refuses a Claude Code caller: it has prompts) |
 | `policy_requests` and `timer` sources | a home turns them on, like any source |
 

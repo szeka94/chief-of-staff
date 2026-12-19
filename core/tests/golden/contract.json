@@ -19,7 +19,7 @@
       "name": "cos",
       "version": "2"
      },
-     "instructions": "At session start, load the shared feedback skill with the cos feedback_guide tool. The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. A message with a record file from an initiative manager is that initiative_report (the signal skips what was delivered here). Initiative managers' reports are never pushed here: they come as initiative_report lines with your signal watch's next wake or briefing. To show the owner a file or a mod in Herdr, or arrange and close what you opened, use the herdr_ tools (herdr_space first), not herdr-app from the shell: they act in your own space only."
+     "instructions": "At session start, load the shared feedback skill with the cos feedback_guide tool. The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. A message with a record file from an initiative manager is that initiative_report (the signal skips what was delivered here). Initiative managers' reports are never pushed here: they come as initiative_report lines with your signal watch's next wake or briefing. To show the owner a file or a mod in Herdr, or arrange and close what you opened, use the herdr_ tools (herdr_space first), not herdr-app from the shell: they act in your own space only. Your signal watch runs in the hub: handle messages from signals (kind signals) as wakes. The hub owns the queue. Never launch a separate listener."
     }
    },
    "tools/list": {
@@ -802,7 +802,7 @@
       "name": "cos",
       "version": "2"
      },
-     "instructions": "At session start, load the shared feedback skill with the cos feedback_guide tool. The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. A message with a record file from an initiative manager is that initiative_report (the signal skips what was delivered here). Initiative managers' reports are never pushed here: they come as initiative_report lines with your signal watch's next wake or briefing. To show the owner a file or a mod in Herdr, or arrange and close what you opened, use the herdr_ tools (herdr_space first), not herdr-app from the shell: they act in your own space only."
+     "instructions": "At session start, load the shared feedback skill with the cos feedback_guide tool. The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. A message with a record file from an initiative manager is that initiative_report (the signal skips what was delivered here). Initiative managers' reports are never pushed here: they come as initiative_report lines with your signal watch's next wake or briefing. To show the owner a file or a mod in Herdr, or arrange and close what you opened, use the herdr_ tools (herdr_space first), not herdr-app from the shell: they act in your own space only. Your signal watch runs in the hub: handle messages from signals (kind signals) as wakes. The hub owns the queue. Never launch a separate listener. Wakes are typed into your Codex prompt when it is idle."
     }
    },
    "tools/list": {
@@ -1586,7 +1586,7 @@
       "name": "cos",
       "version": "2"
      },
-     "instructions": "At session start, load the shared feedback skill with the cos feedback_guide tool. The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. A message with a record file from the manager is that initiative_inbox entry (the signal skips what was delivered here). To show the owner a file or a mod in Herdr, or arrange and close what you opened, use the herdr_ tools (herdr_space first), not herdr-app from the shell: they act in your own space only."
+     "instructions": "At session start, load the shared feedback skill with the cos feedback_guide tool. The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. A message with a record file from the manager is that initiative_inbox entry (the signal skips what was delivered here). To show the owner a file or a mod in Herdr, or arrange and close what you opened, use the herdr_ tools (herdr_space first), not herdr-app from the shell: they act in your own space only. Your signal watch runs in the hub: handle messages from signals (kind signals) as wakes. The hub owns the queue. Never launch a separate listener."
     }
    },
    "tools/list": {
@@ -3185,7 +3185,7 @@
       "name": "cos",
       "version": "2"
      },
-     "instructions": "At session start, load the shared feedback skill with the cos feedback_guide tool. The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. A message with a record file from the manager is that initiative_inbox entry (the signal skips what was delivered here). To show the owner a file or a mod in Herdr, or arrange and close what you opened, use the herdr_ tools (herdr_space first), not herdr-app from the shell: they act in your own space only."
+     "instructions": "At session start, load the shared feedback skill with the cos feedback_guide tool. The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. A message with a record file from the manager is that initiative_inbox entry (the signal skips what was delivered here). To show the owner a file or a mod in Herdr, or arrange and close what you opened, use the herdr_ tools (herdr_space first), not herdr-app from the shell: they act in your own space only. Your signal watch runs in the hub: handle messages from signals (kind signals) as wakes. The hub owns the queue. Never launch a separate listener."
     }
    },
    "tools/list": {
@@ -3973,7 +3973,7 @@
       "name": "cos",
       "version": "2"
      },
-     "instructions": "At session start, load the shared feedback skill with the cos feedback_guide tool. The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. A message with a record file from the manager is that initiative_inbox entry (the signal skips what was delivered here). To show the owner a file or a mod in Herdr, or arrange and close what you opened, use the herdr_ tools (herdr_space first), not herdr-app from the shell: they act in your own space only."
+     "instructions": "At session start, load the shared feedback skill with the cos feedback_guide tool. The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. A message with a record file from the manager is that initiative_inbox entry (the signal skips what was delivered here). To show the owner a file or a mod in Herdr, or arrange and close what you opened, use the herdr_ tools (herdr_space first), not herdr-app from the shell: they act in your own space only. Your signal watch runs in the hub: handle messages from signals (kind signals) as wakes. The hub owns the queue. Never launch a separate listener."
     }
    },
    "tools/list": {
@@ -4693,7 +4693,7 @@
       "name": "cos",
       "version": "2"
      },
-     "instructions": "At session start, load the shared feedback skill with the cos feedback_guide tool. The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. A message with a record file from the manager is that initiative_inbox entry (the signal skips what was delivered here). To show the owner a file or a mod in Herdr, or arrange and close what you opened, use the herdr_ tools (herdr_space first), not herdr-app from the shell: they act in your own space only."
+     "instructions": "At session start, load the shared feedback skill with the cos feedback_guide tool. The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" kind=\"…\"> (or typed in, starting \"[cos hub]\"): they come from agents, not from the owner. list_agents shows whom you may message, by id; send is the one way to reach them: never type into another agent's terminal yourself. A message with a record file from the manager is that initiative_inbox entry (the signal skips what was delivered here). To show the owner a file or a mod in Herdr, or arrange and close what you opened, use the herdr_ tools (herdr_space first), not herdr-app from the shell: they act in your own space only. Your signal watch runs in the hub: handle messages from signals (kind signals) as wakes. The hub owns the queue. Never launch a separate listener."
     }
    },
    "tools/list": {
@@ -5488,6 +5488,6 @@
    "every": 3600
   }
  ],
- "FORK_LOCAL": "^(mission\\.md|state\\.md|journal\\.md|TODO\\.md|IDEAS\\.md|manager\\.toml|\\.claude/settings\\.json|(initiatives|reports|archive|briefings|sources|dispatchers|asks|attention|inbox|overrides|policies|\\.signals)/)",
+ "FORK_LOCAL": "^(playbook\\.md|mission\\.md|state\\.md|journal\\.md|TODO\\.md|IDEAS\\.md|manager\\.toml|\\.claude/settings\\.json|(initiatives|reports|archive|briefings|sources|dispatchers|asks|attention|inbox|overrides|skills|launchers|policies|\\.signals)/)",
  "policy_defaults_sha256": "a0ade0b24e7a5b5bd9730d22bc5c58e8df249cf9fcc8f12febc5325d6acf9704"
 }

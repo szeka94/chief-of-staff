@@ -79,8 +79,7 @@ CLAUDE_WAIT = 60         # seconds a restarted tab has to run Claude Code (hc ls
 CLAUDE = harness.AGENT_NAMES["claude"]   # what hc calls a terminal running Claude Code; a shell is "zsh", "bash"…
 SCREEN_LINES = 3         # the tab's last lines a failed restart reports
 RESUMED = ("cos restart: this session was closed and opened again on the same conversation, so it "
-           "has the hub's tools and the skills as they are now. Arm the signal watch again (the "
-           "signals skill), journal the restart, and carry on where you left off.")
+           "has the hub's current tools and skills. Check read_messages and journal the restart.")
 RESUMED_PLAIN = "cos restart: this session was closed and opened again on the same conversation. Carry on."
 MANAGER_TASK = "Load the session-start skill and follow it."     # as bin/manager starts it
 RUNNING, STOPPED, UNKNOWN = "running", "stopped", "unknown"
@@ -905,13 +904,13 @@ class Cos:
         templates = CODE / "core" / "templates"
         values = {"Initiative": name[:1].upper() + name[1:], "name": name,
                   "path": str(own) if own else "none", "today": datetime.date.today().isoformat()}
-        toml = (templates / "initiative.toml").read_text(encoding="utf-8")
-        toml = toml.replace("{{name}}", name)
+        toml = (templates / "initiative.toml").read_text(encoding="utf-8").replace("{{name}}", name)
         toml = toml.replace("{{folder_line}}", f'folder = "{own}"' if own else
                             '# folder = "~/src/<it>"     # its own folder; default: this notes folder')
         files = {
             "charter.md": lambda: fill(templates / "charter.md", values),
             "state.md": lambda: fill(templates / "initiative-state.md", values),
+            "playbook.md": lambda: (templates / "playbook.md").read_text(encoding="utf-8"),
             ini_lib.FILE: lambda: toml,
         }
         notes.mkdir(parents=True, exist_ok=True)

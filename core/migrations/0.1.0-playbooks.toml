@@ -1,0 +1,5 @@
+id = "playbooks"
+version = "0.1.0"
+kind = "auto"
+apply = "python3 core/bin/migrate-playbooks.py"
+done_when = "test ! -d overrides && ! ls -d initiatives/*/overrides >/dev/null 2>&1"

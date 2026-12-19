@@ -13,34 +13,32 @@ Your mission says who you are, what you own and your limits. This skill is how y
 - **Your home** is `$MANAGER_HOME`, the initiative's folder in the manager's home
   (`initiatives/<i>/`; the repo sees it as `.manager/`). It holds `charter.md`, `state.md`,
   `briefs/`, `reports/`, and your own files: `mission.md`, `manager.toml`, `journal.md`, `inbox/`,
-  `outbox/`, `sources/`, `overrides/`. `$MANAGER_HOME/core` links to the manager's core.
+  `outbox/`, `sources/`, `skills/`. `$MANAGER_HOME/core` links to the manager's core.
 - **Paths in the core skills are relative to the home.** `signals`, `records`, `open-agent`,
   `command-for-owner`, `ask-owner` and `attention-answer` were written for the manager, which runs
   in its home. Where
-  one says `core/…`, `sources/…`, `journal.md` or `overrides/…`, read `$MANAGER_HOME/` before it:
-  `python3 "$MANAGER_HOME/core/bin/signals.py" --wait`. A command that needs the home as its
+  one says `core/…`, `sources/…`, `journal.md` or `skills/…`, read `$MANAGER_HOME/` before it:
+  `python3 "$MANAGER_HOME/core/bin/signals.py" --list`. A command that needs the home as its
   folder runs in a subshell, `(cd "$MANAGER_HOME" && …)`, so your session stays in the repo.
 - **Paths to the manager's repo are under its `[instance] parent`** (in your `manager.toml`), not
   your home: a core skill's `docs/…`, `README.md` or `.claude/skills/…` is `<parent>/docs/…` and
   so on. How initiative managers work is `<parent>/docs/GUIDE.md`, sections 12 to 14.
 - **The manager's skills are not yours.** Its procedures (`session-start`, `install`,
-  `route-work`, …) don't load here; the seven linked into `$MANAGER_HOME/.claude/skills` do. Your own
-  rules for one of them go in `$MANAGER_HOME/overrides/<skill>.md`. The repo's own skills
+  `route-work`, …) don't load here; the skills linked into `$MANAGER_HOME/.claude/skills` do. Your own
+  rules for one of them go in `$MANAGER_HOME/skills/extend/<skill>/SKILL.md`. The repo's own skills
   (`/design`, `/pm`, its ticket and release skills) are the initiative's: use them as they say.
 
-If the hub's instructions say it is watching signals, handle messages from `signals` (kind `signals`) as wakes without arming or re-arming the watch, even after a restart.
-When they say it delivers or queues signals from the bus, `BUS.md` beside this file says what
-replaces the watch.
+The hub delivers queued signals. Use `read_messages` at startup and after compaction.
+For the bus engine, follow `BUS.md` beside this file.
 
 ## Starting (a new session, or after a compaction)
 
 Load the shared feedback skill with cos `feedback_guide` when the tool is available.
 1. `python3 "$MANAGER_HOME/core/bin/archive.py"` (moves earlier days out of the journal).
-2. Read the repo's `CLAUDE.md` if it isn't in your context, then in the home: `charter.md`,
-   `state.md`, today's `journal.md`, and the end of the newest `archive/journal/` file. If the hub
-   says this home uses the message log, call `read_messages`; otherwise read every file in
-   `inbox/` the journal doesn't show as handled.
-3. Arm the signal watch (the `signals` skill), in the background.
+2. Use the repo's instructions (`AGENTS.md` on Codex, `CLAUDE.md` on Claude). If the hub
+   context is missing or compacted, load `cos context` from your home. Read today's `journal.md`
+   and the end of the newest `archive/journal/` file. In mailbox mode, read unhandled inbox files.
+3. Take waiting messages with `read_messages`. The hub owns signal delivery.
 4. Carry on with what is open in the state's `## Now`. You brief no one.
 
 You run all day as the first tab of the initiative's space (starting the initiative starts you).
@@ -63,14 +61,14 @@ wait. `notify_when` with no arguments lists your waits; `cancel` drops one you n
 
 ## Each wake
 Take every line as the `signals` skill says, with `$MANAGER_HOME/sources/PLAYBOOK.md` for its
-kind: act, journal, re-arm. Your sources watch only your initiative; the watch drops a line tagged
+kind: act and journal. Your sources watch only your initiative; the watch drops a line tagged
 for another one.
 
 A `news` line is a release note (`core/news/`): read the note it names and follow it. When it
 brings a hub tool, restart yourself to get it: at a quiet moment (no worker waiting on you, nothing
 mid-flight), journal first, then `cos restart <your initiative> manager` from your shell (or the
 hub's `restart`) as the last thing in your turn, and end the turn. You come back on this
-conversation a few seconds later; arm the watch again then.
+conversation a few seconds later. The hub resumes delivery.
 
 When a wind-down `task` from `cos stop` arrives and you have `ready_to_stop`, close your workers,
 stop your loops, journal progress, and put the pick-up point under `## Now` in `state.md`. Commit
@@ -247,11 +245,9 @@ when a signal is missing or noisy, propose the fix to the manager: a `report` ti
 manager makes it, or puts it to the owner. A new signal source of your own goes in
 `$MANAGER_HOME/sources/` (the `signals` skill says how).
 
-**Your own start-up rules** are `$MANAGER_HOME/overrides/initiative-manager.md`. After a few days
-the manager's `recommend` source asks the owner whether you should write them; on a yes a task
-asks you to. Draft them from your journal: what you read first and how (the exact commands), where
-things are, the checks you keep running by hand, and every correction the owner gave, each dated.
-Keep it to what is true of this initiative only, then report the draft up for the owner to read.
+**Project procedures** live in `$MANAGER_HOME/playbook.md`. Record recurring checks and
+dated corrections there from day one. Keep current work in state.md. After compaction,
+refresh the effective procedures with `cos context` from your home.
 
 ## Environment and secrets
 - You are started from the repo as the `initiative-manager` agent, with the home passed as
@@ -264,7 +260,3 @@ Keep it to what is true of this initiative only, then report the draft up for th
 - Showing the owner something in Herdr ("open the PDF here", "in a new tab"), arranging or closing
   what you opened: the hub's `herdr_space`, `herdr_open`, `herdr_arrange`, `herdr_close` and
   `herdr_shot`, not `herdr-app do` from the shell. They act in your own space only.
-
-## Your initiative's own rules
-If `$MANAGER_HOME/overrides/initiative-manager.md` exists, read it now: it holds this initiative's
-additions to this skill, and where the two differ, it wins.

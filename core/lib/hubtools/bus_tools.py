@@ -255,15 +255,21 @@ class BusTools:
             *_open_signals(records, listener, queue),
         ]
 
-    def start_bus_connector(self: _Session, stop: Event) -> None:
+    def start_bus_connector(
+        self: _Session, stop: Event, typed: Callable[[str, dict[str, str]], None] | None = None
+    ) -> None:
         """Run the session's connector in its own thread until the server stops it."""
-        connector = make_bus_connector(self, self.notify, durable=self.durable_messages)
+        connector = make_bus_connector(
+            self, typed or self.notify, durable=self.durable_messages, typed=typed is not None
+        )
         if connector is None:
             return
         try:
             while not stop.is_set():
                 try:
                     connector.pass_once()
+                except PromptBusyError:
+                    pass  # The bookmark stays put until the prompt accepts the batch.
                 except Exception:  # Leave a failed delivery for the next pass.
                     logging.getLogger(__name__).exception("cos-mcp: signals bus delivery")
                 if stop.wait(self.poll):
@@ -272,14 +278,19 @@ class BusTools:
             connector.close()
 
 
+class PromptBusyError(Exception):
+    """The terminal cannot accept a batch yet."""
+
+
 def make_bus_connector(
-    session: _Session, push: Callable[[str, dict[str, str]], None], *, durable: bool
+    session: _Session, push: Callable[[str, dict[str, str]], None], *, durable: bool, typed: bool = False
 ) -> Connector | None:
     """Build the same connector for a session regardless of its wire transport."""
     settings, listener = bus_settings(session), bus_listener(session)
-    if settings is None or listener is None or not session.channel:
+    if settings is None or listener is None or not (session.channel or typed):
         return None
-    hooks = ConnectorHooks(push, partial(_raise_bus_attention, session), session.pid, session.me, "channel")
+    mode = "typed" if typed else "channel"
+    hooks = ConnectorHooks(push, partial(_raise_bus_attention, session), session.pid, session.me, mode)
     connector_type = _SignalsConnector if durable else Connector
     return connector_type(_bus_dir(session), listener, clock=session.now, settings=settings, hooks=hooks)
 

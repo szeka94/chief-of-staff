@@ -111,7 +111,3 @@ for them in your own space in the same turn, beside your chat:
 it never takes their screen). Then add it to the chat as a file card: the hub's `show` with a
 `file` block (`path`, and a `note` saying what it is). A path alone in the text makes them go and
 find it. The TODO and the daily note still link files by path.
-
-## Your fork's own rules
-If `overrides/records.md` exists in this repo, read it now: it holds this fork's additions to this
-skill, and where the two differ, it wins.

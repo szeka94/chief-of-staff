@@ -12,7 +12,7 @@ worked in rounds.
 
 ## Before the first question (quiet prep)
 
-1. Read `initiatives/<i>/charter.md` and `state.md`.
+1. Read `initiatives/<i>/charter.md`, `playbook.md` and `state.md`.
 2. Send **one subagent** to work where the initiative lives (its own folder, or its notes folder).
    It reads its docs, recent history and board, and returns at most 40 lines: what it is, what it
    aims for, what's in flight, and **where the docs, the charter and reality disagree**. Facts are
@@ -57,7 +57,8 @@ question becomes "should this be under the manager at all, and what should it do
 1. One open round: "What haven't I asked that I should have?" · "Anything to watch, or never
    touch?"
 2. Say in five lines what you now understand, and ask them to confirm. Act on nothing before.
-3. Show, as diffs, before writing: the charter (its `## Goals` included) and the state. Their word
+3. Show, as diffs, before writing: the charter (including goals), state and playbook.
+   Put recurring checks, workflow and project-specific procedures in the playbook. Their word
    decides.
 4. Write what they approve, journal one line, commit.
 5. Offer at most three follow-ups: tickets, a design session, a skill for anything done by hand
@@ -65,7 +66,3 @@ question becomes "should this be under the manager at all, and what should it do
 
 The owner can stop at any time: save what's settled, and record the open frontier under "Open
 decisions" in the initiative's state, so the next interview resumes there.
-
-## Your fork's own rules
-If `overrides/initiative-interview.md` exists in this repo, read it now: it holds this fork's
-additions to this skill, and where the two differ, it wins.

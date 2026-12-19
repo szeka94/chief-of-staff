@@ -269,6 +269,21 @@ class BusToolsTests(Base):
         self.assertEqual([row["outcome"] for row in self.log.read() if row["type"] == "resolve"], ["handled"])
         self.assertEqual(claims.state(self.log.read()), {})
 
+    def test_codex_bus_retries_a_busy_prompt_before_advancing(self) -> None:
+        """A queued batch survives a busy prompt and is acknowledged once."""
+        self.emit()
+        im = self.hub(self.shop, "t2", channel=False)
+        server = cos_mcp.Server(im, out=io.StringIO())
+        self.assertTrue(server.bus_signals)
+        stop = Event()
+        with (
+            patch.object(server, "_type_batch", side_effect=[False, True]) as push,
+            patch.object(stop, "wait", side_effect=[False, False, True]),
+        ):
+            im.start_bus_connector(stop, server._bus_push)
+        self.assertEqual(push.call_count, 2)
+        self.assertEqual(push.call_args_list[0], push.call_args_list[1])
+
     def test_server_waits_for_pi_ready_then_delivers_over_channel(self) -> None:
         ident = self.emit()
         sent = Event()

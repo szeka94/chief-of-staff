@@ -258,6 +258,14 @@ class LoaderAndCliTest(unittest.TestCase):
         self.assertIn("ping 1", r.stdout)          # memory wasn't saved by the first --try
         self.assertFalse((self.home / ".signals" / "state.json").exists())
 
+    def test_installed_home_leaves_the_queue_to_the_hub(self) -> None:
+        """A stale startup instruction cannot acquire the queue lock."""
+        (self.home / "manager.toml").touch()
+        result = self.cli("--wait")
+        self.assertEqual(result.returncode, 3)
+        self.assertIn("hub owns signal delivery", result.stderr)
+        self.assertFalse((self.home / ".signals/watch.lock").exists())
+
     def test_wait_prints_and_exits(self) -> None:
         start = time.time()
         r = self.cli("--wait")

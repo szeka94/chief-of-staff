@@ -20,7 +20,7 @@ The checks, in order:
                              install skill asks this once per initiative; this asks again for one
                              added later, or one that has grown active since
     initiative-start-<i>     <i>'s initiative manager has worked on START_DAYS days or more and
-                             has no start-up rules of its own (overrides/initiative-manager.md).
+                             has no start-up rules of its own (playbook.md).
                              By then its journal holds what it keeps looking up by hand
     <id>                     each shipped ask migration: something a release added that the owner
                              can start using. Its done_when skips it for anyone who has it already.
@@ -88,12 +88,12 @@ def wants_a_manager(home: Path, name: str, managers: dict, now: float) -> Option
 
 
 def wants_start_rules(name: str, folder: Path) -> Optional[dict]:
-    if (folder / "overrides" / "initiative-manager.md").exists():
+    if (folder / "playbook.md").exists():
         return None
     days = days_worked(folder)
     if days < START_DAYS:
         return None
-    rel = f"initiatives/{name}/overrides/initiative-manager.md"
+    rel = f"initiatives/{name}/playbook.md"
     return asks.new(
         f"Should {name}'s initiative manager write down its own start-up rules, from its first "
         f"{days} days?",

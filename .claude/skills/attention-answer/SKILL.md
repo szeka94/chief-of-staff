@@ -105,8 +105,3 @@ Paths below are the manager's (`core/…`); an initiative manager reads `$MANAGE
   didn't take it. Do what its action says: when it is for an initiative manager, act on it as in
   step 2 (yours, or start that initiative manager with it); then delete the pending file the line
   names, so it isn't delivered again later.
-
-## Your own rules
-
-If `overrides/attention-answer.md` exists in the home (`$MANAGER_HOME/overrides/…` for an
-initiative manager), read it now: it holds this home's additions, and where the two differ, it wins.

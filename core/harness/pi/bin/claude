@@ -22,6 +22,7 @@ import place
 from launch_args import WARN, arguments
 from owner.clock import local_offset
 from owner.prompt import instructions as owner_instructions
+from skillstore import context
 
 IMPORT = re.compile(r"`+[^`]*`+|(?<![\w@])@([^\s`<>()]+)")
 COMPACT_IM = ('The context was just compacted: load the initiative-manager skill and follow its '
@@ -154,6 +155,8 @@ def _owner_prompt(server: object, env: dict[str, str]) -> str:
     except (OSError, ValueError):
         return ""  # Let the hub report configuration errors as before.
     role = "agent" if "--agent" in args[3:] else "initiative-manager" if inst.parent else "manager"
+    if role in ("manager", "initiative-manager") and (inst.home / "mission.md").is_file():
+        return context.compose(inst.home, CORE.parent)
     return owner_instructions(
         inst.parent or inst.home, role, env, root=Path("/"), offset=local_offset
     )

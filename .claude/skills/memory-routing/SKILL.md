@@ -15,7 +15,7 @@ Ask these in order and stop at the first yes:
 1. **About how the manager should behave?**
    - **How a procedure runs** (how a signal is handled, how an agent opens, a briefing's shape)?
      → For a core skill (one upstream ships in `.claude/skills/`): the fork's
-     `overrides/<skill>.md`, never the skill itself, whose file is upstream's (editing it breaks
+     `skills/extend/<skill>/SKILL.md`, never the skill itself, whose file is upstream's (editing it breaks
      clean pulls). For a skill of the fork's own: that skill. Edit it, and journal
      `[global] skill <name>: <what changed>`. A change every owner would want goes upstream as a
      pull request too.
@@ -83,7 +83,3 @@ once a week:
 - your auto-memory: delete any entry a file here now owns.
 
 Journal what moved, in one line.
-
-## Your fork's own rules
-If `overrides/memory-routing.md` exists in this repo, read it now: it holds this fork's additions to this
-skill, and where the two differ, it wins.

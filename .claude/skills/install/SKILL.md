@@ -175,7 +175,7 @@ templates stay in `core/templates/`; the manager reads them from there.
   `agent = {}`; under `[profiles]`, `default = ["agent"]`. The hub's `open_agent` starts every
   agent through that launcher, and refuses an initiative without one.
 - Keep the mission's principles as they are. The mission stays small: the owner's later corrections
-  go into the skills that run each procedure (a core skill's in `overrides/<skill>.md`), and only
+  go into the skills that run each procedure (a core skill's in `skills/extend/<skill>/SKILL.md`), and only
   principles and hard limits into the mission.
 
 **Owner profile.** In the manager's home, run `python3 core/bin/cos.py profile --home "$PWD" init`

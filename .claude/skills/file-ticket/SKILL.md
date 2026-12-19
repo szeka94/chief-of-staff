@@ -29,7 +29,3 @@ you read theirs each time.
 
 **No conventions written down for that board?** Say so, file it minimally (title, context,
 assignee the owner, backlog), and offer the owner a ticket skill for that initiative.
-
-## Your fork's own rules
-If `overrides/file-ticket.md` exists in this repo, read it now: it holds this fork's additions to
-this skill, and where the two differ, it wins.

@@ -148,7 +148,7 @@ real Claude sessions, so it costs a few dollars and takes several minutes.
 rest up. Procedures live in skills (`session-start`, `route-work`, `signals`, `records`, …); facts
 live in charters, state files and the initiatives' own CLIs. When you correct the manager about how
 it does something, it changes the skill that does it (for a core skill, its
-`overrides/<skill>.md`: section 10) and journals the change. Only a new principle
+`skills/extend/<skill>/SKILL.md`: section 10) and journals the change. Only a new principle
 or hard limit is a mission diff, and it never changes the mission without your yes: that's a hard
 limit in the mission itself, and the settings ask before any edit to `mission.md`.
 
@@ -198,7 +198,7 @@ the first: "Which secrets manager do you use?"
 time to you as an ask, so it is held to the same limits: two questions a day, "later" snoozes it,
 and "skip" means it is never made again. For now it makes two: an active initiative with a folder
 of its own could get an initiative manager (section 12), and an initiative manager that has
-worked three days could write down its own start-up rules (`overrides/initiative-manager.md`). Each
+worked three days could write down its own start-up rules (`playbook.md`). Each
 closes by itself once the thing exists. The checks are in `core/sources/recommend.py`.
 
 Releases add to them: each file in `core/recommendations/` is an improvement you can start using.
@@ -290,14 +290,14 @@ others are mapped to their CLIs and less tested.
                  the first pending line is due ─────────┤  urgent: now · important: 10 min
                                                         │  info: 1 h · or the source's own wait
                                                         ▼
-            core/bin/signals.py --wait exits, printing EVERY pending line, urgent first
+            the hub pushes the queued batch, urgent first
                                                         │
-                       the manager: act · keep for the briefing · journal · re-arm
+                       the manager: act · keep for the briefing · journal
 ```
 
-- **The watch** (`core/bin/signals.py`, engine `core/lib/watch.py`) runs in the background and
-  prints nothing while quiet, so it costs nothing. The manager arms it at session start and after
-  every wake.
+- The hub owns polling and delivery. A channel carries batches to Claude and Pi.
+  In Herdr, a Codex manager calls `read_messages` at startup. The hub holds each batch
+  on disk until the terminal is idle and delivery succeeds.
 - **A source** is one Python file in `sources/`: a class with `every` (seconds between polls) and
   `poll(memory)`, returning only what's new. The watch saves `memory` for it.
 - **Default sources** ship in `core/sources/` and run in every fork (`ask_owner`, `recommend`,
@@ -307,7 +307,7 @@ others are mapped to their CLIs and less tested.
 - **Release notes for agents:** `news` passes each note in `core/news/` to the homes it is for (the
   manager's, initiative managers', or both), once per home: `INFO news: <title> → read <the note>
   and follow it`. A release that changes how agents work brings one, so a manager that has run all
-  day hears about it after a pull, without a restart (the watch is a fresh process on every wake).
+  day hears about it after a pull, without a restart.
   A fresh install doesn't get the notes from before it was made. The format:
   `core/news/README.md`.
 - **The wait is the interface.** A source never decides when the manager wakes; it says how long
@@ -317,8 +317,8 @@ others are mapped to their CLIs and less tested.
 - **The line:** `LEVEL [initiative] kind: what happened → what to do`. The fork's
   `sources/PLAYBOOK.md` has a section per kind; the `signals` skill reads it on every wake.
 - **Failures are signals too:** a source that fails three polls in a row sends `source_down`, and
-  `source_up` when it recovers. A second `--wait` exits 3 instead of running twice; `--flush`
-  empties the queue at a briefing; `--try <name>` tests a source without saving anything.
+  `source_up` when it recovers. Installed homes reject standalone `--wait` calls.
+  `--try <name>` tests a source without saving anything.
 - **The inbox:** a local tool can drop a line in `.signals/inbox/` without being a source, and
   the watch takes it within a minute. The owner's command pane (`core/bin/for-owner.py`) reports
   its outcome this way (`owner_command`), so the manager hears when it ran, failed or was
@@ -377,15 +377,6 @@ records the conversation the session is on for its hub: `/clear` and `/resume` c
 restarting the hub, and the hub, the chat and `cos restart` follow it (`cos migrate` adds it to an
 older home's settings). The debug trace's hooks (`core/bin/cos-trace.py hook`, on every event,
 async) log each session's tool calls while `[debug] trace` is on ([DEBUGGING.md](DEBUGGING.md)).
-Beyond that, the mission's rules are enough until one of them fails in
-practice. When one does (say the manager keeps forgetting to re-arm the watch), a hook makes the rule
-automatic. For that case, a Stop hook in your fork's `.claude/settings.json` that reminds it:
-
-```json
-"hooks": { "Stop": [ { "hooks": [ { "type": "command",
-  "command": "pgrep -f 'core/bin/signals.py --wait' >/dev/null || echo '{\"decision\": \"block\", \"reason\": \"The signal watch is not armed: arm it (signals skill) before stopping.\"}'" } ] } ] }
-```
-
 Add a hook only for a failure you've seen, and journal why.
 
 ## 10. Extending it
@@ -394,7 +385,7 @@ Add a hook only for a failure you've seen, and journal why.
 |---|---|
 | Change how the manager behaves | Ask it: it proposes a diff to `mission.md` |
 | Add a rule for one initiative | That initiative's `charter.md` (hard limits, who decides) |
-| Change how a core skill works for you | `overrides/<skill>.md`: read last, and it wins |
+| Change how a core skill works for you | `skills/extend/<skill>/SKILL.md`: applied by the resolver |
 | Add a workflow of your own | A skill: `.claude/skills/<your-name>/SKILL.md` |
 | Add a command of your own | `bin/manager-<cmd>` (executable): `manager <cmd>` runs it |
 | Start or stop an initiative | `cos run <i>`, `cos stop <i>`, `cos status` (section 13); its parts in `initiatives/<i>/initiative.toml` |
@@ -406,10 +397,20 @@ Add a hook only for a failure you've seen, and journal why.
 | Mirror your files to Notion, Obsidian or anything else | A sync exporter *(step 4)* |
 | Brand your PDFs | A brand pack *(step 4)* |
 
-Don't edit upstream's files (section 11). To change how a core skill works for you, write
-`overrides/<skill>.md`: every core skill reads its override last, and the override wins where they
-differ (your own rules on top of `memory-routing`, say). For a whole new workflow, write your own
-skill under another name. To improve a core skill for everyone, send it upstream.
+Each manager home owns its own procedures. Put recurring checks and corrections in
+`playbook.md` from day one. The hub supplies the mission, charter, playbook, startup skill,
+local procedures and current state at initialization. Refresh with `cos context shop`
+after compaction. Omit the initiative for the chief. These previews include private records.
+
+Use `skills/add/<name>/SKILL.md` for a new skill, `skills/extend/<name>/SKILL.md` for
+additional instructions or `skills/replace/<name>/SKILL.md` for the whole procedure.
+Use one operation per name. Extensions follow the base and win within charter limits.
+`cos skills shop --effective` shows sources and rendered text. Changes take effect at
+the next initialization. Workers never inherit private manager procedures.
+
+Run `cos migrate` to move existing rules. Move unrelated files such as launchers out of
+the old directory first and update their links. Resolve any destination conflicts before
+retrying. Remove custom hooks that require a separate signal listener.
 
 ## 11. Upstream and forks
 
@@ -419,7 +420,7 @@ Two kinds of files live in a fork, and they never overlap, so pulling improvemen
 |---|---|
 | `README.md`, `CLAUDE.md` (for work on the framework; it says nothing to a manager), `docs/`, `bin/manager` | `mission.md`, `state.md`, `journal.md`, `TODO.md`, `IDEAS.md` |
 | `core/` (templates, scripts, default sources and asks, scheduling examples, tests) | `initiatives/`, `reports/`, `archive/`, `briefings/`, `sources/`, `dispatchers/`, `asks/`, `attention/`, `manager.toml` |
-| `.claude/skills/` (the core skills) | `.claude/settings.json`, `overrides/` (your rules for core skills) |
+| `.claude/skills/` (the core skills) | `.claude/settings.json`, `playbook.md`, `skills/`, `launchers/` |
 | `.claude/agents/manager.md` (a link to `mission.md`) | your own skills: `.claude/skills/<any other name>/` |
 
 - **Get improvements:** `git pull upstream main`. It only touches upstream's files. The `upstream`
@@ -1014,8 +1015,7 @@ connectors, the browser, and subagents. A pi agent can ask the manager for a con
 initiative can use a server offered by the vendor. For a task needing the browser, an initiative
 manager can open an agent with `open_agent` and `harness: "claude"`.
 
-A pi initiative manager's hub watches signals automatically. On Claude Code the hub watch is off
-unless you opt in with `COS_HUB_SIGNALS=1`; otherwise the classic watch stays in use.
+Managers receive queued signals through the hub automatically.
 
 ## 17. Specialists and the skill store
 
@@ -1241,7 +1241,7 @@ Direct runs use the evidence you supplied to the job.
    continue a page. A follow-up submission with `related` preserves both observations.
 2. Use `feedback_triage` with `action: group` to link repeated source IDs. Review Doctor's
    classification. Shared framework behavior belongs upstream. Owner-specific configuration,
-   overrides, launch wiring and records belong to the installation. Some fixes need an upstream
+   playbooks, launch wiring and records belong to the installation. Some fixes need an upstream
    change and a private rollout or configuration change.
 3. For upstream work, use the normal cos `send` flow to send a `task` to the framework
    initiative. Include the source feedback IDs, observed impact, scoped fix and verification.

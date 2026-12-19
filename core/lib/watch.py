@@ -344,7 +344,7 @@ class Watch:
         now = self.clock()
         return any(record["due"] <= now for record in self.data["pending"])
 
-    def flush(self, push: Optional[Callable[[List[str]], None]] = None, *,
+    def flush(self, push: Callable[[list[str]], bool | None] | None = None, *,
               stop: Optional[Event] = None,
               delivery: Optional[contextlib.AbstractContextManager] = None) -> List[str]:
         """Empty the queue, urgent first then oldest first. A push must succeed before it is emptied."""
@@ -359,12 +359,13 @@ class Watch:
                     finish.enter_context(delivery)
                 if stop is not None and stop.is_set():
                     return []
-                push([render(r) for r in pending])
+                if push([render(r) for r in pending]) is False:
+                    return []  # the receiver is busy; leave the batch pending
             self.data["pending"] = []
             self.data["last_flush"] = self.clock()
         return [render(r) for r in pending]
 
-    def wait(self, emit: Callable[[List[str]], None], stop: Optional[Event] = None,
+    def wait(self, emit: Callable[[list[str]], bool | None], stop: Event | None = None,
              delivery: Optional[contextlib.AbstractContextManager] = None) -> bool:
         """Wait for a batch, or return False if the lock is busy. With stop, retry and push until stopped."""
         while stop is None or not stop.is_set():

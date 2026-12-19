@@ -109,7 +109,3 @@ python3 core/bin/specialist.py approve <name> <i|owner> --attention <item-id>
 - **Standing specialists:** an approved `lifetime = "standing"` class appears as a part in
   `cos status`, `cos run`, `cos stop`, and `cos restart`, and can be a route leaf
   (`specialist.<i>.<name>`) in `signals/tree.py` inside its own initiative's branch only.
-
-## Your fork's own rules
-If `overrides/onboard-specialist.md` exists in this repo, read it now: it holds this fork's
-additions to this skill, and where the two differ, it wins.
