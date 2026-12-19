@@ -66,6 +66,13 @@ class Header(unittest.TestCase):
         self.assertEqual(out["terminal"], [["tab.next", None]])
         self.assertEqual(out["other"], [["tab.next", None]])
 
+    def test_native_switch_opens_once_and_selects_existing_tabs_by_id(self):
+        result = self.out["native"]
+        self.assertEqual(result["opened"][0], ["tab.new", {"space": f"sp-{MANAGER}", "name": "chat",
+                         "mod": "chat", "props": {"thread": "manager", "nativeManager": True}, "focus": True}])
+        self.assertEqual(result["reused"], [["tab.select", {"id": "tb-chat"}]])
+        self.assertEqual(result["returned"], [["tab.select", {"id": "tb-m"}]])
+
     def test_the_agents_tab_shows_its_face_and_anything_else_claude_codes_child(self) -> None:
         def want(child: str, side: str | None = None, viewer: bool = False) -> dict[str, object]:
             return {"child": child, "side": side, "viewer": viewer}

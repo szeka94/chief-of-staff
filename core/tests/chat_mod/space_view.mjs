@@ -297,4 +297,22 @@ const hidden = () => ({ side: world.layout.children[1].hidden, viewer: world.lay
   };
 }
 
+{
+  const manager = space(M, "tb-m", [["tb-m", "manager"]]);
+  reset([manager], [{tab: "tb-m", pane: "p-t1"}], [{tab: "tb-m", pane: "p-t1", terminal: "t1"}]);
+  world.layout.children[0] = {id: "main", content: {tab: "active"}};
+  const header = copy({pane: "p-t1"});
+  await header.read(cx);
+  header.sync(header.at());
+  const opened = world.runs.splice(0);
+  manager.tabs.push({id: "tb-chat", name: "chat", active: true});
+  manager.tabs[0].active = false;
+  world.panes.push({tab: "tb-chat", pane: "p-chat", mod: "chat"});
+  header.click("terminal", cx);
+  const returned = world.runs.splice(0);
+  manager.tabs[0].active = true;
+  manager.tabs[1].active = false;
+  header.click("chat", cx);
+  out.native = {opened, returned, reused: world.runs};
+}
 console.log(JSON.stringify(out));

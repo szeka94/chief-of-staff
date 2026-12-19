@@ -32,7 +32,7 @@
 // Commands (keys.json, palette, `herdr-app do space-view.<command>`): toggle, chat, terminal, close, sync.
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { props, theme, spaces, agents, panes, terminals, layout, run, exec, readTextFile, writeTextFile, setShared,
+import { props, theme, spaces, agents, panes, terminals, layout, run, exec, readTextFile, writeTextFile, shared, setShared,
   appHome, home, nextCommand, checking } from "herdr";
 
 export const SHOWN = "space-view.shown";      // shared: {space, path} the viewer on screen shows, for the doc mod
@@ -259,11 +259,55 @@ export default class SpaceView extends View {
     return active === ids.terminal && this.pane === leadPane(panes(), tab);
   }
 
+  // Older saved layouts keep their controller until the manager rebuilds them.
+  native() { return !node(layout(), this.config().ids.stack); }
+
+  pair(at) {
+    const source = at.space?.tabs.filter((t) => t.name === at.view?.tab) || [];
+    if (!at.view?.child || source.length !== 1) return {};
+    const agent = source[0];
+    const all = panes();
+    const key = "space-view.pair." + agent.id;
+    const saved = shared(key);
+    const pending = this.m.opening?.[agent.id];
+    const chatPane = (tab) => all.find((p) => p.tab === tab.id && p.mod === "chat"
+      && (!saved || saved.pane === p.pane || pending));
+    let chat = at.space.tabs.find((t) => t.id === saved?.tab && chatPane(t));
+    if (!chat && pending) {
+      chat = at.space.tabs.find((t) => t.name === pending.name && !pending.before.includes(t.id) && chatPane(t));
+      if (chat) {
+        setShared(key, {tab: chat.id, pane: chatPane(chat).pane});
+        delete this.m.opening[agent.id];
+      }
+    }
+    return {agent, chat};
+  }
+
+  selectNative(at, choice) {
+    const {agent, chat} = this.pair(at);
+    if (!agent) return;
+    const target = choice === "terminal" || (choice === "toggle" && chat?.id === at.tab?.id)
+      ? agent : chat;
+    if (target) {
+      if (target.id !== at.tab?.id) run("tab.select", {id: target.id});
+    } else {
+      this.m.opening ??= {};
+      const prior = this.m.opening[agent.id];
+      if (prior && Date.now() - prior.at < RETRY_MS) return;
+      let name = "chat";
+      for (let i = 2; at.space.tabs.some((t) => t.name === name); i++) name = `chat ${i}`;
+      this.m.opening[agent.id] = {name, before: at.space.tabs.map((t) => t.id), at: Date.now()};
+      run("tab.new", {space: at.space.id, name, mod: "chat",
+        props: {thread: at.view.thread, nativeManager: true}, focus: true});
+    }
+  }
+
   async command(c, cx) {
     const at = this.at();
     if (c === "sync") return this.read(cx);
     if (c === "close") return at.view ? this.close(at.view.space, cx) : undefined;
     if (!at.view || !at.view.child) return;
+    if (this.native()) return this.selectNative(at, c);
     if (!at.home) {                            // from another tab of the space: its agent's tab, then the face
       const tab = at.space.tabs.find((tb) => tb.name === at.view.tab);
       if (tab) run("tab.select", { id: tab.id });
@@ -323,10 +367,21 @@ export default class SpaceView extends View {
     const { ids, views } = this.config();
     const { now, up } = noticed(spaces(), agents(), panes(), views, this.m.watch);
     this.m.watch = now;
-    for (const space of up) this.m.faces[space] = "terminal";
+    if (this.native()) {
+      const {agent, chat} = this.pair(at);
+      if (agent) {
+        this.m.seenTabs ??= {};
+        const first = !this.m.seenTabs[agent.id];
+        this.m.seenTabs[agent.id] = true;
+        if (at.tab?.id === chat?.id && up.includes(at.view.space)) this.selectNative(at, "terminal");
+        else if (first && at.home && !chat && at.view.front === "chat" && agent.status !== "blocked")
+          this.selectNative(at, "chat");
+        if (chat && at.tab?.id === chat.id) at = {...at, home: true};
+      }
+    } else for (const space of up) this.m.faces[space] = "terminal";
     const want = wanted(at, this.m.faces, this.m.overlays, ids);
     let tree = layout();
-    if (at.view?.child) {                      // the panes split into the agent's tab, beside its chat
+    if (!this.native() && at.view?.child) {     // the panes split into the agent's tab, beside its chat
       const list = strays(agents(), panes(), at.space.tabs.find((tb) => tb.name === at.view.tab));
       const next = adopt(tree, at.view.child, list);
       const key = `adopt:${at.view.space}`;
@@ -334,7 +389,7 @@ export default class SpaceView extends View {
       else delete this.m.asked[key];
     }
     const active = node(tree, ids.stack)?.active || ids.terminal;
-    if (active !== want.child) {
+    if (!this.native() && active !== want.child) {
       this.ask("slot", want.child, "layout.select", { stack: ids.stack, child: want.child });
       // The keyboard goes with the face: Claude Code's pane (the chat's composer takes it by itself).
       // Not in a zoomed tab: a pane.focus there would change what the zoom shows.
@@ -346,7 +401,8 @@ export default class SpaceView extends View {
       if (Boolean(node(tree, id)?.hidden) === show) this.ask(id, show, show ? "layout.show" : "layout.hide", { id });
       else delete this.m.asked[id];
     }
-    const f = at.view ? { space: at.view.space, face: at.home ? face(this.m.faces, at.view) : "terminal" } : null;
+    const f = at.view ? { space: at.view.space, face: this.native() ? (this.pair(at).chat?.id === at.tab?.id ? "chat" : "terminal")
+      : at.home ? face(this.m.faces, at.view) : "terminal" } : null;
     this.share(FACE, f, f ? `${f.space}\n${f.face}` : "");
     const o = at.home ? this.m.overlays[at.view.space] : null;
     this.share(SHOWN, o ? { space: at.view.space, path: o.path } : null, o ? `${at.view.space}\n${o.path}` : "");
@@ -362,6 +418,7 @@ export default class SpaceView extends View {
   click(id, cx) {
     const at = this.at();
     if (!at.view || !at.view.child) return;
+    if (this.native()) return this.selectNative(at, id);
     this.m.faces[at.view.space] = id;
     this.sync(at, true);
     cx.notify();
@@ -370,7 +427,7 @@ export default class SpaceView extends View {
   render(cx) {
     const t = theme();
     const at = this.at();
-    if (!checking()) cx.timer.after(0, () => this.sync(at));
+    if (!checking()) cx.timer.after(0, () => this.sync(this.at()));
     if (this.role === "viewer") return this.viewerRow(t, at);
     const views = this.config().views;
     if (this.role === "chat") {
@@ -379,6 +436,8 @@ export default class SpaceView extends View {
     }
     const p = panes().find((x) => x.pane === this.pane);
     if (!p) return div();
+    if (this.native() && p.mod === "chat" && this.pair(at).chat?.id === p.tab)
+      return this.agentRow(t, at.view, "chat");
     const v = at.home && at.tab.id === p.tab && p.pane === agentPane(agents(), panes(), at.tab) ? at.view : null;
     return v ? this.agentRow(t, v, "terminal") : this.paneRow(t, p);
   }
@@ -407,7 +466,7 @@ export default class SpaceView extends View {
       .child(div().flex_none().font_medium().text_color(t.foreground).child(v.space))
       .child(this.status(t, agent?.status))
       .child(div().flex_1())
-      .when(shown === "chat", (el) => el.child(div().id("sv-team").p(3).rounded(4).cursor_pointer().text_color(t.dim)
+      .when(shown === "chat" && !this.native(), (el) => el.child(div().id("sv-team").p(3).rounded(4).cursor_pointer().text_color(t.dim)
         .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip("The team (Alt T)")
         .on_click((_e, cx) => { cx.stop_propagation(); setShared(TEAM, { thread: v.thread, n: Date.now() }); })
         .child(svg("mods/chat/icons/users.svg").size(14))))

@@ -21,7 +21,7 @@
 // name (core/bin/chat.py install-mod).
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, ScrollHandle } from "gpui-base";
-import { props, theme, closeOverlay, checking, pickFolder, exec, window, focused, spaces, panes, shared } from "herdr";
+import { props, theme, closeOverlay, checking, pickFolder, exec, window, focused, spaces, panes, shared, nextCommand } from "herdr";
 import { writeFile, exists } from "fs/promises";
 import { platform } from "os";
 import { SUGGESTIONS, Scripted } from "./demo.js";
@@ -136,7 +136,14 @@ export default class Chat extends View {
     this.images = [];           // what the composer will send with the text: {path, image} (chat.py image)
     if (checking()) return;
     this.bind(cx);
-    if (!this.pinned) cx.timer.after(0, () => this.input.focus());
+    if (this.pinned && !this.face) cx.spawn(async (cx) => {
+      for (;;) {
+        const command = await nextCommand();
+        if (command === "focus" && !this.linkMenu && !this.source.voice && !this.source.problem)
+          this.input.focus();
+      }
+    });
+    if (!this.pinned && !p.nativeManager) cx.timer.after(0, () => this.input.focus());
     this.source.start(cx);
   }
 
