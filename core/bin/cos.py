@@ -63,6 +63,7 @@ from commands import _discovery as command_discovery
 from herdr import Herdr, HerdrError, Snapshot, clean_env, pass_channels_warning  # noqa: E402
 from initiative import Initiative, Part  # noqa: E402
 from specialists import standing
+from wiring import layout
 
 CODE = paths.ROOT
 HOME: Path | None = None
@@ -81,7 +82,8 @@ SCREEN_LINES = 3         # the tab's last lines a failed restart reports
 RESUMED = ("cos restart: this session was closed and opened again on the same conversation, so it "
            "has the hub's current tools and skills. Check read_messages and journal the restart.")
 RESUMED_PLAIN = "cos restart: this session was closed and opened again on the same conversation. Carry on."
-MANAGER_TASK = "Load the session-start skill and follow it."     # as bin/manager starts it
+MANAGER_TASK = "Load the session-start skill and follow it."
+MIGRATION_TASK = f"Load the {layout.MIGRATION} skill and guide the owner through the change. Skip normal startup."
 RUNNING, STOPPED, UNKNOWN = "running", "stopped", "unknown"
 
 
@@ -563,9 +565,9 @@ class Cos:
                      f"initiative.toml): starting it afresh, NOT on {session}, with its first message")
         else:
             self.say(f"{label}: resuming conversation {session}")
-            # Arming the watch and journaling are for a session whose home says where it is (its
-            # settings set MANAGER_HOME). One without would look for a home and find the wrong one.
             resumed = RESUMED if (home / ".claude" / "settings.json").is_file() else RESUMED_PLAIN
+            if name is None and part.task == MIGRATION_TASK:
+                resumed = MIGRATION_TASK
             ok, why = self.start_claude(ini, part, argv + [f"--resume={session}"], resumed)
             if ok:
                 self.keep_place(ini, part, label, position)
@@ -677,6 +679,8 @@ class Cos:
             ini.space, ini.folder = hub.MANAGER_SPACE, self.home
             part = Part(ini_lib.MANAGER)
             part.tab, part.folder, part.task = hub.MANAGER_TAB, self.home, MANAGER_TASK
+            if layout.detect(self.home) == "legacy":
+                part.task = MIGRATION_TASK
             return ini, part, ["claude", *hub.claude_args(self.home, at=self.place)], self.home
         ini = self.load(name)
         if ini is None:
@@ -989,6 +993,22 @@ def manager_home(home: Path) -> Path:
     return inst.parent if inst.kind == "initiative" and inst.parent else home
 
 
+def _layout_error(args: argparse.Namespace, home: Path) -> str:
+    """Keep normal launch and setup out of a checkout. An old manager can still start its guide."""
+    if args.cmd not in {"new", "run", "start", "restart", "profile", "context", "skills", "views"}:
+        return ""
+    portfolio = manager_home(home)
+    try:
+        kind = layout.check(portfolio, CODE)
+    except (OSError, ValueError) as exc:
+        return str(exc)
+    if kind == "uninstalled" and portfolio.resolve() == CODE:
+        return f"this is a framework checkout. {layout.INSTALL}"
+    if kind == "legacy" and (args.cmd in {"new", "run"} or (args.cmd == "restart" and not args.manager)):
+        return f"this combined manager needs migration. Follow /{layout.MIGRATION} first."
+    return ""
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="cos", description=__doc__.split("\n")[0],
                                  formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -1028,6 +1048,9 @@ def main(argv=None) -> int:
     command_discovery.register(CODE / "core" / "lib" / "commands", import_module, sub.add_parser)
     args = ap.parse_args(argv)
     home = paths.home(explicit=getattr(args, "home", None) or HOME, called=__file__)
+    if reason := _layout_error(args, home):
+        print(f"cos: {reason}", file=sys.stderr)
+        return 1
     if hasattr(args, "extra_command"):
         return args.extra_command(args, CODE, home, sys.stdout, err=sys.stderr)
     return _run_builtin(ap, args, home)

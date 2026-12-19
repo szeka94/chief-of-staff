@@ -21,7 +21,7 @@ Logs first, code second. `docs/DEBUGGING.md` lists every log and its fields.
    - Tab or terminal gone: `cos logs --only-herdr --ev hc.finished`, `hc ls --all`, `hc read <t>`.
    - Window or mod: `herdr-app status`, `cos logs --only-herdr --ev app.errors`, `herdr-app check`,
      `herdr-app shot`; the `herdr-mod` skill for the fix.
-5. **Fix where it belongs.** `core/` changes go upstream (CONTRIBUTING.md); a fork's own rule in
+5. **Fix where it belongs.** `core/` changes go upstream (CONTRIBUTING.md); a home's own rule in
    `skills/`. A test that reproduces the failure comes before the fix.
 
 Never read or print the window's token files, secrets or `.env` files to debug; the trace never

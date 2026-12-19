@@ -5,6 +5,10 @@ description: How the manager starts a session, and how it picks up again after a
 
 # Starting a session
 
+Before normal startup or compaction, follow any migration instructions supplied by the hub.
+Without the hub, run `python3 core/bin/cos.py layout --home "$PWD"` in the manager home.
+For `legacy`, load `migrate-install` and stop here. Continue only for a split home.
+
 A restart or a compaction must lose nothing: everything you need is in the records. Read them
 before you say anything about the state of things.
 

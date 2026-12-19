@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / "core/lib"))
 
 import paths
 from commands import wire
+from release.version import Stamp, write_stamp
 from wiring.prefix import Prefix
 
 
@@ -27,6 +28,7 @@ class WireTests(unittest.TestCase):
         self.base = Path(folder.name).resolve()
         self.home = self.base / "home"
         self.home.mkdir()
+        write_stamp(self.home, Stamp("0.1.0", "", "2030-03-10", "2030-03-10", 2))
         self.user = self.base / "user"
         self.user.mkdir()
         self.machine = self.base / "machine"

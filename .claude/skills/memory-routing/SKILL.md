@@ -14,9 +14,9 @@ Ask these in order and stop at the first yes:
 
 1. **About how the manager should behave?**
    - **How a procedure runs** (how a signal is handled, how an agent opens, a briefing's shape)?
-     → For a core skill (one upstream ships in `.claude/skills/`): the fork's
+     → For a core skill (one upstream ships in `.claude/skills/`): the home's
      `skills/extend/<skill>/SKILL.md`, never the skill itself, whose file is upstream's (editing it breaks
-     clean pulls). For a skill of the fork's own: that skill. Edit it, and journal
+     clean pulls). For a skill of the home's own: that skill. Edit it, and journal
      `[global] skill <name>: <what changed>`. A change every owner would want goes upstream as a
      pull request too.
    - **A principle, a hard limit, or the environment?** → `mission.md`, but only with the owner's

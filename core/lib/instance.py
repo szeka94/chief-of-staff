@@ -1,9 +1,9 @@
 """Which instance a home runs: the manager, or an initiative manager scoped to one initiative.
 
-An instance is a folder that runs chief-of-staff core. The manager's home is the fork itself. An
-initiative manager's home is its initiative's folder in the fork, `initiatives/<i>/` (the one that
+An instance is a folder that runs chief-of-staff core. The manager's home holds private records. An
+initiative manager's home is its initiative's folder in that home, `initiatives/<i>/` (the one that
 holds charter.md and state.md), set up by core/bin/new-initiative-manager.py; its `core` links to
-the fork's. The home's `manager.toml` says which, in `[instance]`:
+the manager's core. The home's `manager.toml` says which, in `[instance]`:
 
     [instance]
     kind = "initiative"                  # manager | initiative
@@ -12,7 +12,7 @@ the fork's. The home's `manager.toml` says which, in `[instance]`:
     repo = "/home/me/acme-shop"          # initiative: its own folder (the second working folder)
     initiative_silent_after = 7200       # manager: seconds before initiative_silent
 
-No manager.toml, or no [instance], is a manager (every fork from before initiative managers).
+No manager.toml, or no [instance], is a manager.
 An initiative has an initiative manager when `initiatives/<i>/manager.toml` says
 kind = "initiative" (`initiative_managers()`); one without is the same folder without those files.
 

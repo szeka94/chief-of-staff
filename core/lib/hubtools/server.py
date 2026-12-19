@@ -53,14 +53,23 @@ class Server:
         hub.dispatch.before_typed_review = self.announce_review_tool
         hub.notify = self.channel
         hub.verdict = self.permission
+        self.migration = None
+        if hub.role == MANAGER and not hub.opened_by and self._own_home():
+            self.migration = context.migration(hub.inst.home, CODE)
         self.bus_session = bus_listener(hub) is not None
         self.typed_signals = (
             not hub.channel and hub.manages and not hub.bridge_session and bool(hub.me)
         )
         self.bus_signals = self.bus_session and (hub.channel or self.typed_signals)
         self.hub_signals = bus_settings(hub) is None and self.wants_signal_watch()
+        if self.migration:
+            self.hub_signals = self.bus_signals = False
         if self.hub_signals:
             self.signal_delivery = threading.Lock()
+
+    def _own_home(self) -> bool:
+        home = self.hub.session_home
+        return not home or Path(home).resolve() == self.hub.inst.home.resolve()
 
     def wants_signal_watch(self) -> bool:
         h = self.hub
@@ -108,10 +117,11 @@ class Server:
 
     def instructions(self) -> str:
         """Describe the hub and include only the owner fields for this session's role."""
+        if self.migration:
+            return f"{context.describe(self.migration)}\n{self.migration.text().strip()}"
         extra = ""
         home = self.hub.inst.home
-        own = not self.hub.session_home or Path(self.hub.session_home).resolve() == home.resolve()
-        if own and self.hub.manages and not self.hub.opened_by and (home / "mission.md").is_file():
+        if self.hub.manages and not self.hub.opened_by and self._own_home() and (home / "mission.md").is_file():
             extra = "\n\n" + context.compose(self.hub.inst.home, CODE, profile=False)
         return feedback_tools.STARTUP + " " + self._hub_instructions() + owner_instructions(
             self.hub.manager_home, self.hub.role, os.environ, root=Path("/"), offset=local_offset
@@ -302,7 +312,7 @@ class Server:
     def serve(self, lines: Iterable[str]) -> None:
         """Serve the wire while delivery and Doctor run independently."""
         stop = threading.Event()
-        doctor = self._start_workers(stop)
+        doctor = None if self.migration else self._start_workers(stop)
         worker = None
         try:
             for line in lines:
@@ -324,19 +334,23 @@ class Server:
                     worker = self._start_signal_worker(stop)
         finally:
             stop.set()
-            doctor.join(timeout=2)
+            if doctor is not None:
+                doctor.join(timeout=2)
             if worker is not None and self.bus_signals:
                 worker.join()
             elif worker is not None:
                 with self.signal_delivery:
                     pass  # Finish saving a written batch without waiting for a source poll.
-            if self.hub.channel or self.hub.me:
-                try:
-                    with self.hub.lock:
-                        self.hub.withdraw_all("Its session ended before it was answered.")
-                except Exception as exc:  # ending anyway
-                    print(f"cos-mcp: permission prompts: {exc}", file=sys.stderr)
+            if not self.migration:
+                self._withdraw_permissions()
 
+    def _withdraw_permissions(self) -> None:
+        if self.hub.channel or self.hub.me:
+            try:
+                with self.hub.lock:
+                    self.hub.withdraw_all("Its session ended before it was answered.")
+            except (HerdrError, OSError, ValueError) as exc:
+                sys.stderr.write(f"cos-mcp: permission prompts: {exc}\n")
 
 
 def serve_session(h: Hub, me: str, make_server: Callable[[Hub], Server]) -> int:

@@ -28,7 +28,8 @@ class InstallLinksTests(unittest.TestCase):
     def test_links_and_shim_follow_the_single_root_link(self):
         items = install_items(self.root, self.home)
         self.assertEqual(
-            [item.name for item in items], [".cos/root", "core", "docs", "skill shop", "agent manager", "bin/manager"]
+            [item.name for item in items],
+            [".cos/root", "core", "docs", "skill shop", "agent manager", "bin/cos", "bin/manager"],
         )
         for item in items:
             item.apply()

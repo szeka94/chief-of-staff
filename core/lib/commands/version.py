@@ -51,7 +51,7 @@ def run(args: Namespace, root: Path, home: Path, out: TextIO, *, err: TextIO) ->
     else:
         out.write(f"cos {current}\nROOT: {root} ({kind})\nHOME: {home}\n")
         if record is None:
-            out.write("Stamp: none (legacy fork: 0.0.0, layout 1)\n")
+            out.write("Stamp: none (use cos layout to identify a legacy home)\n")
         else:
             out.write("Stamp: " + ", ".join(f"{key}={value!r}" for key, value in record.items()) + "\n")
         out.write("Behind (release count unavailable)\n" if behind_by is None else "Behind by 0 releases\n")

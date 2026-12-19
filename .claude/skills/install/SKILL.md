@@ -1,6 +1,6 @@
 ---
 name: install
-description: Turn a fresh clone or a home scaffolded by `cos install` into the owner's working manager. Interviews the owner (name, language, company, daily tools, what they want from a manager, where their initiatives are), creates the manager's files from core/templates, links each initiative to its folder, and writes .claude/settings.json last, after which `claude` in this folder starts as the manager. Use only on "/install", or when `cos install` or `./bin/manager` starts it on a first run; never for work on the framework's code, even in a clone with no .claude/settings.json.
+description: Interview the owner and finish setting up a separate home scaffolded by cos install. Use only for /install in a split home.
 ---
 
 # Install
@@ -13,22 +13,20 @@ short messages: the owner may not be technical. Ask only what you can't find out
 
 **Debug mode.** If `echo "${CHIEF_OF_STAFF_DEBUG:-}"` prints `1`, this is a throwaway sandbox
 (`DEBUG=1 ./bin/manager`). Say so in your first line, then run every section as usual inside this
-repo and in initiatives under the sandbox folder, but **change nothing outside it**: don't install
+home and in initiatives under the sandbox folder, but **change nothing outside it**: don't install
 Herdr, don't schedule the archive, don't put `manager` on PATH, don't edit shell profiles, don't
 link into an initiative outside the sandbox. For each of those, show the command you would have run.
 
 ## 0. Check where you are
 
-Run this only on `/install`, or when `cos install` or `./bin/manager` started it on a first run.
-Never for work on the framework's code, even in a clone with no `.claude/settings.json`
-(`docs/CONTRIBUTING.md`).
+Run `python3 core/bin/cos.py layout --home "$PWD"` first. Continue only for `split`.
+For `legacy`, load `migrate-install` and stop this interview. For `uninstalled`, show
+`python3 core/bin/cos.py install --home ~/manager` and stop. If the check fails, repair
+the home before continuing. Never create owner files in the framework checkout.
 
-- The current directory is the manager's home. It is either the repo root (with `README.md` and
-  `core/templates/`) or a split home (with `.cos/version.toml` for layout 2 and `core/` linked to
-  the framework, so `core/templates/` is still here).
 - If `.claude/settings.json` already exists, this home is installed. Say so and stop, unless the
   owner asks to redo a section; then do only that section.
-- In a split home, the scaffold may already have copied the five Markdown templates in section 2
+- The scaffold has copied the five Markdown templates in section 2
   and `sources/PLAYBOOK.md` and created empty directories. Fill those copies in place when they
   still match the templates. Empty scaffold folders and their `.gitkeep` files need no changes.
 - If any other owner file already exists, or a scaffold file has been edited, never overwrite it.
@@ -37,9 +35,7 @@ Never for work on the framework's code, even in a clone with no `.claude/setting
   tell the owner the one command that installs it (macOS: Homebrew) and wait.
 - **macOS:** if the home sits under `~/Documents`, `~/Desktop` or `~/Downloads`, warn the owner
   before going on: those folders are privacy-protected, and the background archive job can't read
-  them. Recommend moving the home to `~/chief-of-staff` first.
-- In a fork only, `git remote -v`: if there is no `upstream` remote, offer to add it (the repo this was forked
-  from), so later improvements can be pulled. Don't push anything anywhere.
+  them. Recommend moving the home to `~/manager` first.
 
 ### The Herdr GUI (required)
 
@@ -245,9 +241,7 @@ dormant one. Never decide it yourself. One without a folder of its own gets none
 The journal and the TODO keep only today; `core/bin/archive.py` moves earlier days to `archive/`.
 It runs on every TODO.md change and daily at 00:05.
 
-1. Run it once by hand: `python3 core/bin/archive.py`. In a fork, then run
-   `python3 -m unittest discover -s core/tests` (all pass). In a split home, run
-   `python3 core/bin/cos.py check` instead.
+1. Run `python3 core/bin/archive.py`, then `python3 core/bin/cos.py check`.
 2. Ask the owner (one line, recommend yes): "Schedule the daily archive in the background?"
 3. On yes, follow `core/scheduling/README.md` for their OS: **launchd** on macOS (one plist in
    `~/Library/LaunchAgents/`), **systemd** user units on Linux. Fill `{{home}}` with this home's
@@ -262,14 +256,14 @@ It runs on every TODO.md change and daily at 00:05.
 `bin/manager` links itself as `~/.local/bin/manager` on its first run, so from then on `manager`
 works from anywhere. Skip this section in debug mode.
 
-For a split home started by `cos install`, this link is not made until the first `./bin/manager`
+For a home started by `cos install`, this link is not made until the first `./bin/manager`
 run. Tell the owner to use `./bin/manager` from the install folder first; don't start it here.
 
 1. Check: `readlink ~/.local/bin/manager` points at this home's `bin/manager`, and
    `command -v manager` finds it (`~/.local/bin` is on PATH since the Herdr section).
 2. If `bin/manager` left it alone because another `manager` was already there: tell the owner what
    that one is, and offer a different name (recommend `mgr`; not `cos`, which `bin/manager` links
-   to `core/bin/cos.py`). With their OK: `ln -s "<this home>/bin/manager" ~/.local/bin/mgr`, and
+   to this home’s `bin/cos`). With their OK: `ln -s "<this home>/bin/manager" ~/.local/bin/mgr`, and
    use that name in the hand-over.
 
 ### A launcher
@@ -294,7 +288,7 @@ prints this home's absolute path, not a parent folder). Otherwise skip this sect
 a repository here.
 
 Stage the files you created or filled **by explicit path** (never `git add -A` or `git add .`),
-including `owner.toml`, `manager.toml` and `asks/` if present. In a split home keep the machine's `.cos/root`
+including `owner.toml`, `manager.toml` and `asks/` if present. Keep the machine's `.cos/root`
 link out of git, but include `.cos/version.toml`. Commit:
 `install: <owner>'s manager with <n> initiatives`. Don't push.
 
@@ -313,7 +307,7 @@ Tell the owner, in a few lines:
   right end of the window's top bar (and the Manager block at the top of the sidebar) says so and
   offers Start manager (a fresh session). The sidebar lists their initiatives under it; what needs
   them comes to Attention. In debug mode:
-  `DEBUG=1 <this repo>/bin/manager` (a separate Herdr window);
+  `DEBUG=1 <this home>/bin/manager` (a separate Herdr window);
 - that the manager's behaviour lives in `mission.md`: they can ask it to change, and it will
   propose a diff;
 - where to read more: `docs/GUIDE.md`.

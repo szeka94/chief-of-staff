@@ -6,7 +6,7 @@ description: Handle queued signals, brief the owner and maintain sources. Use on
 # Signals
 
 The watch keeps the state current so you don't have to look. Sources (one file each: core's
-defaults in `core/sources/`, the fork's own in `sources/`) poll what they watch and send only
+defaults in `core/sources/`, the home's own in `sources/`) poll what they watch and send only
 what's new. Each signal says how long it may wait.
 The watch wakes you when the first one is due, and flushes **everything** waiting with it. While
 it's quiet it costs nothing.

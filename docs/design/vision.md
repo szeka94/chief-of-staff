@@ -8,8 +8,8 @@ and acme.
 
 ## Why
 
-Today one manager and its initiative managers work from one clone, watch signals by re-arming a
-script, and hand work over through `inbox/` and `outbox/` folders. The Vision turns that into:
+The manager and its initiative managers now share framework code through a separate private
+home. Their hubs own signal delivery. The design covers the following areas.
 
 - a framework that installs as a package, apart from the folder the owner's manager lives in,
   and that updates through a signal and a guided skill;
@@ -23,16 +23,15 @@ script, and hand work over through `inbox/` and `outbox/` folders. The Vision tu
 
 ## What is decided
 
-1. **Nothing changes for a fork that switches nothing on.** Every new behaviour is reached
-   through a new setting, command, file or folder, and every setting defaults to today's
-   behaviour. The contract snapshot (`core/tests/golden/`) is the mechanical form of this rule.
+1. **Only split homes are supported.** Combined installations enter a guided migration
+   before ordinary startup. Optional features still have explicit settings.
 2. **A home is chosen explicitly, never guessed.** Order: `--home`, then `$MANAGER_HOME`, then
    the home the script was called through (`<home>/core/bin/x.py` behind a `core` link), then
    the code's own folder when it is a clone, then the pointer file when the code is a package.
    A clone never reads the pointer file. No code looks at the working directory or at a fixed
    path. `MANAGER_HOME` stays the one variable.
 3. **ROOT is where the code is; HOME is the install.** Code is imported from ROOT only. A home
-   reaches the code through links (`core`, `docs`, skills) and one small `bin/manager` script.
+   reaches the code through links (`core`, `docs`, skills) and the `bin/manager` and `bin/cos` scripts.
 4. **Every home has a place.** `core/lib/place.py` gives a home its key, Herdr core session,
    Herdr home, hub folder and unit suffix. A home with no `[machine]` table in `manager.toml`
    is the primary and gets exactly today's values. Any other home names a `key`; two homes
@@ -104,7 +103,7 @@ script, and hand work over through `inbox/` and `outbox/` folders. The Vision tu
 ## Words
 
 - **ROOT, HOME, place, primary home**: as above.
-- **Fork layout**: ROOT and HOME are one clone (every install today). **Split layout**: ROOT
+- **Legacy layout** combined ROOT and HOME in one clone. In the **split layout**, ROOT
   is a package or another folder, HOME is a folder the owner picked.
 - **Listener**: a named recipient with a bookmark. **Owner chain**: the listeners that must
   act on an event, in order. **FYI listener**: gets a copy, owes nothing.
@@ -137,13 +136,11 @@ State on disk, all in the manager home unless said: `.signals/bus/` (`log/`, `bo
 `sources/<name>.py` with `<name>.toml`. The hub folder (runtime, per place) holds the spool,
 the assembly of a session's skills, and nothing durable.
 
-## What a fork that changes nothing sees
+## Existing installations
 
-Nothing. With no `[machine]`, `[signals] engine`, `[hub] messages`, `[cos] stop`, no `store/`,
-no `owner.toml`, no `.cos/`, no `[loops]` table: every argv, every tool, every default home,
-every link target and every line a session reads is byte-identical to before. New hub tools
-appear only for a session whose home switched the feature on, except where a phase is marked
-as changing the contract, names the tool in the `CHANGED` list and ships a news note.
+A layout 1 stamp or an unstamped checkout containing manager files selects `migrate-install`.
+The skill describes a reversible switch. The importer takes an offline backup and a fresh
+destination. The manager keeps its old path so initiative parents and project links still work.
 
 ## How it is built and tested
 

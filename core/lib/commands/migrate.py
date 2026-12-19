@@ -9,6 +9,7 @@ from subprocess import TimeoutExpired
 from typing import TextIO, cast
 
 from release import migrations, version
+from wiring import layout
 
 NAME = "migrate"
 HELP = "apply automatic release migrations to this home"
@@ -21,11 +22,11 @@ def arguments(parser: ArgumentParser) -> None:
     parser.add_argument("--home", type=Path, help="migrate this home")
 
 
-def _target(current: str, target: str | None, stamp: version.Stamp | None) -> str:
+def _target(current: str, target: str | None, stamp: version.Stamp) -> str:
     selected = current if target is None else target
     if version.parse(selected) > version.parse(current):
         raise ValueError(f"target {selected} is newer than the framework ({current})")
-    if stamp is not None and version.parse(selected) < version.parse(stamp.version):
+    if version.parse(selected) < version.parse(stamp.version):
         raise ValueError(f"target {selected} is older than the home's stamp ({stamp.version})")
     return selected
 
@@ -34,20 +35,13 @@ def _today() -> str:
     return cast(str, import_module("asks").today())
 
 
-def _stamp(home: Path, target: str, old: version.Stamp | None, day: str) -> None:
-    previous = old.version if old else ""
-    installed = old.installed if old else day
-    layout = old.layout if old else 1
-    version.write_stamp(home, version.Stamp(target, previous, installed, day, layout))
-
-
 def run(args: Namespace, root: Path, home: Path, out: TextIO, *, err: TextIO) -> int:
     """Preview or run migrations; advance the stamp only after success."""
     if not home.is_dir():
         err.write(f"cos migrate: home is not a directory: {home}\n")
         return 1
     try:
-        old = version.read_stamp(home)
+        old = layout.require_split(home)
         target = _target(version.current(root), args.to, old)
         steps = list(migrations.load(root))
         if args.dry_run:
@@ -60,8 +54,8 @@ def run(args: Namespace, root: Path, home: Path, out: TextIO, *, err: TextIO) ->
         if report.failed is not None:
             err.write(f"cos migrate: {report.failed}: {report.error}\n")
             return 1
-        if old is None or old.version != target:
-            _stamp(home, target, old, _today())
+        if old.version != target:
+            version.write_stamp(home, version.Stamp(target, old.version, old.installed, _today(), layout.SPLIT))
     except (OSError, ValueError, TimeoutExpired) as exc:
         err.write(f"cos migrate: {exc}\n")
         return 1

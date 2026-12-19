@@ -8,6 +8,7 @@ from typing import TextIO
 
 import paths
 import place
+from wiring import layout
 from wiring.install_links import install_items
 from wiring.items import Item
 from wiring.machine_files import activation
@@ -30,6 +31,7 @@ def _plan(args: Namespace, root: Path, home: Path) -> tuple[list[Item], tuple[st
     if any(char in str(home) for char in "\r\n\0"):
         raise ValueError("the home must fit on one line")
     items = install_items(root, home)
+    layout.require_split(home)
     if args.in_install_only:
         return items, ()
     env, user, system, python = paths.machine()

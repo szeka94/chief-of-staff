@@ -85,17 +85,16 @@ manager opens for work start in the initiative's folder instead, where they load
 Before `/install`, the folder has no settings, so `claude` here starts as a normal session. That
 is what lets `/install` run first and switch the manager on as its last step.
 
-**`bin/manager` is the one entry point.** Its first run checks for `claude`, `git` and `python3`,
-links itself as `~/.local/bin/manager` (never over another command of that name), and starts
-`claude /install`. Every later run starts the manager. Extra arguments go to `claude`
-(`manager -c` continues the last conversation).
+**Every installation has a separate private home.** From a clean framework checkout, run
+`python3 core/bin/cos.py install --home ~/manager`. The command copies starting records into
+a new or empty folder, links `core/`, `docs/` and core skills through `.cos/root`, writes a
+layout 2 stamp in `.cos/version.toml` and starts the interview there. It leaves Git optional.
+Use `--scaffold-only` to stop before the interview. Running the command again preserves your
+files and skips the interview once `.claude/settings.json` exists.
 
-**A home apart from the framework.** Use `cos install --home <dir>` to set up a manager in a new
-or empty folder, without cloning the framework into it. The command copies the starting records,
-links `core/`, `docs/` and the core skills through `.cos/root`, writes `.cos/version.toml` and
-opens the same setup interview. It does not create a git repository. Use `--scaffold-only` to
-stop before the interview, then rerun without it when ready. Rerunning preserves owner files
-and skips the interview if `.claude/settings.json` is already present.
+Run `~/manager/bin/manager` after the interview. It links itself as `~/.local/bin/manager`
+and, for a checkout, links `cos` to the home's `bin/cos`. Existing unrelated commands stay
+in place. Extra arguments go to Claude Code. Use `manager -c` to continue a conversation.
 
 Use `--default` to record that home for package commands run without a home. A clone never uses
 that pointer, and `--default` will not replace a pointer to another home. With `--prefix <dir>`
@@ -109,7 +108,8 @@ HOME on purpose: Claude Code also reads `CLAUDE.md` files from every folder abov
 so a sandbox under your HOME would see your `~/.claude/CLAUDE.md`. `bin/manager` refuses a sandbox
 folder with a `CLAUDE.md` above it. Each run from a real checkout starts
 over. The sandbox holds:
-- `repo/`: a copy of this checkout, uncommitted changes included, the fork's own files left out;
+- `framework/` holds a copy of this checkout including local code changes.
+- `repo/` holds a separate private test home with its own Git history.
 - `acme-shop/`: a demo initiative to give the setup;
 - `home/`: a separate HOME. None of your `~/.claude` (CLAUDE.md, settings, hooks, skills, memory),
   `~/.claude.json`, claude.ai connectors, git config or `~/.local/bin` tools take part; PATH holds
@@ -274,7 +274,7 @@ others are mapped to their CLIs and less tested.
 - The `open-agent` skill does it: brief, tab (`herdr-app do tab.new` or `space.new`), confirm with
   `hc ls`, journal, one line to the owner.
 - An initiative without a folder of its own (a client account) gets its agents in its notes folder
-  here, `initiatives/<i>/`, never in the repo's root (once installed, anything started there is a
+  here, `initiatives/<i>/`, never in the manager home (once installed, anything started there is a
   manager).
 - A command only the owner can run (a login, sudo) goes in a pane beside the manager that shows it
   and runs it when they press Enter: the `command-for-owner` skill. How it went comes back to
@@ -300,7 +300,7 @@ others are mapped to their CLIs and less tested.
   on disk until the terminal is idle and delivery succeeds.
 - **A source** is one Python file in `sources/`: a class with `every` (seconds between polls) and
   `poll(memory)`, returning only what's new. The watch saves `memory` for it.
-- **Default sources** ship in `core/sources/` and run in every fork (`ask_owner`, `recommend`,
+- **Default sources** ship in `core/sources/` and run in every home (`ask_owner`, `recommend`,
   `news`, the initiative-manager ones of section 12, which do nothing until there is one, and
   `attention_decisions`, section 15). A file of the same name in `sources/` replaces one; an empty
   file turns it off.
@@ -314,7 +314,7 @@ others are mapped to their CLIs and less tested.
   each event may wait (`level`, or `within=<seconds>`). Production down: now. An email: an hour.
   The first due line wakes the manager and flushes everything, so one wake carries the whole
   picture.
-- **The line:** `LEVEL [initiative] kind: what happened → what to do`. The fork's
+- **The line:** `LEVEL [initiative] kind: what happened → what to do`. The home's
   `sources/PLAYBOOK.md` has a section per kind; the `signals` skill reads it on every wake.
 - **Failures are signals too:** a source that fails three polls in a row sends `source_down`, and
   `source_up` when it recovers. Installed homes reject standalone `--wait` calls.
@@ -412,26 +412,38 @@ Run `cos migrate` to move existing rules. Move unrelated files such as launchers
 the old directory first and update their links. Resolve any destination conflicts before
 retrying. Remove custom hooks that require a separate signal listener.
 
-## 11. Upstream and forks
+## 11. Framework updates and private records
 
-Two kinds of files live in a fork, and they never overlap, so pulling improvements stays clean.
+Keep the framework checkout and manager home in separate folders. The checkout supplies code,
+templates, docs and core skills. The home owns the mission, profile, configuration, initiatives,
+playbooks, custom skills, launchers, sources, queues and records. An initiative manager uses
+the same framework through its parent's links. Edit custom rules under `skills/` in the relevant
+home. Editing files through `core/` or the shipped skill links changes the shared checkout.
 
-| Owned by upstream (don't edit in your fork) | Owned by your fork (upstream never ships these) |
-|---|---|
-| `README.md`, `CLAUDE.md` (for work on the framework; it says nothing to a manager), `docs/`, `bin/manager` | `mission.md`, `state.md`, `journal.md`, `TODO.md`, `IDEAS.md` |
-| `core/` (templates, scripts, default sources and asks, scheduling examples, tests) | `initiatives/`, `reports/`, `archive/`, `briefings/`, `sources/`, `dispatchers/`, `asks/`, `attention/`, `manager.toml` |
-| `.claude/skills/` (the core skills) | `.claude/settings.json`, `playbook.md`, `skills/`, `launchers/` |
-| `.claude/agents/manager.md` (a link to `mission.md`) | your own skills: `.claude/skills/<any other name>/` |
+**Update the code** in the checkout. Then check the home and review pending release steps.
 
-- **Get improvements:** `git pull upstream main`. It only touches upstream's files. The `upstream`
-  remote is the public repo you cloned from (the README's Start steps set it); `/install` offers to
-  add it if it's missing (`git remote add upstream <that repo>`).
-- **Templates changed upstream?** Your `mission.md` was made from an older one and isn't updated
-  automatically. Ask your manager to compare `core/templates/mission.md` with your mission and
-  propose a diff.
-- **Improved a core file?** Send it upstream as a pull request instead of keeping it in your fork.
-- **macOS:** keep your clone out of `~/Documents`, `~/Desktop` and `~/Downloads`; background jobs
-  can't read those folders.
+```bash
+git -C ~/chief-of-staff pull --ff-only
+python3 ~/chief-of-staff/core/bin/cos.py wire --home ~/manager --in-install-only
+~/manager/bin/cos migrate --dry-run
+~/manager/bin/cos migrate
+~/manager/bin/cos check
+```
+
+Start a fresh session to load changed startup instructions. Your mission stays yours when its
+template changes. Ask your manager to compare the two and propose edits.
+
+**Back up your home privately.** Git is optional. To keep history, run `git init` inside the
+home, review ignore rules and stage intended files by path. Keep secrets, signal state and
+the machine-specific `.cos/root` link out of Git. Include `.cos/version.toml`. On macOS keep
+both folders outside Documents, Desktop and Downloads so background jobs can read them.
+
+**Existing combined installations** must move to a separate home. Check with
+`python3 core/bin/cos.py layout --home <portfolio>`. The launcher and manager instructions
+load [the migration skill](../.claude/skills/migrate-install/SKILL.md) for layout 1 or an
+older unstamped combined installation. It covers backups, downtime, private code changes,
+`install --from-legacy`, verification and rollback. `cos migrate` applies release steps
+only after the split. Neither detection nor an ordinary install converts an existing folder.
 
 ## 12. Initiative managers
 

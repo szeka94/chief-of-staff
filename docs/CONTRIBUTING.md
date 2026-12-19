@@ -1,20 +1,18 @@
 # Contributing
 
-This is for changing the framework itself, in a clone with no `.claude/settings.json` (a clone
-that has one is someone's installed manager). How the system works: [GUIDE.md](GUIDE.md).
+Work on framework code in a clean checkout. Use a separate, disposable home to test installation.
+See [GUIDE.md](GUIDE.md) for the layout and update steps.
 
 ## Layout
 
 - **Upstream's files** are everything this repo ships: `README.md`, `CLAUDE.md`, `docs/`,
   `bin/manager`, `core/` (scripts, libraries, default sources, templates, tests) and the core
   skills in `.claude/skills/`. Change these here.
-- **A fork's own files** are never shipped, so pulls stay clean: the list is `FORK_LOCAL` in
-  `bin/manager` (`mission.md`, `state.md`, `journal.md`, `TODO.md`, `IDEAS.md`, `manager.toml`,
-  `.claude/settings.json`, and `initiatives/`, `reports/`, `archive/`, `briefings/`, `sources/`,
-  `dispatchers/`, `asks/`, `attention/`, `inbox/`, `playbook.md`, `skills/`, `launchers/`, `store/`, `owner/`, `.signals/`,
-  `.cos/`). Don't add files under those names.
-- A change to what an installed manager is made from goes in `core/templates/`; an existing fork
-  doesn't get it by pulling (GUIDE section 11).
+- **Owner records** belong exclusively in a separate manager home. Never add real data to
+  the checkout. `core/lib/wiring/legacy.py` lists the private paths imported from an offline
+  combined backup. Review it when changing the home layout.
+- New home templates live in `core/templates/`. Updating them leaves existing owner files alone.
+  Test a fresh scaffold with `python3 core/bin/cos.py install --home <new-path> --scaffold-only`.
 
 ## Code
 

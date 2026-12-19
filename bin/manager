@@ -1,17 +1,15 @@
 #!/usr/bin/env bash
 # manager: the one entry point.
 #
-#   ./bin/manager            first run: checks the basics, puts `manager` on your PATH and sets you
-#                            up (`claude /install`, in this terminal). After that, from anywhere:
-#                            opens the Herdr window on your manager (its 👑 manager space; started
-#                            there if it isn't running).
+#   Install with core/bin/cos.py install --home ~/manager. Start with ~/manager/bin/manager.
+#   A combined installation opens the migration guide before any normal manager work.
 #   manager <claude args>    runs the manager here in this terminal instead (`manager -c` continues
 #                            the last conversation; `manager -p "…"` for one answer).
-#   manager <cmd> [args]     your fork's own command: runs bin/manager-<cmd> when it exists
+#   manager <cmd> [args]     your home's own command: runs bin/manager-<cmd> when it exists
 #                            (e.g. bin/manager-status). Upstream never ships a bin/manager-* file.
 #   DEBUG=1 ./bin/manager    rehearse the setup in a throwaway sandbox, standalone from your own
 #                            setup: a fresh copy of this checkout (uncommitted changes included, the
-#                            fork's own files left out), a demo initiative, and a separate HOME, so none
+#                            home's own files left out), a demo initiative, and a separate HOME, so none
 #                            of your ~/.claude (CLAUDE.md, settings, hooks, skills, memory),
 #                            ~/.claude.json, claude.ai connectors, git config or ~/.local/bin tools
 #                            take part. Each run from
@@ -28,11 +26,11 @@ while [ -L "$self" ]; do                      # follow a ~/.local/bin link back 
     link="$(readlink "$self")"
     case "$link" in /*) self="$link" ;; *) self="$(dirname "$self")/$link" ;; esac
 done
-ROOT_DIR="$(cd "$(dirname "$self")/.." && pwd)"
+ROOT_DIR="$(cd "$(dirname "$self")/.." && pwd -P)"
 HOME_DIR="$ROOT_DIR"
 MARKER=".chief-of-staff-sandbox"              # in a sandbox's root, beside repo/
 
-# The fork's own files: never copied into a sandbox, so its setup starts from nothing.
+# The home's own files: never copied into a sandbox, so its setup starts from nothing.
 FORK_LOCAL='^(playbook\.md|mission\.md|state\.md|journal\.md|TODO\.md|IDEAS\.md|manager\.toml|\.claude/settings\.json|(initiatives|reports|archive|briefings|sources|dispatchers|asks|attention|inbox|overrides|skills|launchers|policies|store|owner|\.signals)/)'
 # Versioned homes keep their install records out of a sandbox too.
 if [ -d "$HOME_DIR/.cos" ]; then
@@ -43,6 +41,10 @@ realpath_of() { python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))
 
 new_sandbox() {  # $1: the sandbox folder
     local sb="$1" demo="$1/acme-shop"
+    if [ "$(python3 "$ROOT_DIR/core/bin/cos.py" layout --home "$ROOT_DIR")" != uninstalled ]; then
+        echo "manager: rehearse from a clean framework checkout. See /migrate-install for a combined home." >&2
+        exit 1
+    fi
     case "$sb" in ""|/|"$HOME") echo "manager: refusing sandbox folder '$sb'" >&2; exit 1 ;; esac
     # Claude Code reads CLAUDE.md and .claude/CLAUDE.md in every folder above the working one: a
     # sandbox below any of them would see their instructions (your ~/.claude/CLAUDE.md, under HOME).
@@ -58,18 +60,22 @@ new_sandbox() {  # $1: the sandbox folder
         up="$(dirname "$up")"
     done
     rm -rf "$sb"
-    mkdir -p "$sb/repo" "$demo"
+    mkdir -p "$sb/framework" "$demo"
     : >"$sb/$MARKER"
     git -C "$HOME_DIR" ls-files --cached --others --exclude-standard \
         | grep -Ev "$FORK_LOCAL" \
-        | (cd "$HOME_DIR" && tar -cf - -T -) | (cd "$sb/repo" && tar -xf -)
+        | (cd "$HOME_DIR" && tar -cf - -T -) | (cd "$sb/framework" && tar -xf -)
     printf '# Acme shop\n\nA small online shop: catalogue, cart and checkout.\n' >"$demo/README.md"
     printf '# Acme shop\n\nOnline shop for a made-up client. Run it with `npm run dev`.\n' >"$demo/CLAUDE.md"
     local g=(-c user.name=Sandbox -c user.email=owner@sandbox.invalid)
-    git -C "$sb/repo" init -q -b main && git -C "$sb/repo" add -A
-    git -C "$sb/repo" "${g[@]}" commit -q -m "sandbox: copy of $HOME_DIR"
+    git -C "$sb/framework" init -q -b main && git -C "$sb/framework" add -A
+    git -C "$sb/framework" "${g[@]}" commit -q -m "sandbox: copy of $HOME_DIR"
     git -C "$demo" init -q -b main && git -C "$demo" add README.md CLAUDE.md
     git -C "$demo" "${g[@]}" commit -q -m init
+    python3 "$sb/framework/core/bin/cos.py" install --home "$sb/repo" --scaffold-only >&2
+    git -C "$sb/repo" init -q -b main
+    git -C "$sb/repo" add -- .gitignore .cos/version.toml core docs bin .claude/skills .claude/agents
+    git -C "$sb/repo" "${g[@]}" commit -q -m "sandbox: split home"
     echo "DEBUG: sandbox $sb/repo · demo initiative $demo · separate HOME $sb/home" >&2
 }
 
@@ -120,6 +126,8 @@ print(json.dumps({"hasCompletedOnboarding": True, "theme": "dark",
 if [ "${DEBUG:-}" = 1 ] || [ "${CHIEF_OF_STAFF_DEBUG:-}" = 1 ]; then
     if [ -f "$HOME_DIR/../$MARKER" ]; then         # this checkout is a sandbox: run it standalone
         sandbox_env "$(cd "$HOME_DIR/.." && pwd)"
+        HOME_DIR="$CHIEF_OF_STAFF_SANDBOX/repo"
+        export MANAGER_HOME="$HOME_DIR"
     else                                            # a real checkout: a fresh sandbox, then its manager
         sb="${CHIEF_OF_STAFF_SANDBOX:-${TMPDIR:-/tmp}}"
         [ -n "${CHIEF_OF_STAFF_SANDBOX:-}" ] || sb="${sb%/}/chief-of-staff-debug-$(id -u)"
@@ -131,7 +139,6 @@ fi
 # The install's shim sets MANAGER_HOME and runs us through its .cos/root link.
 # Keep the sandbox on its own checkout even when launched from a selected home.
 if [ "${CHIEF_OF_STAFF_DEBUG:-}" != 1 ] && [ -n "${MANAGER_HOME:-}" ]; then
-    ROOT_DIR="$(cd "$ROOT_DIR" && pwd -P)"
     HOME_DIR="$(cd "$MANAGER_HOME" && pwd)"
     # In an initiative manager's shell MANAGER_HOME is that initiative's home (its settings set it).
     # The manager is its parent's, as cos.py's manager_home() says: started in the initiative's
@@ -182,18 +189,25 @@ link_shortcut() {
 # never over another `cos`; a dangling link to a moved clone's cos.py is repointed.
 # A package provides its own cos command.
 link_cos() {
-    local bin="$HOME/.local/bin" target="$ROOT_DIR/core/bin/cos.py" current
+    local bin="$HOME/.local/bin" target="$HOME_DIR/bin/cos" current
     [ "${CHIEF_OF_STAFF_DEBUG:-}" = 1 ] && return 0
     [ -e "$ROOT_DIR/.git" ] || return 0
-    [ -f "$target" ] || return 0
+    [ -x "$target" ] || return 0
     current="$(readlink "$bin/cos" 2>/dev/null || true)"
     [ "$current" = "$target" ] && return 0
     [ -n "$current" ] && [ -e "$bin/cos" ] && [ "$(realpath_of "$bin/cos")" = "$(realpath_of "$target")" ] && return 0
+    if [[ "$current" == /*/core/bin/cos.py ]] && {
+        [ "$current" = "$ROOT_DIR/core/bin/cos.py" ] ||
+        [ "$(realpath_of "${current%/core/bin/cos.py}")" = "$(realpath_of "$HOME_DIR")" ]
+    }; then
+        ln -sfn "$target" "$bin/cos"
+        return 0
+    fi
     if [ -e "$bin/cos" ]; then
         return 0                                   # another command of that name: left alone
     fi
     if [ -L "$bin/cos" ]; then
-        case "$current" in */core/bin/cos.py) ;; *) return 0 ;; esac
+        case "$current" in */core/bin/cos.py|*/bin/cos) ;; *) return 0 ;; esac
     fi
     mkdir -p "$bin"
     ln -sfn "$target" "$bin/cos"
@@ -287,6 +301,21 @@ build_views() {
 }
 
 cd "$HOME_DIR"
+case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac
+layout="$(python3 "$ROOT_DIR/core/bin/cos.py" layout --home "$HOME_DIR")" || exit 1
+case "$layout" in
+    legacy)
+        guide="$ROOT_DIR/.claude/skills/migrate-install/SKILL.md"
+        echo "manager: this combined installation needs migration. Guide: $guide" >&2
+        if [ $# -eq 0 ] && command -v claude >/dev/null; then
+            exec claude --append-system-prompt-file "$guide" "Follow the migrate-install skill. Explain the steps first."
+        fi
+        cat "$guide" >&2
+        exit 1 ;;
+    split) ;;
+    *) echo "manager: install a separate home first: $ROOT_DIR/core/bin/cos.py install --home ~/manager" >&2
+       exit 1 ;;
+esac
 link_shortcut
 link_cos
 link_attention
@@ -294,7 +323,6 @@ case "${1:-}" in
     ""|-*) ;;
     *) if [ -x "$HOME_DIR/bin/manager-$1" ]; then cmd="$HOME_DIR/bin/manager-$1"; shift; exec "$cmd" "$@"; fi ;;
 esac
-case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) export PATH="$HOME/.local/bin:$PATH" ;; esac  # launchers start with a bare PATH
 if [ ! -f .claude/settings.json ] && [ $# -eq 0 ]; then   # not set up yet
     missing=""
     for c in claude git python3; do command -v "$c" >/dev/null || missing="$missing $c"; done

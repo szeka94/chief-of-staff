@@ -53,24 +53,25 @@ or files.
 ## Start
 **Requirements:** macOS (Apple silicon) or Linux, [Claude Code](https://claude.com/claude-code), the
 [Herdr](https://herdr.dev) GUI (`/install` installs it), git, and python3 3.9 or newer. That's all
-it's built on: Claude Code and Herdr on your machine, and markdown files in git. No server.
+it's built on: Claude Code and Herdr on your machine, and markdown files on disk. No server.
 Optional: a secrets manager CLI (Infisical, 1Password, Doppler or Bitwarden).
 
-Your copy will hold your notes, people and plans, so keep it in a **private** repo of your own. Don't
-use GitHub's Fork button: a fork of a public repo is public. Clone this one and push it to a new
-private repo, keeping this one as `upstream` so you can pull improvements:
+Keep two separate folders. The framework lives in `~/chief-of-staff`. Your mission, people,
+projects and records live in **`~/manager`**, a private folder you can back up separately.
+No fork is needed. For a new installation, choose a new or empty home.
 
 ```bash
-git clone https://github.com/szeka94/chief-of-staff ~/chief-of-staff && cd ~/chief-of-staff
-git remote rename origin upstream          # updates come from here
-git remote add origin <your-private-repo> && git push -u origin main
-./bin/manager
+git clone --branch vision https://github.com/szeka94/chief-of-staff ~/chief-of-staff
+python3 ~/chief-of-staff/core/bin/cos.py install --home ~/manager
 ```
 
-It asks three questions and sets itself up. From then on `manager` opens the window with the
-manager in it; if the manager ever stops, the chip at the right end of the top bar (or the Manager
-block at the top of the sidebar) starts a fresh one. Everything else, including what it keeps track of and
-how it changes itself when you tell it how you work: [docs/GUIDE.md](docs/GUIDE.md).
+Finish the interview, exit that session and run `~/manager/bin/manager`. From then on
+`manager` opens the window. See the [guide](docs/GUIDE.md) for private Git history and updates.
+
+**Already running a manager inside a clone?** After updating, the launcher loads
+[`migrate-install`](.claude/skills/migrate-install/SKILL.md) before normal startup.
+It explains how to preserve your existing path, import your records and roll back.
+You can also open the guide directly. Detection leaves your files in place.
 
 ## Try the demo
 To see it run on a made-up portfolio (Ann's Bakehouse) with scripted agents, without touching your

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import io
+import json
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
@@ -16,6 +18,30 @@ from test_cos_mcp import ROOT, Base, cos_mcp
 
 class ManagerContext(Base):
     """Use a real scoped manager home with fake hub transport."""
+
+    def test_only_legacy_portfolio_gets_the_shipped_guide(self) -> None:
+        (self.home / "core").mkdir()
+        (self.home / "mission.md").write_text("private-mission")
+        (self.shop / "mission.md").write_text("private-initiative")
+        local = self.home / "skills/replace/migrate-install"
+        local.mkdir(parents=True)
+        (local / "SKILL.md").write_text("private-replacement")
+        server = cos_mcp.Server(self.hub(self.home, "t1"), out=io.StringIO())
+        guide = context.compose(self.home)
+        self.assertIn("name: migrate-install", guide)
+        self.assertNotIn("private-", guide)
+        self.assertNotIn("name: session-start", guide)
+        self.assertEqual(server.instructions(), guide)
+        self.assertFalse(server.hub_signals)
+        with patch.object(server, "_start_workers", side_effect=AssertionError("unexpected worker")):
+            server.serve(['{"jsonrpc":"2.0","method":"initialize","id":1}'])
+        self.assertEqual(json.loads(server.out.getvalue())["result"]["instructions"], guide)
+        self.assertNotIn("name: migrate-install", context.compose(self.shop))
+        worker = cos_mcp.Server(self.hub(self.home, "t3", agent=True), out=io.StringIO())
+        self.assertNotIn("name: migrate-install", worker.instructions())
+        cli = cos_mcp.cos_cli
+        target = cli.Cos(self.home, herdr=self.herdr).restart_target(None, [])
+        self.assertEqual(target[1].task, cli.MIGRATION_TASK)
 
     def test_scoped_delivery_preview_and_assembly(self) -> None:
         """A manager gets its own project and rendered skills. Workers get neither."""

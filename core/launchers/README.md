@@ -1,7 +1,7 @@
 # Launchers
 
 A menu or Dock entry that does what `manager` does: opens the Herdr window on your manager.
-`/install` sets the right one up with your OK. Replace `{{home}}` with the repo's absolute path.
+`/install` sets the right one up with your OK. Replace `{{home}}` with the private manager home's absolute path.
 
 ## macOS: `~/Applications/Manager.app`
 

@@ -1,6 +1,6 @@
 # Signal playbook
 
-<!-- The fork's own: one section per signal kind its sources send. The `signals` skill reads it on
+<!-- The home's own: one section per signal kind its sources send. The `signals` skill reads it on
 every wake. Add a section whenever you add a source. -->
 
 Each line the watch prints is `LEVEL [tag] kind: what happened → what to do`. For each kind below:

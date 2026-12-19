@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class BinManagerTest(unittest.TestCase):
-    """The fork keeps its launch contract; the split install keeps its own home."""
+    """Only a split install starts the manager."""
 
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
@@ -27,7 +27,8 @@ class BinManagerTest(unittest.TestCase):
         shutil.copy2(ROOT / "bin/manager", self.launcher)
         shutil.copytree(ROOT / "core/lib", self.root / "core/lib", ignore=shutil.ignore_patterns("__pycache__"))
         (self.root / "core/bin").mkdir()
-        (self.root / "core/bin/cos.py").touch()
+        shutil.copy2(ROOT / "core/bin/cos.py", self.root / "core/bin/cos.py")
+        shutil.copytree(ROOT / ".claude/skills/migrate-install", self.root / ".claude/skills/migrate-install")
         self.user = self.scratch / "user"
         self.user.mkdir()
         self.tools = self.scratch / "tools"
@@ -70,14 +71,15 @@ class BinManagerTest(unittest.TestCase):
             'case "$1" in\n'
             '  */attention.py) printf "%s\\n" "$1" "$2" >>"$RECORDS/attention"; exit 0;;\n'
             '  */hub.py) [ "$2" = args ]; printf "%s\\n" "$1" "$3" >"$RECORDS/hub-args";;\n'
-            '  */cos.py) printf "%s | %s\\n" "$MANAGER_HOME" "$*" >>"$RECORDS/cos"; exit 0;;\n'
+            f'  */cos.py) if [ "$2" = layout ]; then exec {quote(sys.executable)} "$@"; fi; '
+            'printf "%s | %s\\n" "$MANAGER_HOME" "$*" >>"$RECORDS/cos"; exit 0;;\n'
             "  -c) :;;\n"
             "  *) exit 94;;\nesac\n"
             f'exec {quote(sys.executable)} "$@"\n',
         )
 
     def _launch(self, entry: Path, home: Path, terminals: list[dict[str, str]]) -> str:
-        (home / ".claude").mkdir()
+        (home / ".claude").mkdir(exist_ok=True)
         (home / ".claude/settings.json").write_text("{}", encoding="utf-8")
         (self.scratch / "terminals").write_text(json.dumps({"terminals": terminals}), encoding="utf-8")
         result = subprocess.run(
@@ -99,24 +101,45 @@ class BinManagerTest(unittest.TestCase):
         """No manager ran: the launcher handed the start to cos (core/lib/manager_start.py)."""
         calls = (self.scratch / "cos").read_text(encoding="utf-8").splitlines()
         self.assertIn(f"{home} | {self.root / 'core/bin/cos.py'} start --manager", calls)
-        self.assertFalse((self.scratch / "space").exists())              # cos opens the space, not the launcher
+        self.assertFalse((self.scratch / "space").exists())  # cos opens the space, not the launcher
 
-    def test_fork_space_and_links(self) -> None:
-        """A worktree is a clone and gets the same argv and links as before."""
-        (self.root / ".git").touch()
-        self._launch(self.launcher, self.root, [])
-        self._assert_space(self.root)
-        self.assertEqual((self.user / ".local/bin/manager").readlink(), self.launcher)
-        self.assertEqual((self.user / ".local/bin/cos").readlink(), self.root / "core/bin/cos.py")
+    def test_clean_checkout_and_combined_install_never_run_the_interview(self) -> None:
+        self._executable(self.tools / "claude", 'printf "%s\\n" "$@" >"$RECORDS/args"')
+        result = subprocess.run([self.launcher], env=self.env, capture_output=True, text=True, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("install --home", result.stderr)
+        self.assertFalse((self.scratch / "args").exists())
+        (self.root / ".claude/settings.json").write_text("{}")
+        sandbox = self.scratch / "sandbox"
+        rehearsal = subprocess.run(
+            [self.launcher],
+            env={**self.env, "DEBUG": "1", "CHIEF_OF_STAFF_SANDBOX": str(sandbox)},
+            capture_output=True,
+            check=False,
+        )
+        self.assertNotEqual(rehearsal.returncode, 0)
+        self.assertFalse(sandbox.exists())
+        subprocess.run([self.launcher], env=self.env, capture_output=True, check=True)
+        args = (self.scratch / "args").read_text()
+        self.assertIn("migrate-install/SKILL.md", args)
+        self.assertNotIn("/install", args)
+        self.assertFalse((self.user / ".local").exists())
+        self.assertFalse((self.scratch / "attention").exists())
+
+    def _stamp(self, home: Path) -> None:
+        (home / ".cos").mkdir(parents=True)
+        (home / ".cos/root").symlink_to(self.root, target_is_directory=True)
+        (home / "core").symlink_to(".cos/root/core", target_is_directory=True)
+        (home / ".cos/version.toml").write_text(
+            'version = "0.1.0"\nprevious = ""\ninstalled = "2030-03-10"\nupdated = "2030-03-10"\nlayout = 2\n'
+        )
 
     def test_split_space_and_links(self) -> None:
         """A package runs code from ROOT and opens the install, without linking cos."""
         home = self.scratch / "shop home"
         entry = home / "bin/manager"
         entry.parent.mkdir(parents=True)
-        (home / ".cos").mkdir()
-        (home / ".cos/root").symlink_to(self.root, target_is_directory=True)
-        (home / "core").symlink_to(".cos/root/core", target_is_directory=True)
+        self._stamp(home)
         (home / ".git").mkdir()
         (home / "manager.toml").write_text('[machine]\nkey = "shop"\n', encoding="utf-8")
         self._executable(
@@ -132,17 +155,20 @@ class BinManagerTest(unittest.TestCase):
     def test_from_an_initiative_managers_shell_it_starts_the_manager_of_its_parent(self) -> None:
         """MANAGER_HOME there names the initiative's home: the manager is still its parent's."""
         (self.root / ".git").touch()
-        shop = self.root / "initiatives/shop"
+        home = self.scratch / "home"
+        self._stamp(home)
+        (home / "bin").mkdir()
+        self._executable(home / "bin/cos", "exit 1")
+        shop = home / "initiatives/shop"
         (shop / ".claude").mkdir(parents=True)
         (shop / ".claude/settings.json").write_text("{}", encoding="utf-8")
         (shop / "manager.toml").write_text(
-            f'[instance]\nkind = "initiative"\ninitiative = "shop"\nparent = "{self.root}"\n', encoding="utf-8"
+            f'[instance]\nkind = "initiative"\ninitiative = "shop"\nparent = "{home}"\n', encoding="utf-8"
         )
-        (self.user / ".local/bin").mkdir(parents=True)
-        (self.user / ".local/bin/manager").symlink_to(self.launcher)       # linked on an earlier run
         self.env["MANAGER_HOME"] = str(shop)
-        out = self._launch(self.launcher, self.root, [])
-        self._assert_space(self.root)
-        self.assertIn(f"{shop} is an initiative manager's home; starting the manager of {self.root}", out)
+        out = self._launch(self.launcher, home, [])
+        self._assert_space(home)
+        self.assertIn(f"{shop} is an initiative manager's home; starting the manager of {home}", out)
         self.assertNotIn("is something else", out)
-        self.assertEqual((self.user / ".local/bin/manager").readlink(), self.launcher)
+        self.assertEqual((self.user / ".local/bin/manager").readlink(), home / "bin/manager")
+        self.assertEqual((self.user / ".local/bin/cos").readlink(), home / "bin/cos")

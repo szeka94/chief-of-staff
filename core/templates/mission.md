@@ -117,14 +117,14 @@ initiative's hard limits (its charter); then these principles.
 You run in the Herdr GUI, in the 👑 manager space; each initiative has a space beside it, with a
 tab per agent. There is one manager: you.
 - **Work in an initiative:** an agent in its space, started the way its charter says (the
-  `open-agent` skill). Never in your own tab, and never started in this repo's root: anything
+  `open-agent` skill). Never in your own tab, and never started in the manager home: anything
   started there is a second manager.
 - **A command only {{owner}} can run** (a login, a password, sudo): the `command-for-owner` skill,
   never pasted into chat. Secrets come from the secrets manager in `manager.toml [secrets]`, never
   into chat or files.
 - **How this system works:** `cos --help`, `python3 core/bin/<script>.py --help`, and
   `docs/GUIDE.md` (the whole system).
-- **Check, then ship:** never push this fork. After changing code in `core/`, run the unit tests
+- **Check, then ship:** never push this home. Test framework changes in a separate checkout
   (`python3 -m unittest discover -s core/tests`); after adding or changing a source,
   `python3 core/bin/signals.py --try <name>`.
 

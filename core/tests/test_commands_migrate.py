@@ -47,15 +47,18 @@ class MigrateCommandTests(unittest.TestCase):
         )
 
     def test_preview_then_migrate_to_a_version_and_rerun(self) -> None:
+        old = Stamp("1.8.0", "", "2030-03-10", "2030-03-10", 2)
+        write_stamp(self.home, old)
         self.step("1.9.0", "shop", "touch shop")
         self.step("1.10.0", "blog", "touch blog")
         self.assertEqual(self.invoke("--dry-run", "--to", "1.9.0"), (0, "Pending: 1.9.0 shop\n", ""))
-        self.assertEqual(list(self.home.iterdir()), [])
+        self.assertEqual(read_stamp(self.home), old)
+        self.assertFalse((self.home / "shop").exists())
         self.assertEqual(self.invoke("--to", "1.9.0"), (0, "Applied: shop\n", ""))
-        self.assertEqual(read_stamp(self.home), Stamp("1.9.0", "", "2030-03-10", "2030-03-10", 1))
+        self.assertEqual(read_stamp(self.home), Stamp("1.9.0", "1.8.0", "2030-03-10", "2030-03-10", 2))
         self.assertFalse((self.home / "blog").exists())
         self.assertEqual(self.invoke(), (0, "Applied: blog\n", ""))
-        self.assertEqual(read_stamp(self.home), Stamp("1.10.0", "1.9.0", "2030-03-10", "2030-03-10", 1))
+        self.assertEqual(read_stamp(self.home), Stamp("1.10.0", "1.9.0", "2030-03-10", "2030-03-10", 2))
         with patch("asks.today", return_value="2030-03-12") as clock:
             self.assertEqual(self.invoke(), (0, "", ""))
             clock.assert_not_called()
@@ -72,11 +75,22 @@ class MigrateCommandTests(unittest.TestCase):
         self.assertEqual(self.invoke()[0], 0)
         self.assertEqual(read_stamp(self.home), Stamp("1.10.0", "1.8.0", "2030-03-01", "2030-03-10", 2))
 
+    def test_no_release_steps_or_new_stamps_in_combined_homes(self) -> None:
+        self.step("1.9.0", "shop", "touch shop")
+        self.assertIn("migrate-install", self.invoke()[2])
+        self.assertIsNone(read_stamp(self.home))
+        old = Stamp("1.8.0", "", "2030-03-10", "2030-03-10", 1)
+        write_stamp(self.home, old)
+        self.assertIn("migrate-install", self.invoke()[2])
+        self.assertEqual(read_stamp(self.home), old)
+        self.assertFalse((self.home / "shop").exists())
+
     def test_invalid_targets_and_missing_home(self) -> None:
+        write_stamp(self.home, Stamp("1.8.0", "", "2030-03-10", "2030-03-10", 2))
         for target in ("1.11.0", "latest"):
             with self.subTest(target=target):
                 self.assertEqual(self.invoke("--to", target)[0], 1)
-        write_stamp(self.home, Stamp("1.9.0", "", "2030-03-01", "2030-03-01", 1))
+        write_stamp(self.home, Stamp("1.9.0", "", "2030-03-01", "2030-03-01", 2))
         self.assertIn("older", self.invoke("--to", "1.8.0")[2])
         self.home = self.home / "missing"
         self.assertIn("home is not a directory", self.invoke()[2])

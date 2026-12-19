@@ -105,6 +105,8 @@ PACKAGE_LAYERS: dict[str, dict[str, str]] = {
         "__init__": "model",
         "prefix": "model",
         "items": "store",
+        "layout": "logic",
+        "legacy": "logic",
         "install_links": "logic",
         "machine_files": "logic",
         "panel": "logic",

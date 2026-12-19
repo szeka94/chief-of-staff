@@ -50,7 +50,7 @@ class VersionCommandTests(unittest.TestCase):
         self.assertFalse(self.home.exists())
         status, out, err = self.invoke()
         self.assertEqual((status, err), (0, ""))
-        self.assertIn("Stamp: none (legacy fork: 0.0.0, layout 1)", out)
+        self.assertIn("Stamp: none (use cos layout to identify a legacy home)", out)
         self.assertIn("release count unavailable", out)
 
     def test_package_reports_the_stamp_and_compares_versions_numerically(self) -> None:

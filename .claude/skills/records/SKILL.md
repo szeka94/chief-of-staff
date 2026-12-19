@@ -16,6 +16,7 @@ daily note.
 - **Append** under today's heading, one line per entry:
   `HH:MM [tag] what happened, what was decided, what to check next`.
   Tags: `[global]` or an initiative's folder name.
+- Commit records only when the manager home has its own Git repository. Otherwise save files locally.
 - **Use the hub's `journal` tool** for every entry: `journal(text, tag, files)`. It stamps the time
   from the clock, appends under today's heading (adding it when missing), and commits the journal
   with the `files` you changed with it (state, TODO, a report), by explicit path, leaving anything

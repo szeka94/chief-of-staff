@@ -6,7 +6,7 @@
 (so a new day starts clean even if nothing changed).
 
 `/install` sets this up for you, with your OK. These are the files it uses, and the steps, if you
-want to do it by hand. Replace `{{home}}` with the repo's absolute path and `{{python3}}` with
+want to do it by hand. Replace `{{home}}` with the private manager home's absolute path and `{{python3}}` with
 Python's real path (`python3 -c 'import sys; print(sys.executable)'`; a pyenv or asdf shim
 can fail in a background job).
 
@@ -26,7 +26,7 @@ launchctl print "gui/$(id -u)/com.chief-of-staff.archive" | grep -E 'state|last 
 Remove: `launchctl bootout "gui/$(id -u)/com.chief-of-staff.archive" && rm "$f"`.
 Errors go to `/tmp/chief-of-staff-archive.log`.
 
-**Keep the repo out of `~/Documents`, `~/Desktop` and `~/Downloads` on macOS.** Those folders are
+**Keep both the home and checkout out of `~/Documents`, `~/Desktop` and `~/Downloads` on macOS.** Those folders are
 privacy-protected, and a background job reading them fails with "Operation not permitted" unless
 Python is given Full Disk Access. `~/chief-of-staff` works without it.
 

@@ -8,8 +8,16 @@ import instance
 import paths
 from owner.clock import local_offset
 from owner.prompt import instructions
+from wiring import layout
 
 from .provider import Skill, skills_for
+
+
+def migration(home: Path, root: Path) -> Skill | None:
+    """Load the shipped guide before any private skill substitutions."""
+    if layout.detect(home) == "legacy":
+        return Skill(layout.MIGRATION, root / ".claude/skills" / layout.MIGRATION, "core")
+    return None
 
 
 def selected(home: Path, root: Path) -> list[Skill]:
@@ -19,6 +27,8 @@ def selected(home: Path, root: Path) -> list[Skill]:
         if not inst.parent or home.resolve() != (inst.parent / "initiatives" / inst.initiative).resolve():
             raise ValueError("initiative home does not match its parent")
         return skills_for("initiative-manager", inst.parent, initiative=inst.initiative, root=root)
+    if guide := migration(home, root):
+        return [guide]
     return skills_for("manager", home, root=root)
 
 
@@ -33,6 +43,8 @@ def describe(skill: Skill) -> str:
 def compose(home: Path, root: Path = paths.ROOT, *, profile: bool = True) -> str:
     """Render the startup skill, local procedures and records for one manager."""
     inst = instance.load(home)
+    if inst.kind == "manager" and (guide := migration(home, root)):
+        return f"{describe(guide)}\n{guide.text().strip()}"
     role = "initiative-manager" if inst.kind == "initiative" else "manager"
     startup = "initiative-manager" if inst.kind == "initiative" else "session-start"
     parts = []

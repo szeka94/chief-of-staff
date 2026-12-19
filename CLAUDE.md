@@ -1,8 +1,7 @@
 # chief-of-staff
 
-With no `.claude/settings.json` here, this is a clone of the framework: you are working on its
-code, not running a manager. Read `docs/CONTRIBUTING.md` first. Don't run `/install`, `bin/manager`
-or `core/tests/e2e.py` unless asked: they set up a manager, or drive real Claude sessions that cost
-money. Something misbehaved? `docs/DEBUGGING.md` (`cos logs`) before the code. With
-`.claude/settings.json`, this is an installed manager: follow your mission, and this file adds
-nothing.
+Work on framework code in this checkout. Read `docs/CONTRIBUTING.md` first. Do not run
+`/install`, `bin/manager` or `core/tests/e2e.py` unless asked. They can start paid sessions.
+Use `docs/DEBUGGING.md` for troubleshooting. Private manager files belong in a separate home.
+If this checkout already contains an installed manager, load `migrate-install` before normal
+startup and leave all records in place.
