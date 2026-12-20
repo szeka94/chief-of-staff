@@ -627,7 +627,8 @@ working only with `--force`.
 A fleet installation needs a trusted adapter for its registered launcher. The owner can delegate
 portfolio self-reload with `[reload] enabled = true` in the installation's `manager.toml`. Add
 `manager_may_reload_initiatives = true` to allow the portfolio manager to reload initiative
-managers too. Both settings default to off. Protect the adapter, configuration and access to Herdr
+managers too. Both settings default to off. With reload off, `cos restart` and the hub's `restart`
+restart a manager as before, Codex included. Protect the adapter, configuration and access to Herdr
 with your installation's normal authority controls.
 
 Use the portfolio's MCP `restart()` to queue a self-reload, then end the turn. Use

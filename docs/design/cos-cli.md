@@ -315,8 +315,10 @@ result and log are in the hub's `restart/` folder. Design: [manager-start.md](ma
 
 ### Managed launcher protocol
 
-Managed reload is selected for an installation with reload configuration, an installed adapter or
-a managed receipt for the target. An observed native Codex manager also requires the managed path.
+Managed reload is selected only when the owner set `[reload] enabled = true`, or when the request
+asks for it (`--new`, or a queued request resuming). Otherwise `cos restart` restarts as before,
+whatever the tab runs: an installed adapter, a leftover receipt or a Codex manager in the tab does
+not select it, so turning it off never blocks a restart.
 The owner configures the scopes described in the [guide](../GUIDE.md#managed-fleet-reload). The
 on-disk CLI runs the same coordinator as the MCP tool. A request from a registered Herdr session
 hands off to a detached process. The host command outside Herdr runs synchronously. A shared
