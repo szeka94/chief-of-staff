@@ -163,6 +163,11 @@ class _Tour:
         prepare_bridge(plan)
         frames = Frames()
         server = cast(_Server, import_module("hubtools.server").Server(self._hub(plan), out=frames))
+        if plan.spec.bridge == "pi":
+            # Herdr sees pi running, and cos-bridge.ts confirms its channel once it is up.
+            self.window.live[terminal.terminal]["agent"] = "pi"
+            server.handle({"jsonrpc": "2.0", "method": "claude/channel/ready", "id": 0,
+                           "params": {"session": plan.session}})
         screen = Screen(partial(self.window.write, terminal.terminal))
         grant = import_module("hubtools.relay").grant_reply
         deps = StandinEnv(
