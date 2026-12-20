@@ -51,16 +51,17 @@ class ManagerContext(Base):
             folder = self.shop / "skills" / operation / name
             folder.mkdir(parents=True)
             (folder / "SKILL.md").write_text(f"private-{operation}")
-        server = cos_mcp.Server(self.hub(self.shop, "t2"), out=io.StringIO())
-        prompt = server.instructions()
+        manager = self.hub(self.shop, "t2")
+        prompt = manager.call("context", {})
         for key in ("mission", "charter", "playbook", "state", "add", "extend", "replace"):
             self.assertIn(f"private-{key}", prompt)
-        worker = cos_mcp.Server(self.hub(self.shop, "t3", agent=True), out=io.StringIO())
-        self.assertNotIn("private-", worker.instructions())
+        worker = self.hub(self.shop, "t3", agent=True)
+        self.assertNotIn("private-", cos_mcp.Server(worker, out=io.StringIO()).instructions())
+        self.assertNotIn("context", [tool["name"] for tool in worker.tools()])
         self.assertNotIn("private-", context.compose(self.home))
         command = [sys.executable, str(ROOT / "core/bin/cos.py")]
         preview = subprocess.check_output([*command, "context", "shop", "--home", str(self.home)], text=True)
-        self.assertIn(preview.strip(), prompt)
+        self.assertIn(prompt.strip(), preview)
         effective = subprocess.check_output(
             [*command, "skills", "shop", "--effective", "--home", str(self.home)], text=True
         )
@@ -72,6 +73,40 @@ class ManagerContext(Base):
         self.assertIn(records, effective)
         self.assertEqual((folder / "signals/SKILL.md").read_text(), "private-replace")
         self.assertEqual((folder / "ship/SKILL.md").read_text(), "private-add")
+
+    def test_instructions_carry_a_card_that_fits_and_the_tool_the_rest(self) -> None:
+        """Claude Code cuts instructions at 4096 characters: the records go through `context`."""
+        (self.shop / "mission.md").write_text("# Shop mission\n" + "private-mission " * 2000)
+        (self.shop / "charter.md").write_text(
+            "# Shop\n\nStable facts.\n\n## What and why\n<!-- a note -->\n- **Shop** sells tea\n"
+            "  online.\n\n- Not this.\n\n## Goals\n- grow\n")
+        (self.shop / "playbook.md").write_text("# Operating procedures\nprivate-playbook\n")
+        (self.shop / "sources").mkdir(exist_ok=True)
+        (self.shop / "sources/PLAYBOOK.md").write_text("# Signal playbook\n")
+        (self.shop / "state.md").write_text("# Shop: state\n\n## Now\n" + "private-state\n" * 3000)
+        hub = self.hub(self.shop, "t2")
+        card = cos_mcp.Server(hub, out=io.StringIO()).instructions()
+        self.assertLessEqual(len(card), context.INSTRUCTIONS_LIMIT)
+        self.assertNotIn("private-", card)
+        self.assertIn("Initiative: shop. Shop sells tea online.", card)
+        self.assertIn(f'- Your playbook: `{self.shop / "playbook.md"}` ("# Operating procedures")', card)
+        self.assertIn("It is not your playbook.", card)
+        self.assertIn(f'`{self.shop / "state.md"}`', card)
+        self.assertIn("call the hub's `context` tool", card)
+        first = hub.call("context", {})
+        self.assertIn("# Your playbook (playbook.md): this home's own procedures\n# Operating procedures", first)
+        self.assertIn("The signal playbook, `sources/PLAYBOOK.md`, is a different file", first)
+        self.assertIn("call context with part 2", first)
+        whole, part = first.rsplit("\n\n(Part", 1)[0], 2
+        while True:
+            text = hub.call("context", {"part": part})
+            whole += "\n" + text.rsplit("\n\n(Part", 1)[0] if "(Part" in text else "\n" + text
+            if "(Part" not in text:
+                break
+            part += 1
+        self.assertEqual(whole.count("private-state"), 3000)
+        with self.assertRaises(cos_mcp.Refused):
+            hub.call("context", {"part": part + 1})
 
     def test_conflicting_operations_fail_before_publication(self) -> None:
         """A conflicting rule leaves the last successful assembly usable."""

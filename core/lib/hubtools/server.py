@@ -6,10 +6,11 @@ import json
 import os
 import sys
 import threading
+import time
 from collections.abc import Iterable
 from contextlib import suppress
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Optional
 
 import hub
 import reload_receipt
@@ -22,7 +23,7 @@ from owner.prompt import instructions as owner_instructions
 
 from .agents import Agents
 from .attention_tools import AttentionTools
-from . import callbacks_tool, feedback_tools, feedback_worker
+from . import callbacks_tool, context_tool, feedback_tools, feedback_worker
 from .base import CODE, HubBase, Refused
 from .bus_tools import PromptBusyError, bus_instructions, bus_listener, bus_settings
 from .initiatives import Initiatives
@@ -34,6 +35,7 @@ from .relay import PERMISSION_REQUEST, Relay
 
 PROTOCOL = "2025-06-18"  # answered when the client names none
 POLL = 1.0  # seconds between two passes over the spool
+STARTUP_LIMIT = 300.0  # seconds the startup turn may hold the first signal batch back
 
 
 class Hub(Messages, PiPermissions, AttentionTools, Relay, Initiatives, Agents, HubBase):
@@ -73,6 +75,8 @@ class Server:
             self.hub_signals = self.bus_signals = False
         if self.hub_signals:
             self.signal_delivery = threading.Lock()
+        self.startup_over = False
+        self.startup_since: float | None = None
 
     def _own_home(self) -> bool:
         home = self.hub.session_home
@@ -173,7 +177,8 @@ class Server:
                     and labels.get(hub.PI_READY_LABEL) == f"{h.pid}:{self.ready_session}"
                     and labels.get("cos.session") == self.ready_session == hub.read_session(h.spool.root, h.me))
 
-    def channel(self, content: str, meta: Dict[str, str]) -> None:
+    def channel(self, content: str, meta: dict[str, str]) -> None:
+        """Push one message into the session as a Claude Code channel notification."""
         if self.bridge_channel and not self._pi_wire_ready():
             raise PiChannelUnavailableError("waiting for Pi channel readiness")
         self.write({"jsonrpc": "2.0", "method": "notifications/claude/channel",
@@ -189,12 +194,16 @@ class Server:
         if self.migration:
             return f"{context.describe(self.migration)}\n{self.migration.text().strip()}"
         extra = ""
-        home = self.hub.inst.home
-        if self.hub.manages and not self.hub.opened_by and self._own_home() and (home / "mission.md").is_file():
-            extra = "\n\n" + context.compose(self.hub.inst.home, CODE, profile=False)
-        return feedback_tools.STARTUP + " " + self._hub_instructions() + owner_instructions(
+        if context_tool.own_context(self.hub):
+            # The whole context is far longer than the instructions Claude Code shows: a card points to it.
+            extra = "\n\n" + context.summary(self.hub.inst.home)
+        text = feedback_tools.STARTUP + " " + self._hub_instructions() + owner_instructions(
             self.hub.manager_home, self.hub.role, os.environ, root=Path("/"), offset=local_offset
         ) + extra
+        if len(text) > context.INSTRUCTIONS_LIMIT:
+            sys.stderr.write(f"cos-mcp: instructions are {len(text)} characters; Claude Code shows "
+                             f"the first {context.INSTRUCTIONS_LIMIT}\n")
+        return text
 
     def _hub_instructions(self) -> str:
         text = ("The cos hub. Other agents' messages arrive as <channel source=\"cos\" sender=\"<id>\" "
@@ -302,6 +311,39 @@ class Server:
                 except Exception as exc:  # never stops the delivery
                     print(f"cos-mcp: permission prompts: {exc}", file=sys.stderr)
 
+    def startup_turn_over(self) -> bool:
+        """Hold pushed signals until the session's first turn, its startup, has ended.
+
+        A batch pushed while Claude Code works joins that turn as a queued command; a wake should be
+        a turn of its own. The startup turn has begun once the session calls a hub tool (the startup
+        loads `feedback_guide` first), and it is over when Herdr shows the terminal at rest. A typed
+        session checks the prompt per batch instead, and pi's bridge queues for itself; without Herdr, or
+        after STARTUP_LIMIT, nothing waits.
+        """
+        if self.startup_over or self.typed_signals or self.bridge_channel or not self.hub.me:
+            return True
+        now = time.monotonic()
+        if self.startup_since is None:
+            self.startup_since = now
+        try:
+            status = self._terminal_status()
+        except HerdrError:
+            status = None
+        began = self.feedback_started.is_set()
+        if status is None or (began and status in AT_REST) or now - self.startup_since >= STARTUP_LIMIT:
+            self.startup_over = True
+        return self.startup_over
+
+    def _terminal_status(self) -> str | None:
+        """Herdr's status of this session's terminal; None when Herdr doesn't list it as live."""
+        h = self.hub
+        snap = h.herdr.snapshot()
+        if h.me not in snap.live:
+            return None
+        found = (term.get("status") for space in snap.spaces for tab in space.get("tabs", [])
+                 for term in snap.live_terminals(tab) if term.get("terminal") == h.me)
+        return next(found, None) or ""
+
     def _dispatch_messages(self) -> None:
         self.hub.dispatch.run_once()
         if self.hub.durable_messages and not self.hub.messages_waiting_to_push():
@@ -345,8 +387,11 @@ class Server:
         def log(line: str) -> None:
             print(line, file=sys.stderr)
 
-        def push(lines: List[str]) -> None:
+        def push(lines: list[str]) -> bool:
+            if not self.startup_turn_over():
+                return False  # the batch stays queued; the watch tries again a second later
             self.channel("\n".join(lines), {"sender": "signals", "kind": "signals"})
+            return True
 
         try:
             # Homes without core sources still run only their local sources.
@@ -368,7 +413,8 @@ class Server:
                 if stop.wait(POLL):
                     return
             if self.bus_signals:
-                self.hub.start_bus_connector(stop, self._bus_push if self.typed_signals else None)
+                self.hub.start_bus_connector(stop, self._bus_push if self.typed_signals else None,
+                                             ready=self.startup_turn_over)
             else:
                 self.watch_signals(stop)
 

@@ -9,6 +9,7 @@ from typing import Protocol, TypedDict, cast
 
 ORDER = (
     "send",
+    "context",
     "feedback_guide",
     "feedback",
     "feedback_history",

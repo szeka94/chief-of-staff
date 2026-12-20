@@ -109,6 +109,39 @@ class AgentReadTest(unittest.TestCase):
         self.assertEqual(self.hub.read_agent("worker", mode="raw", lines=5), self.window.screen.rstrip())
         self.assertEqual(self.window.reads, [("worker", 5)])
 
+    def test_claude_shows_hub_messages_as_their_own_turn_or_mid_turn(self):
+        def queued(prompt, kind="channel"):
+            return {"type": "attachment", "sessionId": SESSION, "cwd": CWD, "attachment": {
+                "type": "queued_command", "prompt": prompt, "commandMode": "prompt",
+                "origin": {"kind": kind, "server": "cos"}}}
+
+        channel = {"kind": "channel", "server": "cos"}
+        self.claude([
+            self.message("user", "Load the startup skill"),
+            self.message("assistant", [{"type": "tool_use", "id": "t1", "name": "Read", "input": {}}]),
+            queued('<channel source="cos" sender="signals" kind="signals">\nINFO [shop] test: marker-1\n</channel>'),
+            queued("typed by the owner", kind="human"),
+            self.message("assistant", [{"type": "text", "text": "Started; marker-1 seen."}]),
+            self.message("user", '<channel source="cos" sender="t7" kind="task">\nCheck the & shop\n</channel>',
+                         isMeta=True, origin=channel),
+            self.message("user", '<channel source="other" kind="x">\nnot the hub\n</channel>',
+                         isMeta=True, origin={"kind": "channel", "server": "other"}),
+            self.message("user", '<channel source="cos" sender="hub" kind="permission">\nprivate command\n'
+                         '</channel>', isMeta=True, origin=channel),
+            self.message("assistant", [{"type": "text", "text": "On it."}]),
+        ])
+        transcript = self.hub.read_agent("worker", mode="transcript")
+        self.assertEqual(transcript.split("\n\n", 1)[1],
+                         "User: Load the startup skill\nTool: Read\n"
+                         "Hub (mid-turn): signals · signals\n  INFO [shop] test: marker-1\n"
+                         "Assistant: Started; marker-1 seen.\n"
+                         "Hub: t7 · task\n  Check the & shop\n"
+                         "Hub: hub · permission (details withheld)\nAssistant: On it.")
+        # Each push of its own is a turn; the one that came in mid-turn is not.
+        self.assertEqual(self.hub.read_agent("worker", turns=1).split("\n\n", 1)[1],
+                         "Hub: hub · permission (details withheld)\nAssistant: On it.")
+        self.assertIn("Hub (mid-turn)", self.hub.read_agent("worker", turns=3))
+
     def test_pi_latest_recorded_branch_and_policy_denial(self):
         self.window.app, self.window.status = "pi", "working"
         identity = self.spool.root / "sessions/worker"
@@ -140,7 +173,8 @@ class AgentReadTest(unittest.TestCase):
         ])
         out = self.hub.read_agent("worker")
         self.assertEqual(out, "worker · Pi · working · session record\n\nUser: Check the shop\nTool: bash\n"
-                              f"Denied: bash — policy ({DENIAL})\nAssistant: Asked for permission.")
+                              f"Denied: bash — policy ({DENIAL})\nAssistant: Asked for permission.\n"
+                              "Hub: permission (details withheld)")
         self.assertNotIn("private command", self.hub.read_agent("worker", mode="transcript"))
         self.assertEqual(self.window.reads, [])
         identity.write_text(OTHER + "\n", encoding="utf-8")

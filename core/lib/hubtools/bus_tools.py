@@ -256,9 +256,13 @@ class BusTools:
         ]
 
     def start_bus_connector(
-        self: _Session, stop: Event, typed: Callable[[str, dict[str, str]], None] | None = None
+        self: _Session, stop: Event, typed: Callable[[str, dict[str, str]], None] | None = None,
+        ready: Callable[[], bool] | None = None,
     ) -> None:
-        """Run the session's connector in its own thread until the server stops it."""
+        """Run the session's connector in its own thread until the server stops it.
+
+        `ready` says whether the session may take a batch yet (not during its startup turn).
+        """
         connector = make_bus_connector(
             self, typed or self.notify, durable=self.durable_messages, typed=typed is not None
         )
@@ -267,7 +271,8 @@ class BusTools:
         try:
             while not stop.is_set():
                 try:
-                    connector.pass_once()
+                    if ready is None or ready():
+                        connector.pass_once()
                 except PromptBusyError:
                     pass  # The bookmark stays put until the prompt accepts the batch.
                 except Exception:  # Leave a failed delivery for the next pass.

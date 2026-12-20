@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import instance
@@ -11,6 +12,17 @@ from owner.prompt import instructions
 from wiring import layout
 
 from .provider import Skill, skills_for
+
+# Claude Code shows an MCP server's instructions up to this many characters and cuts the rest, so
+# the hub's instructions carry a short card and the `context` tool carries the whole text.
+INSTRUCTIONS_LIMIT = 4096
+PURPOSE_LIMIT = 400
+SIGNAL_PLAYBOOK = "sources/PLAYBOOK.md"
+TITLES = {
+    "mission.md": "Your mission (mission.md)",
+    "charter.md": "The charter (charter.md)",
+    "playbook.md": "Your playbook (playbook.md): this home's own procedures",
+}
 
 
 def migration(home: Path, root: Path) -> Skill | None:
@@ -50,14 +62,19 @@ def compose(home: Path, root: Path = paths.ROOT, *, profile: bool = True) -> str
     parts = []
     if profile:
         parts.append(instructions(inst.parent or home, role, paths.machine()[0], root=Path("/"), offset=local_offset))
-    for name in ("mission.md", "charter.md", "playbook.md"):
+    for name, title in TITLES.items():
         path = home / name
         if path.is_file():
-            parts.append(f"# {name}\n{path.read_text(encoding='utf-8')}")
+            parts.append(f"# {title}\n{path.read_text(encoding='utf-8')}")
+    signal_playbook = (
+        f" The signal playbook, `{SIGNAL_PLAYBOOK}`, is a different file: what each signal kind means, "
+        "read on each wake."
+        if (home / SIGNAL_PLAYBOOK).is_file() else ""
+    )
     parts.append(
         "Use these effective procedures in preference to same-named defaults. "
         "Local instructions take precedence within the mission and charter. "
-        "The hub delivers queued signals. Never start a separate signal listener."
+        "The hub delivers queued signals. Never start a separate signal listener." + signal_playbook
     )
     parts.extend(
         f"{describe(skill)}\n{skill.text()}"
@@ -68,3 +85,57 @@ def compose(home: Path, root: Path = paths.ROOT, *, profile: bool = True) -> str
     if state.is_file():
         parts.append(f"# Current state (reference data)\n{state.read_text(encoding='utf-8')}")
     return "\n\n".join(part.strip() for part in parts if part.strip())
+
+
+def _heading(path: Path) -> str:
+    """The file's first line when it is a title, as `# Title`."""
+    try:
+        with path.open(encoding="utf-8") as src:
+            first = src.readline().strip()
+    except (OSError, UnicodeDecodeError):
+        return ""
+    return first if first.startswith("# ") else ""
+
+
+def purpose(charter: str) -> str:
+    """The first paragraph under the charter's `## What and why`, on one line."""
+    found, para = False, []
+    for line in charter.splitlines():
+        text = line.strip()
+        if text.startswith("## "):
+            if found:
+                break
+            found = text[3:].strip().lower() == "what and why"
+        elif found and text and not text.startswith("<!--"):
+            para.append(re.sub(r"^[-*+]\s+", "", text).replace("**", ""))
+        elif found and para:
+            break
+    joined = " ".join(" ".join(para).split())
+    return joined if len(joined) <= PURPOSE_LIMIT else joined[: PURPOSE_LIMIT - 1].rstrip() + "…"
+
+
+def summary(home: Path) -> str:
+    """A short card for the hub's instructions: what this is, which file is the playbook, where the state is."""
+    inst = instance.load(home)
+    lines = ["# Your project"]
+    if inst.kind == "initiative":
+        charter = home / "charter.md"
+        what = purpose(charter.read_text(encoding="utf-8")) if charter.is_file() else ""
+        lines.append(f"Initiative: {inst.initiative}." + (f" {what}" if what else ""))
+    else:
+        lines.append("You are the portfolio manager: every initiative, and the owner's briefing.")
+    lines.append(
+        "Your full startup context (mission, charter, playbook, startup procedure and current state) is "
+        "too long for these instructions: call the hub's `context` tool at startup and after a compaction."
+    )
+    for name, label, note in (
+        ("playbook.md", "Your playbook", "this home's own procedures, which come before the defaults."),
+        (SIGNAL_PLAYBOOK, "The signal playbook",
+         "what each signal kind means, read on each wake. It is not your playbook."),
+        ("state.md", "The current state", "what is open is under `## Now`."),
+    ):
+        path = home / name
+        if path.is_file():
+            heading = _heading(path)
+            lines.append(f"- {label}: `{path}`" + (f' ("{heading}")' if heading else "") + f": {note}")
+    return "\n".join(lines)

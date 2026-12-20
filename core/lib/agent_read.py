@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 import os
 import re
@@ -24,11 +25,36 @@ CLAUDE_DENIAL = re.compile(r"^(?:The user (?:has declined|rejected|denied)|Permi
 INTERNAL = re.compile(r"<(system-reminder|local-command-caveat|local-command-stdout|local-command-stderr|"
                       r"command-name|command-message|command-args|channel)\b[^>]*>.*?(?:</\1>|\Z)", re.S)
 CHANNEL = re.compile(r"<channel\b[^>]*>.*?(?:</channel>|\Z)", re.S)
+HUB_CHANNEL = re.compile(r"<channel\b([^>]*)>\n?(.*?)\n?(?:</channel>|\Z)", re.DOTALL)
+ATTRIBUTE = re.compile(r'([A-Za-z_][\w.-]*)="([^"]*)"')
+TYPED_HEAD = re.compile(r"(?P<kind>\S+) from (?P<sender>\S+)")
+WITHHELD = ("permission",)  # a permission request quotes the command it asks about
 PERMISSION = re.compile(r"^(?:Do you want to (?:allow|proceed|run|make this edit)\b|(?:Tool use|Permission) request\b)", re.I)
 
 
 def clean_text(text: str) -> str:
     return CONTROL.sub("", ANSI.sub("", text.replace("\r\n", "\n")))
+
+
+def hub_message(text: str) -> str | None:
+    """`sender · kind` and the body of a hub message, pushed or typed in; None for anything else."""
+    text = clean_text(text).lstrip()
+    if text.startswith("[cos hub]"):
+        body = text[len("[cos hub]"):].lstrip()
+        head = TYPED_HEAD.match(body)
+        sender, kind = (head["sender"], head["kind"]) if head else ("", "")
+    else:
+        match = HUB_CHANNEL.match(text)
+        if match is None:
+            return None
+        attrs = {key: html.unescape(value) for key, value in ATTRIBUTE.findall(match[1])}
+        if attrs.get("source", "cos") != "cos":
+            return None
+        sender, kind, body = attrs.get("sender", ""), attrs.get("kind", ""), match[2]
+    label = " · ".join(part for part in (sender, kind) if part) or "message"
+    if kind in WITHHELD:
+        return f"{label} (details withheld)"
+    return f"{label}\n{body.strip()}"
 
 
 def record_path(home: Path, app: str, cwd: str, session: str) -> Optional[Path]:
@@ -81,7 +107,8 @@ def records(path: Path) -> Iterator[dict]:
             yield row
 
 
-def pi_messages(rows: Iterator[dict], cwd: str, session: str) -> Iterator[dict]:
+def pi_messages(rows: Iterator[dict], cwd: str, session: str, *, hub: bool = False) -> Iterator[dict]:
+    """The branch of the last saved entry; with hub, the hub messages shown on it too."""
     head = next(rows, {})
     if head.get("type") != "session" or head.get("id") != session or not same_folder(head.get("cwd"), cwd):
         raise ValueError("not this pi session")
@@ -99,6 +126,9 @@ def pi_messages(rows: Iterator[dict], cwd: str, session: str) -> Iterator[dict]:
         row = entries[leaf]
         if row.get("type") == "message" and isinstance(row.get("message"), dict):
             messages.append(row["message"])
+        elif hub and row.get("type") == "custom_message" and row.get("customType") == "cos-channel" \
+                and row.get("display"):
+            messages.append({"role": "user", "content": row.get("content"), "hub": True})
         leaf = row["parentId"]
     yield from reversed(messages)
 
@@ -108,17 +138,42 @@ def same_folder(a: object, b: object) -> bool:
     return a == b or (isinstance(a, str) and isinstance(b, str) and os.path.realpath(a) == os.path.realpath(b))
 
 
-def claude_messages(rows: Iterator[dict], cwd: str, session: str) -> Iterator[dict]:
-    """Require an exact cwd on the main conversation, not on every row: it can change."""
+def from_channel(origin: object) -> bool:
+    """Claude Code's mark on what a channel (the hub's push) brought in."""
+    return isinstance(origin, dict) and origin.get("kind") == "channel"
+
+
+def hub_push(row: dict, session: str) -> dict | None:
+    """A hub push: a meta user row of its own turn, or a queued command when it came in mid-turn."""
+    queued, message = row.get("attachment"), row.get("message")
+    if (isinstance(queued, dict) and queued.get("type") == "queued_command"
+            and from_channel(queued.get("origin")) and row.get("sessionId") in (None, session)):
+        return {"role": "user", "content": queued.get("prompt"), "hub": "queued"}
+    if row.get("type") == "user" and from_channel(row.get("origin")) and isinstance(message, dict):
+        return {**message, "role": "user", "hub": True}
+    return None
+
+
+def claude_messages(rows: Iterator[dict], cwd: str, session: str, *, hub: bool = False) -> Iterator[dict]:
+    """Require an exact cwd on the main conversation, not on every row: it can change.
+
+    With hub, a hub push is kept too, marked `hub`: a meta row of its own turn, or a queued command
+    when it came in mid-turn.
+    """
     bound = False
     for row in rows:
         role = row.get("type")
-        if role not in ("user", "assistant") or row.get("isSidechain"):
+        if row.get("isSidechain") or role not in ("user", "assistant", "attachment"):
             continue
-        if row.get("sessionId") != session:
+        if role != "attachment" and row.get("sessionId") != session:
             raise ValueError("not this Claude Code session")
+        if role == "attachment" or row.get("isMeta"):
+            pushed = hub_push(row, session) if hub else None
+            if pushed is not None:
+                yield pushed
+            continue
         message = row.get("message")
-        if not row.get("isMeta") and not row.get("isCompactSummary") and isinstance(message, dict):
+        if not row.get("isCompactSummary") and isinstance(message, dict):
             bound = bound or same_folder(row.get("cwd"), cwd)
             yield {**message, "role": role}
     if not bound:
@@ -147,6 +202,20 @@ def denial(content: object) -> str:
     return ""
 
 
+def hub_marked(messages: Iterator[dict]) -> Iterator[dict]:
+    """Each hub message as the text render shows, labelled `Hub` (`Hub (mid-turn)` when queued)."""
+    for message in messages:
+        texts = [clean_text(text).lstrip() for text in text_blocks(message.get("content"))
+                 ] if message.get("role") == "user" else []
+        if message.get("hub") or any(text.startswith("[cos hub]") or re.match(r"<channel\b", text)
+                                     for text in texts):
+            shown = [{"type": "text", "text": text} for text in map(hub_message, texts) if text is not None]
+            label = "Hub (mid-turn)" if message.get("hub") == "queued" else "Hub"
+            yield {"role": "user", "label": label, "content": shown, "hub": message.get("hub") or True}
+        else:
+            yield message
+
+
 def render(messages: Iterator[dict], turns: Optional[int], lines: int) -> Optional[str]:
     out = deque(maxlen=lines)
     seen = False
@@ -162,13 +231,12 @@ def render(messages: Iterator[dict], turns: Optional[int], lines: int) -> Option
             out.extend((turn, label, line[:1000], True) for line in shown[1:])
             seen = True
 
-    for message in messages:
+    for message in hub_marked(messages):
         role, content = message.get("role"), message.get("content")
         if role == "user":
             texts = [clean_text(text).lstrip() for text in text_blocks(content)]
-            if any(text.startswith("[cos hub]") or re.match(r"<channel\b", text) for text in texts):
-                continue                        # hub messages may include private request details
-            if any(INTERNAL.sub("", text).strip() for text in texts):
+            # A hub push that came in mid-turn joins the turn it came into.
+            if message.get("hub") != "queued" and any(INTERNAL.sub("", text).strip() for text in texts):
                 turn += 1
         if role in ("user", "assistant"):
             # Walk blocks in order, so tools appear where the assistant called them.
@@ -178,7 +246,7 @@ def render(messages: Iterator[dict], turns: Optional[int], lines: int) -> Option
                     continue
                 kind, name, call = block.get("type"), block.get("name"), block.get("id")
                 if kind == "text" and isinstance(block.get("text"), str):
-                    add("User" if role == "user" else "Assistant", block["text"])
+                    add(message.get("label") or ("User" if role == "user" else "Assistant"), block["text"])
                 elif role == "assistant" and kind in ("toolCall", "tool_use"):
                     name = name if isinstance(name, str) and TOOL_NAME.fullmatch(name) else "tool"
                     if isinstance(call, str):
@@ -209,8 +277,10 @@ def transcript(home: Path, app: str, cwd: str, session: str, turns: Optional[int
         if path is None:
             return None
         rows = records(path)
-        decoder = {"pi": pi_messages, "codex": codex_record.messages, "claude-code": claude_messages}
-        with_rows = decoder[app](rows, cwd, session)
+        if app == "codex":
+            with_rows = codex_record.messages(rows, cwd, session)
+        else:
+            with_rows = (pi_messages if app == "pi" else claude_messages)(rows, cwd, session, hub=True)
         try:
             return render(with_rows, turns, lines)
         finally:

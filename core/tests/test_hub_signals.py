@@ -52,8 +52,11 @@ class HubSignals(Base):
         self.addCleanup(cm.__exit__, None, None, None)
         return result
 
-    def server(self, **kw):
-        return cos_mcp.Server(self.hub(self.home, "t1", **kw), out=self.out)
+    def server(self, started=True, **kw):
+        """A server whose startup turn is over, unless `started` is False."""
+        srv = cos_mcp.Server(self.hub(self.home, "t1", **kw), out=self.out)
+        srv.startup_over = started
+        return srv
 
     def source(self, name, body, home=None):
         folder = (home or self.home) / "sources"
@@ -109,6 +112,59 @@ class HubSignals(Base):
         with watch.watch_lock(self.state) as held:
             self.assertTrue(held)
         self.assertEqual(self.err.getvalue(), "")
+
+    def test_the_first_batch_waits_for_the_startup_turn_to_end(self):
+        """A batch pushed mid-turn joins it as a queued command: a wake is a turn of its own."""
+        self.source("once", """\
+            from watch import Signal, Source, INFO
+
+            class Once(Source):
+                name = 'once'
+                def poll(self, memory):
+                    if memory.get('sent'):
+                        return []
+                    memory['sent'] = True
+                    return [Signal('test', 'marker-1', level=INFO, within=0)]
+            """)
+        srv = self.server(started=False)
+        pushed = []
+        srv.channel = lambda content, meta: pushed.append(content)
+        seen = []
+
+        def step():
+            # 1: idle before the launch prompt; 2-3: the startup turn works; 4: it ends.
+            n = len(stop.delays)
+            seen.append(list(pushed))
+            if n == 1:
+                srv.feedback_started.set()  # its first hub tool call
+                self.herdr.statuses["t1"] = "working"
+            elif n == 3:
+                self.herdr.statuses["t1"] = "done"
+
+        stop = Stop(self.t, 5, after_wait=step)
+        srv.watch_signals(stop)
+        self.assertEqual(seen[:3], [[], [], []])
+        self.assertEqual(pushed, ["INFO test: marker-1"])
+        self.assertEqual(self.pending(), [])
+        self.herdr.statuses["t1"] = "working"
+        self.assertTrue(srv.startup_turn_over())  # later batches go in as before
+
+    def test_the_startup_hold_gives_way_without_herdr_or_after_its_limit(self):
+        srv = self.server(started=False)
+        self.herdr.statuses["t1"] = "working"
+        srv.feedback_started.set()
+        self.assertFalse(srv.startup_turn_over())
+        server_module = sys.modules[cos_mcp.Server.__module__]
+        with mock.patch.object(server_module.time, "monotonic", return_value=srv.startup_since + 301):
+            self.assertTrue(srv.startup_turn_over())
+        srv = self.server(started=False)
+        with mock.patch.object(self.herdr, "snapshot", side_effect=server_module.HerdrError("down")), \
+                mock.patch.object(server_module.time, "monotonic", return_value=0.0):
+            self.assertTrue(srv.startup_turn_over())
+        srv = self.server(started=False)
+        self.herdr.statuses["t1"] = "idle"  # at rest, but its startup prompt has not come yet
+        self.assertFalse(srv.startup_turn_over())
+        self.assertTrue(self.server(started=False, channel=False).startup_turn_over())  # typed: per batch
 
     def test_push_that_fails_leaves_the_batch_for_a_briefing(self):
         srv = self.server()
@@ -226,6 +282,7 @@ class HubSignals(Base):
             """, self.shop)
         with mock.patch.dict(os.environ, {"MANAGER_HOME": str(self.shop)}):
             srv = cos_mcp.Server(self.hub(self.shop, "t2"), out=self.out)
+            srv.startup_over = True
         srv.watch_signals(Stop(self.t, 2))
         messages = [json.loads(line) for line in self.out.getvalue().splitlines()]
         self.assertEqual([msg["params"]["content"] for msg in messages], ["URGENT [shop] note: shop"] * 2)
@@ -264,6 +321,7 @@ class HubSignals(Base):
         with stdout.open("w") as out, stderr.open("w") as err, \
                 mock.patch.object(cos_mcp.Hub, "session", return_value=self.hub(self.home, "t1")), \
                 mock.patch.object(cos_mcp.signal, "signal"), mock.patch.object(cos_mcp.Server, "channel", push), \
+                mock.patch.object(cos_mcp.Server, "startup_turn_over", return_value=True), \
                 mock.patch.object(sys, "stdin", requests()), \
                 contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             self.assertEqual(cos_mcp.main(["--home", str(self.home), "--channel"]), 0)
