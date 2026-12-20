@@ -103,7 +103,6 @@ class HubBase:
         self.session_home = env.get("MANAGER_HOME")
         self.claude_session = env.get("CLAUDE_CODE_SESSION_ID")
         self.bridge_session = self.claude_session is None and env.get("COS_HARNESS") == "pi"
-        self.review_tool_enabled = self.bridge_session
         self.finished_reviews: set = set()       # immutable request ids that no longer need a timer
         self.registered_session: Optional[str] = None
         self.session_lock = threading.Lock()  # a last refresh must not race unregistering

@@ -144,7 +144,7 @@ class _Tour:
         h.resume_user_home = self.directory / "os-home"
         h.cos = partial(_run_cos, h, self.root)
         h.dispatch.me = address
-        h.bridge_session = h.review_tool_enabled = plan.spec.bridge == "pi"
+        h.bridge_session = plan.spec.bridge == "pi"
         h.claude_session = None if h.bridge_session else plan.session
         h.register()
         return cast(_Hub, h)
