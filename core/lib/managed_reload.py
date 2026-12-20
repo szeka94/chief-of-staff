@@ -14,10 +14,9 @@ import flat_toml
 import hub
 import initiative
 import paths
-from herdr import AT_REST, BLOCKED, Herdr, HerdrError, clean_env
+from herdr import AT_REST, BLOCKED, HerdrError, clean_env
 from reload_receipt import Json, ReloadError, fleet_lock, read, receipt_path, save, status
 from reload_target import (
-    ADAPTER,
     Runtime,
     Target,
     await_ready,
@@ -46,24 +45,9 @@ def _config(home: Path) -> dict[str, flat_toml.Value] | None:
     return settings
 
 
-def applies(ui: Herdr, home: Path, name: str, space_name: str, tab_name: str) -> bool:
-    """Keep legacy launchers usable in installations without a fleet reload configuration."""
-    if _config(home) is not None or (home / ADAPTER).exists() or receipt_path(home, name).exists():
-        return True
-    snap = ui.snapshot()
-    if any(
-        snap.live[t["terminal"]].get("agent") == "codex" or t.get("app") == "codex"
-        for s in snap.spaces
-        if space_name in (s.get("name"), s.get("id"))
-        for tab in s.get("tabs", [])
-        if tab.get("name") == tab_name
-        for t in snap.live_terminals(tab)
-    ):
-        return True
-    return any(
-        snap.live.get(tid, {}).get("agent") == "codex" and role_matches(labels, name)
-        for tid, labels in ui.labeled().items()
-    )
+def enabled(home: Path) -> bool:
+    """Whether the owner turned managed reload on. Off, absent or a leftover receipt leaves the legacy restart."""
+    return (_config(home) or {}).get("enabled") is True
 
 
 def _policy(run: Runtime, name: str, caller: str, target: str) -> int:
@@ -326,7 +310,7 @@ def dispatch(
     requested = options.resume or options.fresh
     try:
         slot = _target(run, key) if all(word == initiative.MANAGER for word in words) else None
-        if slot and (requested or applies(run.herdr, run.home, key, slot.space, slot.tab)):
+        if slot and (requested or enabled(run.home)):
             return _reload(run, key, slot, options, env)
         if not requested:
             return None

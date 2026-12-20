@@ -14,6 +14,7 @@ from test_cos import FakeHerdr, cos
 
 hub = cos.hub
 import reload_receipt
+import reload_target
 
 
 class Window(FakeHerdr):
@@ -84,7 +85,7 @@ class ManagedReload(TestCase):
         temporary = TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         home = Path(temporary.name) / "portfolio"
-        adapter = home / cos.managed_reload.ADAPTER
+        adapter = home / reload_target.ADAPTER
         adapter.parent.mkdir(parents=True)
         adapter.touch()
         (home / "manager.toml").write_text("[reload]\nenabled = true\n", encoding="utf-8")
@@ -102,7 +103,7 @@ class ManagedReload(TestCase):
 
     def test_preflight_leaves_the_exact_old_tab(self):
         """Refuse each uncertain or prohibited target before any Herdr mutation."""
-        for obstacle in ("blocked", "timeout", "replacement", "lock", "disabled", "force", "invalid-plan"):
+        for obstacle in ("blocked", "timeout", "replacement", "lock", "force", "invalid-plan"):
             with self.subTest(obstacle=obstacle):
                 self.prepare()
                 self.check_preflight(obstacle)
@@ -114,7 +115,7 @@ class ManagedReload(TestCase):
         def adapter(command, **kwargs):
             data = json.loads(kwargs["input"])
             calls.append(data)
-            assert Path(command[1]) == cli.home / cos.managed_reload.ADAPTER
+            assert Path(command[1]) == cli.home / reload_target.ADAPTER
             if data.get("action") == "verify":
                 assert data["terminal"] == "t2"
                 assert data["verification"] == "resume-proof"
@@ -154,8 +155,6 @@ class ManagedReload(TestCase):
             window.statuses["t1"] = "blocked"
         if obstacle == "timeout":
             window.working.add(hub.MANAGER_TAB)
-        if obstacle == "disabled":
-            (cli.home / "manager.toml").write_text("[reload]\nenabled = false\n", encoding="utf-8")
 
         def adapter(*_args, **_kwargs):
             if obstacle == "replacement":
@@ -208,3 +207,39 @@ class ManagedReload(TestCase):
         )
         assert reload_receipt.status(cli.home, "")["state"] == "refused"
         assert not window.calls
+
+    def test_off_or_absent_config_leaves_the_legacy_restart(self):
+        # The window reports Codex and the adapter is installed: neither turns managed reload on.
+        cli = self.cli
+        config = cli.home / "manager.toml"
+        for text in ("[reload]\nenabled = false\nmanager_may_reload_initiatives = true\n", None):
+            with self.subTest(config=text):
+                if text is None:
+                    config.unlink()
+                else:
+                    config.write_text(text, encoding="utf-8")
+                assert not cos.managed_reload.enabled(cli.home)
+                assert cos.managed_reload.dispatch(cli, None, [], cos.managed_reload.Options(), os.environ) is None
+                assert (
+                    cos.managed_reload.dispatch(cli, None, [], cos.managed_reload.Options(force=True), os.environ)
+                    is None
+                )
+        assert not self.window.calls
+
+    def test_a_leftover_receipt_leaves_the_legacy_restart(self):
+        cli = self.cli
+        (cli.home / "manager.toml").unlink()
+        path = reload_receipt.receipt_path(cli.home, "")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"state": "refused", "reason": "managed reload is off"}), encoding="utf-8")
+        assert cos.managed_reload.dispatch(cli, None, [], cos.managed_reload.Options(), os.environ) is None
+        assert not self.window.calls
+
+    def test_an_explicit_request_still_takes_the_managed_path(self):
+        cli = self.cli
+        (cli.home / "manager.toml").write_text("[reload]\nenabled = false\n", encoding="utf-8")
+        options = cos.managed_reload.Options(fresh=True)
+        assert cos.managed_reload.dispatch(cli, None, [], options, os.environ) == 1
+        assert "managed reload is off" in cli.out.getvalue()
+        assert not self.window.calls
+
