@@ -480,6 +480,31 @@ class Agents(Base):
         self.assertEqual(self.herdr.tab_argv("shop", "im")[-1], "--resume=s-2")
         self.assertEqual(self.herdr.tabs("shop")[0], "im")
 
+    def test_a_manager_outside_herdr_restarts_a_codex_initiative_manager_as_before(self) -> None:
+        # No [reload] in manager.toml: the plain restart, whatever runs in the tab.
+        self.herdr.labels["t2"]["cos.session"] = "s-2"
+        snapshot = self.herdr.snapshot
+
+        def codex_im():
+            snap = snapshot()
+            if "t2" in snap.live:
+                snap.live["t2"]["agent"] = "codex"
+            return snap
+
+        manager = self.hub(self.home, "t1")
+        manager.me = ""
+        with mock.patch.object(self.herdr, "snapshot", side_effect=codex_im):
+            self.assertIn("resuming conversation s-2", manager.restart("shop"))
+
+    def test_a_managed_reload_needs_the_requesting_terminal(self) -> None:
+        (self.home / "manager.toml").write_text("[reload]\nenabled = true\n", encoding="utf-8")
+        manager = self.hub(self.home, "t1")
+        manager.me = ""
+        for new in (False, True):
+            with self.subTest(new=new), self.assertRaisesRegex(cos_mcp.Refused, "Herdr terminal"):
+                manager.restart("shop", new=new)
+        self.assertEqual(self.herdr.calls, [])
+
     def test_an_initiative_manager_restarts_only_itself(self) -> None:
         with self.assertRaisesRegex(cos_mcp.Refused, "its own initiative only"):
             self.hub(self.shop, "t2").restart("blog")
