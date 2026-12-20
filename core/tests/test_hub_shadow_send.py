@@ -30,7 +30,7 @@ class ShadowSendTests(Base):
         reply = manager.send(" shop ", " Details. ", " TASK ", "Ship   it")
         record = next((self.shop / "inbox").glob("*.md"))
         self.assertEqual(
-            reply, f"queued for t2 (initiative manager of shop, shop / im). Filed: {record}"
+            reply, f"queued for t2 (initiative manager of shop, shop / im). Recipient receipt unconfirmed. Filed: {record}"
         )
         self.assertEqual(im.dispatch.run_once(), 1)
         (entry,) = self.log.read()
@@ -45,7 +45,7 @@ class ShadowSendTests(Base):
         self.bus.rmdir()
         manager = self.hub(self.home, "t1")
         with patch.object(Log, "append") as append:
-            self.assertEqual(manager.send("t3", "First."), "typed into t3 (ticket agent of shop, shop / review)")
+            self.assertEqual(manager.send("t3", "First."), "typed into t3 (ticket agent of shop, shop / review). Recipient receipt unconfirmed.")
         append.assert_not_called()
         self.assertFalse(self.bus.exists())
 
@@ -67,7 +67,7 @@ class ShadowSendTests(Base):
     def test_worker_to_manager_logs_only_the_copy_that_was_sent(self):
         self.herdr.labels["t3"] = {"cos": "1", "cos.role": "agent", "cos.session": "s-3"}
         worker = self.hub(self.shop, "t3", agent=True)
-        sent = "queued for t1 (manager, 👑 manager / manager)"
+        sent = "queued for t1 (manager, 👑 manager / manager). Recipient receipt unconfirmed."
         self.assertEqual(worker.send("manager", "Question?"), sent)
         self.herdr.dead.add(self.tab_id("im"))
         self.assertEqual(
@@ -82,11 +82,11 @@ class ShadowSendTests(Base):
         manager = self.hub(self.home, "t1")
         target = "t3 (ticket agent of shop, shop / review)"
         with redirect_stderr(io.StringIO()) as err, patch.object(Log, "append", side_effect=OSError):
-            self.assertEqual(manager.send("t3", "First."), f"typed into {target}")
+            self.assertEqual(manager.send("t3", "First."), f"typed into {target}. Recipient receipt unconfirmed.")
             self.herdr.blocked.add("t3")
             self.assertEqual(
                 manager.send("t3", "Next."),
-                f"queued for {target}",
+                f"queued for {target}. Recipient receipt unconfirmed.",
             )
         self.assertEqual(err.getvalue().count("could not append to the bus message log"), 2)
         self.assertEqual(len(self.herdr.sent), 1)
