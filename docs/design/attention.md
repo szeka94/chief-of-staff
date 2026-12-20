@@ -657,9 +657,9 @@ While it is there:
   its initiative's; an unregistered one counts as that space's until it is back;
 - `cos` counts a part below an item as running, by the same home labels: `cos status` says
   "running (below an Attention item in <space> / <tab>)" and `cos run` doesn't start a second one.
-  `cos stop` and `cos restart` send it home first (`back`), then close or reopen its tab as usual;
+  `cos stop` and legacy `cos restart` send it home first (`back`), then close or reopen its tab as usual;
   a working agent is left below without `--force` (restart: or `--when-idle`), and one that doesn't
-  get home is left where it is, with nothing done.
+  get home is left where it is. Managed fleet reload requires the manager in its registered home tab. End the discussion before requesting the reload.
 
 ## Starting a stopped initiative manager
 

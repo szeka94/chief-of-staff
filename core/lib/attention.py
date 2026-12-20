@@ -40,6 +40,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import typing
 import uuid
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -50,7 +51,11 @@ import initiative as ini_lib
 import instance
 import manager_chip
 import sidebar
+from herdr import Herdr, HerdrError
 from shell_split import SEPARATOR
+
+if typing.TYPE_CHECKING:
+    from hub import Spool
 
 KINDS = ("review", "approve", "merge", "error", "question", "decision")
 KEY = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
@@ -865,8 +870,8 @@ def respond(home: Path, queue: Path, id: str, payload: dict, drop: bool, via: st
     item, body = load(queue, id)
     if item.get("relay") or item.get("waiting"):
         return answer_relay(queue, item, body, payload, drop, via, spool, panel_token, now)
-    if item.get("policy_request") and (out := answer_policy(
-            home, queue, id, payload, drop, via, spool, panel_token, now, panel_token_path)):
+    if item.get("policy_request") and (out := answer_policy(home, id, herdr, spool,
+            submitted=_PolicyAnswer(queue, payload, drop, via, panel_token, now, panel_token_path))):
         return out
     item.update({"grant_result": grant_result} if grant_result else {})
     answer, status = check_answer(item, payload, drop), (DROPPED if drop else ANSWERED)
@@ -1192,15 +1197,26 @@ def raise_policy(queue: Path, request: dict, denial: dict, action: str, effect: 
     return id
 
 
-def answer_policy(home, queue, id, payload, drop, via, spool, token, now, panel_token_path) -> str:
-    import hub
+class _PolicyAnswer(typing.NamedTuple):
+    queue: Path
+    payload: dict
+    drop: bool
+    via: str
+    token: str
+    now: datetime.datetime | None
+    token_path: Path | None
+
+
+def answer_policy(home: Path, item_id_value: str, herdr: Herdr, spool: Spool, *, submitted: _PolicyAnswer) -> str:
+    """Answer only the recorded Pi call while its requesting session is current."""
     import policy
 
+    queue, payload, drop, via, token, now, panel_token_path = submitted
     if not drop and (via != "panel" or not panel_ok(token, panel_token_path)):   # a drop grants nothing
-        raise ValueError(f"{id}: only the owner's click in the Attention panel answers a pi permission request")
+        raise ValueError(f"{item_id_value}: only the owner's click in the Attention panel answers this request")
     now = now or datetime.datetime.now().astimezone()
     with policy.request_lock(spool.root):
-        item, body = load(queue, id)
+        item, body = load(queue, item_id_value)
         ref = item["policy_request"]
         request = policy.record(spool.root, "requests", ref["id"])
         if not request or request["state"] != "pending" or request["reviewer_role"] != OWNER:
@@ -1210,8 +1226,16 @@ def answer_policy(home, queue, id, payload, drop, via, spool, token, now, panel_
         denial = policy.record(spool.root, "denials", request["denial"])
         if (not denial or denial["home"] != str(home.resolve()) or item["initiative"] != denial["initiative"] or
                 policy.request_identity(denial) != request["identity"] or request["identity"][-1] != ref["call"] or
-                id != item_id(denial["initiative"], POLICY_PREFIX + request["id"])):
+                item_id_value != item_id(denial["initiative"], POLICY_PREFIX + request["id"])):
             raise ValueError("this item does not match the blocked call")
+        try:
+            ended = (not policy.same_request_session(spool.root, denial) or
+                     denial["agent"] not in herdr.snapshot().live)
+        except HerdrError as exc:
+            raise ValueError(f"Could not check the requesting Pi session: {exc}") from None
+        if ended:
+            policy.retire_request(home, spool.root, request, denial, now)
+            return f"{request['id']} expired: {policy.SESSION_ENDED}"
         answer = check_answer(item, payload, drop)
         allowed = not drop and answer["choice"] == "Allow once"
         if allowed:
@@ -1226,7 +1250,7 @@ def answer_policy(home, queue, id, payload, drop, via, spool, token, now, panel_
         request.update(state="grant" if allowed else "deny", decided_by=OWNER, decided=now.timestamp(),
                        note=answer["note"], scope="once")
         policy.save_record(spool.root, "requests", request)
-        spool.put(who, hub.message(hub.Agent("hub", "hub"), who, text, "permission", request["id"]))
+        policy.reply_to_request(spool, denial, request["id"], text)
     return f"{closed}: {text}"
 
 

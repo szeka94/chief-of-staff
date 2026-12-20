@@ -18,6 +18,10 @@ back office.
 It is not a framework for building agents. It's a manager for the agents you already run.
 
 ## How it works
+
+The [architecture overview](docs/ARCHITECTURE.md) traces a delegated task through the hub,
+compares Claude Code, Codex and Pi, and lists remaining technical debt.
+
 ```
                 you
                  │  one conversation, one morning briefing, one Attention list

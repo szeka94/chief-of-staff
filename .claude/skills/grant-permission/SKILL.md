@@ -25,8 +25,10 @@ was asked for three times, make it a standing rule or delegate the narrow rule t
 manager. Leave denials that nobody asked about alone. Don't turn an owner-only decision into a
 standing rule. The source expires old grants and logs what it removed.
 
-- If `decide_permission` fails or isn't listed, answer from your shell:
-  `python3 core/bin/policy.py decide <request> --verdict grant --scope task` (a `--note` for done and deny).
+- COS assigns a review only after a live hub advertises `decide_permission`. If a reviewer becomes
+  unavailable, COS can move the request to another eligible reviewer or to the exact policy item in
+  the owner's Attention list. The authorized `policy.py decide` CLI still checks that the caller is
+  the assigned reviewer.
 - A rule you add closes the waiting requests it covers, also on the owner's list, and tells the agents.
 - Standing rule: `python3 core/bin/policy.py grant shop --role agent --allow 'Bash(pnpm test *)' --why 'Routine checks'`.
 - Delegate: `python3 core/bin/policy.py grant shop --role initiative-manager --im-may-grant --allow 'Bash(pnpm test *)' --why 'Routine checks'`.

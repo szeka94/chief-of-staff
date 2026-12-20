@@ -600,7 +600,8 @@ cos run shop agent             # one part (and what it needs)
 cos run shop full              # a profile: a named list of parts
 cos stop shop apps             # the same words in reverse
 cos restart shop manager       # shop's initiative manager, back on the same conversation
-cos restart --manager          # the manager's own tab (only after you say yes)
+cos restart --manager          # the manager's own tab (with owner authorization)
+cos restart --manager --status # the managed reload receipt for that target
 cos start --manager            # a fresh manager, when none runs (the chip's Start manager)
 cos status [shop]              # what runs (with shop: where, pane by pane)
 cos new <i> [--folder F]       # initiatives/<i>/: charter, state, initiative.toml, and its space
@@ -618,20 +619,40 @@ and which of the two shows first; section 18); `cos views --build` puts a change
 `cos stop` touches only the parts it names: never a tab no part names, and an agent that is
 working only with `--force`.
 
-`cos restart` closes an initiative manager's tab (or, with `--manager`, the manager's) and opens it
-again with `--resume`, on the same conversation, so the session gets new hub tools and the current
-skills and keeps its context. The session id is the one its hub registered. Run from inside that
-session (the hub's `restart`, or its own shell), it waits until the session's turn has ended, then
-restarts it from a process of its own. An initiative manager restarts itself only at a quiet moment;
-the manager only after you say yes. A launcher that refuses `--resume` gets `resume = false` on its
-part, and comes back fresh, with its first message; one that refuses without the key is seen (its tab
-runs no Claude Code) and started fresh too. A restart that leaves no Claude Code in the tab tells the
-manager (`restart_failed`). Design: [design/cos-cli.md](design/cos-cli.md).
+`cos restart` reloads the portfolio manager (`--manager`) or one initiative manager (for example
+`shop`). It can load newly synced hub tools and skills into the same conversation.
 
-`cos start --manager` starts the manager when none runs: always a fresh session that loads
-`session-start`, in the background, so the launcher, the chip or a shell that asked can go away. It
-does nothing while the manager runs, or while a start or restart of it is under way; `cos restart
---manager` with no tab left calls it. Design: [design/manager-start.md](design/manager-start.md).
+### Managed fleet reload
+
+A fleet installation needs a trusted adapter for its registered launcher. The owner can delegate
+portfolio self-reload with `[reload] enabled = true` in the installation's `manager.toml`. Add
+`manager_may_reload_initiatives = true` to allow the portfolio manager to reload initiative
+managers too. Both settings default to off. With reload off, `cos restart` and the hub's `restart`
+restart a manager as before, Codex included. Protect the adapter, configuration and access to Herdr
+with your installation's normal authority controls.
+
+Use the portfolio's MCP `restart()` to queue a self-reload, then end the turn. Use
+`restart(initiative="shop")` to queue an exact initiative-manager reload. A trusted host shell can
+use `cos restart --manager --when-idle` or `cos restart shop --when-idle`. Managed reload requires a
+positively idle or finished target. A blocked prompt, wait timeout, ambiguous identity or
+unverified launcher leaves the current session open. The adapter resumes the same native harness
+and conversation. For example, a Codex session with no verifiable native launcher is left open.
+
+Check `restart(status=true)` or `cos restart --manager --status` for the receipt. An initiative
+receipt takes the same initiative name as the request. The receipt distinguishes a queued reload,
+a replacement registration, and the fresh replacement's verified MCP tool inventory. It records
+failure or uncertainty if a launch or verification cannot be completed. Inspect an uncertain result
+before attempting recovery. Use `new=true` or `--new` when deliberately requesting another reload
+after a successful one, for example after the next sync. The first use after upgrading an older
+running hub may need the newly synced CLI from the trusted host or the owner's normal fleet launcher.
+
+### Installations with legacy launchers
+
+The legacy restart path still uses `--resume` through the configured launcher. A legacy part can
+set `resume = false` to come back on a new conversation with its first message. A launcher that
+rejects resume can also come back fresh under the legacy path. Use `cos start --manager` when the
+portfolio manager is absent and you intend to start a fresh session. See
+[design/cos-cli.md](design/cos-cli.md) and [design/manager-start.md](design/manager-start.md).
 
 ## 14. The hub: how agents talk to each other, and start agents
 
@@ -667,6 +688,12 @@ in `repos` (design/cos-cli.md).
 initiative manager sees the manager and its initiative's agents, so often only the manager. Only
 agents are listed: the shells and servers in a space (`term`, `services`) are not.
 
+A queued reply means COS accepted the message. It does not confirm that the receiving agent saw
+it. A Pi bridge can receive channel messages after it confirms readiness for its live hub and
+conversation. Routine messages can use Herdr's typed path while waiting for the bridge or when the
+receiver uses tools only. For Pi and Codex, the typed path waits for idle or finished. A permission
+review waiting on a reviewer does not hold up routine messages to the same agent.
+
 | Tool | Who has it | What it does |
 |---|---|---|
 | `send` | every agent with the hub | A message to an id (or `"manager"`, or an initiative's name for its initiative manager). Between the manager and an initiative manager, a mailbox kind is also filed in the mailbox of section 12 (`task`, `ticket` down; `report`, `escalation`, `decision` up), and a `task` or `ticket` for an initiative manager that isn't running starts it; any other kind (`question`, `fyi`) is only delivered. A `report` to the manager is the exception: low priority, it is filed and queued, never pushed (section 12). |
@@ -677,7 +704,7 @@ agents are listed: the shells and servers in a space (`term`, `services`) are no
 | `read_messages` | the managers, and workers with a durable listener | Takes waiting messages in `both` or `log`, including quiet reports. Shows newest mailbox entries to managers unless in `log`. |
 | `journal` | the managers | Appends `HH:MM [tag] text` under today's heading in its own `journal.md`, the time from the clock, and commits it with the files named in `files` (its own home only, by explicit path; what others staged stays staged). Never pushes. |
 | `status`, `start`, `stop`, `check` | the managers | `cos status`, `cos run`, `cos stop`, `cos check` (section 13). In log mode, `check` is only available from the shell. `status` with `health` and one initiative also runs each command part's own `health` and `logs` checks from `initiative.toml` (or shows the end of its tab) and counts error lines: the stack's health in one call. With one initiative it ends with what runs where in its spaces (its own, and a ticket run's or worktree's): each agent's role, status and session id, each shell's folder and what runs in front, each viewer's file (design/cos-cli.md). Look at it before a stop, a restart or a cleanup. |
-| `restart` | the managers | `cos restart` (section 13): yourself, once your turn has ended; the manager also an initiative manager. |
+| `restart` | the managers | Request an authorized reload or read its receipt with `status=true`. See section 13 for managed and legacy launcher behavior. |
 | `new_initiative` | the manager | `cos new`. |
 | `open_agent` | the managers | A new tab in an initiative's space, through the initiative's launcher, with the hub and a first message; it returns the new agent's id. |
 | `read_agent` | the managers | A live agent's harness, state and recent conversation, by id. |
@@ -717,8 +744,14 @@ own Herdr tab. For example, to ask for a Codex review, call `open_agent` with
 Omit `harness` for the initiative default. The other choices are `claude` and `pi`.
 For Codex, sign in to a CLI that supports `--no-daemon` and make `codex` available on PATH.
 The tab runs in the project folder with the initiative's environment and a worker connection
-to the hub. Its model and approvals come from Codex. The project’s Claude launcher, Claude
+to the hub. Its default model and approvals come from Codex. The project’s Claude launcher, Claude
 hooks and pi policy do not run. Answer folder trust questions in the terminal.
+
+For a new ordinary worker, add `"preview":true` to the same call to see the harness, model
+or launcher default, transport, permission system and session binding without opening a tab.
+Optionally pass a single model identifier in `model`. Preview validates the selection only.
+The launcher still needs a working executable, provider access and any required approvals.
+Omit both fields on resume and for specialist jobs. A model choice never changes the harness.
 
 The hub checks the worker's registration and matches its first message to a local record under
 `~/.codex/sessions`. Use the returned terminal id to follow the worker. After `close_agent`,
@@ -1006,21 +1039,21 @@ search all day: naming it is refused, and an `rg` or `grep -r` from above runs w
 This stops mistakes, not an agent that runs code it wrote. Protect the branch on the remote and put
 a login on the gateway as well.
 
-Start new sessions with the new settings. For an initiative manager, `cos restart shop manager`
-restarts it. To go back, set the role, initiative or part to `"claude"` and restart it again.
-Nothing is converted. A conversation does not move between harnesses: the new session starts fresh
-and reads its records. Agents already running keep their current harness until they are reopened.
+Start new sessions with the new settings. For an initiative manager using a legacy launcher,
+use `cos restart shop manager`. To switch harnesses in a managed fleet, use the fleet launcher to
+start a fresh session on the chosen harness. The new session reads its records. A managed reload
+keeps its existing conversation and harness.
 
 **The gate is a guard, not a wall.** It checks each pi tool call against the policy and blocks
 calls the policy does not allow. It helps prevent mistakes and scope creep and leaves a record. It
 is not an OS sandbox: an agent allowed to run its project's tests can run code it wrote itself.
 
-When a call is blocked, the agent can ask for permission and carry on with other work. The request
-usually goes to its initiative manager, then the manager. A request only you may allow skips the
-initiative manager. If a reviewer is away or does not answer, the request moves up. When it reaches
-you, Attention shows a plain-language item with buttons; the exact call is in its details. Your
-panel click can allow that exact call once. The agent gets the answer as a message. You can also
-tell the manager what you want in your own words.
+When a call is blocked, the agent can request permission and carry on. COS routes it to the
+initiative manager, then the portfolio manager, among live reviewers whose hub has advertised
+`decide_permission`. A request only you may allow skips initiative review. When no eligible
+reviewer can take it, it goes to the existing policy item in Attention. The details show the exact
+call. The panel can allow that call once or deny it. A denial is sent to the requesting Pi
+conversation and the call stays blocked.
 
 **What stays on Claude Code:** the manager, Claude Code plugins and their skills, claude.ai
 connectors, the browser, and subagents. A pi agent can ask the manager for a connector, or its
@@ -1028,6 +1061,14 @@ initiative can use a server offered by the vendor. For a task needing the browse
 manager can open an agent with `open_agent` and `harness: "claude"`.
 
 Managers receive queued signals through the hub automatically.
+
+For a Codex manager in Herdr, set `COS_HUB_SIGNALS=typed` in the cos MCP server's environment
+and pass the manager's `HC_TERMINAL_ID` through to that server. In classic signal mode, the
+hub polls the home's configured sources using the server's own permissions and types wakes into
+its Codex prompt when it is idle. A busy prompt or failed send leaves the batch on disk for retry,
+including after a hub restart. Use `signals.py --list` in the manager's home to check source health.
+The hub announces when it owns the watch and starts it on the manager's first cos tool call.
+Have the launcher ask the manager to make a cos tool call during startup and skip the shell watch.
 
 ## 17. Specialists and the skill store
 
@@ -1266,3 +1307,42 @@ Direct runs use the evidence you supplied to the job.
 Use private installation records for real submissions, traces, transcripts, reports and task
 links. Use synthetic data for public tests, docs and PRs. Doctor investigates and proposes work.
 The portfolio manager makes the follow-up decision.
+
+## 20. Work updates
+
+Open Chat's team panel with **Alt T**. Recent work shows up to ten jobs, newest update first.
+Select a row for the full summary, time and id. A new marker compares the current update to
+the last time you closed the panel in this window. A job stays visible after the worker leaves.
+A report reflects what an agent recorded. Check the underlying artifact before relying on it.
+
+**From a worker** with hub tools, call `progress` when you start a delegated task.
+
+```json
+{"state":"started","summary":"Checking the release build"}
+```
+
+Save the id returned by the tool. Include it in the report to the opener and reuse it for
+milestones. Use `working` for a material change, `waiting` or `blocked` with a required
+`next_step`, and `done` with the artifact and checks. For example, substitute the returned id
+in this update.
+
+```json
+{"id":"<id>","state":"waiting","summary":"Build submitted","next_step":"CI finishes, then the manager checks the result"}
+```
+
+Recording a wait leaves the wake to `notify_when`. Keep using `send` for a handoff and
+Attention for decisions. A queued or claimed message with an unconfirmed receipt may still
+arrive. A typed message has reached the terminal. Check the recipient or the actual result
+before repeating an action.
+
+**From a manager**, call `progress` with `{}` for recent jobs or `{"id":"<id>"}` for a job's
+updates, up to 40 rows newest first. After checking a `done` result, record `acknowledged`
+with its id and a summary of the checks. The portfolio manager supplies `initiative` when
+writing to an initiative's job. Initiative managers have access to their own initiative.
+Workers can update their own session's jobs. They cannot browse history. When ownership
+changes, the manager can continue the record with the same id.
+
+`progress` appends to `.signals/work/history.sqlite` in the manager home. It does not scan
+past sessions. For a problem with Chief of Staff itself, use `feedback` (section 19). Keep
+secrets out of work updates. Summaries allow 800 characters and next steps 400. Repeating the latest
+identical update with the same id adds no row. Keep the id, since omitting it creates a new job.

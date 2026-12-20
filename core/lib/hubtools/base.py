@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import fcntl
 import importlib.util
 import os
+import re
 import sys
 import threading
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from functools import lru_cache
 from importlib import import_module
 from pathlib import Path
@@ -84,6 +87,7 @@ class HubBase:
                  *, Herdr: Callable[[place.Place], Herdr] = Herdr) -> None:
         self.inst = instance.load(home)
         self.manager_home = home if self.inst.kind == "manager" else self.inst.parent
+        self.codex_model_changes: dict[str, Any] = {}  # codex_models.Change by initiative
         self.place = place.current(self.manager_home)
         self.herdr = herdr if herdr is not None else Herdr(self.place)
         env = os.environ
@@ -99,7 +103,6 @@ class HubBase:
         self.session_home = env.get("MANAGER_HOME")
         self.claude_session = env.get("CLAUDE_CODE_SESSION_ID")
         self.bridge_session = self.claude_session is None and env.get("COS_HARNESS") == "pi"
-        self.review_tool_enabled = self.bridge_session
         self.finished_reviews: set = set()       # immutable request ids that no longer need a timer
         self.registered_session: Optional[str] = None
         self.session_lock = threading.Lock()  # a last refresh must not race unregistering
@@ -135,7 +138,36 @@ class HubBase:
             h.specialist, h.role = identity, hub.SPECIALIST
         return h
 
+    @contextmanager
+    def _registry_lock(self) -> Iterator[None]:
+        """Serialize terminal label checks and writes across stdio processes."""
+        if not hub.TERMINAL_ID.fullmatch(self.me):
+            raise HerdrError("invalid terminal id for hub registration")
+        folder = self.spool.root / "registry"
+        try:
+            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with (folder / self.me).open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                yield
+        except OSError as exc:
+            raise HerdrError(f"hub registration: {exc}") from exc
+
+    def _other_tools_owner(self) -> bool:
+        """A temporary second tools connection must leave the original binding alone."""
+        if self.channel or self.bridge_session or self.claude_session is not None:
+            return False
+        labels = self.herdr.labels_of(self.me)
+        pid = labels.get("cos.pid", "")
+        return bool(labels.get("cos") == "1" and labels.get("cos.hub") == "tools"
+                    and re.fullmatch(r"[1-9][0-9]{0,8}", pid)
+                    and int(pid) != self.pid and hub.pid_alive(int(pid)))
+
     def register(self) -> None:
+        with self._registry_lock():
+            if not self._other_tools_owner():
+                self._register()
+
+    def _register(self) -> None:
         session = self.claude_session
         if hub.read_session(self.spool.root, self.me, hub.CLAUDE_SESSIONS) not in ("", session):
             # An earlier session's record in this terminal. A Claude Code session's own SessionStart
@@ -163,14 +195,19 @@ class HubBase:
         session = hub.read_session(self.spool.root, self.me, hub.CLAUDE_SESSIONS if claude else hub.PI_SESSIONS)
         with self.session_lock:
             if session and self.registered_session is not None and session != self.registered_session:
-                self.herdr.label(self.me, {"cos.session": session})
-                self.registered_session = session
-                if claude:
-                    self.claude_session = session
+                with self._registry_lock():
+                    if self.herdr.labels_of(self.me).get("cos.pid") != str(self.pid):
+                        return
+                    self.herdr.label(self.me, {"cos.session": session})
+                    self.registered_session = session
+                    if claude:
+                        self.claude_session = session
 
     def unregister(self) -> None:
-        with self.session_lock:
+        with self.session_lock, self._registry_lock():
             self.registered_session = None
+            if self.herdr.labels_of(self.me).get("cos.pid") != str(self.pid):
+                return
             extra = specialist_role.LABELS if self.specialist is not None else ()
             hub.unregister(self.herdr, self.me, extra_labels=extra)
             if self.claude_session is not None:

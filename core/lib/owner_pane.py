@@ -1,0 +1,120 @@
+"""Open a handoff pane beside the manager that requested it."""
+
+from __future__ import annotations
+
+import json
+import sys
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import TextIO
+
+import hub
+import instance
+from herdr import Herdr, HerdrError, Snapshot
+
+
+def _location(snapshot: Snapshot, terminal: str) -> tuple[str, str, str] | None:
+    matches = [
+        (space.get("id"), tab.get("id"), pane.get("pane"))
+        for space in snapshot.spaces
+        for tab in space.get("tabs", [])
+        for pane in tab.get("terminals", [])
+        if pane.get("terminal") == terminal
+    ]
+    if len(matches) != 1:
+        return None
+    space_id, tab_id, pane_id = matches[0]
+    if not space_id or not tab_id or not pane_id:
+        return None
+    return space_id, tab_id, pane_id
+
+
+def _is_manager(herdr: Herdr, home: Path, caller: str) -> bool:
+    scope = instance.load(home)
+    role = hub.INITIATIVE_MANAGER if scope.kind == "initiative" else hub.MANAGER
+    labels = herdr.labels_of(caller)
+    return (
+        labels.get("cos") == "1"
+        and labels.get("cos.role") == role
+        and labels.get("cos.initiative", "") == scope.scope
+        and hub.pid_alive(int(labels.get("cos.pid") or "0"))
+    )
+
+
+def _verify(
+    herdr: Herdr,
+    caller: str,
+    source: tuple[str, str, str],
+    terminal: str,
+    pane: str,
+    sleep: Callable[[float], None],
+) -> dict[str, str]:
+    space_id, tab_id, _ = source
+    for _ in range(10):
+        after = herdr.snapshot()
+        target = _location(after, terminal)
+        if _location(after, caller) != source or (target and target != (space_id, tab_id, pane)):
+            break
+        if target and terminal in after.live:
+            return {"space": space_id, "tab": tab_id, "pane": pane, "terminal": terminal}
+        sleep(0.25)
+    raise HerdrError(f"could not verify owner terminal {terminal} in the manager tab. Inspect before retrying.")
+
+
+def open_pane(
+    herdr: Herdr,
+    home: Path,
+    caller: str,
+    command: str,
+    *,
+    sleep: Callable[[float], None],
+) -> dict[str, str]:
+    """Split the caller's registered manager pane and verify the resulting placement."""
+    if not caller:
+        raise HerdrError("open this handoff from the requesting manager's Herdr terminal")
+    before = herdr.snapshot()
+    source = _location(before, caller)
+    if caller not in before.live or not source:
+        raise HerdrError("could not find the requesting manager's live Herdr pane")
+    if not _is_manager(herdr, home, caller):
+        raise HerdrError("the calling terminal is not registered for this manager home")
+
+    result = herdr.do(
+        "pane.split",
+        {
+            "pane": source[2],
+            "direction": "down",
+            "argv": [sys.executable, str(home / "core/bin/for-owner.py"), "--home", str(home), command],
+        },
+    )
+    terminal, pane = result.get("terminal"), result.get("pane")
+    if (
+        not isinstance(terminal, str)
+        or not terminal
+        or terminal in before.live
+        or not isinstance(pane, str)
+        or not pane
+    ):
+        raise HerdrError("Herdr did not identify a new owner pane. Inspect the tab before retrying.")
+    return _verify(herdr, caller, source, terminal, pane, sleep)
+
+
+def request(
+    home: Path,
+    command: str,
+    env: Mapping[str, str],
+    stdout: TextIO,
+    stderr: TextIO,
+    *,
+    sleep: Callable[[float], None],
+) -> int:
+    """Write a verified pane receipt for the caller without running the owner's command."""
+    try:
+        at = instance.place_for(home)
+        caller = at.terminal(env.get("HC_TERMINAL_ID", ""), env)
+        receipt = open_pane(Herdr(at), home, caller, command, sleep=sleep)
+        stdout.write(json.dumps(receipt) + "\n")
+    except (HerdrError, OSError, ValueError) as exc:
+        stderr.write(f"for-owner: {exc}\n")
+        return 1
+    return 0

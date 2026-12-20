@@ -204,7 +204,7 @@ class Herdr:
 
     def send(
         self, address: str, text: str, *, timeout: float = CALL_TIMEOUT,
-        check: Callable[[dict], None] | None = None,
+        check: Callable[[dict], None] | None = None, idle_only: bool = False,
     ) -> dict:
         """Paste `text` into the terminal and press Enter.
 
@@ -219,11 +219,11 @@ class Herdr:
         if terminal.get("state") != "live" or not harness.is_agent(status.get("app")):
             raise HerdrError(f"hc send {address}: no live coding agent")
         state = status.get("state")
-        if state not in ("idle", "done", "working"):
+        if state not in (AT_REST if idle_only else (*AT_REST, "working")):
             raise HerdrError(f"hc send {address}: blocked")
         # hc only accepts --if idle or working. A completed turn stays "done"
         # and rejects --if idle, so that case relies on the live app check above.
-        condition = [] if state == "done" else ["--if", state]
+        condition = [] if state == "done" else ["--if", str(state)]
         if check is not None:
             check(terminal)
         return self._call("hc", "send", address, text, *condition, "--json", timeout=timeout)

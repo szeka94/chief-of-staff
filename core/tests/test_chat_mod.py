@@ -191,6 +191,24 @@ class Window(unittest.TestCase):
         for text in texts:
             self.assertIn(text, out["texts"])
 
+    def test_work_is_visible_even_without_a_bus_log(self):
+        out = self.scenario("work")
+        self.assert_drawn(out, "Recent work", "shop · waiting · new", "Build queued", "CI will wake me",
+                          "123456789")
+        self.assertNotIn("NaN", " ".join(out["texts"]))
+        self.assertTrue(any("Chat reads · p95" in s for s in out["texts"]))
+
+    def test_slow_read_in_shared_folder_keeps_last_event_and_draft(self):
+        out = self.scenario("slow-read")
+        self.assertEqual(out["mid"], [0, 1, 2])
+        self.assertEqual(out["rows"], 400)
+        for text in ("Turn 400", "Turn 401"):
+            self.assertEqual(out["texts"].count(text), 1)
+        self.assertEqual(out["input"], "Keep this draft")
+
+    def test_watch_reads_immediately_and_drains_a_burst_without_stale_reads(self):
+        self.assertEqual(self.scenario("burst")["mid"], [1, 1, 2, 2, 3])
+
     def test_tool_progress_is_transient_and_calls_can_be_expanded(self):
         out = self.scenario("tool-progress")
         self.assertTrue(out["mid"])
@@ -236,6 +254,10 @@ class Window(unittest.TestCase):
         self.assertEqual(out["mid"]["scrolled"], [])
         self.assertEqual(out["scrolled"], [out["rows"]])
         self.assertNotIn("chat-new-messages", out["ids"])
+
+    def test_returning_to_a_retained_chat_tab_refocuses_the_composer(self) -> None:
+        out = self.scenario("focus-return")
+        self.assertEqual(out["mid"], {"initial": 1, "whileAway": 1, "returned": 2, "insideChat": 2})
 
     def test_opening_reads_the_version_the_threads_the_inbox_and_the_shown_thread(self) -> None:
         out = self.scenario("live")
@@ -534,31 +556,36 @@ class Window(unittest.TestCase):
             )
             self.assertEqual(out["input"], "", scenario)
 
-    def test_a_message_the_agent_never_took_in_is_not_delivered_with_resend_and_dismiss(self) -> None:
+    def test_recorded_before_say_returns_has_no_duplicate_pending_row(self) -> None:
+        out = self.scenario("say-race")
+        self.assertEqual(out["texts"].count("Fast turn"), 1)
+        self.assertTrue(any(x.endswith("· recorded") for x in out["texts"]))
+
+    def test_unconfirmed_message_has_resend_and_dismiss(self) -> None:
         say = chat("say", "manager", "--text=Merge it", "--json", "--panel-token=tok")
         out = self.scenario("say-lost")
         self.assertEqual(out["calls"], [say, say])       # Resend typed it in again
         self.assertTrue([x for x in out["texts"] if x.endswith("waiting for the agent")])
-        self.assertFalse([x for x in out["texts"] if x.endswith("not delivered")])  # the lost row became the new one
+        self.assertFalse([x for x in out["texts"] if x.endswith("receipt unconfirmed")])
         out = self.scenario("say-lost-dismiss")
         self.assertEqual(out["calls"], [say])
-        self.assertFalse([x for x in out["texts"] if x.endswith(("not delivered", "waiting for the agent"))])
-        out = self.scenario("say-restart")             # the session changed: not delivered at once
-        self.assertTrue([x for x in out["texts"] if x.endswith("not delivered")])
+        self.assertFalse([x for x in out["texts"] if x.endswith(("receipt unconfirmed", "waiting for the agent"))])
+        out = self.scenario("say-restart")             # the session changed: receipt unconfirmed at once
+        self.assertTrue([x for x in out["texts"] if x.endswith("receipt unconfirmed")])
         self.assertIn("Merge it", out["texts"])
 
     def test_a_sent_slash_command_settles_into_its_quiet_notice(self) -> None:
         out = self.scenario("say-command")
         self.assertIn("Ran /model", out["texts"])
         self.assertNotIn("/model", out["texts"])                  # no bubble of its own
-        self.assertFalse([x for x in out["texts"] if x.endswith(("waiting for the agent", "not delivered"))])
+        self.assertFalse([x for x in out["texts"] if x.endswith(("waiting for the agent", "receipt unconfirmed"))])
 
     def test_a_sent_clear_follows_the_new_conversation_and_stops_waiting(self) -> None:
         out = self.scenario("say-clear")
         self.assertIn("Conversation cleared", out["texts"])
         self.assertNotIn("/clear", out["texts"])
-        self.assertIn("Merge it", out["texts"])                   # sent to the old one: not delivered
-        self.assertEqual(len([x for x in out["texts"] if x.endswith("not delivered")]), 1)
+        self.assertIn("Merge it", out["texts"])                   # sent to the old one: receipt unconfirmed
+        self.assertEqual(len([x for x in out["texts"] if x.endswith("receipt unconfirmed")]), 1)
         self.assertFalse([x for x in out["texts"] if x.endswith("waiting for the agent")])
 
     def test_a_pasted_image_goes_with_the_message_and_settles_into_the_recorded_one(self) -> None:
@@ -576,15 +603,29 @@ class Window(unittest.TestCase):
         self.assertEqual(sum(i.startswith("msg-p-") for i in out["ids"]), 1)   # the waiting row became the recorded one
         self.assertNotIn("waiting for the agent", " ".join(out["texts"]))
 
-    def test_a_send_held_for_unsent_text_in_the_terminal_says_so_then_waits_for_the_agent(self) -> None:
+    def test_a_send_enters_the_log_immediately_and_reports_a_hold_inline(self) -> None:
         out = self.scenario("say-held")
-        held = out["mid"]["note"]
-        self.assertTrue(held.startswith("Held: there is unsent text in Manager's terminal"), held)
-        self.assertIn(held, out["mid"]["texts"])
-        self.assertFalse(out["mid"]["error"])                       # not a failure: it is on its way
-        self.assertIsNone(out["note"])                              # sent: the note is gone
-        self.assertTrue([x for x in out["texts"] if x.endswith("waiting for the agent")])
-        self.assertEqual(out["input"], "")
+        mid = out["mid"]
+        self.assertIn("Merge it", mid["before"]["texts"])
+        self.assertTrue(any(x.endswith("· sending") for x in mid["before"]["texts"]))
+        self.assertEqual(mid["input"], "")
+        self.assertTrue(any(x.endswith("held · unfinished draft in the terminal") for x in mid["held"]["texts"]))
+        for snapshot in (mid["before"], mid["held"], out):
+            self.assertIn(mid["id"], snapshot["ids"])
+            self.assertNotIn("chat-note", snapshot["ids"])
+        self.assertTrue(any(x.endswith("waiting for the agent") for x in out["texts"]))
+
+    def test_transcript_before_send_response_settles_the_same_message(self) -> None:
+        out = self.scenario("say-before-ack")
+        self.assertIn(out["mid"]["id"], out["ids"])
+        self.assertEqual(out["mid"]["count"], 1)
+        self.assertFalse(any(x.endswith(("· sending", "waiting for the agent")) for x in out["texts"]))
+
+    def test_send_refusal_does_not_replace_a_new_draft(self) -> None:
+        out = self.scenario("say-refused-after-edit")
+        self.assertEqual(out["input"], "Another draft")
+        self.assert_drawn(out, "Merge it", "Not sent: the terminal exited")
+        self.assertTrue(any(item.startswith("resend-p-") for item in out["ids"]))
 
     def test_say_outlasts_hcs_hold_for_a_draft_and_other_calls_keep_their_minute(self) -> None:
         out = self.scenario("say")
@@ -730,7 +771,7 @@ class Window(unittest.TestCase):
             "off": "Chat is off in /srv/cos-home: set [chat] enabled = true in its manager.toml.",
             "no-home": "No chief-of-staff home is linked to this Herdr: "
             "run core/bin/chat.py install-mod in your manager home.",
-            "old-cli": "This window and /srv/cos-home are different releases (window v5, CLI v2): pull /srv/cos-home, "
+            "old-cli": "This window and /srv/cos-home are different releases (window v6, CLI v2): pull /srv/cos-home, "
             "then reload the mod.",
         }
         for scenario, sentence in cases.items():
@@ -752,6 +793,12 @@ class Window(unittest.TestCase):
 
     def test_an_inbox_item_shows_its_thread(self) -> None:
         self.assertEqual(self.scenario("inbox")["selected"], "blog")
+
+    def test_typing_in_the_reply_forwards_the_first_character_only(self) -> None:
+        out = self.scenario("type-to-composer")
+        self.assertEqual(out["input"], "two É")
+        self.assertEqual(out["selection"], {"start": 5, "end": 5})
+        self.assertEqual(out["mid"], {"focus": 1, "handled": 1})
 
     def test_reply_presses_bubble_in_docked_chat_but_do_not_drag_the_preview(self) -> None:
         self.assertEqual(self.scenario("selection-press")["mid"], {"docked": False, "floating": True})

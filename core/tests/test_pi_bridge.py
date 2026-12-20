@@ -70,21 +70,78 @@ class Sessions(Base):
                     h.refresh_session()
                     self.assertEqual(self.herdr.labels_of(self.term).get("cos.session", ""), id)
 
-    def test_pi_hub_waits_for_the_bridge_before_delivering(self):
+    def test_pi_hub_requires_ready_for_the_registered_native_session(self):
         with mock.patch.dict(os.environ, {"COS_HARNESS": "pi"}):
             h = cos_mcp.Hub.session(self.home, False, me=self.term, herdr=self.herdr,
                                    spool=hub.Spool(self.spool), channel=True)
             server = cos_mcp.Server(h, out=io.StringIO())
+        h.register()
         server.handle({"method": "notifications/initialized"})
         server.handle({"method": "tools/list", "id": 1})
-        with mock.patch.object(h.dispatch, "run_once") as deliver:
-            server.watch(mock.Mock(**{"wait.side_effect": [False, True]}))
-            self.assertFalse(server.ready.is_set())
-            deliver.assert_not_called()
-            self.assertEqual(server.handle({"method": "claude/channel/ready", "id": 2})["result"], {})
-            self.assertTrue(server.ready.is_set())
-            server.watch(mock.Mock(**{"wait.side_effect": [False, True]}))
-            deliver.assert_called_once_with()
+        self.assertFalse(server.ready.is_set())
+        ready = {"method": "claude/channel/ready", "id": 2, "params": {"session": NEXT}}
+        self.assertIn("error", server.handle(ready))
+        self.assertNotIn(hub.PI_READY_LABEL, self.herdr.labels_of(self.term))
+        ready["params"]["session"] = FIRST
+        self.assertEqual(server.handle(ready)["result"], {})
+        self.assertTrue(server.ready.is_set())
+        self.assertEqual(self.herdr.labels_of(self.term)[hub.PI_READY_LABEL], f"{h.pid}:{FIRST}")
+
+    def test_ready_during_idle_fallback_preserves_order_and_delivers_once(self):
+        with mock.patch.dict(os.environ, {"COS_HARNESS": "pi"}):
+            receiver = cos_mcp.Hub.session(self.home, False, me=self.term, herdr=self.herdr,
+                                          spool=hub.Spool(self.spool), channel=True)
+        receiver.register()
+        output = io.StringIO()
+        server = cos_mcp.Server(receiver, out=output)
+        snapshot = self.herdr.snapshot
+
+        def live_pi():
+            snap = snapshot()
+            snap.live[self.term]["agent"] = "pi"
+            return snap
+
+        self.herdr.snapshot = live_pi
+        fallback = hub.Dispatcher(self.herdr, self.home, receiver.spool)
+        for body in ("first prompt", "second prompt"):
+            receiver.spool.put(self.term, hub.message(hub.Agent("hub", "hub"), self.term, body))
+        self.herdr.statuses[self.term] = "working"
+        self.assertEqual(fallback.run_once(), 0)
+        self.herdr.statuses[self.term] = "done"
+        send = self.herdr.send
+
+        def become_ready(to, text, **kwargs):
+            self.assertTrue(kwargs["idle_only"])
+            reply = server.handle({"method": "claude/channel/ready", "id": 2, "params": {"session": FIRST}})
+            self.assertEqual(reply["result"], {})
+            self.assertEqual(receiver.dispatch.run_once(), 0)
+            send(to, text, **kwargs)
+
+        with mock.patch.object(self.herdr, "send", side_effect=become_ready):
+            self.assertEqual(fallback.run_once(), 1)
+        self.assertEqual(receiver.dispatch.run_once(), 1)
+        self.assertEqual(fallback.run_once(), 0)
+        self.assertIn("first prompt", self.herdr.sent[0][1])
+        self.assertNotIn("first prompt", output.getvalue())
+        self.assertIn("second prompt", output.getvalue())
+
+    def test_native_session_change_invalidates_ready_marker(self):
+        with mock.patch.dict(os.environ, {"COS_HARNESS": "pi"}):
+            receiver = cos_mcp.Hub.session(self.home, False, me=self.term, herdr=self.herdr,
+                                          spool=hub.Spool(self.spool), channel=True)
+        receiver.register()
+        server = cos_mcp.Server(receiver, out=io.StringIO())
+        ready = {"method": "claude/channel/ready", "id": 2, "params": {"session": FIRST}}
+        self.assertIn("result", server.handle(ready))
+        self.file.write_text(NEXT + "\n", encoding="utf-8")
+        with self.assertRaises(hub.HerdrError):
+            server.channel("Old session", {})
+        receiver.refresh_session()
+        self.assertIn("error", server.handle(ready))
+        ready["params"]["session"] = NEXT
+        self.assertIn("result", server.handle(ready))
+        server.channel("New session", {})
+        self.assertNotIn("Old session", server.out.getvalue())
 
     def test_a_malformed_file_does_not_stop_the_hub(self):
         self.file.write_bytes(b"\xff")
@@ -165,6 +222,11 @@ class RealPi(unittest.TestCase):
                     # A signal is due at startup. Like the hub, hold it until the bridge is listening.
                     startup = {"content": "A line is due.", "meta": {"sender": "signals", "kind": "signals"}}
                 elif method == "claude/channel/ready":
+                    import os
+                    root = Path(os.environ["XDG_RUNTIME_DIR"]) / "cos-hub"
+                    native = root / "sessions" / os.environ["HC_TERMINAL_ID"]
+                    if msg["params"]["session"] != native.read_text().strip():
+                        raise ValueError("READY did not confirm the native Pi session")
                     if startup:
                         write(method="notifications/claude/channel", params=startup)
                         startup = None

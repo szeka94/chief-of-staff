@@ -31,7 +31,8 @@ class Shape(unittest.TestCase):
         self.assertEqual(mod["place"], "none")
         self.assertEqual(
             {p["command"] for p in mod["palette"]},
-            {"space-view.toggle", "space-view.chat", "space-view.terminal", "space-view.close"},
+            {"space-view.toggle", "space-view.chat", "space-view.terminal", "space-view.close",
+             "space-view.next-tab", "space-view.prev-tab"},
         )
         text = (MOD / "main.js").read_text(encoding="utf-8")
         # One program: Herdr's own CLI, for a layout.set too deep for run().
@@ -43,7 +44,9 @@ class Shape(unittest.TestCase):
 
     def test_its_key_is_for_the_views_layout_only(self) -> None:
         keys = json.loads((MOD / "keys.json").read_text(encoding="utf-8"))
-        self.assertEqual(keys, {"layout:attention": {"ctrl-`": "space-view.toggle"}})
+        self.assertEqual(keys, {"layout:attention": {
+            "ctrl-`": "space-view.toggle", "ctrl-tab": "space-view.next-tab", "ctrl-shift-tab": "space-view.prev-tab",
+        }})
 
 
 @unittest.skipUnless(NODE, "node isn't on PATH: the header runs main.js under Node")
@@ -54,6 +57,21 @@ class Header(unittest.TestCase):
         if r.returncode != 0:
             raise AssertionError(r.stderr)
         cls.out = json.loads(r.stdout)
+
+    def test_cycling_into_chat_selects_the_layout_before_the_tab(self) -> None:
+        out = self.out["cycle"]
+        expected = [select("sv-m"), ["tab.select", {"id": "tb-m"}]]
+        self.assertEqual(out["backwards"], expected)
+        self.assertEqual(out["wrap"], expected)
+        self.assertEqual(out["terminal"], [["tab.next", None]])
+        self.assertEqual(out["other"], [["tab.next", None]])
+
+    def test_native_switch_opens_once_and_selects_existing_tabs_by_id(self):
+        result = self.out["native"]
+        self.assertEqual(result["opened"][0], ["tab.new", {"space": f"sp-{MANAGER}", "name": "chat",
+                         "mod": "chat", "props": {"thread": "manager", "nativeManager": True}, "focus": True}])
+        self.assertEqual(result["reused"], [["tab.select", {"id": "tb-chat"}]])
+        self.assertEqual(result["returned"], [["tab.select", {"id": "tb-m"}]])
 
     def test_the_agents_tab_shows_its_face_and_anything_else_claude_codes_child(self) -> None:
         def want(child: str, side: str | None = None, viewer: bool = False) -> dict[str, object]:

@@ -100,9 +100,9 @@ model = "openrouter/openai/gpt-6.2-sol:high"
 - **`open_agent`** (the hub tool) takes an optional `harness`. An initiative manager on pi uses it
   to open one agent on Claude Code for a task that needs something pi lacks (the browser, a
   claude.ai connector). Without it the agent gets the setting.
-- **Going back** is the same setting: set `claude`, then `cos restart`. Nothing is converted, so
-  nothing needs converting back. A conversation does not move between harnesses: the restarted
-  agent starts fresh and reads its records, as after any new session.
+- **Going back** uses the same setting. Set `claude`, then use legacy `cos restart` or your fleet
+  launcher for a fresh session on the chosen harness. A managed fleet reload keeps the current
+  harness and conversation. A fresh session reads its records.
 
 One function decides, `harness.resolve(instance, initiative, part_or_role)` in a new
 `core/lib/harness.py`. Nothing else reads these keys.
@@ -456,17 +456,20 @@ decide_permission(request, verdict, note, scope)
   it may do itself if its own policy allows (`done`), or escalate. The hub checks this from the
   caller's registered role; the initiative manager's opinion of its own authority is not what
   decides.
-- **The manager** may grant anything outside the never-list, widen `im_may_grant`, or simply do
-  the thing itself (`done`): it is a Claude Code agent with the owner's own rules, and for a
-  one-off that is often the right answer. From a shell the same is
+- **The manager** may grant work outside the never-list within its own rules, widen
+  `im_may_grant`, or do the work itself (`done`) when its rules allow it. From a shell the same is
   `python3 core/bin/policy.py grant shop --role agent --allow 'Bash(pnpm test *)' --why "…" [--until …] [--agent <id>]`,
   with `revoke`, `show`, `explain '<call>'` (which rule decides it), `expire` and `seed`.
 - **A call only the owner may allow** (the never-list, an `ask` rule) skips the initiative manager
   and goes to the manager, which can refuse it, do it itself when its own rules let it, or pass it
   to the owner with a plain sentence. It cannot grant it. When the manager isn't running, the hub
   raises the owner's item itself, with `policy.py explain`'s sentence.
-- **A request waits for a session, and follows it.** A reviewer that restarts comes back under a new id
-  and gets its requests again. One that ended has 60 seconds to come back; then they go one level up.
+- **Reviewer capability belongs to a live hub.** COS verifies that the current registry PID and role
+  match the capability recorded after an MCP `tools/list` response included `decide_permission`.
+  Eligibility remains subject to the existing initiative, ownership and permission checks.
+- **A request stays with the requesting Pi conversation.** A reviewer that ended has 60 seconds to
+  come back. A replacement must advertise its own capability. If the requesting conversation has
+  ended, COS retires the request. An answer for that conversation cannot be used in a replacement.
 - **A grant runs in a process of its own** (`policy.py grant-recorded`), as the gate does. A hub runs for
   days, and its copy of the code would refuse a policy file with a field added since. It never skips a
   field it doesn't know. From the manager's shell the same answers are
@@ -483,10 +486,16 @@ decide_permission(request, verdict, note, scope)
   restart` for an initiative manager; a new hub tool `restart_agent` for an agent). A rule alone
   never needs one.
 
-**Moving up by itself.** A request moves up one level when its reviewer isn't running, or hasn't
-answered in `escalate_after` minutes (`manager.toml` `[pi]`, default 10). At the top, when the
-manager isn't running or doesn't answer, it becomes an Attention item for the owner. A request
-never waits on a session that isn't there.
+**Moving up by itself.** COS skips a live reviewer without verified capability and moves on if a
+reviewer has not answered in `escalate_after` minutes (`manager.toml` `[pi]`, default 10). When nobody
+else can review, COS routes the original request to the owner's policy item in Attention. A
+deferred review leaves the request pending and lets routine mail to the same receiver go through.
+
+**Delivery readiness.** The Pi bridge confirms channel readiness for its live hub and native
+conversation. Until then, ordinary messages can use the typed path once Herdr reports idle or
+finished. The channel and typed paths share the spool claim. A queued send is still pending.
+For an owner denial, the answer can be delivered to the requesting Pi conversation while the
+original call remains denied.
 
 ### The owner, in plain words
 

@@ -223,6 +223,17 @@ class Traffic(Home):
         self.assertEqual(([m["seq"] for m in out["messages"]], out["cursor"]), ([5, 6], 6))
         self.assertEqual(self.traffic("--after", "6")["messages"], [])
 
+    def test_progress_requires_the_owner_token_even_without_a_bus_log(self):
+        import worklog
+
+        shutil.rmtree(self.log.parent)
+        worklog.record(
+            self.home, worklog.Update("progress", "", "shop", "t2", "s", True,
+            state="working", summary="Private work", next_step="", at="2026-12-01T11:03:00+00:00"),
+        )
+        self.assertEqual(self.traffic(token="wrong")["work"], [])
+        self.assertEqual(self.traffic()["work"][0]["summary"], "Private work")
+
     def test_unavailable_without_the_token_or_a_log(self) -> None:
         made_up = self.home.parent / "made-up"
         made_up.mkdir()

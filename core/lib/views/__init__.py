@@ -1,12 +1,4 @@
-"""One view per agent space: its agent in one slot, the chat or Claude Code, with side panes beside it.
-
-The manager's space and each initiative manager's show their agent in one slot (core/herdr/space-view):
-the chat, or Claude Code as Herdr draws the agent's tab, switched by [Chat | Terminal] in the header
-row (or Ctrl+`). The panes the owner declared sit beside the slot and stay in both faces, and so
-does the viewer, where a file an agent shows comes up. Herdr can show one of two things in the same
-place only with a layout `stack`, and a layout belongs to the window, not to a space: so the slot is
-one stack holding every view's chat, and the header picks the shown space's, remembering each
-space's face while the window is open.
+"""Native Chat and Terminal tabs for each manager, with shared side panes and a file viewer.
 
 `[view]` lives in `initiatives/<i>/initiative.toml` and, for the manager, in `manager.toml`:
 

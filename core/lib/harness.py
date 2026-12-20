@@ -92,7 +92,7 @@ def _pi_settings(instance: _HarnessHome) -> tuple[dict[str, str], str, bool]:
 
 def resolve(
     instance: _HarnessHome, initiative: _Scope | None, part_or_role: _Scope | str, *,
-    override: str | None = None, light: bool = False, specialist_model: str = "",
+    override: str | None = None, light: bool = False, model_override: str = "",
 ) -> Choice:
     """The part, then the initiative, then the manager's setting for the role."""
     part = None if isinstance(part_or_role, str) else part_or_role
@@ -113,14 +113,49 @@ def resolve(
             model = _text(scope.model, f"{where} model") or model
     if override is not None:
         name = _name(override, "open_agent harness")
-    if role == "specialist" and specialist_model:
-        model = specialist_model
+    if role in ("agent", "specialist") and model_override:
+        model = model_override
     if role not in ("initiative-manager", "agent", "ticket-agent", "specialist") or name == "claude":
         return Choice("claude", role)
     if not model:
         raise ValueError(f'{role} uses pi but has no model; set [pi] {slot} in manager.toml '
                          'to "provider/model", set model in initiative.toml, or choose "claude"')
     return Choice(name, role, model, adapter, user_skills)
+
+
+class WorkerPlan(NamedTuple):
+    """Transport and permissions follow the harness, never the model provider."""
+
+    choice: Choice
+    transport: str
+    permissions: str
+    binding: str
+    model_source: str
+
+    def describe(self) -> str:
+        """Preview the selected adapter without launching a process."""
+        model = f"{self.choice.model} ({self.model_source})" if self.choice.model else "launcher default"
+        tools = "worker hub and request_permission" if self.choice.name == "pi" else "worker hub"
+        return (
+            f"{self.choice.name} worker, model: {model}, delivery: {self.transport}, "
+            f"permissions: {self.permissions}, session: {self.binding}, tools: {tools}. "
+            "Resume with the same harness and saved session id."
+        )
+
+
+def worker_plan(
+    instance: _HarnessHome, initiative: _Scope, override: str | None, model: str = "",
+) -> WorkerPlan:
+    """Resolve a fresh worker before building any launcher-specific arguments."""
+    if not isinstance(model, str) or (model and not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._+/:@-]{0,199}", model)):
+        raise ValueError("model must be one model identifier")
+    if override == "codex":
+        return WorkerPlan(Choice("codex", "agent", model), "terminal", "Codex", "rollout marker", "override")
+    choice = resolve(instance, initiative, "agent", override=override, model_override=model)
+    if choice.name == "pi":
+        source = "override" if model else ("initiative.toml" if (initiative.model or "").strip() else "manager.toml")
+        return WorkerPlan(choice, "bridge channel", "Pi gate", "branch", source)
+    return WorkerPlan(choice._replace(model=model), "channel", "Claude settings", "Claude session", "override")
 
 
 def adapter_path(configured: str, home: Path, env: Mapping[str, str]) -> Path:

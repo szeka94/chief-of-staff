@@ -223,6 +223,26 @@ const hidden = () => ({ side: world.layout.children[1].hidden, viewer: world.lay
   out.fromAnotherTab = { runs: world.runs.slice(), face: memory().faces[M] };
 }
 
+// Native tab cycling is kept except when entering a dashboard chat, where the layout leads the tab.
+{
+  const current = space(M, "tb-d", [["tb-m", "manager"], ["tb-s", "settled"], ["tb-d", "chat"], ["tb-x", "other"]]);
+  current.tabs[1].settled = true;
+  reset([current]);
+  const head = copy({ pane: "p-d" });
+  await head.read(cx);
+  head.cycle(head.at(), -1);
+  const backwards = world.runs.splice(0);
+  world.spaces = [space(M, "tb-x", [["tb-m", "manager"], ["tb-x", "other"]])];
+  head.cycle(head.at(), 1);
+  const wrap = world.runs.splice(0);
+  memory().faces[M] = "terminal";
+  head.cycle(head.at(), 1);
+  const terminal = world.runs.splice(0);
+  world.spaces = [space(M, "tb-d", [["tb-m", "manager"], ["tb-d", "chat"], ["tb-x", "other"]])];
+  head.cycle(head.at(), 1);
+  out.cycle = { backwards, wrap, terminal, other: world.runs.slice() };
+}
+
 // The side panes: the shown space's, on its agent's tab only.
 {
   reset([space("shop", "tb-s", [["tb-s", "im"], ["tb-w", "worker"]])], [], [{ pane: "p-s", tab: "tb-s" }]);
@@ -277,4 +297,22 @@ const hidden = () => ({ side: world.layout.children[1].hidden, viewer: world.lay
   };
 }
 
+{
+  const manager = space(M, "tb-m", [["tb-m", "manager"]]);
+  reset([manager], [{tab: "tb-m", pane: "p-t1"}], [{tab: "tb-m", pane: "p-t1", terminal: "t1"}]);
+  world.layout.children[0] = {id: "main", content: {tab: "active"}};
+  const header = copy({pane: "p-t1"});
+  await header.read(cx);
+  header.sync(header.at());
+  const opened = world.runs.splice(0);
+  manager.tabs.push({id: "tb-chat", name: "chat", active: true});
+  manager.tabs[0].active = false;
+  world.panes.push({tab: "tb-chat", pane: "p-chat", mod: "chat"});
+  header.click("terminal", cx);
+  const returned = world.runs.splice(0);
+  manager.tabs[0].active = true;
+  manager.tabs[1].active = false;
+  header.click("chat", cx);
+  out.native = {opened, returned, reused: world.runs};
+}
 console.log(JSON.stringify(out));

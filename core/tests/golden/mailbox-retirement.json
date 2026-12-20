@@ -22,16 +22,19 @@
    "start",
    "stop",
    "restart",
+   "set_codex_model",
    "open_agent",
    "read_agent",
    "close_agent",
    "notify_when",
-   "new_initiative"
+   "decide_permission",
+   "new_initiative",
+   "progress"
   ],
   "tools": [
    {
     "name": "send",
-    "description": "Message another agent: the one way to reach one. It is pushed into its session, or typed into its terminal (after the owner's unfinished draft, never into a dialog), and wakes it, except a report, which stays quiet. to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager. In log mode no mailbox files are written. Messages to a known offline recipient wait; use a worker's session id if it is down. For tasks and reports use file to point at a brief or report, and re to link a report back to its brief. A worker's initiative manager gets its own FYI copy.",
+    "description": "Message another agent. A queued receipt means delivery is pending. The hub tries a ready session channel or the terminal when it can accept input (after the owner's draft, never into a dialog), except a report, which stays quiet. to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager. In log mode no mailbox files are written. Messages to a known offline recipient wait; use a worker's session id if it is down. For tasks and reports use file to point at a brief or report, and re to link a report back to its brief. A worker's initiative manager gets its own FYI copy.",
     "inputSchema": {
      "type": "object",
      "properties": {
@@ -128,12 +131,14 @@
    "open_agent",
    "read_agent",
    "close_agent",
-   "notify_when"
+   "notify_when",
+   "decide_permission",
+   "progress"
   ],
   "tools": [
    {
     "name": "send",
-    "description": "Message another agent: the one way to reach one. It is pushed into its session, or typed into its terminal (after the owner's unfinished draft, never into a dialog), and wakes it, except a report, which stays quiet. to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager. In log mode no mailbox files are written. Messages to a known offline recipient wait; use a worker's session id if it is down. For tasks and reports use file to point at a brief or report, and re to link a report back to its brief. A worker's initiative manager gets its own FYI copy.",
+    "description": "Message another agent. A queued receipt means delivery is pending. The hub tries a ready session channel or the terminal when it can accept input (after the owner's draft, never into a dialog), except a report, which stays quiet. to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager. In log mode no mailbox files are written. Messages to a known offline recipient wait; use a worker's session id if it is down. For tasks and reports use file to point at a brief or report, and re to link a report back to its brief. A worker's initiative manager gets its own FYI copy.",
     "inputSchema": {
      "type": "object",
      "properties": {
@@ -216,12 +221,13 @@
    "raise",
    "answer",
    "attention",
-   "read_messages"
+   "read_messages",
+   "progress"
   ],
   "tools": [
    {
     "name": "send",
-    "description": "Message another agent: the one way to reach one. It is pushed into its session, or typed into its terminal (after the owner's unfinished draft, never into a dialog), and wakes it, except a report, which stays quiet. to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager. In log mode no mailbox files are written. Messages to a known offline recipient wait; use a worker's session id if it is down. For tasks and reports use file to point at a brief or report, and re to link a report back to its brief. A worker's initiative manager gets its own FYI copy.",
+    "description": "Message another agent. A queued receipt means delivery is pending. The hub tries a ready session channel or the terminal when it can accept input (after the owner's draft, never into a dialog), except a report, which stays quiet. to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager. In log mode no mailbox files are written. Messages to a known offline recipient wait; use a worker's session id if it is down. For tasks and reports use file to point at a brief or report, and re to link a report back to its brief. A worker's initiative manager gets its own FYI copy.",
     "inputSchema": {
      "type": "object",
      "properties": {

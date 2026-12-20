@@ -91,6 +91,7 @@ def run(args: Namespace, home: Path) -> int:
                 cursor=found.cursor,
                 reset=found.reset,
                 folder=str(record.path.parent),
+                transcript=str(record.path),
                 events=found.events,
             )
     events = out["events"]

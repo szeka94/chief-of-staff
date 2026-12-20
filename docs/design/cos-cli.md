@@ -23,7 +23,7 @@ for every initiative, and one file per initiative says what those words mean the
 cos run <i> [word…] [--light]   start the parts the words name; no words = the default profile
 cos stop <i> [word…]    stop them, in reverse order; no words = the default profile
 cos restart <i> [manager]   close <i>'s initiative manager's tab, open it again on its conversation
-cos restart --manager   the same for the manager's own tab (👑 manager); with no tab, a fresh start
+cos restart --manager   the same for the portfolio manager; legacy installations can start it fresh
 cos start --manager [--status]   a fresh manager session in the background, when none runs
 cos status [<i>]        what runs: every initiative, one line each, or one initiative part by part
                         and pane by pane
@@ -313,6 +313,42 @@ result and log are in the hub's `restart/` folder. Design: [manager-start.md](ma
 
 ## `cos restart`
 
+### Managed launcher protocol
+
+Managed reload is selected only when the owner set `[reload] enabled = true`, or when the request
+asks for it (`--new`, or a queued request resuming). Otherwise `cos restart` restarts as before,
+whatever the tab runs: an installed adapter, a leftover receipt or a Codex manager in the tab does
+not select it, so turning it off never blocks a restart.
+The owner configures the scopes described in the [guide](../GUIDE.md#managed-fleet-reload). The
+on-disk CLI runs the same coordinator as the MCP tool. A request from a registered Herdr session
+hands off to a detached process. The host command outside Herdr runs synchronously. A shared
+`~/.cache/cos-fleet.lock` serializes reload with the installation's fleet launcher. Fleet launchers
+that support reload should take the same lock.
+
+The coordinator runs the installation-owned `overrides/herdr-launchers/reload.py` with Python and
+passes one JSON object on stdin. The request has `version` 1, `home`, `role`, `initiative`, `harness`,
+`session`, `cwd`, `terminal`, `tab`, `space`, `pid`, `space_name` and `tab_name`. The adapter must
+verify that the reported launcher, session and identity agree with the live target and installed
+configuration. Planning must leave the session and Herdr layout alone. A plan returns
+`{version: 1, harness, argv, task}` with the same harness. The argv is invoked directly in the
+original slot. Set `task` to an empty string if argv already includes the startup prompt. Do not
+return credentials or depend on a shell.
+
+An adapter can also return a `verification` value for native resume. COS resends that value with
+`action="verify"` and the replacement registration while retaining the original session ID. Return
+`{version: 1, harness, pending: true}` while verified evidence is still being established, or
+`{version: 1, harness, session}` after proving that exact conversation. An adapter with an independently
+verified native binding may omit the extra phase. A nonzero exit, invalid response, wrong harness or
+wrong session produces a refusal or uncertain receipt, according to whether the old tab was closed.
+
+The receipt at `.signals/reload/manager.json` or `.signals/reload/initiative-<name>.json` records the job and
+the observed replacement. A matching live registration alone does not establish tools-ready.
+The coordinator observes the replacement's flushed MCP `tools/list` response and records the
+role-appropriate inventory. Use `--status` to read the receipt in another process. Treat the
+configuration, adapter, state folder and Herdr socket as part of the trusted installation.
+
+### Legacy launcher path
+
 Why: a release can add a hub tool, and a manager or initiative manager that runs all day would
 only get it at its next start. Stopping and starting it loses its context; `--resume` keeps it.
 How a session hears that it should restart: the `news` source (`core/news/README.md`).
@@ -410,6 +446,10 @@ initiative manager its own and the manager), and `send` takes that id. The mailb
 slow (the signal watch can wait an hour), so a message goes straight into the session: by
 channel, or typed through Herdr.
 
+A send result reports queuing or terminal handoff. A successful channel write or terminal
+paste can advance the transport queue. Recipient receipt remains unconfirmed because the
+transport has no acknowledgment that the harness displayed the message or began a turn.
+
 **What it builds on (Claude Code 2.1, Herdr):**
 - A stdio server inherits `HC_TERMINAL_ID`: each session's hub knows its own address.
 - `initialize` is identical with and without the channels option: a server can't tell whether its
@@ -497,3 +537,19 @@ the manager's own repository, say) would otherwise claim every worktree of that 
 2. **A hub in a session that ignores channels** (an org without `channelsEnabled`) still says it
    listens, and its messages are pushed into nothing. Accepted: it is the owner's own setup; the
    alternative is to type into every session and give up the channel.
+
+
+### Changing a registered Codex manager’s model
+
+The portfolio manager can call `set_codex_model` with an initiative, an exact
+model ID and an explicit reasoning effort. This requires an existing Codex
+app-server connection for the target. In the private installation, set the
+initiative’s entry in `[codex_control]` to the absolute path of its private
+Unix socket. COS checks the registered target and Codex’s model catalog, waits
+for the thread to be idle and reads back the effective settings. The change
+applies to subsequent turns in the same conversation.
+
+Call the tool with the initiative alone to check the latest request. A
+pending request lives in the current portfolio MCP process and expires if
+that process exits. An unconfirmed result requires inspecting Codex before
+retrying. A standalone Codex TUI can use its native `/model` command directly.

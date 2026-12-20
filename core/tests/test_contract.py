@@ -16,6 +16,7 @@ from test_cos_mcp import ROOT, Base, cos_mcp, hub
 GOLDEN = Path(__file__).with_name("golden")
 # Name each changed tool here, with the phase that changed it.
 CHANGED: list[str] = [
+    "restart",  # managed reload status and an explicit subsequent reload
     "status", "open_agent",  # H2, H3, S6 and S7 (specialists), B7 (bus), H6 and H7 (in both), H8 (in log)
     "close_agent",  # H3, S7 (specialist store)
     "list_agents", "send", "raise",  # H4, L2, H6 and H7 (send in both), H8 (send in log)
@@ -25,7 +26,10 @@ CHANGED: list[str] = [
     "herdr_space", "herdr_open", "herdr_arrange", "herdr_close", "herdr_shot",  # own-space Herdr tools (managers)
     "journal",  # new: the manager's and initiative managers' journal line
     "feedback_guide", "feedback", "feedback_history", "feedback_triage",
+    "progress",  # private work history
+    "decide_permission",  # advertised before assigning Pi permission requests
     "notify_when",  # new: callbacks instead of polling
+    "set_codex_model",
 ]
 
 

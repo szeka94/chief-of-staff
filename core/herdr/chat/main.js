@@ -21,7 +21,7 @@
 // name (core/bin/chat.py install-mod).
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, ScrollHandle } from "gpui-base";
-import { props, theme, closeOverlay, checking, pickFolder, exec, window, focused, spaces, panes, shared } from "herdr";
+import { props, theme, closeOverlay, checking, pickFolder, exec, window, focused, spaces, panes, shared, nextCommand } from "herdr";
 import { writeFile, exists } from "fs/promises";
 import { platform } from "os";
 import { SUGGESTIONS, Scripted } from "./demo.js";
@@ -100,7 +100,31 @@ export default class Chat extends View {
     // The composer grows with what is typed, one line to eight, then scrolls inside.
     this.input = TextareaState.new({ placeholder: this.source.placeholder, rows: 1 });
     this.input.set_auto_grow(1, 8);
+    this.paneKeys = cx.focus_handle();
+    this.input.on("focus", () => {
+      this.inComposer = true;
+      this.watchFront?.cancel();
+      this.watchFront = null;
+    });
+    this.input.on("blur", (_e, cx) => {
+      this.inComposer = false;
+      // Herdr retains hidden views without rendering them. While the reply owns the keyboard,
+      // watch for leaving the tab so a return can still focus the composer.
+      if (this.pinned && this.shown && !this.watchFront) {
+        this.watchFront = cx.timer.every(40, () => {
+          if (this.isFront()) return;
+          this.shown = false;
+          this.watchFront?.cancel();
+          this.watchFront = null;
+        });
+      }
+    });
     this.typed = { before: "", now: "", at: 0 };   // the last edit, so Enter can tell its own newline
+    // Hidden mod panes are retained but are not rendered on the way out of a tab: check once at once,
+    // and the blur watch above keeps checking while the reply owns the keyboard.
+    this.input.on("blur", (_e, cx) => cx.timer.after(0, () => {
+      if (!this.isFront()) this.shown = false;
+    }));
     this.input.on("submit", (e, cx) => this.pressEnter(e, cx));
     this.input.on("change", (_e, cx) => {   // the Send button and the command list follow it
       this.typed = { before: this.typed.now, now: this.input.value(), at: Date.now() };
@@ -112,7 +136,14 @@ export default class Chat extends View {
     this.images = [];           // what the composer will send with the text: {path, image} (chat.py image)
     if (checking()) return;
     this.bind(cx);
-    cx.timer.after(0, () => this.input.focus());
+    if (this.pinned && !this.face) cx.spawn(async (cx) => {
+      for (;;) {
+        const command = await nextCommand();
+        if (command === "focus" && !this.linkMenu && !this.source.voice && !this.source.problem)
+          this.input.focus();
+      }
+    });
+    if (!this.pinned && !p.nativeManager) cx.timer.after(0, () => this.input.focus());
     this.source.start(cx);
   }
 
@@ -263,6 +294,9 @@ export default class Chat extends View {
   }
 
   togglePanel(cx) {
+    if (this.panel && this.source.work?.length) {
+      this.lastWork = new Map(this.source.work.slice(0, 10).map((w) => [w.id, w.seq]));
+    }
     this.panel = !this.panel;
     if (this.panel && this.source.demo && !this.source.feed.length) this.source.play(cx);
     if (this.panel && !this.source.demo) this.source.loadTraffic(cx);
@@ -319,22 +353,29 @@ export default class Chat extends View {
   // A docked chat puts the keyboard in its composer each time it comes to the front: in a space's view,
   // when the header (core/herdr/space-view) shows its chat face; docked as a tab, when its tab is shown.
   // focused(), spaces(), panes() and shared() are live: reading them here re-renders on a switch.
-  autoFocus(cx) {
-    if (!this.pinned || checking()) return;
+  isFront() {
+    if (!this.pinned || checking() || window()?.active === false) return false;
     const f = focused();
-    const th = (this.source.list || []).find((x) => x.id === this.pinned);
-    const space = th ? spaces().find((sp) => th.space_id ? sp.id === th.space_id : sp.name === th.space) : null;
-    const sessionTab = this.dockTab && spaces().find((sp) => sp.id === this.dockSpace)?.tabs
-      ?.find((tb) => tb.id === f?.tab && tb.name === this.dockTab);
-    const here = Boolean(f && space && (f.space === space.id || f.space === space.name));
-    const front = shared(FACE);
-    const shown = this.face ? here && front?.space === space.name && front?.face === "chat"
-      : th?.kind === "session" ? Boolean(sessionTab)
-        : here && panes().some((p) => p.tab === f.tab && p.mod === "chat");
-    if (shown && !this.shown) {
-      if (cx?.timer) cx.timer.after(0, () => this.input.focus());
-      else this.input.focus();
+    if (!f) return false;
+    const all = spaces();
+    if (this.dockTab && this.dockSpace) {
+      const dock = all.find((sp) => sp.id === this.dockSpace);
+      return Boolean(dock?.tabs.some((tb) => tb.id === f.tab && tb.name === this.dockTab)
+        && panes().some((p) => p.pane === f.pane && p.mod === "chat"));
     }
+    const th = (this.source.list || []).find((x) => x.id === this.pinned);
+    const space = th ? all.find((sp) => th.space_id ? sp.id === th.space_id : sp.name === th.space) : null;
+    if (!space || (f.space !== space.id && f.space !== space.name)) return false;
+    const front = shared(FACE);
+    return this.face ? front?.space === space.name && front?.face === "chat"
+      : panes().some((p) => p.pane === f.pane && p.mod === "chat");
+  }
+
+  autoFocus(cx) {
+    const shown = this.canType() && this.isFront();
+    if (shown && !this.shown) cx.timer.after(0, () => {
+      if (this.isFront() && this.canType()) this.input.focus();
+    });
     this.shown = shown;
   }
 
@@ -346,12 +387,30 @@ export default class Chat extends View {
     this.togglePanel(cx);
   }
 
+  canType() {
+    return !this.source.voice && !this.source.problem && (this.source.demo || !this.source.connecting)
+      && (!this.panel || this.width >= WIDE);
+  }
+
+  typeInComposer(event, cx) {
+    const { control, alt, platform, function: fn } = event.modifiers;
+    const text = event.key_char;
+    if (this.inComposer || !this.canType() || control || alt || platform || fn
+      || !text || /[\u0000-\u001f\u007f]/u.test(text)) return;
+    // The native text input did not receive this key. Insert it once at the saved selection.
+    this.input.focus();
+    this.input.replace(text);
+    cx.stop_propagation();
+  }
+
   render(cx) {
     const t = theme();
     if (this.linkMenu) return linkActions(this.linkMenu, t);
     this.autoFocus(cx);
     let root = v_flex().id("chat").size_full().min_h(0).bg(t.background).text_color(t.foreground)
       .text_size(13.5).key_context(CONTEXT)
+      .when(!this.overlay, (el) => el.track_focus(this.paneKeys)
+        .on_key_down((event, cx) => this.typeInComposer(event, cx)))
       .on_size_change((size) => { this.width = size.width; })
       .when(!this.face, (el) => el.child(this.header(t)));   // in a view, the row over it is the header
     this.teamPressed(cx);
@@ -581,21 +640,25 @@ export default class Chat extends View {
     const pulse = (el) => el.transition("opacity", { duration: 300, easing: "ease-out" })
       .when(m.pending && !m.lost, (e) => e.loop("opacity", { from: 0.4, to: 0.75, period: 1400 }))
       .when(Boolean(m.lost), (e) => e.opacity(0.55));
+    let status = "";
+    if (m.sending) status = m.held ? "held · unfinished draft in the terminal" : "sending";
+    else if (m.pending) status = "waiting for the agent";
     return v_flex().id(`msg-${m.id}`).w_full().max_w(COLUMN).gap(4).items_end()
       .when(Boolean(m.images?.length), (el) => el.child(pulse(this.pictures(m, t))))
       .when(Boolean(m.text), (el) => el.child(pulse(div().max_w("80%").px(13).py(9).rounded(14).line_height("20px")
         .bg(t.accent).text_color(t.accent_foreground).child(m.text))))
       .child(m.lost ? this.lost(m, t)
-        : div().text_size(10.5).text_color(t.dim).child(m.pending ? `${clock(m.at)} · waiting for the agent` : clock(m.at)));
+        : div().text_size(10.5).text_color(t.dim).child(status ? `${clock(m.at)} · ${status}`
+          : m.recorded ? `${clock(m.at)} · recorded` : clock(m.at)));
   }
 
   // A sent message the agent never took in: said so, with Resend (typed in again) and a dismiss.
   lost(m, t) {
     const s = this.source;
     return h_flex().gap(8).items_center().text_size(10.5)
-      .child(div().text_color(t.blocked).child(`${clock(m.at)} · not delivered`))
+      .child(div().text_color(t.blocked).child(m.failure || `${clock(m.at)} · receipt unconfirmed`))
       .child(h_flex().id(`resend-${m.id}`).h(20).px(8).gap(4).items_center().rounded(10).border_1().border_color(t.border)
-        .text_color(t.foreground).cursor_pointer().hover((st) => st.bg(t.hover)).tooltip("Type it into the agent's terminal again")
+        .text_color(t.foreground).cursor_pointer().hover((st) => st.bg(t.hover)).tooltip("Check the terminal first. Sending again could repeat the action.")
         .on_click((_e, cx) => { s.resend(m, cx); cx.notify(); }).child(icon("send", 11)).child("Resend"))
       .child(h_flex().id(`dismiss-${m.id}`).size(20).items_center().justify_center().rounded_full().text_color(t.dim)
         .cursor_pointer().hover((st) => st.bg(t.hover).text_color(t.foreground)).tooltip("Dismiss")
@@ -810,6 +873,24 @@ export default class Chat extends View {
       scroll.child(h_flex().justify_center().py(12).child(teamGraph(t, w, 230, "panel", s.flow)))
         .child(this.railHead(t, "Latest messages")).child(feed);
     } else {
+      const timing = s.readTiming();
+      if (timing) scroll.child(this.railText(t, timing));
+      if (s.workError) scroll.child(this.railText(t, s.workError));
+      if (s.work?.length) {
+        scroll.child(this.railHead(t, "Recent work"));
+        for (const w of s.work.slice(0, 10)) {
+          const fresh = this.lastWork && this.lastWork.get(w.id) !== w.seq;
+          const open = this.workId === w.id;
+          const summary = !open && w.summary.length > 120 ? w.summary.slice(0, 117) + "…" : w.summary;
+          scroll.child(v_flex().id(`work-${w.id}`).px(14).py(6).gap(3).text_size(12).cursor_pointer()
+            .hover((el) => el.bg(t.hover)).on_click((_e, cx) => { this.workId = open ? null : w.id; cx.notify(); })
+            .child(div().font_medium().child(`${w.initiative || "manager"} · ${w.state}${fresh ? " · new" : ""}`))
+            .child(div().child(summary))
+            .when(Boolean(w.next_step), (el) => el.child(div().text_color(t.dim).child(w.next_step)))
+            .child(div().text_color(t.dim).child(`${w.reporter} · ${ago(Date.parse(w.at))} · ${open ? "Less" : "Details"}`))
+            .when(open, (el) => el.child(div().text_color(t.dim).child(w.at)).child(div().child(w.id))));
+        }
+      }
       scroll.child(this.railHead(t, "Team on the hub")).child(this.teamRail(t))
         .child(this.railHead(t, "Needs you")).child(this.inboxRail(t))
         .child(this.railHead(t, "Hub traffic")).child(this.trafficRail(t));

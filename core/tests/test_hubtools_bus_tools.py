@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fcntl
 import io
+import json
 import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -17,6 +18,7 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 import attention
+import hub
 from bus import claims, service
 from bus.entries import DeliverySpec, MessageSpec, make_delivery, make_message
 from bus.levels import BusSettings
@@ -297,6 +299,9 @@ class BusToolsTests(Base):
 
         with patch.dict(os.environ, {"COS_HUB_SIGNALS": "1", "COS_HARNESS": "pi"}):
             im = self.hub(self.shop, "t2")
+            native = "a0000000-0000-4000-8000-000000000001"
+            hub.save_session(im.spool.root, im.me, native, hub.PI_SESSIONS)
+            im.register()
             server = cos_mcp.Server(im, out=Output())
             no_channel = self.hub(self.shop, "t2", channel=False)
             self.assertFalse(cos_mcp.Server(no_channel, out=io.StringIO()).bus_signals)
@@ -308,7 +313,7 @@ class BusToolsTests(Base):
             yield '{"jsonrpc":"2.0","method":"tools/list","id":1}'
             self.assertFalse(sent.is_set())
             self.assertFalse((self.bus.folder / "listeners" / "im.shop.json").exists())
-            yield '{"jsonrpc":"2.0","method":"claude/channel/ready","id":2}'
+            yield json.dumps({"method": "claude/channel/ready", "id": 2, "params": {"session": native}})
             self.assertTrue(sent.wait(5))
 
         with patch.object(server, "watch"), patch.object(server, "watch_signals") as watch:

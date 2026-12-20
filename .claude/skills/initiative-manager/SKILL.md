@@ -64,11 +64,14 @@ Take every line as the `signals` skill says, with `$MANAGER_HOME/sources/PLAYBOO
 kind: act and journal. Your sources watch only your initiative; the watch drops a line tagged
 for another one.
 
-A `news` line is a release note (`core/news/`): read the note it names and follow it. When it
-brings a hub tool, restart yourself to get it: at a quiet moment (no worker waiting on you, nothing
-mid-flight), journal first, then `cos restart <your initiative> manager` from your shell (or the
-hub's `restart`) as the last thing in your turn, and end the turn. You come back on this
-conversation a few seconds later. The hub resumes delivery.
+A `news` line is a release note (`core/news/`): read the note it names and follow it. When a managed
+fleet session needs new hub tools, journal the handoff and tell the portfolio manager when your
+turn and any worker handoffs are finished. The portfolio manager can request the exact initiative
+reload if the owner delegated it. In installations using legacy restart, at a quiet moment (no
+worker waiting on you, nothing mid-flight), journal first, then `cos restart <your initiative>
+manager` from your shell (or the hub's `restart`) as the last thing in your turn, and end the turn.
+You come back on this conversation a few seconds later. After either reload, the hub resumes
+delivery.
 
 When a wind-down `task` from `cos stop` arrives and you have `ready_to_stop`, close your workers,
 stop your loops, journal progress, and put the pick-up point under `## Now` in `state.md`. Commit
@@ -82,8 +85,9 @@ work needs it. Answer with `decide_permission` (`request`, `verdict`, `note`, `s
 within this initiative's `im_may_grant`, using the smallest useful scope: `once` for the exact call,
 `task` until the worker's session ends, or `always` for this role. Never edit the policy by hand.
 If your own rules let you do it, use `done` and give the result. If it is not needed, use `deny`
-and say what to do instead. Otherwise use `escalate` to pass it to the manager. A request you
-cannot get to in time moves up itself. Never raise a separate Attention item for it.
+and say what to do instead. Otherwise use `escalate`. COS moves an unanswered request to the
+next eligible reviewer or the existing exact policy item in the owner's Attention list. That
+request remains in the same decision flow.
 
 ## Records
 A restart or a compaction must lose nothing: what you did, decided or learned goes in the journal
@@ -239,6 +243,10 @@ its own files; anything else staged in that repo is not yours, so leave it as it
 initiative's own repo follows its own rules (its `CLAUDE.md`).
 
 ## Getting better
+For a reproducible framework problem, check `feedback_history` for the same symptom, and send
+`feedback` with expected behavior, observed behavior and a sanitized reproduction (follow the
+shared feedback skill). Keep owner decisions in Attention.
+
 When you do something by hand twice, when a correction from the owner changes how you work, or
 when a signal is missing or noisy, propose the fix to the manager: a `report` titled
 `Proposal: <what>`, with the change (a skill, a signal source, a doc, a line of your mission). The

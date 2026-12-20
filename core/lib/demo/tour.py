@@ -144,7 +144,7 @@ class _Tour:
         h.resume_user_home = self.directory / "os-home"
         h.cos = partial(_run_cos, h, self.root)
         h.dispatch.me = address
-        h.bridge_session = h.review_tool_enabled = plan.spec.bridge == "pi"
+        h.bridge_session = plan.spec.bridge == "pi"
         h.claude_session = None if h.bridge_session else plan.session
         h.register()
         return cast(_Hub, h)
@@ -163,6 +163,11 @@ class _Tour:
         prepare_bridge(plan)
         frames = Frames()
         server = cast(_Server, import_module("hubtools.server").Server(self._hub(plan), out=frames))
+        if plan.spec.bridge == "pi":
+            # Herdr sees pi running, and cos-bridge.ts confirms its channel once it is up.
+            self.window.live[terminal.terminal]["agent"] = "pi"
+            server.handle({"jsonrpc": "2.0", "method": "claude/channel/ready", "id": 0,
+                           "params": {"session": plan.session}})
         screen = Screen(partial(self.window.write, terminal.terminal))
         grant = import_module("hubtools.relay").grant_reply
         deps = StandinEnv(

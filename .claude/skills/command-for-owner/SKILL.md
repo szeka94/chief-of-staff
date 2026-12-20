@@ -10,20 +10,18 @@ command, waits for Enter (Ctrl+C cancels), runs it, and tells you how it went th
 watch. Then it stays open on a shell.
 
 ```bash
-export CMD='<the command>'
-herdr-app do pane.split "$(python3 -c '
-import json, os
-home = os.environ.get("MANAGER_HOME") or os.getcwd()
-print(json.dumps({"direction": "down", "argv": ["python3", os.path.join(home, "core/bin/for-owner.py"), "--home", home, os.environ["CMD"]]}))')"
+python3 "${MANAGER_HOME:-$PWD}/core/bin/for-owner.py" \
+  --home "${MANAGER_HOME:-$PWD}" --open '<the command>'
 ```
 
-- `--home` is where the result returns: your `$MANAGER_HOME`, or this folder when it isn't set
-  (the manager, which runs in its home). Always pass it: the new pane does not inherit your
-  environment, and without it an initiative manager's result lands in the manager's watch.
-- The split goes beside the focused pane (usually the manager). It runs nothing until they press
-  Enter.
+- Run this from your registered manager or initiative manager terminal. The helper uses that
+  terminal's pane even if Herdr is showing another tab or space. Pass your own manager home so
+  the result goes to your watch.
+- Tell the owner to press Enter only after the helper prints the verified space, tab, pane and
+  terminal IDs. Keep those IDs for follow-up. If verification fails, inspect the reported
+  terminal before retrying, since Herdr may already have created a pane.
 - One command per pane. For several steps, chain them with `&&` so one Enter does it.
-- Tell them in one line: "the pane below has <what it does>; press Enter to run it". Say what
+- Tell them in one line: "the pane in <manager tab> has <what it does>. Press Enter to run it". Say what
   you'll check afterwards. Don't ask them to tell you when it's done: you'll hear.
 - The hub queues the result as an owner command signal.
 - Never put a secret's value in the command or in chat. Commands read secrets themselves: a
@@ -47,7 +45,6 @@ secret-looking values redacted.
 1. Read the record. Check the command did what was needed (the next step works), not just exit 0.
 2. Failed or not run: work out why from the tail. Hand a fixed command in a new pane, or tell the
    owner in one line what's in the way.
-3. Close the pane: find its terminal (`hc ls --json`: the newest one whose argv holds
-   `for-owner`), then `herdr-app do pane.close '{"pane": "<pane id>"}'`, or `hc kill <t>`.
-   `hc read <t>` still shows the whole screen if the tail isn't enough.
+3. Check that the recorded pane still contains the recorded terminal, then close that pane.
+   Use `hc read <terminal>` if the tail isn't enough.
 4. Tell the owner in one line how it went and what happens next; journal it (`owner_command`).

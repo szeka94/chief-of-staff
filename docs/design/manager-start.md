@@ -16,7 +16,7 @@ resuming the last conversation, so no pointer to the last session is kept.
 `core/lib/manager_start.py`, called by:
 
 - `cos start --manager`, the command;
-- `cos restart --manager` when the manager's tab is gone (it used to refuse);
+- `cos restart --manager` when the manager's tab is gone in an installation using legacy restart;
 - the launcher (`bin/manager`) when no manager runs;
 - the manager chip's Start manager.
 

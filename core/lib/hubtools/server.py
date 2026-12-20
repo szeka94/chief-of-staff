@@ -7,10 +7,12 @@ import os
 import sys
 import threading
 from collections.abc import Iterable
+from contextlib import suppress
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
 import hub
+import reload_receipt
 import watch
 from skillstore import context
 from herdr import AT_REST, HerdrError
@@ -26,6 +28,7 @@ from .bus_tools import PromptBusyError, bus_instructions, bus_listener, bus_sett
 from .initiatives import Initiatives
 from .messages import Messages
 from .pi_permissions import PiPermissions
+from .codex_models import advance_pending
 from .relay import PERMISSION_REQUEST, Relay
 
 
@@ -35,6 +38,10 @@ POLL = 1.0  # seconds between two passes over the spool
 
 class Hub(Messages, PiPermissions, AttentionTools, Relay, Initiatives, Agents, HubBase):
     """A hub session with all of its tool concerns."""
+
+
+class PiChannelUnavailableError(HerdrError):
+    """The Pi bridge has yet to confirm the current native session."""
 
 
 class Server:
@@ -48,9 +55,9 @@ class Server:
         self.messages_ready = threading.Event()
         self.bridge_channel = hub.channel and hub.bridge_session
         self.wait_for_ready = self.bridge_channel or hub.durable_messages
-        self.review_tool_changes = hub.manages and not hub.bridge_session
-        self.review_tool_announced = False
-        hub.dispatch.before_typed_review = self.announce_review_tool
+        self.ready_session = ""
+        if self.bridge_channel:
+            hub.dispatch.pi_receiver = self._pi_receiver
         hub.notify = self.channel
         hub.verdict = self.permission
         self.migration = None
@@ -92,21 +99,83 @@ class Server:
         with self.write_lock:
             self.out.write(json.dumps(message, ensure_ascii=False) + "\n")
             self.out.flush()
-            if self.review_tool_changes and any(t["name"] == "decide_permission"
-                                                for t in message.get("result", {}).get("tools", [])):
-                self.review_tool_announced = True
+        tools = message.get("result", {}).get("tools")
+        if tools and self.hub.role and self.hub.registered_session is not None:
+            reload_receipt.report_tools(
+                self.hub.herdr, self.hub.me, self.hub.pid, self.hub.role, self.hub.inst.home.resolve(),
+                [tool["name"] for tool in tools],
+            )
+        if tools is not None:
+            try:
+                self._advertise_reviewer(listed=any(t["name"] == "decide_permission" for t in tools))
+            except HerdrError as exc:
+                sys.stderr.write(f"cos-mcp: registering permission reviewer: {exc}\n")
 
-    def announce_review_tool(self) -> bool:
-        if not self.ready.is_set():
+    def _live_registration(self) -> dict[str, str] | None:
+        h = self.hub
+        if h.registered_session is None or h.me not in h.herdr.snapshot().live:
+            return None
+        labels = h.herdr.labels_of(h.me)
+        if labels.get("cos") == "1" and labels.get("cos.pid") == str(h.pid) and labels.get("cos.role") == h.role:
+            return labels
+        return None
+
+    def _advertise_reviewer(self, *, listed: bool) -> None:
+        h = self.hub
+        labels = self._live_registration()
+        if labels is None:
+            return
+        capability = f"{h.pid}:{h.role}" if listed else ""
+        if labels.get(hub.PERMISSION_REVIEW_LABEL, "") != capability:
+            h.herdr.label(h.me, {hub.PERMISSION_REVIEW_LABEL: capability})
+
+    def _bridge_ready(self, session: object) -> bool:
+        h = self.hub
+        if not isinstance(session, str) or not hub.UUID.fullmatch(session):
             return False
-        if self.review_tool_changes and not self.review_tool_announced and self.hub.reviews_pi_permissions():
-            self.review_tool_announced = True
-            self.write({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"})
-        return True  # The client may refresh its tool list only after this wake.
+        if h.me:
+            if hub.read_session(h.spool.root, h.me) != session:
+                return False
+            h.refresh_session()
+            labels = self._live_registration()
+            if labels is None or labels.get("cos.hub") != "channel" or labels.get("cos.session") != session:
+                return False
+            h.herdr.label(h.me, {hub.PI_READY_LABEL: f"{h.pid}:{session}"})
+            sys.stderr.write(f"cos-mcp: Pi channel ready for {h.me}\n")
+        self.ready_session = session
+        self.ready.set()
+        return True
+
+    def _handle_bridge_ready(self, msg: dict) -> dict | None:
+        mid, params = msg.get("id"), msg.get("params")
+        try:
+            confirmed = isinstance(params, dict) and self._bridge_ready(params.get("session"))
+        except (HerdrError, OSError) as exc:
+            sys.stderr.write(f"cos-mcp: registering Pi channel: {exc}\n")
+            confirmed = False
+        if mid is None:
+            return None
+        result = {"result": {}} if confirmed else {
+            "error": {"code": -32000, "message": "Pi channel does not match the live native session"}}
+        return {"jsonrpc": "2.0", "id": mid, **result}
+
+    def _pi_receiver(self, agent: hub.Agent) -> bool:
+        return agent.app == "pi" and agent.pid == self.hub.pid and agent.session == self.ready_session
+
+    def _pi_wire_ready(self) -> bool:
+        h = self.hub
+        if not self.ready_session:
+            return False
+        if not h.me:
+            return True
+        labels = self._live_registration()
+        return bool(labels and labels.get("cos.hub") == "channel"
+                    and labels.get(hub.PI_READY_LABEL) == f"{h.pid}:{self.ready_session}"
+                    and labels.get("cos.session") == self.ready_session == hub.read_session(h.spool.root, h.me))
 
     def channel(self, content: str, meta: Dict[str, str]) -> None:
-        if meta.get("kind") == "permission" and meta.get("sender") == "hub":
-            self.announce_review_tool()
+        if self.bridge_channel and not self._pi_wire_ready():
+            raise PiChannelUnavailableError("waiting for Pi channel readiness")
         self.write({"jsonrpc": "2.0", "method": "notifications/claude/channel",
                     "params": {"content": content, "meta": meta}})
 
@@ -160,8 +229,7 @@ class Server:
     def handle(self, msg: dict) -> Optional[dict]:
         method, mid = msg.get("method"), msg.get("id")
         if self.bridge_channel and method == "claude/channel/ready":
-            self.ready.set()
-            return {"jsonrpc": "2.0", "id": mid, "result": {}} if mid is not None else None
+            return self._handle_bridge_ready(msg)
         if not self.bridge_channel and method in ("notifications/initialized", "tools/list"):
             self.ready.set()
         if method == PERMISSION_REQUEST and self.hub.relay:
@@ -177,7 +245,7 @@ class Server:
             version = (msg.get("params") or {}).get("protocolVersion") or PROTOCOL
             return {"jsonrpc": "2.0", "id": mid, "result": {
                 "protocolVersion": version,
-                "capabilities": {"tools": {"listChanged": True} if self.review_tool_changes else {}, "experimental": {
+                "capabilities": {"tools": {}, "experimental": {
                     "claude/channel": {}, **({"claude/channel/permission": {}} if self.hub.relay else {})}},
                 "serverInfo": {"name": hub.SERVER, "version": "2"},
                 "instructions": self.instructions()}}
@@ -207,8 +275,8 @@ class Server:
                 self.hub.refresh_session()
             except HerdrError as exc:
                 print(f"cos-mcp: labelling its session: {exc}", file=sys.stderr)
-            if self.wait_for_ready and not self.ready.is_set():
-                continue  # Leave messages in the spool until the bridge is listening.
+            if self.wait_for_ready and not self.bridge_channel and not self.ready.is_set():
+                continue
             if self.ready.is_set():
                 feedback_tools.deliver(self.hub, started=self.feedback_started.is_set())
                 try:
@@ -224,6 +292,7 @@ class Server:
             try:
                 with self.hub.lock:
                     self._dispatch_messages()
+                    advance_pending(self.hub)
             except Exception as exc:  # one bad message must not end the delivery
                 print(f"cos-mcp: delivering: {exc}", file=sys.stderr)
             if self.hub.channel or self.hub.me:     # a dialog nothing relays: on the channel or not
@@ -251,6 +320,9 @@ class Server:
         h = self.hub
         try:
             snap = h.herdr.snapshot()
+            identity = h.herdr.labels_of(h.me)
+            if identity.get("cos.pid") != str(h.pid) or identity.get("cos.role") != h.role:
+                return False
             if snap.live.get(h.me, {}).get("agent") != "codex":
                 return False
             at_rest = any(
@@ -280,11 +352,13 @@ class Server:
             # Homes without core sources still run only their local sources.
             defaults = (CODE / "core" / "sources",) if (home / "core" / "sources").is_dir() else ()
             sources = watch.load_sources(*defaults, home / "sources", home=home, log=log)
-            watch.Watch(sources, home / ".signals", clock=self.hub.now, log=log,
-                        scope=self.hub.inst.scope).wait(
-                            self.type_signals if self.typed_signals else push,
-                            stop=stop, delivery=self.signal_delivery,
-                        )
+            watcher = watch.Watch(sources, home / ".signals", clock=self.hub.now, log=log, scope=self.hub.inst.scope)
+            while not stop.is_set():
+                with suppress(PiChannelUnavailableError):
+                    watcher.wait(self.type_signals if self.typed_signals else push,
+                                 stop=stop, delivery=self.signal_delivery)
+                    break
+                stop.wait(POLL)  # The batch stays on disk until the bridge reconnects.
         except Exception as exc:  # a failed push leaves the batch pending; the hub still serves
             print(f"cos-mcp: signal watch stopped: {exc}", file=sys.stderr)
 

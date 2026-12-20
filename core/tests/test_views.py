@@ -121,20 +121,10 @@ class Layout(unittest.TestCase):
         self.assertTrue(views.apply(tree, [manager, shop]))
         area, parent = views.find(tree, views.AREA)
         self.assertEqual((parent["id"], area["type"], area["size"]), ("sheet", "row", {"weight": 3}))
-        slot, side, viewer = area["children"]
-        self.assertEqual((slot["id"], slot["type"], slot["active"]), (views.STACK, "stack", "main"))
-        self.assertEqual([c["id"] for c in slot["children"]], ["main", manager.child, shop.child])
-        main = slot["children"][0]
-        self.assertNotIn("size", main)
-        header = main["content"]["pane"]["header"]
-        self.assertEqual((header["content"], header["height"]), ({"mod": "space-view"}, 32))
-        (body,) = slot["children"][2]["children"]
-        self.assertEqual((body["id"], body["type"]), (f"{shop.child}-body", "row"))  # where split panes go
-        (column,) = body["children"]
-        self.assertEqual(column["id"], f"{shop.child}-main")
-        head, chat = column["children"]  # the switch is on the chat's own header, over the chat only
-        self.assertEqual((head["size"], head["content"]["props"]), ({"px": 32}, {"role": "chat", "space": "shop"}))
-        self.assertEqual(chat["content"], {"mod": "chat", "props": {"thread": "shop", "face": True}})
+        main, side, viewer = area["children"]
+        self.assertEqual(main["content"]["tab"], "active")
+        self.assertEqual(main["content"]["pane"]["header"]["content"], {"mod": "space-view"})
+        self.assertIsNone(views.find(tree, views.STACK)[0])
         self.assertEqual((side["hidden"], side["size"]), (True, {"px": 320}))
         self.assertEqual([b["content"]["mod"] for b in side["children"]], ["attention"])
         self.assertEqual((viewer["id"], viewer["hidden"]), (views.VIEWER, True))
@@ -147,55 +137,20 @@ class Layout(unittest.TestCase):
         self.assertFalse(views.apply(tree, self.views()))
         self.assertTrue(views.apply(tree, self.views()[:1]))
         area, _ = views.find(tree, views.AREA)
-        self.assertEqual([c["id"] for c in area["children"]], [views.STACK, views.VIEWER])
+        self.assertEqual([c["id"] for c in area["children"]], [views.TERMINAL, views.VIEWER])
         self.assertEqual(json.dumps(tree).count('"id": "space-view-area"'), 1)  # still one area
 
-    def test_a_build_keeps_the_panes_put_beside_a_chat(self) -> None:
+    def test_upgrade_discards_mirrors_and_keeps_native_tab(self) -> None:
         tree = json.loads(json.dumps(MAIN))
-        manager, shop = self.views()
-        views.apply(tree, [manager, shop])
-        body, _ = views.find(tree, f"{shop.child}-body")
-        pane = {"id": f"{shop.child}-pane-t7", "type": "column", "children": []}
-        body["children"].append(pane)
-        body["children"].append({"id": "someone-else", "type": "block"})
-        self.assertTrue(views.apply(tree, [manager, shop]))  # the stray block goes, the pane stays
-        body, _ = views.find(tree, f"{shop.child}-body")
-        self.assertEqual([c["id"] for c in body["children"]], [f"{shop.child}-main", pane["id"]])
-        self.assertFalse(views.apply(tree, [manager, shop]))
-
-    def test_the_chat_face_frames_its_panes_as_herdr_frames_the_tabs(self) -> None:
-        tree = json.loads(json.dumps(MAIN))
-        main, _ = views.find(tree, "main")
-        main["background"] = "border"
-        main["content"]["pane"].update({"background": "background", "border": {"width": 1, "color": "background"},
-                                        "focus": {"width": 1, "color": "accent"}, "gap": 1})
-        corners = {"radii": [11, 11, 11, 11], "outside": "chrome"}
-        pane8 = {"gap": 8, "border": {"width": 1, "color": "border"}, "corners": corners}
-        eight = {"main": {"background": "chrome", "content": {"pane": pane8}}}
-        tree["options"] = {"pane_gaps": {"kind": "choice", "default": "off", "set": {"8": eight}}}
-        manager, shop = self.views()
-        views.apply(tree, [manager, shop], {"pane_gaps": "8"})  # Settings > Look > Pane gaps: 8
-        frame = {"background": "background", "border": {"width": 1, "color": "border"}, "radius": 11,
-                 "focus": {"border": {"width": 1, "color": "accent"}}}
-        body, _ = views.find(tree, f"{shop.child}-body")
-        self.assertEqual((body["gap"], body["background"]), (8, "chrome"))
-        column, _ = views.find(tree, f"{shop.child}-main")
-        self.assertEqual({k: column[k] for k in views.PAINT}, frame)
-        for framed in (views.VIEWER, f"{shop.child}-attention"):
-            node, _ = views.find(tree, framed)
-            self.assertEqual({k: node.get(k) for k in views.PAINT}, frame, framed)
+        views.apply(tree, self.views())
         area, _ = views.find(tree, views.AREA)
-        self.assertEqual((area["gap"], area["background"]), (8, "chrome"))
-        pane = {"id": f"{shop.child}-pane-t7", "type": "column", "children": []}  # adopted before the change
-        body["children"].append(pane)
-        self.assertTrue(views.apply(tree, [manager, shop]))  # Pane gaps back to off: Herdr's 1 px line
-        column, _ = views.find(tree, f"{shop.child}-main")
-        kept, _ = views.find(tree, pane["id"])
-        off = {"background": "background", "border": {"width": 1, "color": "background"}, "radius": None,
-               "focus": {"border": {"width": 1, "color": "accent"}}}
-        self.assertEqual([{k: n.get(k) for k in views.PAINT} for n in (column, kept)], [off, off])
-        body, _ = views.find(tree, f"{shop.child}-body")
-        self.assertEqual((body["gap"], body["background"]), (1, "border"))
+        main = area["children"][0]
+        area["children"][0] = {"id": views.STACK, "type": "stack", "active": "old-chat",
+                               "children": [main, {"id": "old-chat", "type": "block"}]}
+        self.assertTrue(views.apply(tree, self.views()))
+        self.assertIs(area["children"][0], main)
+        self.assertIsNone(views.find(tree, "old-chat")[0])
+        self.assertFalse(views.apply(tree, self.views()))
 
     def test_someone_elses_pane_header_stays(self) -> None:
         tree = json.loads(json.dumps(MAIN))

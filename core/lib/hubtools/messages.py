@@ -158,7 +158,7 @@ class Messages(BusTools, HubBase):
             self._stage(queue, d, (endpoint, *copy))
         except OSError:
             return result + ". The runtime spool will retry delivery."
-        return result + (": its hub pushes it in" if target is not None and target.listens else "")
+        return result + ". Recipient receipt unconfirmed."
 
     def _stage(self, queue: MessageQueue, directory: Directory, endpoints: tuple[str, ...]) -> None:
         live = addresses(directory.agents.values())
@@ -209,15 +209,10 @@ class Messages(BusTools, HubBase):
         record = msg["file"]
         path = self.spool.put(target.id, msg)
         where = f"{target.id} ({target.describe()}, {target.space} / {target.tab})"
-        if target.listens and target.id != self.me:
-            return f"sent to {where}: its hub pushes it in" + (f". Filed: {record}" if record else "")
-        queue = sorted(p for p in path.parent.iterdir() if p.suffix == ".json" and not p.name.startswith("."))
-        if queue[0] == path and queue[0].stat().st_mtime <= self.now():
-            self.dispatch.type_out({target.id: [path]}, d)
-        if path.exists():
-            return (f"queued for {where}: it is waiting on a dialog or the owner's draft; it is typed in as "
-                    "soon as it can take it" + (f". Filed: {record}" if record else ""))
-        return f"typed into {where}" + (f". Filed: {record}" if record else "")
+        box = self.spool.files(path.parent)
+        typed = box and box[0] == path and self.dispatch.type_out({target.id: [path]}, d)
+        result = "typed into" if typed else "queued for"
+        return f"{result} {where}. Recipient receipt unconfirmed." + (f" Filed: {record}" if record else "")
 
     def file(self, initiative: str, box: str, kind: str, title: str, body: str) -> str:
         """The mailbox record of a message between the manager and an initiative manager."""
@@ -257,7 +252,7 @@ class Messages(BusTools, HubBase):
         for key in sorted(groups, key=lambda k: (k != "manager", k == "outside the initiatives", k)):
             lines.append(key)
             for a in sorted(groups[key], key=lambda a: (a.role != INITIATIVE_MANAGER, a.tab)):
-                how = "pushed" if a.listens else "typed (has the hub's tools)" if a.hub else "typed"
+                how = "pushed" if self.dispatch.listens(a) else "typed (has the hub's tools)" if a.hub else "typed"
                 session = f" · session id: {a.session}" if a.session else ""
                 lines.append(f"  {a.id}  {a.describe()} · {a.space} / {a.tab} · {a.status or '?'} · {how}{session}")
         return "\n".join(lines)
@@ -348,13 +343,13 @@ def specs(session: Messages) -> dict[str, ToolSpec]:
                   "or report, and re to link a report back to its brief. A worker's initiative manager gets "
                   "its own FYI copy.")
     out = [
-        ("send", "Message another agent: the one way to reach one. It is pushed into its session, or typed "
-            "into its terminal (after the owner's unfinished draft, never into a dialog), and wakes it, "
+        ("send", "Message another agent. A queued receipt means delivery is pending. The hub tries a ready "
+            "session channel or the terminal when it can accept input (after the owner's draft, never into a dialog), "
             + exception + "to: an id from list_agents, \"manager\", or an initiative's name for its initiative manager."
             + record,
             _send_schema(durable=durable), session.send),
-        ("list_agents", ("The agents you may message, by initiative: id, role, tab, status, and whether a "
-            "message is pushed (it has the hub) or typed, with session ids when known. Agents only: "
+        ("list_agents", ("The agents you may message, by initiative: id, role, tab, status, and channel or typed "
+            "delivery, with session ids when known. Agents only: "
             "the shells and servers in a space are not listed."), _schema({}, []), session.list_agents),
     ]
     if read := _read_spec(session, durable=durable):

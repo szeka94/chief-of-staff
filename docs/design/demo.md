@@ -370,11 +370,12 @@ folder)` metadata — never from prompt text:
     `claude/channel/ready` after `initialize` when `bridge == "pi"`.
   - Headless (`tour.py`): never reads or mutates `os.environ` (`gate_purity`). After constructing
     `h = hubtools.Hub.session(...)` and before `h.register()` / `hubtools.Server(h, out=...)`,
-    `tour.py` sets `h.claude_session = plan.session_id` and `h.bridge_session =
-    h.review_tool_enabled = False` for `"claude"` (writing the `.claude/projects/…/<session_id>.jsonl`
+    `tour.py` sets `h.claude_session = plan.session_id` and `h.bridge_session = False` for
+    `"claude"` (writing the `.claude/projects/…/<session_id>.jsonl`
     stub under `<demo>/os-home`, i.e. `demo_dir / "os-home"`, never `ctx.user_home`), or writes
     `<hub_dir>/sessions/<plan.terminal>` and sets `h.claude_session = None` and
-    `h.bridge_session = h.review_tool_enabled = True` for `"pi"`.
+    `h.bridge_session = True` for `"pi"`. For `"pi"` it also marks the terminal's agent `pi` in
+    `MemoryHerdr` and sends `claude/channel/ready` with the session, as the real bridge does.
   - Channels warning: whenever `--dangerously-load-development-channels` is in `argv`, `standin`
     immediately prints `Loading development channels` (`herdr.CHANNELS_WARNING`) right after its
     banner (`MemoryHerdr.on_open` writes it into `screens[terminal]` synchronously before `do()`
