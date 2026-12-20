@@ -35,9 +35,11 @@ For the bus engine, follow `BUS.md` beside this file.
 
 Load the shared feedback skill with cos `feedback_guide` when the tool is available.
 1. `python3 "$MANAGER_HOME/core/bin/archive.py"` (moves earlier days out of the journal).
-2. Use the repo's instructions (`AGENTS.md` on Codex, `CLAUDE.md` on Claude). If the hub
-   context is missing or compacted, load `cos context` from your home. Read today's `journal.md`
-   and the end of the newest `archive/journal/` file. In mailbox mode, read unhandled inbox files.
+2. Call the hub's `context` tool: your mission, charter, playbook, these procedures with your
+   local ones, and the state (the hub's instructions only carry a short card). Without the hub,
+   run `cos context` from your home. Use the repo's instructions (`AGENTS.md` on Codex,
+   `CLAUDE.md` on Claude). Read today's `journal.md` and the end of the newest `archive/journal/`
+   file. In mailbox mode, read unhandled inbox files.
 3. Take waiting messages with `read_messages`. The hub owns signal delivery.
 4. Carry on with what is open in the state's `## Now`. You brief no one.
 
@@ -60,8 +62,9 @@ Never `sleep`, re-run `gh pr checks`, `status` or `read_agent` in a loop, or `--
 wait. `notify_when` with no arguments lists your waits; `cancel` drops one you no longer need.
 
 ## Each wake
-Take every line as the `signals` skill says, with `$MANAGER_HOME/sources/PLAYBOOK.md` for its
-kind: act and journal. Your sources watch only your initiative; the watch drops a line tagged
+Take every line as the `signals` skill says, with the signal playbook,
+`$MANAGER_HOME/sources/PLAYBOOK.md`, for its kind: act and journal. Your own playbook is
+`playbook.md` (below). Your sources watch only your initiative; the watch drops a line tagged
 for another one.
 
 A `news` line is a release note (`core/news/`): read the note it names and follow it. When a managed
@@ -253,9 +256,9 @@ when a signal is missing or noisy, propose the fix to the manager: a `report` ti
 manager makes it, or puts it to the owner. A new signal source of your own goes in
 `$MANAGER_HOME/sources/` (the `signals` skill says how).
 
-**Project procedures** live in `$MANAGER_HOME/playbook.md`. Record recurring checks and
-dated corrections there from day one. Keep current work in state.md. After compaction,
-refresh the effective procedures with `cos context` from your home.
+**Your playbook** is `$MANAGER_HOME/playbook.md`: the project's own procedures. Record recurring
+checks and dated corrections there from day one. Keep current work in state.md. After
+compaction, refresh the effective procedures with the hub's `context` tool.
 
 ## Environment and secrets
 - You are started from the repo as the `initiative-manager` agent, with the home passed as

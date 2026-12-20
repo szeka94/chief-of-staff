@@ -256,11 +256,15 @@ class BusTools:
         ]
 
     def start_bus_connector(
-        self: _Session, stop: Event, typed: Callable[[str, dict[str, str]], None] | None = None
+        self: _Session, stop: Event, typed: Callable[[str, dict[str, str]], None] | None = None,
+        ready: Callable[[], bool] | None = None,
     ) -> None:
-        """Run the session's connector in its own thread until the server stops it."""
+        """Run the session's connector in its own thread until the server stops it.
+
+        `ready` says whether the session may take a signal batch yet (not during its startup turn).
+        """
         connector = make_bus_connector(
-            self, typed or self.notify, durable=self.durable_messages, typed=typed is not None
+            self, typed or self.notify, durable=self.durable_messages, typed=typed is not None, ready=ready
         )
         if connector is None:
             return
@@ -283,7 +287,8 @@ class PromptBusyError(Exception):
 
 
 def make_bus_connector(
-    session: _Session, push: Callable[[str, dict[str, str]], None], *, durable: bool, typed: bool = False
+    session: _Session, push: Callable[[str, dict[str, str]], None], *, durable: bool, typed: bool = False,
+    ready: Callable[[], bool] | None = None,
 ) -> Connector | None:
     """Build the same connector for a session regardless of its wire transport."""
     settings, listener = bus_settings(session), bus_listener(session)
@@ -291,11 +296,24 @@ def make_bus_connector(
         return None
     mode = "typed" if typed else "channel"
     hooks = ConnectorHooks(push, partial(_raise_bus_attention, session), session.pid, session.me, mode)
-    connector_type = _SignalsConnector if durable else Connector
-    return connector_type(_bus_dir(session), listener, clock=session.now, settings=settings, hooks=hooks)
+    connector_type = _SignalsConnector if durable else _HubConnector
+    connector = connector_type(_bus_dir(session), listener, clock=session.now, settings=settings, hooks=hooks)
+    connector.ready = ready
+    return connector
 
 
-class _SignalsConnector(Connector):
+class _HubConnector(Connector):
+    """Hold a signal batch while `ready` says no; the heartbeat, messages and Attention drain go on."""
+
+    ready: Callable[[], bool] | None = None
+
+    def _push_signals(self, view: waiting.Waiting, hooks: ConnectorHooks) -> None:
+        if view.pushable_signals and self.ready is not None and not self.ready():
+            return  # the bookmark stays put: the batch goes in on a later pass
+        super()._push_signals(view, hooks)
+
+
+class _SignalsConnector(_HubConnector):
     def _push_messages(self, _view: waiting.Waiting, _hooks: ConnectorHooks) -> None:
         return  # The spool is the sole delivery path for durable messages.
 

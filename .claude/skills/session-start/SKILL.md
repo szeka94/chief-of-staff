@@ -25,7 +25,8 @@ For the bus engine, follow `BUS.md` beside this file.
 
 Load the shared feedback skill with cos `feedback_guide` when the tool is available.
 
-1. **Read the records:** `state.md`, today's `journal.md`, and the end of the newest file in
+1. **Read the records:** the hub's `context` tool first (your mission, playbook, procedures and
+   `state.md`: the hub's instructions only carry a short card), then today's `journal.md`, and the end of the newest file in
    `archive/journal/` (`ls archive/journal/ | tail -1`). Then `TODO.md`.
 2. **See what's running:** `hc ls --json` (the agents and their state) and `herdr-app ls` (the
    spaces). Only look: **never start, restart or stop an initiative's stack or agents at session
@@ -39,7 +40,8 @@ Load the shared feedback skill with cos `feedback_guide` when the tool is availa
 
 ## After a compaction
 
-Refresh your effective instructions with `cos context` and pick up without re-briefing.
+Refresh your effective instructions with the hub's `context` tool (`cos context` without the hub)
+and pick up without re-briefing.
 
 1. Re-read today's `journal.md` and `TODO.md`: what you raised, decided and promised today.
 2. Re-read the charter (`initiatives/<i>/charter.md`) and `state.md` of the initiative in focus,
