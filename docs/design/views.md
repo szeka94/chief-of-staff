@@ -14,6 +14,13 @@ The view's configured side panes and file viewer are visible alongside either ta
 tabs in the same space keep their usual layout. If the manager becomes blocked while you
 are looking at its Chat tab, the switch shows the terminal with the prompt.
 
+## Status
+
+Built. Native manager tabs replace the layout `stack` the first views build used: Chat and the
+terminal are Herdr tabs of their own, paired by tab and pane IDs. The header still reads an older
+stack layout until its first rebuild. Tested under Node stand-ins for Herdr
+(`core/tests/test_space_view.py`, `core/tests/test_views.py`).
+
 ## Declaring a view
 
 In `initiatives/<i>/initiative.toml`, or for the manager in `manager.toml`:
