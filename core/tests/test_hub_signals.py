@@ -149,22 +149,44 @@ class HubSignals(Base):
         self.herdr.statuses["t1"] = "working"
         self.assertTrue(srv.startup_turn_over())  # later batches go in as before
 
-    def test_the_startup_hold_gives_way_without_herdr_or_after_its_limit(self):
+    def test_the_startup_hold_gives_way_after_its_limit_or_outside_herdr(self):
+        server_module = sys.modules[cos_mcp.Server.__module__]
         srv = self.server(started=False)
         self.herdr.statuses["t1"] = "working"
         srv.feedback_started.set()
         self.assertFalse(srv.startup_turn_over())
-        server_module = sys.modules[cos_mcp.Server.__module__]
+        # The limit counts from the session's start, not from the first batch.
         with mock.patch.object(server_module.time, "monotonic", return_value=srv.startup_since + 301):
-            self.assertTrue(srv.startup_turn_over())
-        srv = self.server(started=False)
-        with mock.patch.object(self.herdr, "snapshot", side_effect=server_module.HerdrError("down")), \
-                mock.patch.object(server_module.time, "monotonic", return_value=0.0):
             self.assertTrue(srv.startup_turn_over())
         srv = self.server(started=False)
         self.herdr.statuses["t1"] = "idle"  # at rest, but its startup prompt has not come yet
         self.assertFalse(srv.startup_turn_over())
+        srv.hub.me = "t99"  # not a terminal Herdr runs: nothing to wait for
+        self.assertTrue(srv.startup_turn_over())
         self.assertTrue(self.server(started=False, channel=False).startup_turn_over())  # typed: per batch
+
+    def test_a_herdr_error_is_not_known_yet(self):
+        server_module = sys.modules[cos_mcp.Server.__module__]
+        srv = self.server(started=False)
+        srv.feedback_started.set()
+        with mock.patch.object(self.herdr, "snapshot", side_effect=server_module.HerdrError("down")):
+            self.assertFalse(srv.startup_turn_over())
+            with mock.patch.object(server_module.time, "monotonic", return_value=srv.startup_since + 301):
+                self.assertTrue(srv.startup_turn_over())
+        srv = self.server(started=False)
+        srv.feedback_started.set()
+        with mock.patch.object(self.herdr, "snapshot", side_effect=server_module.HerdrError("down")):
+            self.assertFalse(srv.startup_turn_over())
+        self.herdr.statuses["t1"] = "done"
+        self.assertTrue(srv.startup_turn_over())  # asked again once Herdr answers
+
+    def test_a_first_turn_without_hub_tools_ends_the_hold_when_it_rests(self):
+        """A resumed session may start with no hub tool call: a turn seen working then at rest is enough."""
+        srv = self.server(started=False)
+        self.herdr.statuses["t1"] = "working"
+        self.assertFalse(srv.startup_turn_over())
+        self.herdr.statuses["t1"] = "idle"
+        self.assertTrue(srv.startup_turn_over())
 
     def test_push_that_fails_leaves_the_batch_for_a_briefing(self):
         srv = self.server()

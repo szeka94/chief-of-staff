@@ -76,7 +76,8 @@ class Server:
         if self.hub_signals:
             self.signal_delivery = threading.Lock()
         self.startup_over = False
-        self.startup_since: float | None = None
+        self.startup_since = time.monotonic()  # the session's start: the hold's limit counts from here
+        self.startup_worked = False
 
     def _own_home(self) -> bool:
         home = self.hub.session_home
@@ -193,13 +194,12 @@ class Server:
         """Describe the hub and include only the owner fields for this session's role."""
         if self.migration:
             return f"{context.describe(self.migration)}\n{self.migration.text().strip()}"
-        extra = ""
-        if context_tool.own_context(self.hub):
-            # The whole context is far longer than the instructions Claude Code shows: a card points to it.
-            extra = "\n\n" + context.summary(self.hub.inst.home)
         text = feedback_tools.STARTUP + " " + self._hub_instructions() + owner_instructions(
             self.hub.manager_home, self.hub.role, os.environ, root=Path("/"), offset=local_offset
-        ) + extra
+        )
+        if context_tool.own_context(self.hub):
+            # The whole context is far longer than the instructions Claude Code shows: a card points to it.
+            text += "\n\n" + context.summary(self.hub.inst.home, limit=context.INSTRUCTIONS_LIMIT - len(text) - 2)
         if len(text) > context.INSTRUCTIONS_LIMIT:
             sys.stderr.write(f"cos-mcp: instructions are {len(text)} characters; Claude Code shows "
                              f"the first {context.INSTRUCTIONS_LIMIT}\n")
@@ -312,25 +312,25 @@ class Server:
                     print(f"cos-mcp: permission prompts: {exc}", file=sys.stderr)
 
     def startup_turn_over(self) -> bool:
-        """Hold pushed signals until the session's first turn, its startup, has ended.
+        """Hold pushed signals until the session's startup turn has ended.
 
         A batch pushed while Claude Code works joins that turn as a queued command; a wake should be
-        a turn of its own. The startup turn has begun once the session calls a hub tool (the startup
-        loads `feedback_guide` first), and it is over when Herdr shows the terminal at rest. A typed
-        session checks the prompt per batch instead, and pi's bridge queues for itself; without Herdr, or
-        after STARTUP_LIMIT, nothing waits.
+        a turn of its own. The hold ends when Herdr shows the terminal at rest after a turn: one that
+        called a hub tool (the startup loads `feedback_guide` first), or one seen working here. A
+        Herdr error is "not known yet". A typed session checks the prompt per batch instead, and pi's
+        bridge queues for itself; outside Herdr, or STARTUP_LIMIT after the session started,
+        nothing waits.
         """
         if self.startup_over or self.typed_signals or self.bridge_channel or not self.hub.me:
             return True
-        now = time.monotonic()
-        if self.startup_since is None:
-            self.startup_since = now
         try:
             status = self._terminal_status()
         except HerdrError:
-            status = None
-        began = self.feedback_started.is_set()
-        if status is None or (began and status in AT_REST) or now - self.startup_since >= STARTUP_LIMIT:
+            status = ""  # not known yet: ask again on the next attempt
+        self.startup_worked = self.startup_worked or status == "working"
+        turned = self.feedback_started.is_set() or self.startup_worked
+        if (status is None or (turned and status in AT_REST)
+                or time.monotonic() - self.startup_since >= STARTUP_LIMIT):
             self.startup_over = True
         return self.startup_over
 

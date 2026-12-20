@@ -17,6 +17,8 @@ from .provider import Skill, skills_for
 # the hub's instructions carry a short card and the `context` tool carries the whole text.
 INSTRUCTIONS_LIMIT = 4096
 PURPOSE_LIMIT = 400
+NAME_LIMIT = 80  # an initiative's name or a file's title in the card
+PATH_LIMIT = 160  # a longer path is named relative to the home
 SIGNAL_PLAYBOOK = "sources/PLAYBOOK.md"
 TITLES = {
     "mission.md": "Your mission (mission.md)",
@@ -91,10 +93,14 @@ def _heading(path: Path) -> str:
     """The file's first line when it is a title, as `# Title`."""
     try:
         with path.open(encoding="utf-8") as src:
-            first = src.readline().strip()
+            first = " ".join(src.readline(4 * NAME_LIMIT).split())
     except (OSError, UnicodeDecodeError):
         return ""
-    return first if first.startswith("# ") else ""
+    return _cut(first, NAME_LIMIT) if first.startswith("# ") else ""
+
+
+def _cut(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
 def purpose(charter: str) -> str:
@@ -110,18 +116,21 @@ def purpose(charter: str) -> str:
             para.append(re.sub(r"^[-*+]\s+", "", text).replace("**", ""))
         elif found and para:
             break
-    joined = " ".join(" ".join(para).split())
-    return joined if len(joined) <= PURPOSE_LIMIT else joined[: PURPOSE_LIMIT - 1].rstrip() + "…"
+    return _cut(" ".join(" ".join(para).split()), PURPOSE_LIMIT)
 
 
-def summary(home: Path) -> str:
-    """A short card for the hub's instructions: what this is, which file is the playbook, where the state is."""
+def summary(home: Path, limit: int = INSTRUCTIONS_LIMIT) -> str:
+    """A short card for the hub's instructions: what this is, which file is the playbook, where the state is.
+
+    It is cut to `limit` characters, what the instructions have left, with the pointer to the
+    `context` tool near the top.
+    """
     inst = instance.load(home)
     lines = ["# Your project"]
     if inst.kind == "initiative":
         charter = home / "charter.md"
         what = purpose(charter.read_text(encoding="utf-8")) if charter.is_file() else ""
-        lines.append(f"Initiative: {inst.initiative}." + (f" {what}" if what else ""))
+        lines.append(f"Initiative: {_cut(inst.initiative, NAME_LIMIT)}." + (f" {what}" if what else ""))
     else:
         lines.append("You are the portfolio manager: every initiative, and the owner's briefing.")
     lines.append(
@@ -137,5 +146,6 @@ def summary(home: Path) -> str:
         path = home / name
         if path.is_file():
             heading = _heading(path)
-            lines.append(f"- {label}: `{path}`" + (f' ("{heading}")' if heading else "") + f": {note}")
-    return "\n".join(lines)
+            where = f"`{path}`" if len(str(path)) <= PATH_LIMIT else f"`{name}` in your home"
+            lines.append(f"- {label}: {where}" + (f' ("{heading}")' if heading else "") + f": {note}")
+    return _cut("\n".join(lines), max(limit, 1))

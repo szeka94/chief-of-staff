@@ -108,6 +108,27 @@ class ManagerContext(Base):
         with self.assertRaises(cos_mcp.Refused):
             hub.call("context", {"part": part + 1})
 
+    def test_the_card_stays_within_the_limit_with_long_values(self) -> None:
+        deep = self.shop.parent / ("d" * 120) / ("e" * 120) / "shop"
+        deep.mkdir(parents=True)
+        (deep / "manager.toml").write_text(
+            f'[instance]\nkind = "initiative"\ninitiative = "{"s" * 300}"\nparent = "{self.home}"\n')
+        (deep / "charter.md").write_text("# Shop\n\n## What and why\n" + "tea " * 3000 + "\n")
+        (deep / "playbook.md").write_text("# " + "Operating procedures " * 500 + "\n")
+        (deep / "state.md").write_text("# " + "state " * 5000)
+        card = context.summary(deep)
+        self.assertLessEqual(len(card), context.INSTRUCTIONS_LIMIT)
+        self.assertIn("`playbook.md` in your home", card)
+        self.assertIn("call the hub's `context` tool", card)
+        self.assertLessEqual(len(context.summary(deep, limit=300)), 300)
+        (self.shop / "mission.md").write_text("private-mission")
+        (self.shop / "playbook.md").write_text("# " + "Operating procedures " * 500 + "\n")
+        server = cos_mcp.Server(self.hub(self.shop, "t2"), out=io.StringIO())
+        with patch.object(server, "_hub_instructions", return_value="hub " * 900):
+            text = server.instructions()
+        self.assertLessEqual(len(text), context.INSTRUCTIONS_LIMIT)
+        self.assertIn("# Your project", text)
+
     def test_conflicting_operations_fail_before_publication(self) -> None:
         """A conflicting rule leaves the last successful assembly usable."""
         session = Session(self.home, "initiative-manager", "shop")

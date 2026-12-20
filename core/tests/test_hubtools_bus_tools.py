@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 import attention
 import hub
-from bus import claims, service
+from bus import bookmarks, claims, service
 from bus.entries import DeliverySpec, MessageSpec, make_delivery, make_message
 from bus.levels import BusSettings
 from hubtools import bus_tools
@@ -176,6 +176,26 @@ class BusToolsTests(Base):
         with self.assertRaisesRegex(Refused, "does not own"):
             self.manager.resolve(ident, "handled", "only saw a copy")
 
+    def test_a_held_batch_keeps_the_heartbeat_and_goes_in_later(self) -> None:
+        """The startup hold delays only the signal push: the listener stays live, nothing auto-passes."""
+        self.emit()
+        pushed, ready = [], [False]
+        connector = bus_tools.make_bus_connector(
+            self.im, lambda content, meta: pushed.append(content), durable=False, ready=lambda: ready[0])
+        assert connector is not None
+        heartbeat = self.bus.folder / "listeners" / "im.shop.json"
+        for _ in range(2):
+            connector.pass_once()
+        self.assertTrue(heartbeat.is_file())
+        self.assertEqual(pushed, [])
+        self.assertIn("im.shop", bookmarks.live_listeners(
+            heartbeat.parent, self.im.now(), lambda pid: True))
+        ready[0] = True
+        connector.pass_once()
+        connector.pass_once()
+        self.assertEqual(len(pushed), 1)
+        self.assertIn("Check order", pushed[0])
+
     def test_last_pass_raises_once_under_separate_lock(self) -> None:
         ident = self.emit(chain='("im.shop",)')
         real_raise = attention.raise_item
@@ -230,6 +250,15 @@ class BusToolsTests(Base):
         (item,) = attention.items(queue)
         self.assertEqual(item["source"], ident)
         self.assertIn("im.shop: auto-pass: owner is down", attention.load(queue, item["id"])[1])
+
+    def test_a_held_manager_still_drains_auto_passes(self) -> None:
+        ident = self.emit(chain='("im.shop",)')
+        self.bus._finish(Mock(states=dict), {}, self.settings)
+        stop = Event()
+        with patch.object(stop, "wait", return_value=True):
+            self.manager.start_bus_connector(stop, ready=lambda: False)
+        (item,) = attention.items(attention.queue_dir(self.home))
+        self.assertEqual(item["source"], ident)
 
     def test_auto_pass_cannot_replay_stale_claim_after_handled(self) -> None:
         ident = self.emit()
