@@ -198,11 +198,16 @@ def _advance(session: HubBase, name: str, change: Change) -> None:
         change.detail = "the target control operation failed; inspect Codex before retrying"
 
 
+def _changes(session: HubBase) -> dict[str, Change]:
+    """This session's requests by initiative. HubBase keeps them untyped to avoid importing this module."""
+    return session.codex_model_changes
+
+
 def advance_pending(session: HubBase) -> None:
     """Retry active requests from this portfolio session without replaying settled changes."""
     if session.role != hub.MANAGER:
         return
-    for name, change in session.codex_model_changes.items():
+    for name, change in _changes(session).items():
         if change.state == "pending":
             _advance(session, name, change)
 
@@ -211,7 +216,7 @@ def change_model(session: HubBase, initiative: str, model: str = "", effort: str
     """Submit a next-turn change, or read the latest result when both selection fields are omitted."""
     directory = session.directory()
     _authorize(session, directory)
-    changes = session.codex_model_changes
+    changes = _changes(session)
     if not (model or effort):
         return changes[initiative].result() if initiative in changes else '{"state":"none"}'
     if not SLUG.fullmatch(model) or not EFFORT.fullmatch(effort):
