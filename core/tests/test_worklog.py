@@ -46,4 +46,3 @@ class Milestones(Base):
             self.worker.call("progress", {})
         with self.assertRaises(cos_mcp.Refused):
             self.worker.call("progress", {"state": "blocked", "summary": "Needs a decision"})
-

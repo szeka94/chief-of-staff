@@ -30,7 +30,8 @@ class ShadowSendTests(Base):
         reply = manager.send(" shop ", " Details. ", " TASK ", "Ship   it")
         record = next((self.shop / "inbox").glob("*.md"))
         self.assertEqual(
-            reply, f"queued for t2 (initiative manager of shop, shop / im). Recipient receipt unconfirmed. Filed: {record}"
+            reply,
+            f"queued for t2 (initiative manager of shop, shop / im). Recipient receipt unconfirmed. Filed: {record}",
         )
         self.assertEqual(im.dispatch.run_once(), 1)
         (entry,) = self.log.read()
@@ -45,7 +46,10 @@ class ShadowSendTests(Base):
         self.bus.rmdir()
         manager = self.hub(self.home, "t1")
         with patch.object(Log, "append") as append:
-            self.assertEqual(manager.send("t3", "First."), "typed into t3 (ticket agent of shop, shop / review). Recipient receipt unconfirmed.")
+            self.assertEqual(
+                manager.send("t3", "First."),
+                "typed into t3 (ticket agent of shop, shop / review). Recipient receipt unconfirmed.",
+            )
         append.assert_not_called()
         self.assertFalse(self.bus.exists())
 
