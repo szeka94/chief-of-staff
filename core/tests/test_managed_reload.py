@@ -242,4 +242,3 @@ class ManagedReload(TestCase):
         assert cos.managed_reload.dispatch(cli, None, [], options, os.environ) == 1
         assert "managed reload is off" in cli.out.getvalue()
         assert not self.window.calls
-

@@ -153,7 +153,8 @@ class Initiatives(HubBase):
             if force or new:
                 raise Refused("restart status takes only the target")
             return self.cos(lambda c: c.reload_status(name))
-        if (new or managed_reload.enabled(self.manager_home)) and not self.me:
+        managed = new or (self.manager_home is not None and managed_reload.enabled(self.manager_home))
+        if managed and not self.me:
             # A managed reload checks who asked by terminal: without one it would pass as the owner's shell.
             raise Refused("managed reload needs the requesting session's Herdr terminal")
         if new:
