@@ -553,14 +553,19 @@ class Cos:
 
     def _legacy_reopen(self, ini: Initiative, part: Part, argv: list[str], home: Path, session: str) -> int:
         label = f"{ini.name} {part.name}"
+        name = None if ini.name == "👑" else ini.name
         snap = self.herdr.snapshot()
         tab = snap.tab(ini.space, part.tab)
+        position = 1 if part.name == ini_lib.MANAGER else 0      # where it comes back: the manager's first
         me = self.place.terminal(self.me, os.environ)
         if tab is not None and me and me in {t["terminal"] for t in snap.live_terminals(tab)}:
             self.say(f"{label}: tab {part.tab} holds this command's own terminal ({me}); closing it "
                      f"would end this restart before the tab opens again. Nothing done")
             return 1
         if tab is not None:
+            if not position:
+                ids = [t.get("id") for t in (snap.space(ini.space) or {}).get("tabs", [])]
+                position = ids.index(tab["id"]) + 1
             self.herdr.do("tab.close", {"id": tab["id"], "confirmed": True})
             self.say(f"{label}: closed tab {part.tab}")
         self.end_old_watch(home, label)
@@ -576,18 +581,18 @@ class Cos:
                 resumed = MIGRATION_TASK
             ok, why = self.start_claude(ini, part, argv + [f"--resume={session}"], resumed)
             if ok:
-                self.keep_place(ini, part, label, 1)
+                self.keep_place(ini, part, label, position)
                 return 0
             self.say(f"{label}: it didn't come back on its conversation ({why}); starting it afresh, "
                      f"NOT on {session}, with its first message. If its launcher refuses --resume, "
                      f"set resume = false on parts.{part.name} in initiative.toml")
         ok, why = self.start_claude(ini, part, argv)
         if ok:
-            self.keep_place(ini, part, label, 1)
+            self.keep_place(ini, part, label, position)
             if session:
                 self.say(f"{label}: came back fresh, not resumed: its old conversation is {session}")
             return 0
-        self.restart_failed(None if ini.name == "👑" else ini.name, part, label, why)
+        self.restart_failed(name, part, label, why)
         return 1
 
     def restart_from_inside(self, name: str | None, words: list[str], ini: Initiative, part: Part,
