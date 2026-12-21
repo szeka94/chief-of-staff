@@ -116,6 +116,8 @@ class SpecialistOpenTests(unittest.TestCase):
             hub_class.return_value.open_agent.assert_called_with(
                 "", tab="cards", task=None, specialist="card", job="2030-03-12-card"
             )
+            self.run_open("shop", "card", "--setup")
+            hub_class.return_value.open_agent.assert_called_with("shop", specialist="card", setup=True)
             hub_class.return_value.open_agent.side_effect = hubtools.Refused("card is unavailable for shop")
             refused = {"ok": False, "message": "card is unavailable for shop"}
             self.assertEqual(self.run_open("shop", "card"), (1, refused))

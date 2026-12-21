@@ -9,7 +9,7 @@ from . import manifest, registry, store
 from .manifest import SpecialistClass
 from .store import HomeRef
 
-RUN, ATTENTION = "run", "attention"
+RUN, ATTENTION, SETUP = "run", "attention", "setup"
 
 
 class Row(TypedDict):
@@ -21,7 +21,8 @@ class Row(TypedDict):
     state: str  # registry's state in the home asked about ("" when none was)
     reason: str  # what stands in the way, in plain words ("" when ready)
     task: str  # the brief that asks for the home's interface, when one was recorded
-    action: str  # run | attention | "" (nothing to click)
+    action: str  # run | setup | attention | "" (nothing to click)
+    setup: bool  # the class ships a setup skill: Set up can (re)write a home's interface
     ready_in: list[str]  # the homes it is ready in now, by label
 
 
@@ -35,10 +36,16 @@ def _kind(cls: SpecialistClass | None) -> str:
     return "background" if cls.output_schema else "job"
 
 
-def _action(kind: str, state: str) -> str:
-    """Run opens a job from the list; a background or standing class is started otherwise."""
+def _action(kind: str, state: str, *, setup: bool) -> str:
+    """The row's button: Run, Set up, Open in Attention, or none.
+
+    Run opens a job (a background or standing class is started otherwise); Set up writes what a home
+    lacks, when the class ships a skill for it.
+    """
     if state == registry.READY and kind == "job":
         return RUN
+    if state in (registry.SETUP, registry.CHECK) and setup:
+        return SETUP
     return ATTENTION if state == registry.APPROVAL else ""
 
 
@@ -52,6 +59,7 @@ def rows(home: Path, ref: HomeRef | None, *, run: registry.Run, user_home: Path)
     for name in sorted(p.parent.name for p in store.classes_dir(home).glob("*/specialist.toml")):
         loaded = manifest.load(store.class_dir(home, name))
         kind = _kind(loaded.specialist)
+        setup = bool(loaded.specialist and loaded.specialist.interface.setup)
         state = reason = task = ""
         if ref is not None:
             available = registry.availability(home, ref, name, run_check=run)
@@ -65,7 +73,8 @@ def rows(home: Path, ref: HomeRef | None, *, run: registry.Run, user_home: Path)
                 state=state,
                 reason=reason,
                 task=task,
-                action=_action(kind, state),
+                action=_action(kind, state, setup=setup),
+                setup=setup,
                 ready_in=ready,
             )
         )

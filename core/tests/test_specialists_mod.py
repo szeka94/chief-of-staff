@@ -73,6 +73,22 @@ class Section(unittest.TestCase):
         self.assertIn("card is unavailable for shop", run["after"])
         self.assertEqual(run["runs"], [["attention.toggle", None]])
 
+    def test_set_up_writes_what_a_home_lacks_and_show_goes_to_its_tab(self) -> None:
+        setup = self.seen["setup"]
+        self.assertIn("Set up", setup["before"]["texts"])
+        self.assertIn("specialist-resetup-card", setup["before"]["ids"])
+        self.assertIn("specialist-run-card", setup["before"]["ids"])
+        self.assertEqual(
+            setup["asked"],
+            [
+                "/cos/core/bin/specialist.py --home /cos open shop video --json --setup",
+                "/cos/core/bin/specialist.py --home /cos open shop card --json --setup",
+            ],
+        )
+        self.assertIn("Setting up…", setup["during"]["texts"])
+        self.assertIn("specialist-run-card", setup["during"]["ids"], "card's setup runs in another space")
+        self.assertEqual(setup["runs"], [["tab.select", {"id": "tb9"}]])
+
     def test_the_heading_and_the_palette_open_and_fold_it(self) -> None:
         toggle = self.seen["toggle"]
         self.assertEqual(toggle["opened"], {"specialists.open": True})
@@ -138,7 +154,11 @@ class Rows(unittest.TestCase):
         rows = {r["name"]: r for r in listing.rows(self.home, store.HomeRef("shop"), run=self.run, user_home=self.home)}
         self.assertEqual(
             {name: (r["kind"], r["state"], r["action"]) for name, r in rows.items()},
-            {"card": ("job", "setup", ""), "doctor": ("background", "ready", ""), "stamp": ("skills", "class", "")},
+            {
+                "card": ("job", "setup", "setup"),
+                "doctor": ("background", "ready", ""),
+                "stamp": ("skills", "class", ""),
+            },
         )
         self.assertEqual(rows["card"]["ready_in"], ["blog"])
         self.assertEqual(rows["card"]["reason"], "brand/brand.toml missing")
@@ -152,6 +172,18 @@ class Rows(unittest.TestCase):
         self.assertEqual(
             {r["name"]: r["action"] for r in answer["classes"]}, {"card": "run", "doctor": "", "stamp": ""}
         )
+
+    def test_a_class_with_a_setup_skill_offers_set_up_where_it_lacks_something(self) -> None:
+        self.approve("card")
+        card = next(r for r in self.cli("--target", "shop")["classes"] if r["name"] == "card")
+        self.assertEqual((card["state"], card["action"], card["setup"]), ("setup", "setup", True))
+        self.runner.return_value = interface.CheckResult(False, "the brand has no name")
+        shutil.copytree(
+            store.class_interface_sample(self.home, "card"),
+            store.interface_dir(self.home, store.HomeRef("shop"), "card"),
+        )
+        card = next(r for r in self.cli("--target", "shop")["classes"] if r["name"] == "card")
+        self.assertEqual((card["state"], card["reason"], card["action"]), ("check", "the brand has no name", "setup"))
 
     def test_a_space_is_its_initiative_s_and_the_manager_s_the_owner_s(self) -> None:
         rows = [

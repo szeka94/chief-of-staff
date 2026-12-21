@@ -49,8 +49,9 @@ name) and `initiative`, and either:
 - `job` (the folder name) for one you prepared: `brief.md` and `inputs.toml` (`[inputs]`, using
   the class manifest) in its specialist's `jobs/YYYY-MM-DD-<slug>/`. Relative file and folder
   inputs start at the job folder.
-Only the manager may omit `initiative`, for a job under `owner/specialists/` in the manager's
-space. The job name is the default tab, and the brief is the default first message. Do not use
+To write a home's interface instead, give `specialist`, `initiative` and `setup: true` only: it opens
+the class's setup tab (`<class>-setup`). Only the manager may omit `initiative`, for a job under
+`owner/specialists/` in the manager's space. The job name is the default tab, and the brief is the default first message. Do not use
 `resume`, `folder` or `harness` for a new job.
 Fix missing inputs yourself; if the interface or approval is missing, follow the refusal or
 ask the manager. Never work around it with a manual launch. pi gets the selected skills only;

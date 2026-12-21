@@ -21,10 +21,13 @@ JOB = "2030-03-12-card"
 
 
 class SpecialistLaunch(Base):
-    def prepare(self, initiative="shop", *, folder=""):
+    def prepare(self, initiative="shop", *, folder="", setup=True):
         ref = store.HomeRef(initiative)
         self.cls = store.class_dir(self.home, "card")
         shutil.copytree(ROOT / "core" / "examples" / "specialists" / "card", self.cls)
+        if not setup:
+            toml = self.cls / "specialist.toml"
+            toml.write_text(toml.read_text().replace('setup = "set-up-card"\n', ""))
         if folder:
             toml = self.cls / "specialist.toml"
             toml.write_text(toml.read_text().replace('path = ["bin"]', f'path = ["bin"]\nfolder = "{folder}"'))
@@ -249,3 +252,44 @@ class SpecialistLaunch(Base):
         self.assertNotIn("sh", argv, "the home's launcher (sh -l) is not used")
         self.assertIn("claude", argv)
         self.assertIn("SHOP_MODE=local", argv)
+
+    def test_setup_opens_a_tab_that_writes_only_the_home_s_interface(self):
+        self.prepare()
+        output = self.im.open_agent("shop", specialist="card", setup=True)
+        self.assertIn("Setting up card for shop in tab card-setup", output)
+        command, launch = self.herdr.calls[-1]
+        self.assertEqual((command, launch["name"]), ("tab.new", "card-setup"))
+        interface = store.interface_dir(self.home, store.HomeRef("shop"), "card")
+        self.assertTrue(interface.is_dir())
+        self.assertIn(str(interface), launch["task"])
+        self.assertIn("set-up-card", launch["task"])
+        argv = launch["argv"]
+        self.assertNotIn("sh", argv, "the home's launcher is not used: its own settings could widen the policy")
+        self.assertIn("claude", argv)
+        self.assertIn("--strict-mcp-config", argv)
+        assembled = self.spool.root / "assembly" / "shop--card-setup"
+        self.assertEqual(
+            (assembled / ".claude" / "skills" / "set-up-card").resolve(),
+            (self.cls / "skills" / "set-up-card").resolve(),
+        )
+        self.assertEqual(sorted(p.name for p in (assembled / ".claude" / "skills").iterdir()), ["set-up-card"])
+        settings = json.loads((assembled / "settings.json").read_text(encoding="utf-8"))
+        allow = settings["permissions"]["allow"]
+        self.assertIn(f"Edit(/{interface}/**)", allow)
+        self.assertIn(f"Write(/{interface}/**)", allow)
+        self.assertTrue(any(rule.startswith("Bash(python3 ") and rule.endswith(" check card shop)") for rule in allow))
+        self.assertNotIn("Write", allow)
+        self.assertIn("mcp__claude_ai_*", settings["permissions"]["deny"])
+
+    def test_setup_refusals(self):
+        self.prepare(setup=False)
+        with self.assertRaisesRegex(cos_mcp.Refused, "ships no setup skill"):
+            self.manager.open_agent("shop", specialist="card", setup=True)
+        with self.assertRaisesRegex(cos_mcp.Refused, "only the manager"):
+            self.im.open_agent(specialist="card", setup=True)
+        with self.assertRaisesRegex(cos_mcp.Refused, "takes only specialist and initiative"):
+            self.im.open_agent("shop", specialist="card", setup=True, task="go")
+        (self.cls / "mission.md").write_text("A changed mission.", encoding="utf-8")
+        with self.assertRaisesRegex(cos_mcp.Refused, "class changed"):
+            self.im.open_agent("shop", specialist="card", setup=True)
+        self.assertEqual(self.herdr.calls, [])

@@ -1184,9 +1184,9 @@ manager (`specialist_suspended`) until `check` passes again (`specialist_back`).
    `interface/sample/`, and raises an `approve` Attention item listing the policy, `[mcp.*]`
    slots, and `[secrets]`. After your `Approve` click, `approve <class> --attention <id>` records
    it. From then on every home can use it.
-2. **A home that needs something:** its initiative manager (or the manager, for the owner) builds
-   `specialists/<class>/interface/` and runs `specialist.py check <class> <i|owner>`. A class can
-   name the skill of its own that writes it: `[interface] setup = "<skill>"`. `onboard <class> <i|owner> --task <path>`
+2. **A home that needs something:** **Set up** (below) writes `specialists/<class>/interface/`
+   when the class ships a setup skill; otherwise its initiative manager (or the manager, for the
+   owner) builds it by hand. Either ends with `specialist.py check <class> <i|owner>`. `onboard <class> <i|owner> --task <path>`
    records the brief that asks for it, for the status lines. When the interface binds an MCP slot,
    `check` prints the approval to raise, and `approve <class> <i|owner> --attention <id>` records
    your answer.
@@ -1201,6 +1201,19 @@ initiative's space, and the specialist asks you what the job is. Otherwise the r
 missing (Needs setup, Check failed, Waiting for you, Not approved), and its tip where else the class
 is ready. Click the heading, or "Specialists: list" in the palette, to open or fold it.
 `specialist.py list [--json] [--space <id> | --target <i|owner>]` says the same in a shell.
+
+**Set up.** A class can ship a setup skill (`[interface] setup = "<skill>"`, in its own `skills/`,
+covered by your class approval). Where the class lacks something (Needs setup, or a failed check),
+its row in the list says **Set up**; on a ready class, ↻ sets it up again to refresh what it
+knows. Set up opens a tab `<class>-setup` in that initiative's space (`open_agent(initiative,
+specialist=<class>, setup=true)`, or `specialist.py open <i|owner> <class> --setup`; the initiative
+manager can start it too). The setup learns the home from its folder, asks you the rest, writes
+the class's interface (plain markdown, and any toml the class needs), and runs the check. Its
+policy is fixed: it reads the home; it writes only `specialists/<class>/interface/`; it has no MCP
+server but cos; it may run the check; anything else it wants to run asks you in its tab. It starts
+plain `claude` with the home's env, not the home's launcher, whose own settings could widen that
+policy. An interface of files alone is ready once the check passes; one that binds an MCP slot
+waits for your click in Attention, as above. While it runs, the row says Setting up…, with Show.
 
 **Opening a job.** `open_agent(initiative, specialist=<class>)` opens a job in the initiative's
 space. With `job`, it runs a job prepared under `jobs/` (below). Without one it makes a new job

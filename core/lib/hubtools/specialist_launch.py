@@ -116,7 +116,9 @@ def schema(tool: ToolSpec) -> ToolSpec:
         "Without job, it makes a new job whose brief is task: the specialist asks for its declared inputs. "
         "With job, task defaults to reading the job brief; omit it on resume. "
         "Omit tab to use the job name or the old tab on resume. "
-        "Only the manager can omit initiative, for an owner job."
+        "Only the manager can omit initiative, for an owner job. "
+        "With setup true and only specialist and initiative, it opens the class's setup instead: a tab "
+        "that learns the home and writes the class's interface there."
     )
     spec = tool["inputSchema"]
     properties = cast(dict[str, dict[str, object]], spec["properties"])
@@ -131,6 +133,7 @@ def schema(tool: ToolSpec) -> ToolSpec:
                 "resume": {**properties["resume"], "description": "closed worker session id or specialist job id"},
                 "specialist": {"type": "string"},
                 "job": {"type": "string"},
+                "setup": {"type": "boolean"},
             },
         },
     }

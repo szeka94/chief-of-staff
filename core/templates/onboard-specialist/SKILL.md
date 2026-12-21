@@ -30,6 +30,12 @@ A class folder holds:
   `COS_SPECIALIST` = the class name, `COS_SPECIALIST_HOME` = `owner` or the initiative name.
   Exits 0 when the interface passes.
 - `interface/sample/`: sample interface used by `dry-run`.
+- `skills/<setup>/SKILL.md` (when a home must supply files), named by `[interface] setup`: the
+  skill a setup tab follows to learn a home and write its interface. Write it for a session that
+  starts in the home's folder with the interface path and the check command in its first message:
+  what to look for in the home, what to ask the owner (one question at a time, with a default),
+  which files to write (plain markdown where it can be), then run the check. It can write only the
+  interface. The class's `card` example has one (`set-up-card`).
 
 ### Draft-then-approve for outward messages
 
@@ -67,7 +73,12 @@ Once the class is approved, every home can use it, as soon as it has what the cl
 the check passes there. A class that requires no files and no MCP bindings needs nothing more: the
 first launch or `check` in a home writes its record.
 
-**For an initiative `<i>` that needs an interface:**
+**For an initiative `<i>` that needs an interface, when the class ships a setup skill:** the owner
+clicks Set up in the window's list, or you (or its initiative manager) call
+`open_agent(initiative=<i>, specialist=<name>, setup=true)`. Nothing else is needed: the setup
+writes the interface and runs the check.
+
+**For an initiative `<i>` that needs an interface, by hand:**
 1. Write a brief in `initiatives/<i>/briefs/` asking the initiative manager to build
    `initiatives/<i>/specialists/<name>/interface/` per `store/specialists/<name>/interface/README.md`
    (required/optional files, `interface.toml` with `[mcp]` slot bindings and optional `[narrow]`

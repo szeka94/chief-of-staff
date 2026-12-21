@@ -6,9 +6,14 @@
 //   a row per specialist class in the manager's store: its name, what it does, and what it takes in
 //   the initiative of the space shown (the manager's space: the owner's own):
 //     Ready               Run: opens a job as a tab in that space, in the initiative's environment,
-//                         and the specialist asks what the job is (`specialist.py open`)
+//                         and the specialist asks what the job is (`specialist.py open`); with a
+//                         setup skill, also ↻ (Set up again: refreshes what it knows of the home)
+//     Needs setup         Set up, when the class ships a setup skill: a tab <class>-setup in that
+//                         space learns the home and writes its interface (`specialist.py open
+//                         --setup`); while it runs, Setting up… and Show (its tab)
 //     Waiting for you     Open in Attention: the home binds an MCP server, and its approval waits
-//     Needs setup, Check failed, Suspended    what is missing, in the row's tip
+//     Check failed        Set up again, when it can; Suspended, or Needs setup without a skill:
+//                         what is missing, in the row's tip
 //     Not approved        greyed: the class itself waits for the owner's approval
 //   the tip also says where else it is ready. A space that is no initiative's shows the classes
 //   without a button.
@@ -21,7 +26,8 @@
 // names: they come from the home's store.
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { spaces, run, theme, shared, setShared, layout, exec, appHome, readTextFile, checking, nextCommand } from "herdr";
+import { spaces, agents, run, theme, shared, setShared, layout, exec, appHome, readTextFile, checking, nextCommand }
+  from "herdr";
 
 export const TITLE = "Specialists";
 const NAME = "specialists";                   // this mod's folder in mods/
@@ -31,6 +37,7 @@ export const FOLDED_PX = 30;                  // the heading alone
 export const ASK_MS = 15000;
 export const LOOK_MS = 1000;                  // how often it looks whether the space shown changed
 const RAIL = 160;                             // px: narrower, the sidebar is a rail (Herdr's own threshold)
+export const SETUP_TAB = "-setup";            // core/lib/hubtools/specialist_setup.py SUFFIX
 export const WORDS = {
   ready: "Ready", setup: "Needs setup", check: "Check failed", approval: "Waiting for you",
   suspended: "Suspended", class: "Not approved",
@@ -145,15 +152,15 @@ export default class Specialists extends View {
     }
   }
 
-  async start(cx, c) {
+  async start(cx, c, setup = false) {
     const home = this.listed?.home;
     if (!home || this.starting[c.name]) return;
     this.starting[c.name] = true;
     this.said[c.name] = "";
     cx.notify();
     try {
-      const r = await exec("python3", [this.cli, "--home", this.home, "open", home, c.name, "--json"],
-        { timeout: 120000 });
+      const args = [this.cli, "--home", this.home, "open", home, c.name, "--json", ...(setup ? ["--setup"] : [])];
+      const r = await exec("python3", args, { timeout: 120000 });
       const answer = JSON.parse(r.stdout || "{}");
       this.said[c.name] = answer.ok ? "" : (answer.message || r.stderr.trim() || `exit ${r.code}`);
     } catch (e) {
@@ -173,6 +180,22 @@ export default class Specialists extends View {
 
   end(t, c) {
     if (this.starting[c.name]) return div().flex_none().text_size(11.5).text_color(t.dim).child("Starting…");
+    const setting = settingUp(c.name, shown());
+    if (setting) {
+      return h_flex().flex_none().gap(6).items_center()
+        .child(div().text_size(11.5).text_color(t.dim).child("Setting up…"))
+        .child(this.button(t, `specialist-show-${c.name}`, "Show", () => run("tab.select", { id: setting.tab })));
+    }
+    if (c.action === "setup") {
+      return this.button(t, `specialist-setup-${c.name}`, c.state === "setup" ? "Set up" : "Set up again",
+        (_e, cx) => this.start(cx, c, true));
+    }
+    if (c.action === "run" && c.setup) {
+      return h_flex().flex_none().gap(4).items_center()
+        .child(this.button(t, `specialist-resetup-${c.name}`, "↻", (_e, cx) => this.start(cx, c, true))
+          .tooltip("Set up again: refresh what it knows of this initiative"))
+        .child(this.button(t, `specialist-run-${c.name}`, "Run", (_e, cx) => this.start(cx, c)));
+    }
     if (c.action === "run") return this.button(t, `specialist-run-${c.name}`, "Run", (_e, cx) => this.start(cx, c));
     if (c.action === "attention") {
       return this.button(t, `specialist-attention-${c.name}`, "Open in Attention", () => run("attention.toggle"));
@@ -235,4 +258,9 @@ export default class Specialists extends View {
 
 function shown() {
   return spaces().find((s) => s.active)?.id ?? "";
+}
+
+// The setup tab of a class running in the space shown (its agent), if any.
+export function settingUp(name, space, list = agents()) {
+  return list.find((a) => a.space === space && a.tab_name === `${name}${SETUP_TAB}`) ?? null;
 }
