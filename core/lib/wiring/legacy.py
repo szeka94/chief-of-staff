@@ -28,6 +28,7 @@ _RECORDS = {
     "briefs",
     "sources",
     "dispatchers",
+    "hub-tools",
     "asks",
     "attention",
     "inbox",

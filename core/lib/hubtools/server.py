@@ -23,7 +23,7 @@ from owner.prompt import instructions as owner_instructions
 
 from .agents import Agents
 from .attention_tools import AttentionTools
-from . import callbacks_tool, context_tool, feedback_tools, feedback_worker
+from . import callbacks_tool, catalog, context_tool, feedback_tools, feedback_worker
 from .base import CODE, HubBase, Refused
 from .bus_tools import PromptBusyError, bus_instructions, bus_listener, bus_settings
 from .initiatives import Initiatives
@@ -254,12 +254,11 @@ class Server:
             version = (msg.get("params") or {}).get("protocolVersion") or PROTOCOL
             return {"jsonrpc": "2.0", "id": mid, "result": {
                 "protocolVersion": version,
-                "capabilities": {"tools": {}, "experimental": {
-                    "claude/channel": {}, **({"claude/channel/permission": {}} if self.hub.relay else {})}},
+                "capabilities": {**({"resources": {}} if catalog.has_resources(self.hub) else {}), "tools": {},
+                                 "experimental": {"claude/channel": {},
+                                                  **({"claude/channel/permission": {}} if self.hub.relay else {})}},
                 "serverInfo": {"name": hub.SERVER, "version": "2"},
                 "instructions": self.instructions()}}
-        if method == "ping":
-            return {"jsonrpc": "2.0", "id": mid, "result": {}}
         if method == "tools/list":
             tools = [{k: v for k, v in t.items() if k != "handler"} for t in self.hub.tools()]
             return {"jsonrpc": "2.0", "id": mid, "result": {"tools": tools}}
@@ -276,6 +275,17 @@ class Server:
                 text, error = f"{type(exc).__name__}: {exc}", True
             return {"jsonrpc": "2.0", "id": mid, "result": {"content": [{"type": "text", "text": text}],
                                                              "isError": error}}
+        return self._other(mid, method, msg.get("params") or {})
+
+    def _other(self, mid: object, method: object, params: dict) -> dict:
+        """A ping, a home tool's resources (catalog.resource), or a method the hub doesn't have."""
+        if method == "ping":
+            return {"jsonrpc": "2.0", "id": mid, "result": {}}
+        if method in ("resources/list", "resources/templates/list", "resources/read"):
+            value = catalog.resource(self.hub, str(method), params)
+            if value is not None:
+                return {"jsonrpc": "2.0", "id": mid, "result": value}
+            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32002, "message": "no such resource here"}}
         return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"no method {method}"}}
 
     def watch(self, stop: threading.Event) -> None:

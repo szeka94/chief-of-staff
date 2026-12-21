@@ -31,7 +31,7 @@ HOME_DIR="$ROOT_DIR"
 MARKER=".chief-of-staff-sandbox"              # in a sandbox's root, beside repo/
 
 # The home's own files: never copied into a sandbox, so its setup starts from nothing.
-FORK_LOCAL='^(playbook\.md|mission\.md|state\.md|journal\.md|TODO\.md|IDEAS\.md|manager\.toml|\.claude/settings\.json|(initiatives|reports|archive|briefings|sources|dispatchers|asks|attention|inbox|overrides|skills|launchers|policies|store|owner|\.signals)/)'
+FORK_LOCAL='^(playbook\.md|mission\.md|state\.md|journal\.md|TODO\.md|IDEAS\.md|manager\.toml|\.claude/settings\.json|(initiatives|reports|archive|briefings|sources|dispatchers|hub-tools|asks|attention|inbox|overrides|skills|launchers|policies|store|owner|\.signals)/)'
 # Versioned homes keep their install records out of a sandbox too.
 if [ -d "$HOME_DIR/.cos" ]; then
     FORK_LOCAL+='|^\.cos/'
