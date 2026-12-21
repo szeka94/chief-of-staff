@@ -1,4 +1,4 @@
-"""Find managers whose hub is gone; raise one Attention item for each, close it once the hub is back."""
+"""Find managers whose hub is gone or updated under it: tell initiative managers, raise the owner's items."""
 
 from __future__ import annotations
 
@@ -9,11 +9,18 @@ from pathlib import Path
 from typing import TextIO
 
 import clock
+import hub
 import hub_gone
+import instance
 from herdr import Herdr, HerdrError
 
 NAME = "hub-check"
-HELP = "managers whose cos hub is gone (no signals, no hub tools): raise and clear their Attention items"
+HELP = "managers whose cos hub is gone or updated under it: tell initiative managers, raise the manager's item"
+
+
+def spool(home: Path) -> hub.Spool:
+    """The spool of the machine this home runs on: initiative managers read their messages there."""
+    return hub.Spool(hub.default_spool(instance.place_for(home)))
 
 
 def arguments(parser: ArgumentParser) -> None:
@@ -34,20 +41,22 @@ def run(args: Namespace, _root: Path, home: Path, out: TextIO, *, err: TextIO) -
         err.write(f"cos hub-check: Herdr: {exc}; nothing checked\n")
         return 2
     now = datetime.datetime.fromtimestamp(clock.now(), tz=datetime.timezone.utc).astimezone().replace(tzinfo=None)
-    raised, closed = ([], []) if args.dry_run else hub_gone.report(home, gone, now)
+    done = hub_gone.Outcome() if args.dry_run else hub_gone.report(home, gone, now, spool(home))
     if args.json:
         record = {
             "gone": [
                 {"agent": g.label, "terminal": g.terminal, "why": g.why, "fix": g.fix, "updated": g.updated}
                 for g in gone
             ],
-            "raised": raised,
-            "closed": closed,
+            "told": [g.label for g in done.told],
+            "raised": done.raised,
+            "closed": done.closed,
         }
         out.write(json.dumps(record, ensure_ascii=False) + "\n")
     else:
         lines = [g.line() for g in gone]
-        lines += [f"raised {ident} in Attention" for ident in raised]
-        lines += [f"closed {ident}: the hub is back" for ident in closed]
+        lines += [f"told {g.label} ({g.terminal}) to restart itself" for g in done.told]
+        lines += [f"raised {ident} in Attention" for ident in done.raised]
+        lines += [f"closed {ident} in Attention" for ident in done.closed]
         out.writelines(line + "\n" for line in lines)
     return 1 if gone else 0
