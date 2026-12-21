@@ -48,6 +48,7 @@ import attention  # noqa: E402
 import harness  # noqa: E402
 import herdr as herdr_lib
 import hub  # noqa: E402
+import hub_gone
 import initiative as ini_lib  # noqa: E402
 import instance  # noqa: E402
 import managed_reload
@@ -244,6 +245,14 @@ class Cos:
             space = f" · space open ({count})" if count else ""
             self.say(f"{n:<{width}}  {len(running)}/{len(states)} running"
                      + (f" ({', '.join(running)})" if running else "") + space)
+        if snap is not None:
+            try:
+                gone = hub_gone.find(self.home, self.herdr, self.sleep)
+            except HerdrError as exc:
+                self.say(f"cos: can't tell whether each manager has its hub: {exc}")
+                gone = []
+            for g in gone:
+                self.say(g.line())
         return 0
 
     def status_one(self, name: str) -> int:
