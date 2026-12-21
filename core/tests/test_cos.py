@@ -496,6 +496,25 @@ class Run(StackBase):
         self.assertEqual(self.herdr.keyed, [("t3", ("enter",))])           # the warning passed
         self.assertNotIn("--dangerously", " ".join(self.herdr.tab_argv("shop", "worker")))
 
+    def test_a_manager_start_asks_the_space_view_for_its_chat(self) -> None:
+        """A restart makes the agent's tab anew: the space view, the one place that opens and pairs a
+        manager's chat tab, is asked to look now (views/chats.py); cos opens no chat itself."""
+        self.manager_toml()
+        self.write("""\
+            folder = "FOLDER"
+            launcher = "sh"
+            [parts]
+            manager = {}
+            """)
+        self.herdr.add_space("shop", "term")
+        self.assertEqual(self.cos.run("shop", ["manager"]), 0)
+        commands = [c for c, _ in self.herdr.calls]
+        self.assertIn(("space-view.sync", {}), self.herdr.calls)
+        self.assertFalse(any(c == "tab.new" and a.get("mod") == "chat" for c, a in self.herdr.calls))
+        self.assertLess(commands.index("tab.move"), commands.index("space-view.sync"))
+        self.herdr.do = mock.Mock(side_effect=HerdrError("no window"))  # a window that isn't up: no failure
+        self.cos.ask_chats()
+
     def test_the_manager_part_gets_its_home_when_the_launcher_lacks_it(self) -> None:
         self.manager_toml()
         notes = self.home / "initiatives" / "shop"
@@ -895,7 +914,9 @@ class StatusCheckNew(StackBase):
             self.assertEqual(self.cos.show_views(), 0)
             self.assertIn("views: ok · ", self.output())
             self.assertNotIn("space-view", layout.read_text(encoding="utf-8"))  # a look writes nothing
+            self.assertEqual(self.herdr.calls, [])
             self.assertEqual(self.cos.show_views(build=True), 0)
+            self.assertEqual(self.herdr.calls, [("space-view.sync", {})])     # the chats: bin/manager, an install
             self.assertIn("space-view-area", layout.read_text(encoding="utf-8"))
             self.assertTrue((herdr / "cos-views.json").is_file())
             self.assertEqual(self.cos.show_views(build=True), 0)
@@ -904,11 +925,43 @@ class StatusCheckNew(StackBase):
             self.assertEqual(self.cos.show_views(build=True), 1)
             self.assertIn("attention.py install-layout", self.output())
 
+    def test_views_chats_is_a_dry_run_until_fix(self) -> None:
+        self.manager_toml()
+        self.write("""\
+            folder = "FOLDER"
+            launcher = "sh"
+            [parts]
+            manager = {}
+            """)
+        herdr = self.home / "herdr"
+        herdr.mkdir()
+        (self.home / "manager.toml").write_text("[chat]\nenabled = true\n", encoding="utf-8")
+        self.herdr.add_space("shop", "manager", "chat", "chat 2")
+        tabs = {t["name"]: t["id"] for t in self.herdr.spaces[0]["tabs"]}
+        self.herdr.spaces[0]["tabs"][1]["terminals"] = []                    # a chat tab: no terminal
+        self.herdr.spaces[0]["tabs"][2]["terminals"] = []
+        chat = {"mod": "chat", "props": {"thread": "shop", "nativeManager": True}}
+        self.herdr.mods = {tabs["chat"]: [chat], tabs["chat 2"]: [chat]}
+        self.herdr.panes_by_tab = lambda: {t["id"]: self.herdr.panes(t["id"]) for t in self.herdr.spaces[0]["tabs"]}
+        with mock.patch.dict(os.environ, {"HERDR_APP_HOME": str(herdr)}):
+            self.assertEqual(self.cos.show_chats(), 1)
+            out = self.output()
+            self.assertIn(f"shop: 2 chats: keeps tab 'chat' (pane p{tabs['chat']}-0); closes tab 'chat 2'", out)
+            self.assertIn("a dry run; --fix does it", out)
+            self.assertEqual(self.herdr.calls, [])                              # nothing changed
+            self.assertEqual(self.cos.show_chats(fix=True), 0)
+        self.assertEqual(self.herdr.calls, [("tab.close", {"id": tabs["chat 2"], "confirmed": True})])
+        self.assertEqual(self.herdr.tabs("shop"), ["manager", "chat"])
+
     def test_views_on_the_command_line(self) -> None:
         with mock.patch.object(cos.Cos, "show_views", return_value=0) as shown, \
                 mock.patch.dict(os.environ, {"MANAGER_HOME": str(self.home)}):
             self.assertEqual(cos.main(["views", "--build"]), 0)
-        shown.assert_called_once_with(build=True)
+        shown.assert_called_once_with(build=True, chats=False, fix=False)
+        with mock.patch.object(cos.Cos, "show_chats", return_value=0) as chats, \
+                mock.patch.dict(os.environ, {"MANAGER_HOME": str(self.home)}):
+            self.assertEqual(cos.main(["views", "--chats", "--fix"]), 0)
+        chats.assert_called_once_with(fix=True)
 
     def test_new(self) -> None:
         self.assertEqual(self.cos.new("acme", str(self.folder)), 0)

@@ -57,6 +57,7 @@ import space_names
 import space_status
 import stack_space
 import views
+import views.chats as views_chats
 import watch  # noqa: E402
 import winddown
 from checks import _discovery
@@ -434,6 +435,12 @@ class Cos:
         """
         for line in views.build_said(self.home, attention.herdr_home())[0]:
             self.say(f"{label}: views: {line}")
+        self.ask_chats()
+
+    def ask_chats(self) -> None:
+        """Have the space view, the one place that opens and pairs a chat tab, look now (views.chats)."""
+        with contextlib.suppress(HerdrError):
+            self.herdr.do(views_chats.SYNC, {})
 
     def twin_space(self, ini: Initiative, snap: Snapshot) -> Optional[dict]:
         """A space open on the initiative's folder under another name: most likely a stack CLI
@@ -895,17 +902,28 @@ class Cos:
             self.say(line)
         return 0 if ok else 1
 
-    def show_views(self, *, build: bool = False) -> int:
+    def show_chats(self, *, fix: bool = False) -> int:
+        """Whether each manager has one chat tab; `fix` closes extra chats (never a terminal) (views.chats)."""
+        found = views.collect(self.home, attention.herdr_home() / "mods")[0]
+        said, code = views_chats.check(self.herdr, found, attention.herdr_home(), fix=fix, error=HerdrError)
+        for line in said:
+            self.say(line)
+        return code
+
+    def show_views(self, *, build: bool = False, chats: bool = False, fix: bool = False) -> int:
         """Say what each space's view shows; with `build`, put the views in Herdr's layout now.
 
-        1 when a view or the layout has a problem.
+        1 when a view or the layout has a problem. With `chats`, each manager's chat tab (show_chats).
         """
+        if chats:
+            return self.show_chats(fix=fix)
         bad = self.check_views()
         if not build:
             return bad
         said, built = views.build_said(self.home, attention.herdr_home())
         for line in said or (["views: the layout is up to date"] if built else []):
             self.say(line)
+        self.ask_chats()      # bin/manager and an install build the views this way
         return 1 if bad or not built else 0
 
     # --- new -------------------------------------------------------------------------------
@@ -1061,8 +1079,7 @@ def main(argv=None) -> int:
     p.add_argument("--folder", help="the initiative's own folder (default: none, its notes folder)")
     p = sub.add_parser("check", help="validate initiative.toml (every initiative's when no name)")
     p.add_argument("initiative", nargs="?")
-    p = sub.add_parser("views", help="what each space's [view] shows (docs/design/views.md)")
-    p.add_argument("--build", action="store_true", help="put every view in Herdr's views layout now")
+    _views_parser(sub)
     command_discovery.register(CODE / "core" / "lib" / "commands", import_module, sub.add_parser)
     args = ap.parse_args(argv)
     home = paths.home(explicit=getattr(args, "home", None) or HOME, called=__file__)
@@ -1106,7 +1123,17 @@ def _run_builtin(ap: argparse.ArgumentParser, args: argparse.Namespace, home: Pa
         return cos.status(args.initiative)
     if args.cmd == "new":
         return cos.new(args.initiative, args.folder)
-    return cos.show_views(build=args.build) if args.cmd == "views" else cos.check(args.initiative)
+    views_cmd = args.cmd == "views"
+    return cos.show_views(build=args.build, chats=args.chats, fix=args.fix) if views_cmd else cos.check(args.initiative)
+
+
+def _views_parser(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """`cos views`: the views, and with --chats, each manager's one chat tab."""
+    p = sub.add_parser("views", help="what each space's [view] shows (docs/design/views.md)")
+    p.add_argument("--build", action="store_true", help="put every view in Herdr's views layout now")
+    p.add_argument("--chats", action="store_true",
+                   help="whether each manager has one chat tab (a dry run: what --fix would change)")
+    p.add_argument("--fix", action="store_true", help="with --chats: close the extra chats, ask for a missing one")
 
 
 if __name__ == "__main__":

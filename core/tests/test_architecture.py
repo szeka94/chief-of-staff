@@ -100,7 +100,10 @@ PACKAGE_LAYERS: dict[str, dict[str, str]] = {
         "class_policy": "service",
         "standing": "service",
     },
-    "views": {"__init__": "service", "overlay": "store", "declare": "logic", "layout": "logic", "report": "logic"},
+    "views": {
+        "__init__": "service", "overlay": "store", "declare": "logic", "layout": "logic", "report": "logic",
+        "chats": "logic",
+    },
     "wiring": {
         "__init__": "model",
         "prefix": "model",
@@ -124,6 +127,7 @@ _FILE_LOADERS = {
     ("core.lib.hubtools.base", "load_cos_cli", "path"): None,
     ("core.lib.watch", "load_sources", "path"): None,
     ("core.lib.dispatch", "load_file", "path"): None,
+    ("core.lib.hubtools.catalog", "_load", "path"): None,
     ("core.lib.bus.tree_loader", "load", "path"): None,
     ("core.lib.bus.legacy_source", "_load", "source_file"): None,
 }

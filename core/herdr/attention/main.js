@@ -181,6 +181,7 @@ export default class Attention extends View {
     this.detail = null;         // the selected item, from `show`
     this.flash = null;          // {text, error}
     this.busy = false;
+    this.sending = null;        // the item whose answer (or drop) is on its way
     this.origin = null;         // the pane's top left, in window px (for the Discuss window)
     this.size = null;
     this.discussing = null;     // {terminal, item, here, resumed}: the agent Discuss put below the item
@@ -400,10 +401,27 @@ export default class Attention extends View {
         }
         if (again) this.flash = { text: "The item changed: this is the new version.", error: false };
       } catch (e) {
-        this.flash = { text: String(e?.message ?? e), error: true };
+        // A read that comes back after the pane moved on is about an item no longer shown; one of an
+        // item closed meanwhile (answered here, in another copy, in chat) isn't an error either: the
+        // list again, and settle() moves on.
+        if (this.selected !== id) return;
+        if (await this.closedNow(id)) {
+          if (this.selected === id) this.refresh(cx);
+          return;
+        }
+        if (this.selected === id) this.flash = { text: String(e?.message ?? e), error: true };
       }
       cx.notify();
     });
+  }
+
+  // Whether an item has left the open list (answered or dropped while it was read). Can't tell: no.
+  async closedNow(id) {
+    try {
+      return !(await this.cli_json(["list", "--json"])).items.some((i) => i.id === id);
+    } catch {
+      return false;
+    }
   }
 
   // The pane: show this item (it follows SHOWN).
@@ -443,6 +461,7 @@ export default class Attention extends View {
     const listed = id && this.items.find((i) => i.id === id);
     if (listed) {
       if (id !== this.selected) { this.select(id, cx); return; }    // just opened, or clicked: drawn or not
+      if (this.sending === id) return;      // a read from before its answer closed it: Submit moves on
       const failed = !this.detail && this.flash?.error;    // its read failed: try again
       if (this.gone?.id === id || changed || failed || (this.detail && listed.updated !== this.detail.updated)) {
         this.gone = null;
@@ -695,6 +714,7 @@ export default class Attention extends View {
         this.flash = { text: String(e?.message ?? e), error: true };
       } finally {
         this.busy = false;
+        this.sending = null;
         cx.notify();
       }
     });
@@ -723,6 +743,7 @@ export default class Attention extends View {
       : ["answer", id, "--data", JSON.stringify(this.payload())];
     if (!drop && this.detail?.action_revision) args.push("--action-revision", this.detail.action_revision);
     this.act(drop ? "Dropping" : "Sending", async () => {
+      this.sending = id;                                  // cleared with busy, whatever becomes of it
       let token = "";
       try { token = await this.token(); } catch { /* without it, an ordinary item is answered all the same */ }
       return token ? [...args, "--panel-token", token] : args;

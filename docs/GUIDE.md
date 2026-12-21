@@ -398,6 +398,7 @@ Add a hook only for a failure you've seen, and journal why.
 | Watch a new kind of event | A signal source: ask the manager, or copy `core/templates/source.py` to `sources/` |
 | Decide some Attention items before they reach you | A decision dispatcher: `dispatchers/<name>.py`, named in `manager.toml`'s `[attention]` (section 15) |
 | Change or turn off a default source | `sources/<its name>.py` replaces `core/sources/<its name>.py` |
+| Give the managers a tool of your own (a desk, a dashboard) | A home hub tool: `hub-tools/<name>.py` (section 14) |
 | Keep a question for later | Ask the manager, or `core/bin/ask.py add` |
 | Mirror your files to Notion, Obsidian or anything else | A sync exporter *(step 4)* |
 | Brand your PDFs | A brand pack *(step 4)* |
@@ -616,6 +617,7 @@ cos status [shop]              # what runs (with shop: where, pane by pane)
 cos new <i> [--folder F]       # initiatives/<i>/: charter, state, initiative.toml, and its space
 cos check [<i>]                # validate initiative.toml
 cos views [--build]            # each space's view; --build puts them in Herdr (design/views.md)
+cos views --chats [--fix]      # one chat tab per manager: a dry run; --fix closes extras (design/views.md)
 ```
 
 Each initiative says what the words mean in `initiatives/<i>/initiative.toml`: its **parts** (a
@@ -850,6 +852,22 @@ terminals.
 5. `.claude/skills/initiative-manager/SKILL.md`: the kinds it may send or receive.
 6. `core/templates/initiative-mission.md`: how it reports.
 7. `core/templates/PLAYBOOK.md`: the `initiative_report` or `initiative_inbox` section.
+
+**A home's own tools.** A manager home can add hub tools without changing the framework, the way it
+adds signal sources: a file `hub-tools/<name>.py` in the home (files starting with `_` are left
+alone). It defines `specs(session)`, returning tools built as the core ones are (`_specs` and
+`_schema` in `core/lib/hubtools/base.py`; raise `Refused` there to refuse with a reason). The
+session says who is asking (`session.role`, with `MANAGER`, `INITIATIVE_MANAGER` and `AGENT` from
+`hub`; `session.inst.initiative`; `session.manager_home`), and a tool decides for itself whom it
+serves, so return no tools for a role that shouldn't have them. Home tools come after the core
+ones, sorted by name. A name the core already has is skipped, and so is a file that fails to
+load; each skip leaves a line in the hub's log. A changed file is loaded again on the next list or
+call, though a session sees a new tool only after it restarts.
+
+To offer an MCP resource too (such as an MCP App's page, which a tool names in its
+`_meta.ui.resourceUri`), the file also defines `resource(session, method, params)`. It answers
+`resources/list`, `resources/templates/list` or `resources/read`, or returns `None` when it has
+nothing. The hub announces resources only when a home tool can answer them.
 
 ## 15. Attention: the things that need you
 
@@ -1129,6 +1147,14 @@ passes again (`specialist_back`).
 
 Editing a class file changes `class_sha` and requires your approval again; editing a home's
 interface only re-runs `check`.
+
+**A loop's ticket workers.** `core/examples/specialists/ticket-worker/` is a `mode = "skills"`
+class for an initiative whose own ticket loop already launches workers. The loop keeps admission,
+isolation and release, and calls `core/bin/ticket_worker.py <initiative> prepare <ticket> <base>
+<invocation>` before a launch: once the class and the initiative's `worker.json` are approved, it
+returns the shared run-ticket prompt; until then, the loop's own invocation unchanged. It keeps a
+journal of each ticket's text, handoff and `result` in `$XDG_STATE_HOME/cos-ticket-workers/`, which
+`list` prints for a desk. The interface README says what each command is for.
 
 **Policy narrowing and MCP scoping.** A session class defines `policy.json` (`allow`, `ask`,
 `deny`, `may_grant`) and `[mcp.<slot>]` declarations (read access lists exact tool names, never

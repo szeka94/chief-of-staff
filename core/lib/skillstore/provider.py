@@ -111,6 +111,11 @@ def _specialist_skills(home: Path, ref: store.HomeRef, name: str, *, mode: str, 
     return _class_skills(home, ref, item)
 
 
+def skills_mode_skills(home: Path, ref: store.HomeRef, name: str, *, user_home: Path | None = None) -> list[Skill]:
+    """A skills-mode class's skills for one home, or none while it is not available there."""
+    return _specialist_skills(home, ref, name, mode="skills", user_home=user_home)
+
+
 def _class_names(home: Path) -> list[str]:
     return sorted(
         path.parent.name
