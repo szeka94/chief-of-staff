@@ -28,6 +28,9 @@ if TYPE_CHECKING:
     from initiative import Initiative, Part
 
 
+_PLAIN = "claude"
+
+
 def _refused(text: str) -> Exception:
     return cast(Callable[[str], Exception], import_module("hubtools.base").Refused)(text)
 
@@ -110,9 +113,12 @@ def schema(tool: ToolSpec) -> ToolSpec:
     description = (
         " For an on-demand specialist, give specialist (class) and job (YYYY-MM-DD-<slug>), "
         "or specialist and resume (the closed job id). Omit folder and harness. "
-        "Task defaults to reading the job brief; omit it on resume. "
+        "Without job, it makes a new job whose brief is task: the specialist asks for its declared inputs. "
+        "With job, task defaults to reading the job brief; omit it on resume. "
         "Omit tab to use the job name or the old tab on resume. "
-        "Only the manager can omit initiative, for an owner job."
+        "Only the manager can omit initiative, for an owner job. "
+        "With setup true and only specialist and initiative, it opens the class's setup instead: a tab "
+        "that learns the home and writes the class's interface there."
     )
     spec = tool["inputSchema"]
     properties = cast(dict[str, dict[str, object]], spec["properties"])
@@ -127,6 +133,7 @@ def schema(tool: ToolSpec) -> ToolSpec:
                 "resume": {**properties["resume"], "description": "closed worker session id or specialist job id"},
                 "specialist": {"type": "string"},
                 "job": {"type": "string"},
+                "setup": {"type": "boolean"},
             },
         },
     }
@@ -223,7 +230,7 @@ def _part(
         raise ValueError("specialist tab names use letters, digits, - and _, and cannot be manager")
     if tab in room.parts or any(part.tab == tab for part in room.parts.values()):
         raise ValueError(f"{tab!r} is a declared part of {room.name}")
-    if not room.launcher:
+    if not room.launcher and not cls.folder:
         raise ValueError(f"{room.name}: set launcher in initiative.toml")
     part = cast("Part", legacy.Part(tab))
     part.folder = (room.folder / cls.folder if cls.folder else room.folder).resolve()
@@ -244,7 +251,9 @@ def _argv(ctx: Context, target: _Target, at: Place, env: Mapping[str, str]) -> t
     harness = import_module("harness")
     inst = import_module("instance").load(ctx.home)
     choice = cast("Choice", harness.resolve(inst, room, ROLE, override=cls.harness or None, model_override=cls.model))
-    command, launch_env = shlex.split(room.launcher), _launch_env(ctx, target, env)
+    # A class with a folder of its own runs outside the home's project, where the home's launcher (which
+    # may set that project up) doesn't fit: plain claude, with the home's env (_launch_env).
+    command, launch_env = shlex.split(_PLAIN if cls.folder else room.launcher), _launch_env(ctx, target, env)
     _conversation_args(ctx, target, choice.name, command, env=launch_env)
     session = assembly.Session(ctx.home, ROLE, ref.initiative, cls.name, choice.name, user_home=ctx.user_home)
     package = assembly.assemble(
@@ -319,9 +328,8 @@ def open_job(session: Session, req: Request, *, user_home: Path, env: Mapping[st
     """Open the checked job in its home space; never use an ordinary worker launch."""
     if not session.manages or (not req.initiative and session.role != "manager"):
         raise _refused("only the manager opens an owner specialist")
-    name = req.resume if req.resume is not None else req.job
-    if not req.specialist or not name:
-        raise _refused("give specialist and either job or resume")
+    if not req.specialist or req.resume == "":
+        raise _refused("give specialist, and job or resume (or neither, for a new job)")
     if req.resume is not None and (req.job or req.task is not None):
         raise _refused("omit job and task when resuming a specialist")
     ref = store.HomeRef(session.mine(req.initiative) if req.initiative else "")
@@ -337,14 +345,21 @@ def open_job(session: Session, req: Request, *, user_home: Path, env: Mapping[st
         if cls.output_schema:
             return _queue_background(ctx, ref, req, cls)
         target = _target(ctx, ref, req, cls)
-        out, address = _start(session, ctx, target, env)
+        made = req.resume is None and not req.job
+        try:
+            out, address = _start(session, ctx, target, env)
+        except BaseException:
+            if made:
+                job.discard(target.job)
+            raise
     except (OSError, ValueError, TypeError, import_module("herdr").HerdrError) as exc:
         raise _refused(str(exc)) from None
-    return out + (f"\nits id: {address}" if address else "")
+    made_job = f"\njob: {target.job.folder.name}" if made else ""
+    return out + made_job + (f"\nits id: {address}" if address else "")
 
 
 def _queue_background(ctx: Context, ref: store.HomeRef, req: Request, cls: manifest.SpecialistClass) -> str:
-    if not ref.is_owner or req.resume is not None or req.task is not None or req.tab:
+    if not ref.is_owner or not req.job or req.resume is not None or req.task is not None or req.tab:
         raise ValueError("background specialists take an owner job with a prepared brief and inputs")
     if "-feedback-fb-" in req.job:
         raise ValueError("feedback-generated job names are reserved")
@@ -355,7 +370,30 @@ def _queue_background(ctx: Context, ref: store.HomeRef, req: Request, cls: manif
     return f"Queued {cls.name} job {req.job}. The report will be in {prepared.record}."
 
 
+def _brief(cls: manifest.SpecialistClass, task: str | None) -> str:
+    """A job nobody prepared: its brief is the opener's task, or a request to ask the owner."""
+    lines = [" ".join(task.split())] if task and task.strip() else [
+        "The owner opened this job from the Specialists list, with nothing prepared.",
+        "Start by asking them, in plain words, what this job is for.",
+    ]
+    if cls.inputs:
+        lines += ["", "Nothing was prepared for this job. Get these from whoever opened it, as far as the above "
+                  "doesn't already give them, before you start:"]
+        lines += [f"- {key} ({spec.kind}, {'required' if spec.required else 'optional'}): {spec.about}"
+                  for key, spec in cls.inputs]
+    return "\n".join(lines) + "\n"
+
+
 def _target(ctx: Context, ref: store.HomeRef, req: Request, cls: manifest.SpecialistClass) -> _Target:
+    if req.resume is None and not req.job:
+        prepared = job.create(ctx.home, ref, cls, ctx.at[:10], _brief(cls, req.task))
+        req = Request(req.initiative, req.tab, req.specialist, prepared.folder.name)
+        try:
+            room = _source(ctx.home, ref)
+            return _Target(ref, room, cls, prepared, _part(req, room, cls, prepared, old=None), None)
+        except BaseException:
+            job.discard(prepared)
+            raise
     if req.resume is None:
         prepared = job.load(ctx.home, ref, cls, req.job)
         if prepared.record.exists():
@@ -388,7 +426,8 @@ def _start(session: Session, ctx: Context, target: _Target, env: Mapping[str, st
                 session.herdr.do("tab.move", {"id": tab["id"], "index": index})
         return f"{out}\nResumed job: {prepared.folder.name}", address
     session_id = session.herdr.labels_of(address).get("cos.session", "") if address else ""
-    job.record_open(prepared, opened_by=ctx.opener, harness=harness, at=ctx.at, session=session_id, launch=launch)
+    opener = ctx.opener or "owner"  # the window's Run has no terminal of its own
+    job.record_open(prepared, opened_by=opener, harness=harness, at=ctx.at, session=session_id, launch=launch)
     return out, address
 
 

@@ -40,3 +40,4 @@ required = []                  # paths under interface/ that must exist
 optional = []                  # paths under interface/ that may be added later
 check = "python3 check.py"     # run with cwd = class folder, COS_INTERFACE = interface dir; exit 0 = pass
 check_timeout = 60             # seconds
+setup = ""                     # a skill in skills/ that writes a home's interface ("" = none)

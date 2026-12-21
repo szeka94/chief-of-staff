@@ -97,6 +97,13 @@ def _class_skills(home: Path, ref: store.HomeRef, item: manifest.SpecialistClass
     return skills
 
 
+def setup_skill(home: Path, item: manifest.SpecialistClass) -> Skill:
+    """The class's setup skill alone: it runs before a home has the interface the class's own skills need."""
+    if not item.interface.setup:
+        raise ValueError(f"{item.name} ships no setup skill")
+    return _named(store.class_skill(home, item.name, item.interface.setup), item.interface.setup, f"class:{item.name}")
+
+
 def _specialist_skills(home: Path, ref: store.HomeRef, name: str, *, mode: str, user_home: Path | None) -> list[Skill]:
     item = manifest.load(store.class_dir(home, name)).specialist
     if mode == "skills" and (item is None or item.mode != mode):

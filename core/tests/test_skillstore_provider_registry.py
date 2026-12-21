@@ -77,7 +77,7 @@ class SpecialistSkillsTest(unittest.TestCase):
                         Skill("shop-stamp", custom, "interface:stamp"),
                     ],
                 )
-        with self.assertRaisesRegex(Refused, "interface missing"):
+        with self.assertRaisesRegex(Refused, "brand/brand.toml missing"):
             skills_for("specialist", self.home, "card", initiative="blog")
         with self.assertRaisesRegex(Refused, "not a session-mode class"):
             skills_for("specialist", self.home, "stamp", initiative="shop")

@@ -87,7 +87,7 @@ Keep upstream code separate from personal records. Templates seed a home. Pullin
 | Signals | `core/bin/signals.py`, `core/lib/watch.py`, `core/sources/`, `core/lib/bus/` | Default watch deduplicates source changes. The optional bus uses a separate runner, routing rules, claims, replay and digest. They share locks. Choose one engine per home. |
 | Decisions and access | `attention.py`, `dispatch.py`, `hubtools/relay.py`, `policy*.py` under `core/lib/` | Queue, answer and route decisions, relay terminal prompts, check Pi permissions and record grants. |
 | UI | `core/herdr/`, `core/lib/chat/`, `core/lib/views/` | JavaScript mods on gpui-kit. Chat reads transcripts through Python and types into the selected terminal. Attention, documents, navigation and layout have distinct lifecycles. |
-| Behavior | `.claude/skills/`, `core/templates/`, `core/lib/specialists/`, `skillstore/` under `core/lib/` | Startup, routing, records, escalation, ticket filing and handoffs. Specialist classes bind to an approved home interface with checks and scoped memory. |
+| Behavior | `.claude/skills/`, `core/templates/`, `core/lib/specialists/`, `skillstore/` under `core/lib/` | Startup, routing, records, escalation, ticket filing and handoffs. An approved specialist class runs in any home whose interface passes its check, with scoped memory. |
 | Guidance and verification | `docs/GUIDE.md`, `docs/design/`, `docs/DEBUGGING.md`, `core/tests/` | Operating procedure, design decisions, trace diagnosis, Python tests and simulated Herdr mod tests. |
 
 Skills tell agents when and how to use tools. Code enforces role checks, valid targets and supported launch modes. A behavior documented only in a skill can vary between sessions.

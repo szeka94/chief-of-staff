@@ -73,38 +73,78 @@ class RegistryTests(unittest.TestCase):
         self.assertTrue(self.command("onboard", self.ref, task=TASK)[0])
         shutil.copytree(store.class_interface_sample(self.home, "card"), self.folder)
 
-    def approve_home(self):
+    def enable_home(self):
         self.prep_home()
-        ok, message = self.command("check", self.ref)
-        self.assertTrue(ok)
-        self.command("approve", self.ref, attention_id=self.item(message.splitlines()[-1], key="card-shop"))
+        self.assertEqual(self.command("check", self.ref), (True, "card made"))
 
-    def test_onboarding_does_not_leak_to_another_home(self) -> None:
+    def bind_notes(self, server="notes"):
+        (self.home / "initiatives" / "shop" / "initiative.toml").write_text(
+            '[mcp.notes]\ncommand = "notes"\n\n[mcp.wiki]\ncommand = "wiki"\n', encoding="utf-8"
+        )
+        (self.folder / "interface.toml").write_text(f'[mcp]\nnotes = "{server}"\n', encoding="utf-8")
+
+    def test_the_class_approval_covers_every_home_that_has_what_it_needs(self) -> None:
         self.assertEqual(self.command("list"), (True, "card"))
+        self.assertEqual(self.available().state, registry.CLASS)
         self.assertIn("not onboarded into cos", self.available().reason)
         self.assertFalse(self.command("status")[0])
         self.approve_class()
         self.assertTrue(self.command("status")[0])
         self.assertEqual(json.loads(self.class_path.read_text())["approved"]["covers"], ["policy", "mcp", "secrets"])
-        self.assertIn("interface missing", self.available(store.HomeRef.parse("blog")).reason)
+        blog = store.HomeRef.parse("blog")
+        self.assertEqual(self.available(blog, refresh=True), (False, "brand/brand.toml missing", "", registry.SETUP))
+        self.assertFalse(store.instance_onboarding(self.home, blog, "card").exists())
         self.command("onboard", self.ref, task=TASK)
         self.assertEqual(json.loads(self.home_path.read_text())["state"], "pending")
-        ok, reason, task = self.available(refresh=True)
-        self.assertFalse(ok)
-        self.assertIn("brand/brand.toml", reason)
-        self.assertEqual(task, TASK)
+        self.assertEqual(self.available(refresh=True), (False, "brand/brand.toml missing", TASK, registry.SETUP))
         self.assertEqual(self.runner.call_count, 1)
-        self.assertEqual(self.command("check", self.ref), (False, "interface missing: brand/brand.toml"))
+        self.assertEqual(self.command("check", self.ref), (False, "brand/brand.toml missing"))
         shutil.copytree(store.class_interface_sample(self.home, "card"), self.folder)
+        self.assertEqual(self.available().state, registry.CHECK)
+        self.assertEqual(self.available(refresh=True), (True, "", TASK, registry.READY))
+        self.assertEqual(json.loads(self.home_path.read_text())["state"], "onboarded")
+        self.assertNotIn("approved", json.loads(self.home_path.read_text()))
+        self.assertTrue(self.command("status", self.ref)[0])
+        self.assertEqual(registry.enabled_instances(self.home), ((self.ref, "card"),))
+        self.assertFalse(self.available(store.HomeRef.owner()).ok)
+        with self.assertRaisesRegex(ValueError, "nothing to approve"):
+            self.command("approve", self.ref, attention_id="manager.card-shop")
+
+    def test_a_class_that_needs_nothing_is_ready_in_any_home_after_its_check(self) -> None:
+        shutil.rmtree(self.class_folder / "interface")
+        manifest = self.class_folder / "specialist.toml"
+        manifest.write_text(
+            manifest.read_text().replace('required = ["brand/brand.toml"]', "required = []"), encoding="utf-8"
+        )
+        self.approve_class()
+        self.assertEqual(self.available().state, registry.CHECK)
+        self.assertTrue(self.available(refresh=True).ok)
+        self.assertEqual(json.loads(self.home_path.read_text())["state"], "onboarded")
+
+    def test_an_mcp_binding_needs_the_owners_click_for_that_home(self) -> None:
+        self.approve_class()
+        self.enable_home()
+        self.bind_notes()
         ok, message = self.command("check", self.ref)
         self.assertTrue(ok)
-        self.assertIn("not approved", self.available().reason)
-        self.command("approve", self.ref, attention_id=self.item(message.splitlines()[-1], key="card-shop"))
-        self.assertEqual(self.available(), (True, "", TASK))
-        self.assertTrue(self.command("status", self.ref)[0])
-        self.assertIn("interface missing", self.available(store.HomeRef.parse("blog")).reason)
-        self.assertFalse(self.available(store.HomeRef.owner()).ok)
-        self.assertFalse(store.instance_onboarding(self.home, store.HomeRef.parse("blog"), "card").exists())
+        prompt = message.splitlines()[-1]
+        self.assertTrue(prompt.startswith("Connect card to initiative shop's MCP servers (notes -> notes)"), prompt)
+        self.assertEqual(self.available().state, registry.APPROVAL)
+        self.assertIn("notes -> notes", self.available().reason)
+        self.assertEqual(
+            self.command("approve", self.ref, attention_id=self.item(prompt, key="card-shop")),
+            (True, "MCP bindings approved for shop"),
+        )
+        self.assertEqual(json.loads(self.home_path.read_text())["approved"]["bindings"], {"notes": "notes"})
+        self.assertTrue(self.available().ok)
+        with self.assertRaisesRegex(ValueError, "already approved these MCP bindings"):
+            self.command("approve", self.ref, attention_id="manager.card-shop")
+        self.bind_notes("wiki")
+        self.assertEqual(self.available(refresh=True).state, registry.APPROVAL)
+        record = json.loads(self.home_path.read_text())
+        del record["approved"]["bindings"]
+        self.home_path.write_text(json.dumps(record), encoding="utf-8")
+        self.assertTrue(self.available().ok, "an approval from before bindings were tracked covers the interface")
 
     def test_approval_needs_a_matching_affirmative_owner_answer(self) -> None:
         with self.assertRaisesRegex(ValueError, "passing dry-run"):
@@ -129,6 +169,7 @@ class RegistryTests(unittest.TestCase):
         item = self.item(prompt)
         self.command("approve", attention_id=item)
         self.prep_home()
+        self.bind_notes()
         with self.assertRaisesRegex(ValueError, "passing check"):
             self.command("approve", self.ref, attention_id=item)
         _, message = self.command("check", self.ref)
@@ -141,7 +182,7 @@ class RegistryTests(unittest.TestCase):
 
     def test_recheck_on_change_and_recover_without_another_approval(self) -> None:
         self.approve_class()
-        self.approve_home()
+        self.enable_home()
         self.assertTrue(self.available(refresh=True).ok)
         self.assertEqual(self.runner.call_count, 2)
         brand = self.brand.read_text()
@@ -161,11 +202,11 @@ class RegistryTests(unittest.TestCase):
         self.runner.return_value = interface.CheckResult(True, "card made")
         self.assertFalse(self.available(refresh=True).ok)
         self.assertTrue(self.command("check", self.ref)[0])
-        self.assertEqual(self.available(), (True, "", TASK))
+        self.assertEqual(self.available(), (True, "", TASK, registry.READY))
 
     def test_class_change_requires_a_new_dry_run_and_owner_approval(self) -> None:
         self.approve_class()
-        self.approve_home()
+        self.enable_home()
         (self.class_folder / "mission.md").write_text("Make a card for Ann.", encoding="utf-8")
         self.assertIn("class changed", self.available(refresh=True).reason)
         self.assertEqual(self.runner.call_count, 2)
@@ -184,15 +225,14 @@ class RegistryTests(unittest.TestCase):
             self.command("onboard", store.HomeRef.parse("blog"), task=TASK)
         with self.assertRaisesRegex(ValueError, "relative"):
             self.command("onboard", self.ref, task="../briefs/card.md")
-        with self.assertRaisesRegex(ValueError, "run onboard"):
-            self.command("check", self.ref)
-        self.approve_home()
-        with self.assertRaisesRegex(ValueError, "already has an onboarding record"):
-            self.command("onboard", self.ref, task=TASK)
+        with self.assertRaisesRegex(ValueError, "no initiative"):
+            self.command("check", store.HomeRef.parse("blog"))
+        with self.assertRaisesRegex(ValueError, "run check"):
+            self.command("suspend", self.ref)
+        self.enable_home()
+        self.assertEqual(self.command("onboard", self.ref, task="briefs/again.md"), (True, "task: briefs/again.md"))
         self.assertEqual(self.command("suspend", self.ref), (True, "suspended for shop"))
-        self.assertIn("suspended", self.available(refresh=True).reason)
-        with self.assertRaisesRegex(ValueError, "already approved"):
-            self.command("approve", self.ref, attention_id="manager.card-shop")
+        self.assertEqual(self.available(refresh=True).state, registry.SUSPENDED)
         self.assertTrue(self.command("check", self.ref)[0])
         self.assertTrue(self.available().ok)
         self.home_path.write_text('{"class": "stamp", "home": "shop", "version": 1}', encoding="utf-8")

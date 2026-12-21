@@ -176,6 +176,20 @@ check = "./check"
         self.assertEqual(cls.interface, manifest.Interface((), (), "./check", 60))
         self.assertRegex(cls.class_sha, r"^[a-f0-9]{64}$")
 
+    def test_setup_names_a_skill_of_the_class(self) -> None:
+        self.put("skills/set-up-card/SKILL.md", "Learn the home's brand.\n")
+        self.configure(_HEADER + _TABLES + 'setup = "set-up-card"\n')
+        cls = self.read()
+        self.assertEqual(cls.interface.setup, "set-up-card")
+        self.assertEqual(cls.skills, ("write-card",), "the setup skill is not a job skill unless listed")
+        before = cls.class_sha
+        self.put("skills/set-up-card/SKILL.md", "Learn the home's voice too.\n")
+        self.assertNotEqual(self.read().class_sha, before, "the class approval covers its setup skill")
+        for value, reason in (('"missing"', "skills/missing"), ('"../x"', "interface.setup"), ("1", "setup")):
+            with self.subTest(value=value):
+                self.configure(_HEADER + _TABLES + f"setup = {value}\n")
+                self.refused(reason)
+
     def test_session_defaults(self) -> None:
         self.put("rules.json", '{"version": 1}')
         self.configure("""

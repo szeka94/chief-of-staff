@@ -27,7 +27,7 @@
  },
  {
   "name": "open_agent",
-  "description": "Open a worker tab in an initiative's space. Use harness codex for native Codex, claude or pi for the initiative launcher. Give exactly one of task (its first message) and resume (a closed worker's session id, on the same harness and in its recorded folder). An agent with the hub can message you and its initiative manager. For an on-demand specialist, give specialist (class) and job (YYYY-MM-DD-<slug>), or specialist and resume (the closed job id). Omit folder and harness. Task defaults to reading the job brief; omit it on resume. Omit tab to use the job name or the old tab on resume. Only the manager can omit initiative, for an owner job.",
+  "description": "Open a worker tab in an initiative's space. Use harness codex for native Codex, claude or pi for the initiative launcher. Give exactly one of task (its first message) and resume (a closed worker's session id, on the same harness and in its recorded folder). An agent with the hub can message you and its initiative manager. For an on-demand specialist, give specialist (class) and job (YYYY-MM-DD-<slug>), or specialist and resume (the closed job id). Omit folder and harness. Without job, it makes a new job whose brief is task: the specialist asks for its declared inputs. With job, task defaults to reading the job brief; omit it on resume. Omit tab to use the job name or the old tab on resume. Only the manager can omit initiative, for an owner job. With setup true and only specialist and initiative, it opens the class's setup instead: a tab that learns the home and writes the class's interface there.",
   "inputSchema": {
    "type": "object",
    "properties": {
@@ -72,6 +72,9 @@
     },
     "job": {
      "type": "string"
+    },
+    "setup": {
+     "type": "boolean"
     }
    },
    "required": [],
