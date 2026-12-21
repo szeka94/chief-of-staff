@@ -99,6 +99,23 @@ raises no line.
   why not with the hub's `send`. Journal what became of it.
 - **Reaches {{owner}}:** through `send` to the manager, when it needs them.
 
+## feedback_new (important)
+Sent by `core/sources/feedback_new.py` (a core default, in the manager's home and in every
+initiative manager's) once for each new record in the private feedback history, which an agent's
+`feedback` (or `cos-mcp.py feedback`) writes. Feedback is usually {{owner}} speaking through an
+agent, so it is acted on the same hour. The line gives the record's id, the agent, its role and
+initiative (and who relayed it), then the words, cut to one line; the action ends with the
+record's file, which holds the whole text. The manager gets every record; an initiative manager
+gets its own initiative's agents'. No one gets a record it filed itself.
+- **Do:** read the whole text when the line cut it. Manager: act on it, or route it (a task to the
+  initiative manager or the framework initiative, with the id); when the line says the
+  initiative's manager has it too, leave the fix to that one unless it isn't running, and check it
+  was handled. Initiative manager: act on it within your initiative, or `send` it to the manager
+  when it isn't yours to fix; tell the manager what you did. Journal the id and what became of it.
+  Doctor still investigates every record, as before; its report comes later and doesn't wait on you.
+- **Reaches {{owner}}:** at once, in one line from the manager: what they said (through which agent)
+  and what is being done about it.
+
 ## attention_down (important) · attention_up (info) · attention_mod_link (info)
 Sent by `core/sources/attention_health.py` (a core default, manager's home only). {{owner}}'s
 Attention panel runs in Herdr, where no agent sees it; when it can't show the list it says
