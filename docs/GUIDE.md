@@ -539,6 +539,35 @@ the last thing in its turn. It comes back on the same conversation (section 13).
 **Git.** The folder is inside the manager's repo. The initiative manager commits only paths inside
 its own folder, each staged by name; the manager never commits its files for it.
 
+**Its board.** An initiative that keeps tickets on a board declares it in `initiative.toml`:
+
+```toml
+[board]
+tools   = ["mcp__claude_ai_Plane_MCP__*"]   # the board connector's tools, as Claude Code names them
+project = "<the board's project id>"
+```
+
+The home's settings run `core/bin/board-gate.py` as a PreToolUse hook on MCP calls, and
+`core/lib/board.py` decides. A call to one of those tools on this project is allowed with no
+prompt and no auto-mode review: work items, comments, states, cycles, modules, labels, links.
+A delete (an action or tool that says delete, remove, destroy, purge or trash) asks the owner on any board. So does a
+write on another project, or one with no project (workspace-wide). Everything else gets no decision
+from the hook, and the session's own rules and mode decide as before; so does every call when the
+hook fails. A connector whose tools take the project or the action under other names sets
+`project_arg` and `action_arg`. `cos check <i>` checks the table.
+
+Its workers start through the initiative's launcher in its folder, so they don't load the home's
+settings. `python3 core/bin/board-gate.py wire --user`, run once from the manager's home, puts
+the same hook in `~/.claude/settings.json`: it finds the initiative from the folder a session runs in
+(its `folder` or `repos`, or a worktree of them), and gives sessions anywhere else no decision.
+`wire` without `--user` adds the hook to every initiative manager home made before it was in the
+template (`cos migrate` runs it). `--check` only lists the files that still need it.
+
+What the hook can't catch: what a call does inside this project's board. A bulk update that
+cancels every item, an archive, or a relation to another project's item is allowed, and so is
+any comment text. A call made some other way, such as the board's API through `curl`, never reaches
+it. Whoever can edit `initiative.toml` can change which project counts as the board.
+
 **The scope.** `manager.toml [instance]` says what a home runs: `kind` (manager | initiative), and
 for an initiative manager its `initiative`, the manager's home (`parent`) and the initiative's
 folder (`repo`). Sources read it with `instance.load()` (`core/lib/instance.py`) and watch only
