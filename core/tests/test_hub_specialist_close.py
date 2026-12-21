@@ -16,7 +16,7 @@ from test_cos_mcp import Base, cos_mcp, hub
 from test_pi_harness import mark_pi
 from test_specialists_job_close import SESSION
 
-JOB = fixture.JOB
+JOB, TAB = fixture.JOB, fixture.TAB
 
 
 class SpecialistClose(Base):
@@ -89,7 +89,7 @@ class SpecialistClose(Base):
 
     def test_claude_closes_and_resumes_in_scope(self):
         self.start()
-        manifest = self.spool.root / "assembly" / f"shop--{JOB}" / "manifest.json"
+        manifest = self.spool.root / "assembly" / f"shop--{TAB}" / "manifest.json"
         launch_manifest = manifest.read_bytes()
         manifest.write_text("another launch", encoding="utf-8")
         out = self.im.call("close_agent", {"id": self.address})
@@ -135,7 +135,7 @@ class SpecialistClose(Base):
 
     def test_pi_uses_only_native_session_and_restores_position(self):
         self.start(harness="pi")
-        native = self.probe(self.herdr.tab_argv("shop", JOB))
+        native = self.probe(self.herdr.tab_argv("shop", TAB))
         self.assertEqual(native[native.index("--session-dir") + 1], str(self.native.parent))
         self.herdr.spaces[1]["tabs"].append(self.herdr._tab("card-notes"))
         self.im.close_agent(self.address)
@@ -145,10 +145,10 @@ class SpecialistClose(Base):
             self.im.open_agent("shop", specialist="card", resume=JOB)
         self.native.write_bytes(b"conversation\n")
         self.im.open_agent("shop", specialist="card", resume=JOB)
-        native = self.probe(self.herdr.tab_argv("shop", JOB))
+        native = self.probe(self.herdr.tab_argv("shop", TAB))
         self.assertEqual(native[native.index("--session") + 1], str(self.native))
         self.assertNotIn("--session-id", native)
-        self.assertEqual(self.herdr.tabs("shop")[-2:], [JOB, "card-notes"])
+        self.assertEqual(self.herdr.tabs("shop")[-2:], [TAB, "card-notes"])
 
     def test_resume_refuses_overrides_and_changes_to_harness_or_folder(self):
         self.start()

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import NamedTuple
@@ -67,14 +67,28 @@ def _agent_text(session: Session, name: str, mission: Path, job: Path | None) ->
         text = f"{text.rstrip()}\n\nInterface: `{interface}`\nMemory: `{memory}`\n"
         if job is not None:
             text += f"Job: `{job}`\n"
+        text += "\n" + needs_running(ref)
     return text
+
+
+def needs_running(ref: store.HomeRef) -> str:
+    """The framework's rule for every specialist: what the home runs, the home brings up."""
+    who, to = ("the manager", "manager") if ref.is_owner else (f"{ref.initiative}'s initiative manager", ref.initiative)
+    return (
+        "## When the work needs something running\n\n"
+        "If a step needs the home's app or environment up (its web app to record, a dev server, a "
+        f"database), don't start, install or fake it yourself: ask {who} with the cos `send` tool "
+        f'(to: "{to}"), saying what must run, for what, and for how long. Then wait for the reply, '
+        "which comes into this conversation, and go on once it says the environment is up. Tell "
+        f"{who} when you no longer need it.\n"
+    )
 
 
 def _write_json(path: Path, value: object) -> None:
     path.write_text(json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
-def _write_files(folder: Path, session: Session, files: LaunchFiles, skills: list[Skill]) -> None:
+def _write_files(folder: Path, session: Session, files: LaunchFiles, skills: Sequence[Skill]) -> None:
     claude = folder / ".claude"
     links = claude / "skills"
     links.mkdir(parents=True)
@@ -116,11 +130,8 @@ def _destination(hub_dir: Path, key: str, session: Session) -> Path:
     return folder
 
 
-def assemble(session: Session, root: Path, key: str, hub_dir: Path, *, files: LaunchFiles | None = None) -> Assembly:
-    """Select skills and rebuild one assembly, leaving it untouched if preparation fails."""
-    files = files if files is not None else LaunchFiles()
-    folder = _destination(hub_dir, key, session)
-    skills = skills_for(
+def _selected(session: Session, root: Path) -> list[Skill]:
+    return skills_for(
         session.role,
         session.home,
         session.specialist,
@@ -128,6 +139,22 @@ def assemble(session: Session, root: Path, key: str, hub_dir: Path, *, files: La
         root=root,
         user_home=session.user_home,
     )
+
+
+def assemble(
+    session: Session,
+    root: Path,
+    key: str,
+    hub_dir: Path,
+    *,
+    files: LaunchFiles | None = None,
+    skills: Sequence[Skill] | None = None,
+) -> Assembly:
+    """Select skills (or take the ones given) and rebuild one assembly, untouched if preparation fails."""
+    files = files if files is not None else LaunchFiles()
+    folder = _destination(hub_dir, key, session)
+    if skills is None:
+        skills = _selected(session, root)
     flags = _flags(folder, session, has_servers=bool(files.servers))
     folder.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with TemporaryDirectory(dir=folder.parent) as directory:

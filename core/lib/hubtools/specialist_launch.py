@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -29,6 +30,9 @@ if TYPE_CHECKING:
 
 
 _PLAIN = "claude"
+# A specialist asks its home's manager for what the home runs (assembly.needs_running): never a prompt.
+HUB_SEND = "mcp__cos__send"
+_PURPOSE = 120  # characters of a job's purpose in its first message
 
 
 def _refused(text: str) -> Exception:
@@ -218,13 +222,57 @@ def _permissions(rules: class_policy.Effective) -> dict[str, list[str]]:
     # Claude settings cannot enforce the same gate as pi. Do not grant a rule
     # automatically if a filter applies to its kind, unless that exact rule is in it.
     allowed = [rule for rule in rules.allow if not rules.only_for(rule) or rule in rules.only]
-    return {"allow": allowed, "ask": list(rules.ask), "deny": [*rules.deny, "mcp__claude_ai_*"]}
+    return {"allow": [*allowed, HUB_SEND], "ask": list(rules.ask), "deny": [*rules.deny, "mcp__claude_ai_*"]}
+
+
+def workdir(room: Initiative, cls: manifest.SpecialistClass) -> Path:
+    """Where every session of the class starts, a job or a Set up: its tool's folder when it has one.
+
+    There the tool's own CLAUDE.md, skills and agents load as they would for anyone working in it.
+    """
+    folder = (room.folder / cls.folder if cls.folder else room.folder).resolve()
+    if not folder.is_dir():
+        raise ValueError(f"{folder} is not a folder")
+    return folder
+
+
+def job_tab(cls: manifest.SpecialistClass, name: str) -> str:
+    """A job's default tab: the class, then the job without the class's name a made job repeats.
+
+    2030-03-12-card (a made job of card) gives card-2030-03-12; 2030-03-12-launch gives
+    card-2030-03-12-launch. A Set up's tab is <class>-setup.
+    """
+    slug = re.sub(r"[^a-z0-9]+", "-", cls.name.lower()).strip("-")
+    return f"{cls.name}-{re.sub(rf'-{re.escape(slug)}(?=-[0-9]+$|$)', '', name)}"
+
+
+def _purpose(target_job: job.Job, task: str | None, *, made: bool) -> str:
+    """What a job is for, in one line: the task a made job was given, else its brief's first line."""
+    if made and not task:
+        return "not given yet; ask the owner what it is for"
+    source = task if made and task else target_job.brief.read_text(encoding="utf-8")
+    line = next((ln.strip().lstrip("#").strip() for ln in source.splitlines() if ln.strip()), "")
+    line = " ".join(line.split()).rstrip(".")
+    return line if len(line) <= _PURPOSE else line[: _PURPOSE - 1].rstrip() + "…"
+
+
+def first_message(cls: manifest.SpecialistClass, target_job: job.Job, task: str | None, *, made: bool) -> str:
+    """A job's first message: which job, what for, then its task (or the brief to read)."""
+    head = f"Job {target_job.folder.name} ({cls.name}): {_purpose(target_job, task, made=made)}."
+    body = " ".join(task.split()) if task is not None and not made else f"Read {target_job.brief} and follow it."
+    return f"{head} {body}"
 
 
 def _part(
-    req: Request, room: Initiative, cls: manifest.SpecialistClass, target_job: job.Job, *, old: AgentRecord | None
+    req: Request,
+    room: Initiative,
+    cls: manifest.SpecialistClass,
+    target_job: job.Job,
+    *,
+    old: AgentRecord | None,
+    made: bool = False,
 ) -> Part:
-    tab = req.tab or (old["tab"] if old else target_job.folder.name)
+    tab = req.tab or (old["tab"] if old else job_tab(cls, target_job.folder.name))
     legacy = import_module("initiative")
     if not legacy.NAME.fullmatch(tab) or tab == legacy.MANAGER:
         raise ValueError("specialist tab names use letters, digits, - and _, and cannot be manager")
@@ -232,17 +280,15 @@ def _part(
         raise ValueError(f"{tab!r} is a declared part of {room.name}")
     if not room.launcher and not cls.folder:
         raise ValueError(f"{room.name}: set launcher in initiative.toml")
+    if req.task is not None and not req.task.strip() and not made:
+        raise ValueError("task is empty: the specialist needs a first message")
     part = cast("Part", legacy.Part(tab))
-    part.folder = (room.folder / cls.folder if cls.folder else room.folder).resolve()
+    part.folder = workdir(room, cls)
     if old and part.folder != Path(old["folder"]):
         raise ValueError("the specialist working folder does not match the closed job")
-    if not part.folder.is_dir():
-        raise ValueError(f"{part.folder} is not a folder")
     if old:
         return part
-    part.task = " ".join(req.task.split()) if req.task is not None else f"Read {target_job.brief} and follow it."
-    if not part.task:
-        raise ValueError("task is empty: the specialist needs a first message")
+    part.task = first_message(cls, target_job, req.task, made=made)
     return part
 
 
@@ -252,8 +298,9 @@ def _argv(ctx: Context, target: _Target, at: Place, env: Mapping[str, str]) -> t
     inst = import_module("instance").load(ctx.home)
     choice = cast("Choice", harness.resolve(inst, room, ROLE, override=cls.harness or None, model_override=cls.model))
     # A class with a folder of its own runs outside the home's project, where the home's launcher (which
-    # may set that project up) doesn't fit: plain claude, with the home's env (_launch_env).
-    command, launch_env = shlex.split(_PLAIN if cls.folder else room.launcher), _launch_env(ctx, target, env)
+    # may set that project up) doesn't fit: plain claude, with the home's env (home_env).
+    command = shlex.split(_PLAIN if cls.folder else room.launcher)
+    launch_env = home_env(ctx.home, ref, cls, room, env)
     _conversation_args(ctx, target, choice.name, command, env=launch_env)
     session = assembly.Session(ctx.home, ROLE, ref.initiative, cls.name, choice.name, user_home=ctx.user_home)
     package = assembly.assemble(
@@ -270,20 +317,25 @@ def _argv(ctx: Context, target: _Target, at: Place, env: Mapping[str, str]) -> t
             launch_env=identity.env(),
         ),
     )
+    # pi's exact skills leave out the working folder's: name the tool's folder so its skills load there too.
+    tool = [f"--add-dir={target.part.folder}"] if cls.folder and choice.name == "pi" else []
     argv = ["env", *(f"{k}={v}" for k, v in launch_env.items()), *command, *flags, *launch_args(package, choice.name)]
+    argv += tool
     wrapped = cast(list[str], harness.wrap(argv, choice, ref.label, exact_skills=True))
     manifest_text = (package.folder / "manifest.json").read_text(encoding="utf-8")
     return wrapped, choice.name, job.Launch(target.part.tab, manifest_text)
 
 
-def _launch_env(ctx: Context, target: _Target, env: Mapping[str, str]) -> dict[str, str]:
-    room, cls, ref = target.room, target.cls, target.ref
-    folder = store.class_dir(ctx.home, cls.name)
-    tools = store.interface_tools(ctx.home, ref, cls.name)
+def home_env(
+    home: Path, ref: store.HomeRef, cls: manifest.SpecialistClass, room: Initiative, env: Mapping[str, str]
+) -> dict[str, str]:
+    """The env of a class's session in a home: the home's own, with the class's and interface's tools on PATH."""
+    folder = store.class_dir(home, cls.name)
+    tools = store.interface_tools(home, ref, cls.name)
     path = [str(folder / item) for item in cls.path]
     if tools.is_dir():
         path.append(str(tools))
-    result = dict(room.env, MANAGER_HOME=str(ctx.home))
+    result = dict(room.env, MANAGER_HOME=str(home))
     if path:
         result["PATH"] = ":".join([*path, result.get("PATH", env.get("PATH", os.defpath))])
     return result
@@ -387,10 +439,10 @@ def _brief(cls: manifest.SpecialistClass, task: str | None) -> str:
 def _target(ctx: Context, ref: store.HomeRef, req: Request, cls: manifest.SpecialistClass) -> _Target:
     if req.resume is None and not req.job:
         prepared = job.create(ctx.home, ref, cls, ctx.at[:10], _brief(cls, req.task))
-        req = Request(req.initiative, req.tab, req.specialist, prepared.folder.name)
+        req = Request(req.initiative, req.tab, req.specialist, prepared.folder.name, req.task)
         try:
             room = _source(ctx.home, ref)
-            return _Target(ref, room, cls, prepared, _part(req, room, cls, prepared, old=None), None)
+            return _Target(ref, room, cls, prepared, _part(req, room, cls, prepared, old=None, made=True), None)
         except BaseException:
             job.discard(prepared)
             raise

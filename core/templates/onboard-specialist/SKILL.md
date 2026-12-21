@@ -20,8 +20,13 @@ A class folder holds:
   `"skills"`), `skills`, and `[interface]` (`required`, `optional`, `check`, `check_timeout`, and
   `setup`: the class's own skill that writes a home's interface, when it needs one).
   Session classes also set `lifetime` (`"on-demand"` or `"standing"`), `mission`, `policy`,
-  `path`, `owner_fields`, `outward`, `[inputs.*]`, `[mcp.*]`, and `[secrets]`.
-- `mission.md` (session mode): system prompt for the instance.
+  `path`, `owner_fields`, `outward`, `[inputs.*]`, `[mcp.*]`, and `[secrets]`, and `folder` when
+  the class works through a tool of its own (a repo it uses and never develops): every session of
+  the class, jobs and Set up alike, starts there, so the tool's own `CLAUDE.md`, skills and agents
+  load. Its `.mcp.json` does not: declare a server the tool needs as an `[mcp.*]` slot.
+- `mission.md` (session mode): system prompt for the instance. cos adds the interface, memory and
+  job paths, and the rule for a step that needs the home's app running (ask the initiative manager
+  with `send` and wait), so the mission need not repeat them.
 - `skills/<skill>/SKILL.md`: class skills. Never put them under `.claude/skills/`.
 - `policy.json` (session mode): `version = 1`, `allow`, `ask`, `deny`, `may_grant`. Write MCP
   rules against slot names (`mcp__<slot>__...`); cos rewrites them to bound servers at launch.
@@ -32,7 +37,9 @@ A class folder holds:
 - `interface/sample/`: sample interface used by `dry-run`.
 - `skills/<setup>/SKILL.md` (when a home must supply files), named by `[interface] setup`: the
   skill a setup tab follows to learn a home and write its interface. Write it for a session that
-  starts in the home's folder with the interface path and the check command in its first message:
+  starts where the class's jobs start (its `folder`, or the home's folder), with the class's
+  mission and skills, and the home's folder, the interface path and the check command in its first
+  message:
   what to look for in the home, what to ask the owner (one question at a time, with a default),
   which files to write (plain markdown where it can be), then run the check. It can write only the
   interface. The class's `card` example has one (`set-up-card`).
