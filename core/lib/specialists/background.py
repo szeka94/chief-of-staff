@@ -146,12 +146,45 @@ def _outcome(code: int, stdout: str) -> dict[str, object]:
     return response
 
 
+def _count(value: object) -> int:
+    return value if isinstance(value, int) and value > 0 else 0
+
+
+def usage_numbers(response: Mapping[str, object]) -> dict[str, object]:
+    """The run's token counts by model, from Claude Code's JSON result: numbers only, for `usage`.
+
+    The 5-minute and 1-hour cache writes are split only in the run's total, so they are kept per
+    model when the run used one model; with more, a model's cache writes are of unlogged duration.
+    """
+    per_model = response.get("modelUsage")
+    total = response.get("usage")
+    if not isinstance(per_model, dict) or not per_model:
+        return {}
+    split = total.get("cache_creation") if isinstance(total, dict) else None
+    models: dict[str, dict[str, int]] = {}
+    for model, raw in per_model.items():
+        if not isinstance(raw, dict):
+            continue
+        written = _count(raw.get("cacheCreationInputTokens"))
+        w5 = w1 = 0
+        if len(per_model) == 1 and isinstance(split, dict):
+            w5, w1 = _count(split.get("ephemeral_5m_input_tokens")), _count(split.get("ephemeral_1h_input_tokens"))
+        models[str(model)] = {
+            "input": _count(raw.get("inputTokens")), "output": _count(raw.get("outputTokens")),
+            "write_5m": w5, "write_1h": w1, "write_unknown": max(written - w5 - w1, 0),
+            "read": _count(raw.get("cacheReadInputTokens")),
+            "calls": _count(response.get("num_turns")) if len(per_model) == 1 else 0,
+        }
+    return {"models": models}
+
+
 def environment(env: Mapping[str, str]) -> dict[str, str]:
     """The run's environment: the login it needs, and nothing that would bill an API key."""
     return {**{key: env[key] for key in _ENV if key in env}, **_QUIET}
 
 
 def _run(worker: Worker, schema: dict[str, object], packet: str, runtime: Runtime) -> dict[str, object]:
+    """Run the class headless and return Claude Code's JSON result."""
     with TemporaryDirectory(prefix="cos-specialist-") as cwd:
         env = environment(runtime.env)
         with subprocess.Popen(
@@ -198,8 +231,10 @@ def run(worker: Worker, prepared: job.Job, *, at: str, runtime: Runtime) -> dict
     )
     brief, evidence = job.background_input(prepared, INPUT_LIMIT)
     packet = json.dumps({"brief": brief, "evidence_packet": evidence}, ensure_ascii=False)
-    result = _run(worker, schema, packet, runtime).get("structured_output")
+    response = _run(worker, schema, packet, runtime)
+    result = response.get("structured_output")
     _validate(result, schema)
     report = cast(dict[str, object], result)
-    job.record_background(prepared, report, at=at, class_sha=worker.specialist.class_sha)
+    job.record_background(prepared, report, at=at, class_sha=worker.specialist.class_sha,
+                          usage=usage_numbers(response))
     return report

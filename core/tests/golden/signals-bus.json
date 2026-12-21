@@ -32,7 +32,8 @@
    "notify_when",
    "decide_permission",
    "new_initiative",
-   "progress"
+   "progress",
+   "usage"
   ],
   "tools": [
    {
@@ -144,7 +145,8 @@
    "notify_when",
    "decide_permission",
    "new_initiative",
-   "progress"
+   "progress",
+   "usage"
   ],
   "tools": [
    {
@@ -252,7 +254,8 @@
    "close_agent",
    "notify_when",
    "decide_permission",
-   "progress"
+   "progress",
+   "usage"
   ],
   "tools": [
    {

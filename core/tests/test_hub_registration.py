@@ -6,6 +6,7 @@ import os
 from unittest import mock
 
 from test_cos_mcp import Base, hub
+from usage import ledger
 
 
 class Registration(Base):
@@ -44,3 +45,16 @@ class Registration(Base):
             self.hub(self.shop, "t2", channel=False).register()
         self.assertEqual(self.herdr.labels_of("t2")["cos.pid"], str(os.getpid()))
         self.assertNotIn("cos.session", self.herdr.labels_of("t2"))
+
+    def test_each_conversation_is_kept_in_the_usage_ledger(self) -> None:
+        first, second = "aaaaaaaa-0000-4000-8000-000000000001", "aaaaaaaa-0000-4000-8000-000000000002"
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": first}):
+            h = self.hub(self.shop, "t2")
+        h.register()
+        hub.save_session(self.spool.root, "t2", second)
+        h.refresh_session()
+        kept = ledger.read(self.home)
+        self.assertEqual(kept[first]["role"], hub.INITIATIVE_MANAGER)
+        self.assertEqual(kept[first]["initiative"], "shop")
+        self.assertEqual((kept[second]["terminal"], kept[second]["harness"]), ("t2", "claude-code"))
+        h.unregister()

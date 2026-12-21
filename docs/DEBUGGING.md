@@ -91,6 +91,7 @@ the model's reasoning), open the session's transcript at the `t` you found.
 | Hub spool and delivery ledger | `$XDG_RUNTIME_DIR/cos-hub/` (`seen/`) | `ls` |
 | Attention items | `<home>/attention/` | `attention.py list` |
 | Migrations | `<home>/.cos/migrations.log` | `cos migrate --dry-run` |
+| Usage: the session ledger, and the index over the agents' logs | `<home>/.signals/bus/sessions.jsonl`; `$XDG_STATE_HOME/cos/usage/` | `cos usage --json` (each session's `basis` says which record placed it); delete the index folder to rebuild it |
 | Herdr: file and mod errors | `~/.config/herdr-app/*.error`, `herdr-app status` (`errors`) | `herdr-app status`, `herdr-app check <mod>` |
 | Herdr: the window as drawn | | `herdr-app shot` |
 | Herdr core | `~/.local/state/herdr-core/default/core.log` | `tail` |
@@ -112,6 +113,10 @@ the model's reasoning), open the session's transcript at the `t` you found.
   `cos restart <initiative> manager`; a gone hub reaches the owner only if it is still gone five
   minutes later. Its MCP log (`~/.cache/claude-cli-nodejs/<project>/mcp-logs-cos/`) shows its last call;
   the Herdr trace's `hc.labels` for the terminal shows when its labels were cleared.
+- **`cos usage` puts a session in the wrong place, or in "unattributed":** `cos usage --json`
+  names the record that placed it (`basis`). No hub line for it in `.signals/bus/sessions.jsonl`:
+  its hub never registered (a ticket agent, or a session from before the ledger). The index is a
+  cache: removing `$XDG_STATE_HOME/cos/usage/` makes the next call read every log again.
 - **Feedback waits and Doctor is silent:** `cos status` prints the `doctor:` line with the reason;
   `cos hub-check` raises it in Attention (key `doctor-silent`) and closes it once Doctor runs. No
   `background_claude`: set it under `[specialists]` in `manager.toml`. No doctor ready: `python3

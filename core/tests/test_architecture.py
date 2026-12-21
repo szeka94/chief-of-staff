@@ -70,6 +70,10 @@ PACKAGE_LAYERS: dict[str, dict[str, str]] = {
         "window_tour": "service",
         "cli": "service",
     },
+    "usage": {
+        "prices": "model", "ledger": "store", "scan": "store", "places": "logic", "report": "logic", "text": "logic",
+        "service": "service",
+    },
     "hubtools": {
         "__init__": "service",
         "server": "service",

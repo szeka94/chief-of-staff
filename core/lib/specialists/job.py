@@ -283,10 +283,18 @@ def background_result(prepared: Job) -> dict[str, object] | None:
     return cast(dict[str, object], result)
 
 
-def record_background(prepared: Job, result: dict[str, object], *, at: str, class_sha: str) -> None:
-    """Publish a completed headless job atomically, alongside its original brief and inputs."""
-    _write(prepared, {"state": "closed", "execution": "background", "closed_at": at,
-                      "class_sha": class_sha, "result": result}, first=True)
+def record_background(prepared: Job, result: dict[str, object], *, at: str, class_sha: str,
+                      usage: dict[str, object] | None = None) -> None:
+    """Publish a completed headless job atomically, alongside its original brief and inputs.
+
+    `usage` is the run's token counts (background.usage_numbers), which `usage` reads: the run keeps
+    no transcript.
+    """
+    record: dict[str, object] = {"state": "closed", "execution": "background", "closed_at": at,
+                                 "class_sha": class_sha, "result": result}
+    if usage:
+        record["usage"] = usage
+    _write(prepared, record, first=True)
 
 
 def background_input(prepared: Job, maximum: int) -> tuple[str, str]:

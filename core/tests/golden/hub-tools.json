@@ -867,6 +867,44 @@
     "required": [],
     "additionalProperties": false
    }
+  },
+  {
+   "name": "usage",
+   "description": "Tokens and API-equivalent cost by initiative, then by agent role (manager, initiative manager, ticket worker, ad-hoc agent, specialist, subagent, background), from the agents' own logs: input, output, cache write and cache read tokens, the models, the cost and its share of the total, and the top sessions (tab, ticket or job, length). Then what is expensive: the biggest sessions, cost per ticket for loop workers, and outliers by the rule it states. The cost is what the tokens would cost at the Claude API's list prices, not a bill: the owner is on a subscription. A model without a price shows its tokens and \"price unknown\". The manager sees every initiative; an initiative manager its own.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "window": {
+      "type": "string",
+      "enum": [
+       "today",
+       "7d",
+       "30d"
+      ],
+      "default": "7d",
+      "description": "today, 7d (default) or 30d"
+     },
+     "since": {
+      "type": "string",
+      "description": "instead of window: from this date, local time (2026-12-01)"
+     },
+     "initiative": {
+      "type": "string",
+      "description": "only this initiative's (an initiative manager: its own, always)"
+     },
+     "output": {
+      "type": "string",
+      "enum": [
+       "text",
+       "json"
+      ],
+      "default": "text",
+      "description": "json: the numbers as data"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   }
   }
  ],
  "manager_without_channel": [
@@ -1737,6 +1775,44 @@
     "required": [],
     "additionalProperties": false
    }
+  },
+  {
+   "name": "usage",
+   "description": "Tokens and API-equivalent cost by initiative, then by agent role (manager, initiative manager, ticket worker, ad-hoc agent, specialist, subagent, background), from the agents' own logs: input, output, cache write and cache read tokens, the models, the cost and its share of the total, and the top sessions (tab, ticket or job, length). Then what is expensive: the biggest sessions, cost per ticket for loop workers, and outliers by the rule it states. The cost is what the tokens would cost at the Claude API's list prices, not a bill: the owner is on a subscription. A model without a price shows its tokens and \"price unknown\". The manager sees every initiative; an initiative manager its own.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "window": {
+      "type": "string",
+      "enum": [
+       "today",
+       "7d",
+       "30d"
+      ],
+      "default": "7d",
+      "description": "today, 7d (default) or 30d"
+     },
+     "since": {
+      "type": "string",
+      "description": "instead of window: from this date, local time (2026-12-01)"
+     },
+     "initiative": {
+      "type": "string",
+      "description": "only this initiative's (an initiative manager: its own, always)"
+     },
+     "output": {
+      "type": "string",
+      "enum": [
+       "text",
+       "json"
+      ],
+      "default": "text",
+      "description": "json: the numbers as data"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   }
   }
  ],
  "initiative_manager": [
@@ -2499,6 +2575,44 @@
      },
      "initiative": {
       "type": "string"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "usage",
+   "description": "Tokens and API-equivalent cost by initiative, then by agent role (manager, initiative manager, ticket worker, ad-hoc agent, specialist, subagent, background), from the agents' own logs: input, output, cache write and cache read tokens, the models, the cost and its share of the total, and the top sessions (tab, ticket or job, length). Then what is expensive: the biggest sessions, cost per ticket for loop workers, and outliers by the rule it states. The cost is what the tokens would cost at the Claude API's list prices, not a bill: the owner is on a subscription. A model without a price shows its tokens and \"price unknown\". The manager sees every initiative; an initiative manager its own.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "window": {
+      "type": "string",
+      "enum": [
+       "today",
+       "7d",
+       "30d"
+      ],
+      "default": "7d",
+      "description": "today, 7d (default) or 30d"
+     },
+     "since": {
+      "type": "string",
+      "description": "instead of window: from this date, local time (2026-12-01)"
+     },
+     "initiative": {
+      "type": "string",
+      "description": "only this initiative's (an initiative manager: its own, always)"
+     },
+     "output": {
+      "type": "string",
+      "enum": [
+       "text",
+       "json"
+      ],
+      "default": "text",
+      "description": "json: the numbers as data"
      }
     },
     "required": [],
@@ -4258,6 +4372,44 @@
     "required": [],
     "additionalProperties": false
    }
+  },
+  {
+   "name": "usage",
+   "description": "Tokens and API-equivalent cost by initiative, then by agent role (manager, initiative manager, ticket worker, ad-hoc agent, specialist, subagent, background), from the agents' own logs: input, output, cache write and cache read tokens, the models, the cost and its share of the total, and the top sessions (tab, ticket or job, length). Then what is expensive: the biggest sessions, cost per ticket for loop workers, and outliers by the rule it states. The cost is what the tokens would cost at the Claude API's list prices, not a bill: the owner is on a subscription. A model without a price shows its tokens and \"price unknown\". The manager sees every initiative; an initiative manager its own.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "window": {
+      "type": "string",
+      "enum": [
+       "today",
+       "7d",
+       "30d"
+      ],
+      "default": "7d",
+      "description": "today, 7d (default) or 30d"
+     },
+     "since": {
+      "type": "string",
+      "description": "instead of window: from this date, local time (2026-12-01)"
+     },
+     "initiative": {
+      "type": "string",
+      "description": "only this initiative's (an initiative manager: its own, always)"
+     },
+     "output": {
+      "type": "string",
+      "enum": [
+       "text",
+       "json"
+      ],
+      "default": "text",
+      "description": "json: the numbers as data"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   }
   }
  ],
  "initiative_manager_with_sessions": [
@@ -5042,6 +5194,44 @@
     "required": [],
     "additionalProperties": false
    }
+  },
+  {
+   "name": "usage",
+   "description": "Tokens and API-equivalent cost by initiative, then by agent role (manager, initiative manager, ticket worker, ad-hoc agent, specialist, subagent, background), from the agents' own logs: input, output, cache write and cache read tokens, the models, the cost and its share of the total, and the top sessions (tab, ticket or job, length). Then what is expensive: the biggest sessions, cost per ticket for loop workers, and outliers by the rule it states. The cost is what the tokens would cost at the Claude API's list prices, not a bill: the owner is on a subscription. A model without a price shows its tokens and \"price unknown\". The manager sees every initiative; an initiative manager its own.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "window": {
+      "type": "string",
+      "enum": [
+       "today",
+       "7d",
+       "30d"
+      ],
+      "default": "7d",
+      "description": "today, 7d (default) or 30d"
+     },
+     "since": {
+      "type": "string",
+      "description": "instead of window: from this date, local time (2026-12-01)"
+     },
+     "initiative": {
+      "type": "string",
+      "description": "only this initiative's (an initiative manager: its own, always)"
+     },
+     "output": {
+      "type": "string",
+      "enum": [
+       "text",
+       "json"
+      ],
+      "default": "text",
+      "description": "json: the numbers as data"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   }
   }
  ],
  "pi_permission_reviewer": [
@@ -5804,6 +5994,44 @@
      },
      "initiative": {
       "type": "string"
+     }
+    },
+    "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "usage",
+   "description": "Tokens and API-equivalent cost by initiative, then by agent role (manager, initiative manager, ticket worker, ad-hoc agent, specialist, subagent, background), from the agents' own logs: input, output, cache write and cache read tokens, the models, the cost and its share of the total, and the top sessions (tab, ticket or job, length). Then what is expensive: the biggest sessions, cost per ticket for loop workers, and outliers by the rule it states. The cost is what the tokens would cost at the Claude API's list prices, not a bill: the owner is on a subscription. A model without a price shows its tokens and \"price unknown\". The manager sees every initiative; an initiative manager its own.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "window": {
+      "type": "string",
+      "enum": [
+       "today",
+       "7d",
+       "30d"
+      ],
+      "default": "7d",
+      "description": "today, 7d (default) or 30d"
+     },
+     "since": {
+      "type": "string",
+      "description": "instead of window: from this date, local time (2026-12-01)"
+     },
+     "initiative": {
+      "type": "string",
+      "description": "only this initiative's (an initiative manager: its own, always)"
+     },
+     "output": {
+      "type": "string",
+      "enum": [
+       "text",
+       "json"
+      ],
+      "default": "text",
+      "description": "json: the numbers as data"
      }
     },
     "required": [],
