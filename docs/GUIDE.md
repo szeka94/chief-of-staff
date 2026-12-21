@@ -877,6 +877,9 @@ a question. **Attention** is one list of them, in Herdr. The design record is
   to show, a Markdown body. The hub checks it, refuses what is wrong (saying why), writes
   `attention/<initiative>.<key>.md` and records who raised it, where, and its session. The same key
   again updates the item. An agent never writes the file itself.
+- **An agent asks you only what no source holds.** Before it raises a question, it answers what it
+  can from the charter, the state, the repo, the board, your files, mail and ledgers, and it names
+  in the item the sources it read.
 - **An agent stopped at a dialog in its terminal raises one by itself**: a question, or a
   permission prompt nothing relays, for a minute. Its hub raises "<agent> is waiting on you in its
   terminal" with what the screen shows; Discuss puts the terminal below it, and the item goes once
