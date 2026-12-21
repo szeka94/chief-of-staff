@@ -58,7 +58,7 @@ class Home(unittest.TestCase):
 
 class Install(Home):
     def test_the_viewer_and_the_view_header_are_linked_and_their_keys_added_never_replacing_one(self) -> None:
-        for name in ("doc", "space-view"):
+        for name in ("doc", "space-view", "todo"):
             (self.home / "core" / "herdr" / name).mkdir(parents=True)
         (self.home / "core/herdr/space-view/keys.json").write_text(
             '{"layout:attention": {"ctrl-`": "space-view.toggle", "ctrl-k": "space-view.chat"}}', encoding="utf-8")
@@ -68,6 +68,7 @@ class Install(Home):
         done = install.install(self.home, self.herdr)
         self.assertEqual((self.herdr / "mods/doc").readlink(), self.home / "core/herdr/doc")
         self.assertEqual((self.herdr / "mods/space-view").readlink(), self.home / "core/herdr/space-view")
+        self.assertEqual((self.herdr / "mods/todo").readlink(), self.home / "core/herdr/todo")
         self.assertIn(f"{keys}: layout:attention ctrl-`", done["also"])
         self.assertEqual(json.loads(keys.read_text(encoding="utf-8")), {
             "global": {"ctrl-`": "mod.open:chat-toggle"},
