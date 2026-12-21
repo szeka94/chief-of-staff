@@ -1415,8 +1415,10 @@ class InstallLayout(unittest.TestCase):
         button, no column; the tab bar where main has it."""
         section, lists = cli.find_node(tree, "attention-section")
         self.assertEqual(lists["id"], "sidebar-lists")
-        self.assertEqual([c["id"] for c in lists["children"]], ["manager-block", "spaces", "attention-section"])
-        self.assertEqual([c["size"] for c in lists["children"]], [{"px": 66}, {"weight": 1}, {"weight": 1}])
+        self.assertEqual([c["id"] for c in lists["children"]],
+                         ["manager-block", "spaces", "specialists-section", "attention-section"])
+        self.assertEqual([c["size"] for c in lists["children"]],
+                         [{"px": 66}, {"weight": 1}, {"px": 30}, {"weight": 1}])
         self.assertEqual(section["content"], {"mod": "attention", "props": {"part": "sidebar"}})
         self.assert_the_sidebar(tree)
         for gone in ("attention-button", "attention-tab-row", "attention-panel"):
@@ -1512,14 +1514,15 @@ class InstallLayout(unittest.TestCase):
         (self.layouts / "attention.json").write_text(json.dumps(tree), encoding="utf-8")
         said = cli.install_layout(self.herdr)
         self.assertEqual(said.split(" in ")[0], "put the Manager block at the top of the sidebar; named the spaces "
-                         "list Initiatives, without the manager's space; took the Agents list out of the sidebar")
+                         "list Initiatives, without the manager's space; added the Specialists section under the "
+                         "Initiatives; took the Agents list out of the sidebar")
         tree = self.layout()
         self.assert_the_sidebar(tree)
         self.assert_the_chip(tree)
         lists = cli.find_node(tree, "sidebar-lists")[0]
         self.assertEqual([(c["id"], c["size"]) for c in lists["children"]],
                          [("manager-block", {"px": 66}), ("spaces", {"weight": 0.65}),
-                          ("attention-section", {"weight": 1.33})])
+                          ("specialists-section", {"px": 30}), ("attention-section", {"weight": 1.33})])
         self.assertEqual(tree["theme"], "owner's pick")
         made = (self.layouts / "attention.json").read_bytes()
         self.assertIn("already", cli.install_layout(self.herdr))

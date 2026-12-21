@@ -1,24 +1,37 @@
 # Specialists (initiative manager)
 
-Specialists are packaged classes onboarded into cos once and customized for your initiative
-through an interface under `$MANAGER_HOME/specialists/<name>/interface/`. Until the interface is
-built, its check passes, and the owner approves it, your sessions do not get its skills and
-`open_agent` refuses to run it.
+Specialists are packaged classes onboarded into cos once. The owner's approval of a class covers
+every initiative: you can open any approved class whose needs your initiative meets. A class may
+need files from you, kept under `$MANAGER_HOME/specialists/<name>/interface/`, and bindings of
+its MCP slots. Until those are in place and its check passes, your sessions do not get its skills
+and `open_agent` refuses to run it, saying what is missing. The owner clicks again only when your
+interface binds an MCP slot to one of your servers.
 
-- **Building or fixing an interface:** When the manager asks you to onboard `<name>` (or when
-  `status` or `specialist_suspended` reports a broken interface), read the class's
-  `interface/README.md` in the manager's `store/specialists/<name>/`. Place the required and
-  optional files in `$MANAGER_HOME/specialists/<name>/interface/`, add `interface.toml` to bind
-  `[mcp]` slots to servers from your `initiative.toml` or `.mcp.json` and set any `[narrow]`
-  rules (`deny`, `ask`, `only` — never `allow`), then run:
+- **Set up:** when the class ships a setup skill (`[interface] setup` in its `specialist.toml`),
+  call `open_agent` with `specialist`, `initiative` and `setup: true` and nothing else. It opens a tab
+  `<name>-setup` in your space that learns your initiative, asks the owner the rest, writes the
+  interface and runs the check. It can write only the interface; follow it like a worker and close it
+  with `close_agent` when the check passes. The owner can start the same from the window.
+- **Building or fixing an interface by hand:** When the manager asks you to onboard `<name>` (or when
+  `status`, a refused `open_agent`, or `specialist_suspended` reports what is missing), read the
+  class's `interface/README.md` in the manager's `store/specialists/<name>/`. Place the required
+  and optional files in `$MANAGER_HOME/specialists/<name>/interface/`. If the class has MCP slots
+  to bind, add `interface.toml` to bind them to servers from your `initiative.toml` or `.mcp.json`
+  and set any `[narrow]` rules (`deny`, `ask`, `only`, never `allow`). Then run:
   `python3 "$MANAGER_HOME/core/bin/specialist.py" check <name> <your-initiative>`
-  Report the passing check up to the manager so the owner can approve it.
-- **Opening a job:** Check `status` for available specialists. Prepare
-  `$MANAGER_HOME/specialists/<name>/jobs/YYYY-MM-DD-<slug>/` with `brief.md` and `inputs.toml`
-  (`[inputs]`, matching the class's declared inputs; relative file/folder paths start at the job
-  folder). Preparing inputs is your job. Load `open-agent` and call `open_agent` with
-  `specialist`, `job`, and `initiative` (never `resume`, `folder`, or `harness` for a new job).
-  Never work around a refused launch with a manual command or an ad hoc worker.
+  A passing check makes the class available here at once. If the check prints an approval to raise
+  (your interface binds an MCP slot), report it up to the manager, who puts it to the owner.
+- **Opening a job:** Check `status` for available specialists. Load `open-agent` and call
+  `open_agent` with `specialist` and `initiative`:
+  - with a `task` and no `job`, cos makes the job folder and its brief from your task; the
+    specialist asks you (through the hub) for the inputs the class declares that the task doesn't
+    give;
+  - for a job you prepare yourself, make
+    `$MANAGER_HOME/specialists/<name>/jobs/YYYY-MM-DD-<slug>/` with `brief.md` and `inputs.toml`
+    (`[inputs]`, matching the class's declared inputs; relative file and folder paths start at the
+    job folder), then give `job` too.
+  Never give `resume`, `folder`, or `harness` for a new job. Never work around a refused launch
+  with a manual command or an ad hoc worker.
 - **Draft-then-approve for outward messages:** Outward actions (such as sending messages to
   customers) are held by `ask` in the class policy. On pi, the call stops with "needs the owner
   each time" and raises an Attention item; the specialist drafts the message, waits for the

@@ -1,0 +1,8 @@
+id = "specialists-list"
+version = "0.1.0"
+kind = "ask"
+question = "Add a Specialists section to Herdr's sidebar, under the Initiatives?"
+why = "Every specialist class in your store, what it does and whether it can run in the initiative you're looking at, with a Run button that opens it as a tab there. It starts folded to its heading."
+recommended = "Yes: from the manager's home run python3 core/bin/attention.py install-mod (it links the section into Herdr), then python3 core/bin/attention.py install-layout (it adds the section to the attention layout's sidebar, once). Running manager does both too."
+record_to = "~/.config/herdr-app/layouts/attention.json"
+done_when = "grep -q '\"specialists-section\"' \"${HERDR_APP_HOME:-$HOME/.config/herdr-app}/layouts/attention.json\" && test -L \"${HERDR_APP_HOME:-$HOME/.config/herdr-app}/mods/specialists\""

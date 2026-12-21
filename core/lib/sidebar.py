@@ -10,6 +10,8 @@ its status) and the top and foot rows. install-layout (core/bin/attention.py) ma
 - the Initiatives list's keys (its keys.json) merged into the owner's, under `layout:attention`:
   next/previous space in the list's order, skipping the manager's space (a key already bound there
   is left as it is);
+- the Specialists section (`specialists-section`, core/herdr/specialists) under the Initiatives:
+  every specialist class, and Run into the space shown; folded to its heading at first;
 - the `agents` block taken out: what needs the owner comes through Attention instead (an agent
   stopped at a dialog in its terminal raises an item itself: core/lib/hubtools/relay.py).
 
@@ -29,11 +31,17 @@ SPACES = "spaces"  # Herdr's block of the spaces list (main.json)
 AGENTS = "agents"  # Herdr's block of the agents list
 MANAGER = "manager-block"  # the Manager block
 MANAGER_PX = 66  # a heading and one row
+SPECIALISTS = "specialists-section"  # the Specialists section's block
+SPECIALISTS_MOD = "specialists"  # its mod (core/herdr/specialists)
+FOLDED_PX = 30  # its heading alone (main.js FOLDED_PX)
 
 
 def link(home: Path, mods: Path) -> str:
-    """Link the Initiatives list's mod, reload it and merge its keys; what was done."""
-    done = manager_chip.link_mod(home, mods, NAME)
+    """Link the Initiatives list's and the Specialists section's mods; what was done.
+
+    Each is reloaded, and the list's keys are merged into the owner's.
+    """
+    done = f"{manager_chip.link_mod(home, mods, NAME)}; {manager_chip.link_mod(home, mods, SPECIALISTS_MOD)}"
     mod = home / "core" / "herdr" / NAME
     if not (mods / NAME).is_symlink() or (mods / NAME).readlink() != mod:
         return done                     # not our list there: its keys aren't ours to add either
@@ -95,5 +103,22 @@ def add_manager(tree: dict[str, Any]) -> bool:
             "size": {"px": MANAGER_PX},
             "content": {"mod": manager_chip.NAME, "props": {"part": "sidebar"}},
         },
+    )
+    return True
+
+
+def add_specialists(tree: dict[str, Any]) -> bool:
+    """Put the Specialists section under the spaces list, folded to its heading; whether it was added.
+
+    False: it is there already, or there is no spaces list to put it under.
+    """
+    if _find(tree, SPECIALISTS)[0] is not None:
+        return False
+    spaces, column = _find(tree, SPACES)
+    if spaces is None or column is None:
+        return False
+    column["children"].insert(
+        column["children"].index(spaces) + 1,
+        {"id": SPECIALISTS, "type": "block", "size": {"px": FOLDED_PX}, "content": {"mod": SPECIALISTS_MOD}},
     )
     return True

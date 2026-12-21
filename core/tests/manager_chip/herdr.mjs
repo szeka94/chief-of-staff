@@ -39,6 +39,7 @@ export const props = () => world.props;
 export const layout = () => world.layout;
 export const spaces = () => world.spaces;
 export const shared = (key) => world.shared[key];
+export const setShared = (key, value) => { world.shared[key] = value; return null; };
 export const layoutOptions = () => ({});
 export const openOverlay = (spec) => { world.overlays.push(spec); return "o1"; };
 export const window = () => ({ platform: "linux", fullscreen: false });

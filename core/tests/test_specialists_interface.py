@@ -55,8 +55,8 @@ class InterfaceTests(unittest.TestCase):
         self.assertEqual(missing.problems, ("brand/logo missing",))
         self.assertNotEqual(missing.interface_sha, added.interface_sha)
 
-    def test_refuses_absent_root_links_and_config_errors(self) -> None:
-        self.assertIn("interface missing", interface.sample(self.home, self.klass).problems[0])
+    def test_absent_root_is_empty_and_refuses_links_and_config_errors(self) -> None:
+        self.assertEqual(interface.sample(self.home, self.klass).problems, ("brand/logo missing",))
         bad = self.folder / "docs"
         bad.symlink_to(self.logo)
         self.assertIn("must not contain links", interface.load(self.home, self.shop, self.klass).problems[0])

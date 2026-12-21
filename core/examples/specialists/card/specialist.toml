@@ -27,3 +27,4 @@ required = ["brand/brand.toml"]
 optional = ["docs/voice.md"]
 check = "python3 check.py"
 check_timeout = 60
+setup = "set-up-card"
