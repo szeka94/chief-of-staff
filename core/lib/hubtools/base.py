@@ -19,6 +19,7 @@ from typing import Any, Callable, Dict, List, Optional, TypeVar
 
 import attention
 import callbacks
+import code_stamp
 import hub
 import instance
 import paths
@@ -31,6 +32,9 @@ from .catalog import ToolSpec
 
 CODE = paths.ROOT
 COS_PATH = CODE / "core" / "bin" / "cos.py"
+UPDATED_UNDER = ("The framework was updated under this hub: its code on disk changed since it started, and "
+                 "mixing the two breaks tool calls. Reconnect it: /mcp, pick cos, then Reconnect (that keeps "
+                 "the conversation). No hub tool runs until then.")
 _Hub = TypeVar("_Hub", bound="HubBase")
 
 
@@ -85,6 +89,7 @@ class HubBase:
                  role: Optional[str] = None, channel: bool = False, opened_by: str = "", initiative: str = "",
                  spool: Optional["hub.Spool"] = None, now: Callable[[], float] = time.time,
                  *, Herdr: Callable[[place.Place], Herdr] = Herdr) -> None:
+        self.code = code_stamp.Stamp.take(CODE)  # the code this hub has loaded, or will load later
         self.inst = instance.load(home)
         self.manager_home = home if self.inst.kind == "manager" else self.inst.parent
         self.codex_model_changes: dict[str, Any] = {}  # codex_models.Change by initiative
@@ -177,7 +182,7 @@ class HubBase:
             session = hub.read_session(self.spool.root, self.me)
         hub.register(self.herdr, self.me, self.role, self.channel, self.opened_by,
                      self.inst.initiative if self.role == INITIATIVE_MANAGER else self.initiative,
-                     session)
+                     session, (str(self.code.code), self.code.digest))
         if self.specialist is not None:
             self.herdr.label(self.me, self.specialist.labels())
         self.registered_session = session
@@ -249,7 +254,13 @@ class HubBase:
 
 
     def tools(self) -> List[ToolSpec]:
-        """List tools available to this session in wire order."""
+        """List tools available to this session in wire order.
+
+        Refused once the checkout changed under this hub: the catalog and the tools import modules
+        from disk, and the new ones need what only new versions of the loaded ones have.
+        """
+        if self.code.moved():
+            raise Refused(UPDATED_UNDER)
         return catalog.tools(self)
 
     def call(self, name: str, args: dict) -> str:

@@ -260,7 +260,10 @@ class Server:
                 "serverInfo": {"name": hub.SERVER, "version": "2"},
                 "instructions": self.instructions()}}
         if method == "tools/list":
-            tools = [{k: v for k, v in t.items() if k != "handler"} for t in self.hub.tools()]
+            try:
+                tools = [{k: v for k, v in t.items() if k != "handler"} for t in self.hub.tools()]
+            except Refused as exc:  # updated under it: say so, and keep serving
+                return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": str(exc)}}
             return {"jsonrpc": "2.0", "id": mid, "result": {"tools": tools}}
         if method == "tools/call":
             self.feedback_started.set()
