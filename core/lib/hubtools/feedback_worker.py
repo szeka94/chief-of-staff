@@ -10,6 +10,7 @@ from collections.abc import Callable, Mapping
 from functools import partial
 from pathlib import Path
 
+import doctor_pace
 import feedback
 import feedback_evidence
 import paths
@@ -21,7 +22,7 @@ from .feedback_tools import history
 
 POLL = 5
 RETRY = 60
-MAX_ATTEMPTS = 3
+MAX_ATTEMPTS = feedback.MAX_ATTEMPTS
 _OWNER = store.HomeRef.owner()
 
 
@@ -55,6 +56,7 @@ class Doctor:
         self.history = store_history
         self.home = home
         self.runtime = runtime
+        self.caps = doctor_pace.caps(home)
 
     def _run(self, command: str) -> None:
         for _, name in registry.enabled_instances(self.home, _OWNER):
@@ -71,28 +73,42 @@ class Doctor:
 
     def _dispatch(self, worker: background.Worker, direct: list[Path], pending: list[feedback.Record]) -> None:
         for marker in direct:
-            if self.runtime.stop.is_set():
-                return
             key = f"{worker.specialist.name}/{marker.parent.name}"
-            self._attempt(key, partial(self._direct, worker, marker))
-        for row in pending:
-            if self.runtime.stop.is_set():
+            if self.runtime.stop.is_set() or not self._attempt(key, partial(self._direct, worker, marker)):
                 return
+        for row in pending:
             prepared = job.locate(self.home, _OWNER, worker.specialist.name, _job_name(row))
-            self._attempt(row["id"], partial(self._feedback, worker, row), saved=prepared.record.is_file())
+            run = partial(self._feedback, worker, row)
+            if self.runtime.stop.is_set() or not self._attempt(row["id"], run, saved=prepared.record.is_file()):
+                return
 
-    def _attempt(self, key: str, run: Callable[[], None], *, saved: bool = False) -> None:
+    def _attempt(self, key: str, run: Callable[[], None], *, saved: bool = False) -> bool:
+        """Run one job if its retries and the subscription's pace allow; False holds the rest of the queue.
+
+        A saved result is only published again, so it spends nothing and is not paced.
+        """
         attempted = self.history.attempts(key)
-        if not saved and (
-            attempted.get("count", 0) >= MAX_ATTEMPTS or self.history.now() < attempted.get("retry_at", 0)
-        ):
-            return
+        now = self.history.now()
+        if not saved and (attempted.get("count", 0) >= MAX_ATTEMPTS or now < attempted.get("retry_at", 0)):
+            return True
+        if not saved:
+            if now < doctor_pace.next_start(doctor_pace.read(self.history.folder), self.caps, now):
+                return False
+            doctor_pace.started(self.history.folder, now)
         try:
             run()
+        except background.UsageLimitError as exc:
+            until = doctor_pace.limited(self.history.folder, self.history.now(), exc.resets_at)
+            logging.getLogger(__name__).debug("Doctor holds its queue for a usage limit until %s", until)
+            return False
         except (OSError, ValueError, TypeError, KeyError) as exc:
             if not self.runtime.stop.is_set():
                 self.history.record_failure(key, delay=RETRY)
             logging.getLogger(__name__).debug("Doctor job still pending (%s): %s", key, exc)
+            return True
+        if not saved:
+            doctor_pace.finished(self.history.folder)
+        return True
 
     def _direct(self, worker: background.Worker, marker: Path) -> None:
         prepared = job.load(self.home, _OWNER, worker.specialist, marker.parent.name)
@@ -110,6 +126,7 @@ class Doctor:
         command = background.executable(self.home)
         if not command:
             return
+        self.caps = doctor_pace.caps(self.home)  # read each pass: a change in manager.toml needs no restart
         self.history.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         with (self.history.folder / "doctor.lock").open("ab") as lock:
             try:
