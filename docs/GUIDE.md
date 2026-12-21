@@ -778,8 +778,11 @@ then, and ends its turn: it never sleeps or loops in a shell. The hub checks the
 beside its tool calls, so a slow `gh` never holds up a message. A check that fails three times in a
 row (`gh` not logged in, Herdr gone) ends the wait with a message that says why. A session has at
 most 20 open waits, and one wait per event. They are kept in a file per terminal in the hub's
-runtime folder (`waits/<terminal id>`), so a restart in the same tab keeps them; a wait past its
-time by then is checked once more and then given up. Closing the tab ends them.
+runtime folder (`waits/<terminal id>`), so a restart in the same tab keeps them. `cos restart`
+closes the tab and opens it again in a new terminal: it hands the closed terminal's waits over
+(`waits/handoff/`, by the manager's role and home), and the manager's next hub takes them, with
+their ids, when it registers. A wait past its time by then is checked once more and then given up.
+Closing the tab ends them.
 
 **Choosing a worker.** The manager or the initiative manager can open a worker in its
 own Herdr tab. For example, to ask for a Codex review, call `open_agent` with

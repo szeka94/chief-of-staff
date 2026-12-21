@@ -4,8 +4,9 @@ An initiative manager can be found running, gone (no tab), or as the shell its a
 when it ended or never got past a prompt. `cos run` and `cos restart` use this module to tell those
 apart (agent_terminals), to never open a second one beside a start already under way (Starts), to
 refuse when two spaces answer to one name (one_space), to record Claude Code's trust in the home it
-adds (trust_home), and to find the conversation to resume when nothing running names it
-(last_conversation).
+adds (trust_home), to find the conversation to resume when nothing running names it
+(last_conversation), and to carry the closed terminal's notify_when waits to the next session
+(hand_over_waits).
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 from typing import IO, Any, Protocol, TypeVar
 
+import callbacks
 import claude_home
 import harness
 import hub
@@ -46,6 +48,21 @@ class Runtime(Protocol):
     def sleep(self, seconds: float) -> None:
         """Wait."""
         ...
+
+
+def hand_over_waits(say: Callable[[str], None], hub_dir: Path, terminal: str, role: str, home: Path,
+                    label: str) -> None:
+    """A restart closed the manager's terminal: its open waits go to its next session's hub.
+
+    That hub runs in a new terminal, so it would not find them by its own id (callbacks.hand_over).
+    """
+    try:
+        moved = callbacks.hand_over(hub_dir / "waits", terminal, role, home)
+    except OSError as exc:
+        say(f"{label}: its open waits (notify_when) could not be carried over: {exc}")
+        return
+    if moved:
+        say(f"{label}: carried {moved} open wait(s) (notify_when) over to the restarted session")
 
 
 def agent_terminals(snap: Snapshot, terms: list[dict[str, Any]]) -> list[dict[str, Any]]:
