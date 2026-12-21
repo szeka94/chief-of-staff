@@ -1,6 +1,6 @@
-"""A running hub never mixes code versions: once the checkout changes under it, it refuses its tools
-with a clear message instead of failing on an ImportError (12-21, #117), and `cos hub-check` flags it
-(core/lib/code_stamp.py, hubtools/base.py, hub_gone.py)."""
+"""A running hub never mixes code versions: once the checkout changes under it, what it had loaded keeps
+working and a late import of framework code is refused with a clear message, never an ImportError
+(12-21, #117); `cos hub-check` flags it (core/lib/code_stamp.py, hubtools/catalog.py, hub_gone.py)."""
 
 from __future__ import annotations
 
@@ -21,6 +21,23 @@ import hub
 import hub_gone
 from herdr import Snapshot
 
+# A home tool, loaded at the hub's start, that imports a framework module only when it is called.
+LATE = """
+import importlib
+
+
+def late():
+    try:
+        importlib.import_module("zz_new_lib")
+    except ModuleNotFoundError:
+        return "not there yet"
+    return "loaded"
+
+
+def specs(session):
+    return {"late": {"name": "late", "description": "d", "inputSchema": {"type": "object"}, "handler": late}}
+"""
+
 
 def checkout(into: Path) -> Path:
     """A copy of the framework's code a hub can run from."""
@@ -36,7 +53,8 @@ class RunningHubTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         self.code = checkout(self.root)
-        (self.root / "home").mkdir()
+        (self.root / "home" / "hub-tools").mkdir(parents=True)
+        (self.root / "home" / "hub-tools" / "late.py").write_text(LATE, encoding="utf-8")
         env = {
             k: v
             for k, v in os.environ.items()
@@ -79,32 +97,38 @@ class RunningHubTests(unittest.TestCase):
             if reply.get("id") == mid:
                 return reply
 
-    def call(self, mid: int) -> dict:
-        return self.ask(mid, "tools/call", {"name": "feedback_guide", "arguments": {}})["result"]
+    def call(self, mid: int, name: str = "feedback_guide") -> dict:
+        return self.ask(mid, "tools/call", {"name": name, "arguments": {}})["result"]
 
-    def update_like_117(self) -> None:
-        """A loaded module gains a name, and a new tool module that needs it arrives."""
-        tools = self.code / "core" / "lib" / "hubtools"
-        with (tools / "specialist_launch.py").open("a", encoding="utf-8") as f:
+    def update(self, part: str, text: str) -> None:
+        """A loaded module gains a name, and a new module `part` that needs it arrives."""
+        lib = self.code / "core" / "lib"
+        with (lib / "hubtools" / "specialist_launch.py").open("a", encoding="utf-8") as f:
             f.write("\n_ONLY_IN_THE_NEW_ONE = 1\n")
-        (tools / "zz_arrived.py").write_text(
-            "from .specialist_launch import _ONLY_IN_THE_NEW_ONE\n\n\ndef specs(session):\n    return {}\n",
-            encoding="utf-8",
+        (lib / part).write_text(
+            "from hubtools.specialist_launch import _ONLY_IN_THE_NEW_ONE\n" + text, encoding="utf-8"
         )
 
-    def test_a_tool_call_after_an_update_is_refused_clearly_never_an_import_error(self) -> None:
-        before = self.call(2)
-        self.assertFalse(before["isError"], before)
-        self.update_like_117()
+    def test_an_update_like_117_leaves_the_loaded_tools_working(self) -> None:
+        self.assertFalse(self.call(2)["isError"])
+        self.update("hubtools/zz_arrived.py", "\n\ndef specs(session):\n    return {}\n")  # a new tool module
         after = self.call(3)
+        self.assertFalse(after["isError"], after)  # vision: ImportError, in every tool call
+        listed = self.ask(4, "tools/list", {})["result"]["tools"]
+        self.assertIn("feedback_guide", [t["name"] for t in listed])
+
+    def test_a_late_import_of_new_code_is_refused_clearly_never_an_import_error(self) -> None:
+        self.assertFalse(self.call(2, "late")["isError"])  # what it imports isn't there yet: found missing
+        self.update("zz_new_lib.py", "")
+        after = self.call(3, "late")
         text = after["content"][0]["text"]
         self.assertTrue(after["isError"])
-        self.assertNotIn("ImportError", text)
+        self.assertNotIn("ImportError", text)  # vision: ImportError: cannot import name '_ONLY_IN_THE_NEW_ONE'
         self.assertIn("updated under this hub", text)
+        self.assertIn("zz_new_lib", text)
         self.assertIn("/mcp", text)
-        listed = self.ask(4, "tools/list", {})
-        self.assertIn("updated under this hub", listed["error"]["message"])
-        self.assertIsNone(self.hub.poll())  # it keeps serving, to say so again
+        self.assertFalse(self.call(4)["isError"])  # the rest still works
+        self.assertIsNone(self.hub.poll())
 
 
 class StampTests(unittest.TestCase):

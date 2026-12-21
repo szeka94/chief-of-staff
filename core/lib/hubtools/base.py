@@ -32,9 +32,6 @@ from .catalog import ToolSpec
 
 CODE = paths.ROOT
 COS_PATH = CODE / "core" / "bin" / "cos.py"
-UPDATED_UNDER = ("The framework was updated under this hub: its code on disk changed since it started, and "
-                 "mixing the two breaks tool calls. Reconnect it: /mcp, pick cos, then Reconnect (that keeps "
-                 "the conversation). No hub tool runs until then.")
 _Hub = TypeVar("_Hub", bound="HubBase")
 
 
@@ -253,14 +250,15 @@ class HubBase:
         return self.role in (MANAGER, INITIATIVE_MANAGER)
 
 
-    def tools(self) -> List[ToolSpec]:
-        """List tools available to this session in wire order.
+    def updated_fix(self) -> str:
+        """What this session can do once the framework was updated under its hub (code_stamp.guard)."""
+        if self.role == INITIATIVE_MANAGER and not self.opened_by:
+            return (f"run `cos restart {self.inst.initiative} manager` from your shell at a quiet moment "
+                    "(journal first, last thing in your turn)")
+        return "ask the owner to reconnect it: /mcp in this tab, pick cos, then Reconnect (the conversation stays)"
 
-        Refused once the checkout changed under this hub: the catalog and the tools import modules
-        from disk, and the new ones need what only new versions of the loaded ones have.
-        """
-        if self.code.moved():
-            raise Refused(UPDATED_UNDER)
+    def tools(self) -> List[ToolSpec]:
+        """List tools available to this session in wire order."""
         return catalog.tools(self)
 
     def call(self, name: str, args: dict) -> str:

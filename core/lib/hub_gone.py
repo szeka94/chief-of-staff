@@ -7,9 +7,9 @@ see a sibling's hub end, so the check runs from outside: `cos status` shows it, 
 which a fleet keeper runs on its timer, raises one Attention item per agent and closes it once
 the hub is back.
 
-A hub that runs while the framework is updated under it is flagged the same way: it refuses its
-tools until it reconnects (core/lib/code_stamp.py), and its terminal's `cos.code.stamp` no longer
-matches the checkout.
+A hub that runs while the framework is updated under it is flagged the same way, so it is
+restarted at a quiet moment rather than on a failure: its terminal's `cos.code.stamp` no longer
+matches the checkout, and it refuses whatever needs code it hadn't loaded (core/lib/code_stamp.py).
 
 Nothing is restarted: only the session can reconnect its own MCP server and keep its
 conversation, so the item tells the owner how (/mcp, then reconnect cos, in that tab).
@@ -60,7 +60,7 @@ class Gone:
     def line(self) -> str:
         """One line for a status or a log."""
         if self.updated:
-            return f"{self.label}: updated under it ({self.why}); its hub refuses its tools: {self.fix}"
+            return f"{self.label}: updated under it ({self.why}); tools that need new code are refused: {self.fix}"
         return f"{self.label}: hub gone ({self.why}); no signals, no hub tools: {self.fix}"
 
 
@@ -173,16 +173,17 @@ def _updated_fields(gone: Gone) -> dict[str, str]:
         [
             f"The {gone.label} agent runs in {gone.space} / {gone.tab} (terminal {gone.terminal}), but "
             f"{gone.why}: the cos framework on disk changed since its hub started.",
-            "A hub that mixed its old code with the new would fail its tool calls, so it refuses them "
-            "until it reconnects: no send, journal, attention or status. Its signals may stop too.",
+            "What it had loaded keeps working, but it refuses to load any framework code it hadn't, "
+            "rather than mix old and new: a tool or signal that needs it fails until the hub restarts.",
             "To reconnect, in that tab: type /mcp, pick cos, then Reconnect. That keeps the conversation. "
+            "An initiative manager can instead run `cos restart <initiative> manager` at a quiet moment. "
             "This item closes by itself once the hub runs the new code.",
         ]
     )
     return {
         "key": KEY,
         "kind": "error",
-        "title": f"{gone.label}: updated under it, hub tools refused",
+        "title": f"{gone.label}: updated under it, reconnect its hub",
         "about": f"The cos framework was updated under {gone.label}'s hub.",
         "decide": f"Updated under it: {gone.fix}.",
         "body": body,

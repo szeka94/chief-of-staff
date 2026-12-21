@@ -14,6 +14,7 @@ from typing import Callable, Optional, TextIO
 
 import hub
 import reload_receipt
+from code_stamp import UpdatedUnderItError
 import watch
 from skillstore import context
 from herdr import AT_REST, HerdrError
@@ -260,17 +261,14 @@ class Server:
                 "serverInfo": {"name": hub.SERVER, "version": "2"},
                 "instructions": self.instructions()}}
         if method == "tools/list":
-            try:
-                tools = [{k: v for k, v in t.items() if k != "handler"} for t in self.hub.tools()]
-            except Refused as exc:  # updated under it: say so, and keep serving
-                return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": str(exc)}}
+            tools = [{k: v for k, v in t.items() if k != "handler"} for t in self.hub.tools()]
             return {"jsonrpc": "2.0", "id": mid, "result": {"tools": tools}}
         if method == "tools/call":
             self.feedback_started.set()
             params = msg.get("params") or {}
             try:
                 text, error = self.hub.call(params.get("name", ""), params.get("arguments") or {}), False
-            except Refused as exc:
+            except (Refused, UpdatedUnderItError) as exc:
                 text, error = str(exc), True
             except TypeError as exc:          # arguments the tool doesn't take
                 text, error = f"bad arguments: {exc}", True
