@@ -112,6 +112,14 @@ def _class_state(record: _Record, specialist: SpecialistClass) -> str:
     return ""
 
 
+def class_reason(home: Path, name: str) -> str:
+    """Why the class itself can't be used ("" when it is approved as it stands)."""
+    try:
+        return _class_state(_read(store.class_onboarding(home, name), name), _class(home, name))
+    except (OSError, ValueError, RecursionError) as exc:
+        return str(exc)
+
+
 def _current(home: Path, name: str) -> SpecialistClass:
     specialist = _class(home, name)
     if reason := _class_state(_read(store.class_onboarding(home, name), name), specialist):

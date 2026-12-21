@@ -7,7 +7,12 @@ its MCP slots. Until those are in place and its check passes, your sessions do n
 and `open_agent` refuses to run it, saying what is missing. The owner clicks again only when your
 interface binds an MCP slot to one of your servers.
 
-- **Building or fixing an interface:** When the manager asks you to onboard `<name>` (or when
+- **Set up:** when the class ships a setup skill (`[interface] setup` in its `specialist.toml`),
+  call `open_agent` with `specialist`, `initiative` and `setup: true` and nothing else. It opens a tab
+  `<name>-setup` in your space that learns your initiative, asks the owner the rest, writes the
+  interface and runs the check. It can write only the interface; follow it like a worker and close it
+  with `close_agent` when the check passes. The owner can start the same from the window.
+- **Building or fixing an interface by hand:** When the manager asks you to onboard `<name>` (or when
   `status`, a refused `open_agent`, or `specialist_suspended` reports what is missing), read the
   class's `interface/README.md` in the manager's `store/specialists/<name>/`. Place the required
   and optional files in `$MANAGER_HOME/specialists/<name>/interface/`. If the class has MCP slots

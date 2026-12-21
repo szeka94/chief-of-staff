@@ -52,7 +52,7 @@ const SPACES = [{ id: "s1", name: "shop", active: true }, { id: "s2", name: "blo
 const listed = (home, classes = CLASSES) => ({ code: 0, stdout: JSON.stringify({ space: "s1", home, classes }), stderr: "" });
 
 async function begin(setup = {}) {
-  Object.assign(world, { files: { "/herdr/cos-home": "/cos\n" }, runs: [], execs: [], commands: [], listening: [],
+  Object.assign(world, { agents: [], files: { "/herdr/cos-home": "/cos\n" }, runs: [], execs: [], commands: [], listening: [],
     spaces: SPACES, shared: {}, props: {}, layout: { id: "root", children: [{ id: "sidebar", size: { px: 268 } }] },
     cli: (args) => (args.includes("list") ? listed("shop") : { code: 2, stdout: "", stderr: "" }) }, setup);
   const section = new Specialists();
@@ -99,6 +99,25 @@ const SCENARIOS = {
     press("toggle");
     await idle();
     return { opened, shared: world.shared, runs: world.runs };
+  },
+  async setup() {                // Set up writes what a home lacks; while its tab runs, Show goes to it
+    const classes = [
+      { ...CLASSES[0], setup: true },
+      { name: "video", summary: "Makes videos.", kind: "job", state: "setup", reason: "video.toml missing",
+        task: "", action: "setup", setup: true, ready_in: [] },
+    ];
+    const section = await begin({ shared: { "specialists.open": true },
+      cli: (args) => (args.includes("open") ? { code: 0, stdout: JSON.stringify({ ok: true, message: "ok" }), stderr: "" }
+        : listed("shop", classes)) });
+    const before = seen(section);
+    find(section.render(cx), "specialist-setup-video").on.on_click({}, cx);
+    await idle();
+    find(section.render(cx), "specialist-resetup-card").on.on_click({}, cx);
+    await idle();
+    world.agents = [{ space: "s1", tab: "tb9", tab_name: "video-setup" }, { space: "s2", tab: "tb3", tab_name: "card-setup" }];
+    const during = seen(section);
+    find(section.render(cx), "specialist-show-video").on.on_click({}, cx);
+    return { before, during, asked: asked().filter((a) => a.includes(" open ")), runs: world.runs };
   },
   async broken() {               // cos can't answer: it says why
     const section = await begin({ shared: { "specialists.open": true },

@@ -37,6 +37,7 @@ def _parser() -> argparse.ArgumentParser:
     opener.add_argument("--job", default="", help="a prepared job (default: a new one that asks for its inputs)")
     opener.add_argument("--task", help="a new job's brief (default: ask the owner what the job is)")
     opener.add_argument("--tab", default="", help="the tab's name (default: the job's)")
+    opener.add_argument("--setup", action="store_true", help="open the class's setup in that home instead of a job")
     opener.add_argument("--json", action="store_true", help='print {"ok": ..., "message": ...}')
     for action, help_text in (
         ("status", "show class or interface availability"),
@@ -61,9 +62,11 @@ def _open(home: Path, args: argparse.Namespace) -> tuple[bool, str]:
     """The hub's own open_agent, as the manager: one launch path for the window and the agents."""
     hub, hubtools = import_module("hub"), import_module("hubtools")
     session = hubtools.Hub(home, me=os.environ.get("HC_TERMINAL_ID", ""), role=hub.MANAGER)
-    fields = {"specialist": args.name, **({"job": args.job} if args.job else {})}
     initiative = "" if args.target == "owner" else args.target
     try:
+        if args.setup:
+            return True, session.open_agent(initiative, specialist=args.name, setup=True)
+        fields = {"specialist": args.name, **({"job": args.job} if args.job else {})}
         return True, session.open_agent(initiative, tab=args.tab or None, task=args.task, **fields)
     except hubtools.Refused as exc:
         return False, str(exc)

@@ -19,7 +19,7 @@ import paths
 from herdr import AT_REST, HerdrError, Snapshot
 from hub import AGENT, INITIATIVE_MANAGER, MANAGER, Agent
 
-from . import specialist_launch
+from . import specialist_launch, specialist_setup
 from .base import ID, HubBase, Refused, S, _schema, _specs, cos_cli
 from .catalog import ToolSpec
 
@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 def _options(specialist_fields: dict[str, object], resume: str | None) -> tuple[str, bool]:
     model = specialist_fields.pop("model", "")
     preview = specialist_fields.pop("preview", False)
-    if extra := specialist_fields.keys() - {"specialist", "job"}:
+    if extra := specialist_fields.keys() - {"specialist", "job", "setup"}:
         raise TypeError(f"unexpected open_agent argument: {min(extra)!r}")
     if not isinstance(preview, bool) or not isinstance(model, str):
         raise Refused("preview must be boolean and model must be text")
@@ -66,14 +66,7 @@ class Agents(HubBase):
         if specialist_fields:
             if folder or harness is not None:
                 raise Refused("a specialist job does not take folder or harness")
-            request = specialist_launch.Request(
-                initiative, tab or "", str(specialist_fields.get("specialist") or ""),
-                str(specialist_fields.get("job") or ""),
-                task, resume,
-            )
-            return specialist_launch.open_job(
-                cast("specialist_launch.Session", self), request, user_home=paths.user_home(os.environ), env=os.environ,
-            )
+            return self._specialist(initiative, tab, task, resume, specialist_fields)
         if (task is None) == (resume is None):
             raise Refused("provide exactly one of task and resume")
         ini = self.load(self.mine(initiative))
@@ -93,6 +86,18 @@ class Agents(HubBase):
         if preview:
             return plan.describe()
         return self._open(ini, tab, task, folder=folder, plan=plan)
+
+    def _specialist(self, initiative: str, tab: str | None, task: str | None, resume: str | None,
+                    fields: dict[str, object]) -> str:
+        """A specialist's job, or with setup its setup tab."""
+        session = cast("specialist_launch.Session", self)
+        name = str(fields.get("specialist") or "")
+        if fields.pop("setup", False):
+            if resume is not None or task is not None or tab or fields.get("job"):
+                raise Refused("a specialist's setup takes only specialist and initiative")
+            return specialist_setup.open_setup(session, initiative, name)
+        request = specialist_launch.Request(initiative, tab or "", name, str(fields.get("job") or ""), task, resume)
+        return specialist_launch.open_job(session, request, user_home=paths.user_home(os.environ), env=os.environ)
 
     def _plan(self, ini: ini_lib.Initiative, harness: str | None, model: str) -> harness_lib.WorkerPlan:
         try:

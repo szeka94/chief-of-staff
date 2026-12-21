@@ -599,8 +599,11 @@ Attention 2                      attention-section
   in the manager's store, one row each with what it does, and what it takes in the home of the
   space shown (its initiative; the manager's space: the owner): **Run** when it is ready (it opens a
   job as a tab in that initiative's space, and the specialist asks what the job is:
-  `specialist.py open`), **Open in Attention** when the home's MCP binding waits for the owner, else
-  in words: Needs setup, Check failed, Suspended, or greyed, Not approved. The row's tip says what is
+  `specialist.py open`), **Set up** where it lacks something and ships a setup skill (a tab
+  `<class>-setup` in that space writes its interface: `specialist.py open --setup`; on a ready class,
+  ↻ sets it up again; while that tab runs, Setting up… and Show), **Open in Attention** when the
+  home's MCP binding waits for the owner, else in words: Needs setup, Check failed, Suspended, or
+  greyed, Not approved. The row's tip says what is
   missing and where else it is ready. A space that is no initiative's shows the rows without a
   button. Its answers come from `specialist.py list --json --space <id>`, asked when it opens, when
   the space shown changes and every 15 s while it is open; that call checks again a class whose
