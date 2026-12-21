@@ -392,4 +392,74 @@ const hidden = () => ({ side: world.layout.children[1].hidden, viewer: world.lay
   };
   out.oneChat = one;
 }
+// Same panes in both faces: the shown face gets the side panes the other one holds.
+{
+  const PAIR = mod.PAIR;
+  const tick = () => new Promise((r) => setTimeout(r, 5));
+  const both = (shown, panes, extra = {}) => {
+    reset([space(M, shown, [["tb-m", "manager"], ["tb-chat", "chat"]])], [{tab: "tb-m", pane: "p-t1", status: "idle"}], panes);
+    world.layout.children[0] = {id: "main", content: {tab: "active"}};
+    world.shared = {[PAIR + "tb-m"]: {tab: "tb-chat", pane: "p-chat"}};
+    world.files["/herdr/cos-home"] = "/cos\n";
+    world.calls = [];
+    world.cli = (script) => (script === "carry-panes.py" ? {code: 0, stdout: '{"moved": true}', stderr: ""} : {code: 1, stdout: "", stderr: "?"});
+    Object.assign(world, extra);
+  };
+  const lead = async (pane) => {
+    const header = copy({pane});
+    await header.read(cx);
+    header.sync(header.at());
+    await tick();
+    return header;
+  };
+  const carried = () => world.calls.filter((c) => c[0] === "carry-panes.py");
+  const term = {tab: "tb-m", pane: "p-t1", terminal: "t1"};
+  const chat = {tab: "tb-chat", pane: "p-chat", mod: "chat"};
+  const desk = (tab) => ({tab, pane: "p-desk", mod: "project-desk"});
+  const todo = (tab) => ({tab, pane: "p-todo", mod: "todo"});
+  const same = {};
+
+  both("tb-m", [term, chat, desk("tb-chat"), todo("tb-chat")]);
+  await lead("p-t1");
+  same.toTerminal = {calls: carried(), runs: world.runs.filter((r) => r[0] === "pane.zoom")};
+
+  both("tb-chat", [term, desk("tb-m"), chat]);
+  await lead("p-chat");
+  same.toChat = carried();
+
+  both("tb-m", [term, chat]);
+  await lead("p-t1");
+  same.nothing = carried();
+
+  // A terminal Discuss moved into the chat's tab: its panes stay with that discussion.
+  both("tb-m", [term, chat, desk("tb-chat"), {tab: "tb-chat", pane: "p-guest", terminal: "t9"}],
+    {terminals: [{address: "t9", labels: {"attention.tab": "tb-other"}}]});
+  await lead("p-t1");
+  same.discuss = carried();
+  world.terminals = [];
+
+  // The desk hidden in the chat face (its tab zoomed on the chat): hidden in the terminal face too.
+  both("tb-m", [term, {...chat, zoomed: true}, desk("tb-chat")]);
+  await lead("p-t1");
+  same.hidden = world.runs.filter((r) => r[0] === "pane.zoom");
+
+  // A failed carry is said, and not tried again at once.
+  both("tb-m", [term, chat, desk("tb-chat")]);
+  world.cli = () => ({code: 1, stdout: "", stderr: "the layout kept changing"});
+  const log = console.log, said = [];
+  console.log = (line) => said.push(line);
+  const header = await lead("p-t1");
+  header.sync(header.at());
+  await tick();
+  console.log = log;
+  same.failed = {calls: carried().length, said};
+
+  same.pure = {
+    side: mod.sidePanes([term, chat, desk("tb-chat"), {tab: "tb-chat", pane: "p-sh", terminal: "t3"}], "tb-chat").map((p) => p.pane),
+    main: [mod.mainPane([{tab: "tb-m", pane: "p-t1"}], [term, chat], "tb-chat"), mod.mainPane([{tab: "tb-m", pane: "p-t1"}], [term, chat], "tb-m")],
+    unzoom: mod.zoomAfter([term, {...chat, zoomed: true}], "tb-m", "tb-chat", "p-t1", "p-chat"),
+    zoomedOnSide: mod.zoomAfter([term, chat, {...desk("tb-m"), zoomed: true}], "tb-m", "tb-chat", "p-t1", "p-chat"),
+  };
+  out.samePanes = same;
+}
 console.log(JSON.stringify(out));
