@@ -44,7 +44,8 @@ export function managerAgent(list = agents(), terms = terminals()) {
   const inTab = list.find((a) => a.space_name === SPACE && a.tab_name === TAB);
   if (inTab) return inTab;
   const labelled = terms.find((t) => t.state === "live" && t.labels?.["cos.role"] === "manager");
-  return labelled ? (list.find((a) => a.address === labelled.address) ?? { address: labelled.address, status: "idle" }) : null;
+  // A label alone is not a manager: it outlives a session that crashed, in a shell left behind.
+  return labelled ? (list.find((a) => a.address === labelled.address) ?? null) : null;
 }
 
 // What the chip shows, from what Herdr and cos say, and how long the manager has been gone.
