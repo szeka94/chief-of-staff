@@ -183,6 +183,13 @@ class HubBase:
         if self.specialist is not None:
             self.herdr.label(self.me, self.specialist.labels())
         self.registered_session = session
+        self.take_handed_waits()
+
+    def take_handed_waits(self) -> None:
+        """A manager's waits its restart carried from the terminal it closed (callbacks.hand_over)."""
+        if self.role not in (MANAGER, INITIATIVE_MANAGER) or self.waits.path is None:
+            return
+        self.waits.adopt(callbacks.handoff_path(self.waits.path.parent, self.role, self.inst.home))
 
     def refresh_session(self) -> None:
         """Follow the terminal onto a new conversation.
