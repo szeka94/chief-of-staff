@@ -46,11 +46,26 @@ cos spaces [--json]     which initiative each Herdr space belongs to (the window
   nothing else starts. Discuss starts a stopped initiative manager so (docs/design/attention.md).
 - **`stop` touches only what the words name**: never a part's `needs`, never a tab no part names,
   never the space itself. An agent tab whose agent is working is left alone unless `--force`.
-- **`restart` brings a running session back on its own conversation**, so it has the hub's new
-  tools (the `cos` server's tools are fixed when a session starts) and the skills as they are now,
-  and keeps its context. It closes the tab and opens it again with the same arguments plus
-  `--resume=<session id>`, and a first message that says it was restarted. It takes only the
-  `manager` part, or `--manager`; other parts restart with `stop` and `run`. Below.
+- **`restart` brings a manager back on its own conversation, from any state**, so it has the hub's
+  new tools (the `cos` server's tools are fixed when a session starts) and the skills as they are
+  now, and keeps its context. Its agent runs, its tab holds only the shell its agent left, or it
+  has no tab: it opens the tab again with the same arguments plus `--resume=<session id>`, and a
+  first message that says it was restarted. It takes only the `manager` part, or `--manager`;
+  other parts restart with `stop` and `run`. Below.
+- **One start of a part at a time.** `run` and `restart` take the part's start lock
+  (`<hub dir>/starting/<i>.<part>.lock`) before they look and open a tab: a second start waits for
+  the first, then finds it running ("already running; to restart it: cos restart <i>") instead of
+  opening a second one beside it. While the first runs, `status` says "starting".
+- **A tab that holds a shell is not a running agent.** hc names a terminal's `agent`; an agent
+  that ended (or a launcher stopped at a prompt) leaves the tab's shell (`zsh`, `bash`), which is
+  live. `status` says "stopped, holds a shell (zsh)", `run` starts it again, and the hub doesn't
+  list such a terminal when the hub its labels name has gone (a labeled shell whose hub runs is a
+  stand-in, kept).
+- **Two spaces with one name.** When more than one space answers to the initiative's space (by
+  name, or a stack CLI's by its id), `run` and `restart` act only when exactly one runs the
+  manager's agent and it is the one cos finds, and name the other; otherwise they do nothing and
+  name each space, its tabs and whether its manager tab runs an agent, with the `space.close` to
+  run after a look. cos never closes a space itself.
 - **`status` reads, never changes anything.** Exit 0 always; `check` is the one that fails.
 - **`status <i>` says what runs where in its spaces** (below), so an agent knows what a stop, a
   restart or a cleanup would touch before it acts.
@@ -134,6 +149,7 @@ relative paths are from this notes folder, as for `folder`. `cos check` says whe
 | `env` | extra environment (merged over the top-level `env`) | same, set with `env K=V` before the launcher |
 | `needs` | parts to have running first | same |
 | `resume` | — | `false` when its launcher refuses `--resume` (it always starts a new session): `cos restart` then starts it afresh, with its first message, instead of trying. Default `true` |
+| `off` | — | `true` keeps the part from starting: `cos run` skips it (it says so), `cos restart` refuses, and a fleet launcher that reads `initiative.toml` leaves it. For an initiative whose owner wants no running manager. Default `false` |
 
 A plain string is a command part: `worker = "npm run worker"` is `{ run = "npm run worker" }`.
 `manager` must be an agent part, and needs `initiatives/<i>/manager.toml` to say
@@ -363,19 +379,42 @@ How a session hears that it should restart: the `news` source (`core/news/README
   `/clear` and `/resume` move a session onto another conversation without restarting its hub, so
   that variable goes stale: the SessionStart hook `core/bin/cos-session.py` records the new id
   (`<hub dir>/claude-sessions/<terminal>`), the hub moves the label, and `cos restart` reads that
-  record first, then the label, then (from inside) its own environment. Two different ids there, no such process, or no `/proc`: it refuses and says why. `--session <id>`
-  gives one by hand. `--continue` is never used: workers run in the same folder as their initiative
-  manager, so "the newest conversation here" may be theirs.
+  record first, then the label, then (from inside) its own environment. `--session <id>` gives one
+  by hand.
+- **No session to read.** A manager that never registered (it stopped at a prompt), a tab that
+  holds the shell its agent left, or no tab at all: for the shell, the hook's record for that
+  terminal, when that conversation was held in the part's folder; else its last conversation from
+  Claude Code's transcripts of the part's folder (`~/.claude/projects/<folder>/`, or
+  `$CLAUDE_CONFIG_DIR`): the newest one whose first prompt is the part's first message (its `task`
+  or `prompt`). Workers run in the same folder and start with their own briefs, so the first
+  prompt tells a manager's conversations from theirs; that is also why `--continue` ("the newest
+  conversation here") is never used. None found: it starts afresh and says so. Not for pi (its own
+  records) or the manager itself (below).
 - **The tab comes back as `cos run` makes it** (same launcher, `--add-dir`, `--settings`, hub
   arguments, the channels warning passed, the initiative manager's tab moved first), plus
   `--resume=<id>`. Its first message tells it to arm its signal watch again and journal the
   restart. A home with no `.claude/settings.json` (no `MANAGER_HOME` for its session) gets only
   "carry on": told to arm "the" watch, a session with no home of its own goes looking for one, and
   can find the live manager's.
-- **Up means Claude Code, not a live tab.** A Herdr tab is a shell that runs the argv: a launcher
-  that exits leaves the shell, and the tab still counts as running. So after opening it, cos waits
-  (up to 60 s from the open) until `hc ls` says its terminal's `agent` is `claude-code`. A Herdr that
-  reports no `agent` can't tell, and the live tab is taken as up.
+- **Up means Claude Code, not a live tab.** A Herdr tab runs the argv as its terminal's process,
+  and a shell when it exits: a launcher that exits leaves the shell, and the tab still counts as
+  live. So after opening it, cos waits (up to 60 s from the open) until `hc ls` says its terminal's
+  `agent` is `claude-code`, and stops waiting sooner when the terminal holds a bare shell at its own
+  prompt three polls in a row (`hc get`: the launcher has exited). A Herdr that reports no `agent`
+  can't tell, and the live tab is taken as up.
+- **Folder trust.** An initiative manager starts with its home as `--add-dir`. Claude Code asks
+  before it adds a folder with no trust record ("Adding a new directory: … trust?"), and a trusted
+  parent doesn't cover a folder that is a repository of its own (it holds `.git`, even an empty
+  one). A tab nobody watches sits at that question. So before it starts an initiative manager, cos
+  records the trust Claude Code records for "yes": `projects[<home>].hasTrustDialogAccepted =
+  true` in `~/.claude.json` (`$CLAUDE_CONFIG_DIR/.claude.json`), the rest of the file kept, written
+  whole and renamed into place (`core/lib/claude_home.py`). Only the home, which the framework made:
+  the initiative's own folder is the owner's to trust. `cos trust [--check]` does every home at
+  once (the `im-home-trust` migration runs it); `new-initiative-manager.py` does a new one.
+- **The window goes away mid-restart.** A Herdr call that fails after the tab was closed (the
+  window was killed, say) ends the restart with a `restart_failed` line; run it again once the
+  window is back: it finds the conversation itself. A failure while only putting the tab back in
+  its place doesn't fail a restart whose agent runs.
 - **A launcher that won't resume.** Some launchers refuse `--resume` (they always start a new
   session). `resume = false` on the part says so: cos doesn't try, and starts it afresh with its
   first message (the part's `task` or `prompt`), saying in its output (and so in the restart log)
@@ -431,7 +470,8 @@ something happened for it.
   `channelsEnabled`, and `-p` ignores it. A Herdr tab's first message still arrives. Plain MCP
   notifications (`resources/updated`, logging) don't reach the model, so channels are the bridge.
 - **The warning.** That option shows a "Loading development channels" prompt at startup, default
-  "go on". `herdr.pass_channels_warning` presses Enter on it, and never on the folder-trust prompt.
+  "go on". `herdr.pass_channels_warning` presses Enter on it, and never on the folder-trust prompt or the
+  `--add-dir` one ("Adding a new directory"): those it reports.
 - **`--opt value` swallows the first message.** `--mcp-config` and the channels option each take a
   list, and Herdr appends a tab's `task` to its argv, so the task would become one more config.
   Every such option is written `--opt=value`, including the `mcp` key of agent parts.

@@ -50,6 +50,16 @@ class HerdrError(Exception):
     pass
 
 
+# What hc names as a terminal's `agent` when only a shell runs there: an agent that ended (or never
+# started, stopped at a prompt) leaves its tab's shell, which is live but runs no agent.
+SHELLS = frozenset({"bash", "zsh", "sh", "fish", "dash", "ksh", "tcsh", "nu"})
+
+
+def holds_shell(live: dict) -> bool:
+    """Whether hc says a live terminal runs only a shell (no `agent` field: this hc can't tell, so no)."""
+    return str(live.get("agent") or "") in SHELLS
+
+
 # A turn that has ended: Herdr says "done" until someone looks at the tab, then "idle".
 AT_REST = ("idle", "done")
 BLOCKED = "blocked"  # an agent waiting on a prompt in its terminal: it needs the owner
@@ -275,17 +285,41 @@ def in_front(got: dict) -> str:
     return str(front.get("name") or (front.get("argv") or ["a program"])[0])
 
 
+def at_prompt(got: dict) -> bool:
+    """Whether a terminal `hc get` described holds a bare interactive shell, nothing in front of it.
+
+    A tab's argv is its terminal's own process, so a launcher script that runs is the terminal's
+    foreground too: only a shell started with no script (`zsh`, `-zsh`, `bash -l`) counts.
+    """
+    front = got.get("foreground") or {}
+    argv = [str(a) for a in front.get("argv") or [front.get("name") or ""]]
+    bare = Path(argv[0].lstrip("-")).name in SHELLS and all(a.startswith("-") for a in argv[1:])
+    return in_front(got) == "" and bare
+
+
+def launcher_ended(herdr: Herdr, address: str) -> bool:
+    """Whether the agent a tab's launcher was to start isn't coming: a shell there, at its prompt.
+
+    False when hc can't say (a stand-in without `get`, an error).
+    """
+    try:
+        return holds_shell(herdr.snapshot().live.get(address, {})) and at_prompt(herdr.get(address))
+    except (HerdrError, AttributeError):
+        return False
+
+
 CHANNELS_WARNING = "Loading development channels"
 TRUST_PROMPT = "Is this a project you created or one you trust?"
+ADD_DIR_PROMPT = "Adding a new directory:"   # Claude Code asks before an untrusted --add-dir folder
 
 
 def pass_channels_warning(herdr, address: str, timeout: float, sleep, clock, poll: float = 1.0) -> str:
     """Confirm Claude Code's startup warning for --dangerously-load-development-channels.
 
     The warning's default is "I am using this for local development", so one Enter passes it, and
-    the tab's first message follows. Returns "passed", "trust" (the folder's trust prompt is up:
-    that one is the owner's call, and Enter there would answer "No, exit") or "none" (no warning
-    within `timeout`).
+    the tab's first message follows. Returns "passed", "trust" (the folder's trust prompt, or the
+    one for an --add-dir folder, is up: that one is the owner's call, and Enter there would answer
+    "No") or "none" (no warning within `timeout`, or its launcher exited: launcher_ended).
     """
     deadline = clock() + timeout
     while True:
@@ -293,11 +327,11 @@ def pass_channels_warning(herdr, address: str, timeout: float, sleep, clock, pol
             screen = herdr.read(address)
         except HerdrError:
             screen = ""
-        if TRUST_PROMPT in screen:
+        if TRUST_PROMPT in screen or ADD_DIR_PROMPT in screen:
             return "trust"
         if CHANNELS_WARNING in screen:
             herdr.keys(address, "enter")
             return "passed"
-        if clock() >= deadline:
+        if clock() >= deadline or launcher_ended(herdr, address):
             return "none"
         sleep(poll)

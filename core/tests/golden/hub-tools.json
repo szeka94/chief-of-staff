@@ -562,7 +562,7 @@
   },
   {
    "name": "restart",
-   "description": "Close a tab and open it again on the same conversation (cos restart), so the session comes back with the hub's new tools and the skills as they are now, and its context: when a news note says a change needs a restart. Use status to read the managed reload receipt. Managed reload requires owner policy and an idle target. Force is for legacy launchers. With an initiative: its initiative manager (not while it is working, unless force; ask it to restart itself instead when it can choose the moment). Without: yourself, and only after the owner said yes (your tab closes for a few seconds): journal first, call it last in your turn, then end the turn; it happens once the turn has ended.",
+   "description": "Close a tab and open it again on the same conversation (cos restart), so the session comes back with the hub's new tools and the skills as they are now, and its context: when a news note says a change needs a restart. It also brings back a manager that is down, from any state (no tab, a tab holding only a shell, never registered), on its last conversation, or afresh when it has none (it says which): one call, no stop/start. Use status to read the managed reload receipt. Managed reload requires owner policy and an idle target. Force is for legacy launchers. With an initiative: its initiative manager (not while it is working, unless force; ask it to restart itself instead when it can choose the moment). Without: yourself, and only after the owner said yes (your tab closes for a few seconds): journal first, call it last in your turn, then end the turn; it happens once the turn has ended.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -1428,7 +1428,7 @@
   },
   {
    "name": "restart",
-   "description": "Close a tab and open it again on the same conversation (cos restart), so the session comes back with the hub's new tools and the skills as they are now, and its context: when a news note says a change needs a restart. Use status to read the managed reload receipt. Managed reload requires owner policy and an idle target. Force is for legacy launchers. With an initiative: its initiative manager (not while it is working, unless force; ask it to restart itself instead when it can choose the moment). Without: yourself, and only after the owner said yes (your tab closes for a few seconds): journal first, call it last in your turn, then end the turn; it happens once the turn has ended.",
+   "description": "Close a tab and open it again on the same conversation (cos restart), so the session comes back with the hub's new tools and the skills as they are now, and its context: when a news note says a change needs a restart. It also brings back a manager that is down, from any state (no tab, a tab holding only a shell, never registered), on its last conversation, or afresh when it has none (it says which): one call, no stop/start. Use status to read the managed reload receipt. Managed reload requires owner policy and an idle target. Force is for legacy launchers. With an initiative: its initiative manager (not while it is working, unless force; ask it to restart itself instead when it can choose the moment). Without: yourself, and only after the owner said yes (your tab closes for a few seconds): journal first, call it last in your turn, then end the turn; it happens once the turn has ended.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -2233,7 +2233,7 @@
   },
   {
    "name": "restart",
-   "description": "Close a tab and open it again on the same conversation (cos restart), so the session comes back with the hub's new tools and the skills as they are now, and its context: when a news note says a change needs a restart. Use status to read the managed reload receipt. Managed reload requires owner policy and an idle target. Force is for legacy launchers. Yourself, at a quiet moment only: no worker waiting on you, nothing mid-flight. Journal first, call it last in your turn, then end the turn: it happens once the turn has ended, and you come back with a message saying so.",
+   "description": "Close a tab and open it again on the same conversation (cos restart), so the session comes back with the hub's new tools and the skills as they are now, and its context: when a news note says a change needs a restart. It also brings back a manager that is down, from any state (no tab, a tab holding only a shell, never registered), on its last conversation, or afresh when it has none (it says which): one call, no stop/start. Use status to read the managed reload receipt. Managed reload requires owner policy and an idle target. Force is for legacy launchers. Yourself, at a quiet moment only: no worker waiting on you, nothing mid-flight. Journal first, call it last in your turn, then end the turn: it happens once the turn has ended, and you come back with a message saying so.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -3925,7 +3925,7 @@
   },
   {
    "name": "restart",
-   "description": "Close a tab and open it again on the same conversation (cos restart), so the session comes back with the hub's new tools and the skills as they are now, and its context: when a news note says a change needs a restart. Use status to read the managed reload receipt. Managed reload requires owner policy and an idle target. Force is for legacy launchers. Yourself, at a quiet moment only: no worker waiting on you, nothing mid-flight. Journal first, call it last in your turn, then end the turn: it happens once the turn has ended, and you come back with a message saying so.",
+   "description": "Close a tab and open it again on the same conversation (cos restart), so the session comes back with the hub's new tools and the skills as they are now, and its context: when a news note says a change needs a restart. It also brings back a manager that is down, from any state (no tab, a tab holding only a shell, never registered), on its last conversation, or afresh when it has none (it says which): one call, no stop/start. Use status to read the managed reload receipt. Managed reload requires owner policy and an idle target. Force is for legacy launchers. Yourself, at a quiet moment only: no worker waiting on you, nothing mid-flight. Journal first, call it last in your turn, then end the turn: it happens once the turn has ended, and you come back with a message saying so.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -4734,7 +4734,7 @@
   },
   {
    "name": "restart",
-   "description": "Close a tab and open it again on the same conversation (cos restart), so the session comes back with the hub's new tools and the skills as they are now, and its context: when a news note says a change needs a restart. Use status to read the managed reload receipt. Managed reload requires owner policy and an idle target. Force is for legacy launchers. Yourself, at a quiet moment only: no worker waiting on you, nothing mid-flight. Journal first, call it last in your turn, then end the turn: it happens once the turn has ended, and you come back with a message saying so.",
+   "description": "Close a tab and open it again on the same conversation (cos restart), so the session comes back with the hub's new tools and the skills as they are now, and its context: when a news note says a change needs a restart. It also brings back a manager that is down, from any state (no tab, a tab holding only a shell, never registered), on its last conversation, or afresh when it has none (it says which): one call, no stop/start. Use status to read the managed reload receipt. Managed reload requires owner policy and an idle target. Force is for legacy launchers. Yourself, at a quiet moment only: no worker waiting on you, nothing mid-flight. Journal first, call it last in your turn, then end the turn: it happens once the turn has ended, and you come back with a message saying so.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -5514,7 +5514,7 @@
   },
   {
    "name": "restart",
-   "description": "Close a tab and open it again on the same conversation (cos restart), so the session comes back with the hub's new tools and the skills as they are now, and its context: when a news note says a change needs a restart. Use status to read the managed reload receipt. Managed reload requires owner policy and an idle target. Force is for legacy launchers. Yourself, at a quiet moment only: no worker waiting on you, nothing mid-flight. Journal first, call it last in your turn, then end the turn: it happens once the turn has ended, and you come back with a message saying so.",
+   "description": "Close a tab and open it again on the same conversation (cos restart), so the session comes back with the hub's new tools and the skills as they are now, and its context: when a news note says a change needs a restart. It also brings back a manager that is down, from any state (no tab, a tab holding only a shell, never registered), on its last conversation, or afresh when it has none (it says which): one call, no stop/start. Use status to read the managed reload receipt. Managed reload requires owner policy and an idle target. Force is for legacy launchers. Yourself, at a quiet moment only: no worker waiting on you, nothing mid-flight. Journal first, call it last in your turn, then end the turn: it happens once the turn has ended, and you come back with a message saying so.",
    "inputSchema": {
     "type": "object",
     "properties": {

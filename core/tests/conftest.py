@@ -57,7 +57,9 @@ def real_roots(env: dict[str, str], user_home: Path) -> list[Path]:
     state = Path(env.get("XDG_STATE_HOME") or default_state)
     runtime = Path(env.get("XDG_RUNTIME_DIR") or state)
     roots = [user_home / ".config" / "herdr-app", default_state, state, runtime / "cos-hub"]
-    roots += [Path(env[key]) for key in ("HERDR_APP_HOME", "COS_HUB_DIR", "MANAGER_HOME") if env.get(key)]
+    roots += [user_home / ".claude.json", user_home / ".claude"]  # Claude Code's trust records, transcripts
+    roots += [Path(env[key]) for key in ("HERDR_APP_HOME", "COS_HUB_DIR", "MANAGER_HOME", "CLAUDE_CONFIG_DIR")
+              if env.get(key)]
     unique: list[Path] = []
     for root in (Path(os.path.abspath(r)) for r in roots):
         if root not in unique:
@@ -120,7 +122,8 @@ def isolate() -> Path:
     _SANDBOX.append(sandbox)
     for key in [k for k in os.environ if _SESSION.match(k)]:
         del os.environ[key]
-    for key, sub in (("HERDR_APP_HOME", "herdr-app"), ("XDG_STATE_HOME", "state"), ("XDG_RUNTIME_DIR", "run")):
+    for key, sub in (("HERDR_APP_HOME", "herdr-app"), ("XDG_STATE_HOME", "state"), ("XDG_RUNTIME_DIR", "run"),
+                     ("CLAUDE_CONFIG_DIR", "claude")):
         (sandbox / sub).mkdir()
         os.environ[key] = str(sandbox / sub)
     sys.addaudithook(_guard)

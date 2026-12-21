@@ -46,10 +46,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 import attention  # noqa: E402
 import harness  # noqa: E402
+import herdr as herdr_lib
 import hub  # noqa: E402
 import initiative as ini_lib  # noqa: E402
 import instance  # noqa: E402
 import managed_reload
+import manager_lifecycle as lifecycle
 import manager_start
 import paths
 import place
@@ -71,14 +73,14 @@ CODE = paths.ROOT
 HOME: Path | None = None
 
 UP_TIMEOUT = 10          # seconds an `up` check may take
-TAB_TIMEOUT = 15         # seconds a new tab's program has to show up live
+TAB_TIMEOUT = lifecycle.TAB_TIMEOUT       # seconds a new tab's program has to show up live
 STOP_WAIT = 30           # seconds `up` has to fail after `stop`
 CONFIRM_WAIT = 30        # seconds an initiative manager's tab has to show the hub's channels warning
 FIRST_SETTLE = 3         # seconds the manager's tab must stay first before cos stops watching the order
 FIRST_TIMEOUT = 30       # seconds cos keeps moving it back to the front
 IDLE_WAIT = 300          # seconds `restart --when-idle` waits for the agent's turn to end
 IDLE_SETTLE = 2          # polls in a row the agent must be seen not working
-CLAUDE_WAIT = 60         # seconds a restarted tab has to run Claude Code (hc ls: its agent)
+CLAUDE_WAIT = lifecycle.CLAUDE_WAIT       # seconds a restarted tab has to run Claude Code (hc ls: its agent)
 CLAUDE = harness.AGENT_NAMES["claude"]   # what hc calls a terminal running Claude Code; a shell is "zsh", "bash"…
 SCREEN_LINES = 3         # the tab's last lines a failed restart reports
 RESUMED = ("cos restart: this session was closed and opened again on the same conversation, so it "
@@ -119,6 +121,7 @@ class Cos:
         self.out = out or sys.stdout
         self.child_out = child_out           # where commands print (None: this terminal)
         self.sleep, self.clock, self.poll = sleep, clock, poll
+        self.starts = lifecycle.Starts(lambda: instance.hub_dir(self.place), time.time)  # one start at a time
 
     @cached_property
     def place(self) -> place.Place:
@@ -171,6 +174,10 @@ class Cos:
             return STOPPED, f"no tab {part.tab}"
         if not terms:
             return STOPPED, f"tab {part.tab}, its program ended"
+        if part.kind == "agent" and not lifecycle.agent_terminals(snap, terms):
+            if self.starts.starting(f"{ini.name}.{part.name}"):
+                return RUNNING, f"tab {part.tab}, starting"
+            return STOPPED, f"tab {part.tab} holds a shell ({lifecycle.shells(snap, terms)}), not its agent"
         status = ", ".join(sorted({t.get("status") or "" for t in terms} - {""}))
         return RUNNING, f"tab {part.tab}" + (f", {status}" if status else "")
 
@@ -288,17 +295,11 @@ class Cos:
                 self.say(f"{name} {part.name}: skipped, it needs {', '.join(blocked)}")
                 failed.append(part.name)
                 continue
+            if part.off:
+                self.say(f"{name} {part.name}: off in initiative.toml (off = true); not started")
+                continue
             try:
-                snap = self.snapshot(ini, [part])
-                state, why = self.state(ini, part, snap)
-                if state == RUNNING:
-                    self.say(f"{name} {part.name}: already running ({why})")
-                    continue
-                if state == UNKNOWN:
-                    self.say(f"{name} {part.name}: not started, it may be running: {why}")
-                    failed.append(part.name)
-                    continue
-                ok = self.start_part(ini, part, snap)
+                ok = lifecycle.run_part(self, ini, part, (RUNNING, UNKNOWN))
             except HerdrError as exc:
                 self.say(f"{name} {part.name}: Herdr: {exc}")
                 ok = False
@@ -360,8 +361,9 @@ class Cos:
             servers = {s: ini.mcp[s] for s in part.mcp if s in ini.mcp}
             if servers:   # `=`: the option takes a list, and Herdr appends the first message to argv
                 cmd.append("--mcp-config=" + json.dumps({"mcpServers": servers}, separators=(",", ":")))
-            if part.name == ini_lib.MANAGER:
+            if part.name == ini_lib.MANAGER:   # its home goes in with --add-dir: trusted first
                 cmd += home_args(cmd, ini.notes)
+                lifecycle.trust_home(self, ini.notes, f"{ini.name} manager", os.environ)
                 cmd += hub.claude_args(ini.notes, at=self.place)  # it talks to the manager through the hub
         return (["env"] + env + cmd) if env else cmd
 
@@ -407,7 +409,7 @@ class Cos:
             address = snap.live_terminals(tab)[0]["terminal"]
             if pass_channels_warning(self.herdr, address, CONFIRM_WAIT, self.sleep, self.clock,
                                      self.poll) == "trust":
-                self.say(f"{label}: tab {part.tab} asks whether to trust {part.folder}: the owner answers that")
+                self.say(f"{label}: tab {part.tab} asks whether to trust a folder: the owner answers that")
         if part.name == ini_lib.MANAGER and space is not None:
             self.keep_first(ini, tab["id"], label)
         self.say(f"{label}: running (tab {part.tab})" + (f" in {noted['folder']}" if "folder" in noted else ""))
@@ -521,42 +523,71 @@ class Cos:
         target = self.restart_target(name, words)
         if target is None:
             return 1
-        ini, part, argv, home = target
+        ini, part = target[0], target[1]
         label = f"{ini.name} {part.name}"
+        if part.off:
+            self.say(f"{label}: off in initiative.toml (off = true); nothing done")
+            return 1
         if not self.herdr.available():
             self.say(f"{label}: herdr-app and hc aren't on PATH; it runs in a Herdr tab")
             return 1
+        try:
+            return self._restart_tab(name, words, target, standing.RestartOptions(session, when_idle, force))
+        except HerdrError as exc:              # the window went away under it: say so, and signal
+            self.restart_failed(name, part, label, f"Herdr stopped answering mid-restart ({exc}); once the "
+                                f"window is back, restart it again: it finds its last conversation itself")
+            return 1
+
+    def _restart_tab(self, name: str | None, words: list[str], target: tuple, options: standing.RestartOptions) -> int:
+        """Restart it from any state: its agent runs, its tab holds a shell, or it has no tab.
+
+        On the conversation asked for, else its terminal's, else its last one; else afresh, said.
+        """
+        ini, part, argv, home = target
+        session, when_idle, force = options.session, options.when_idle, options.force
+        label = f"{ini.name} {part.name}"
         if not self.bring_home(ini, part, label, "" if when_idle or force else
                                "--when-idle waits, --force restarts it now"):
             return 1
         snap = space_names.settled(self.herdr, ini.space, self.herdr.snapshot())  # before its tab closes
+        if name is not None and not lifecycle.one_space(self, ini, snap, label):
+            return 1
         tab = snap.tab(ini.space, part.tab)
         terms = snap.live_terminals(tab)
-        term = terms[0]["terminal"] if terms else ""
+        agents = lifecycle.agent_terminals(snap, terms)
+        term = agents[0]["terminal"] if agents else ""
         if not term and name is None:         # gone: start it afresh, as the chip and the launcher do
             self.say(f"{label}: not running in the {ini.space} space's {part.tab} tab: starting it afresh")
             return manager_start.start(self, [sys.executable, str(CODE / "core/bin/cos.py")])
         me = self.place.terminal(self.me, os.environ)
         if me and me in {t["terminal"] for t in terms} and not self.detached:
             return self.restart_from_inside(name, words, ini, part, session, term)
-        if term and not session:
-            session = self.live_session(term)
-        if term and not session:              # its hub started before it registered one
-            session, why = place.session_from_proc(term, self.proc, home, self.place)
-            if not session:
-                self.say(f"{label}: its hub registered no session id (it started before cos restart "
-                         f"existed), and {why}, so cos can't resume it. From inside it, `cos restart` "
-                         f"knows its own; --session <id> gives one; or `cos stop` and `cos run` start "
-                         f"it afresh")
-                return 1
-            self.say(f"{label}: its hub registered no session id; its cos-mcp process says {session}")
+        session = session or self.conversation(target, terms, term)
         if term and when_idle:
             self.wait_quiet(ini, part, label)
         elif term and snap.working(tab) and not force:
             self.say(f"{label}: its agent is working in tab {part.tab}; left it (--when-idle waits, "
                      f"--force restarts it now)")
             return 1
-        return self._legacy_reopen(ini, part, argv, home, session)
+        with self.starts.one(self, f"{ini.name}.{part.name}", label) as mine:
+            return self._legacy_reopen(ini, part, argv, home, session) if mine else 1
+
+    def conversation(self, target: tuple, terms: list[dict], term: str) -> str:
+        """The conversation to resume when none was asked for ("" for none): see lifecycle."""
+        ini, part, argv, home = target
+        label = f"{ini.name} {part.name}"
+        if terms and not term:                # the shell its agent left: what last ran there
+            session = lifecycle.shell_left(self, instance.hub_dir(self.place), part, terms[0]["terminal"],
+                                           label, os.environ)
+        else:
+            session = self.live_session(term) if term else ""
+        if term and not session:              # its hub started before it registered one
+            session, why = place.session_from_proc(term, self.proc, home, self.place)
+            self.say(f"{label}: its hub registered no session id; "
+                     + (f"its cos-mcp process says {session}" if session else why))
+        if not session and ini.name != "👑" and not harness.wrapped(argv):   # pi keeps its own records
+            session = lifecycle.last_conversation(self, part, label, os.environ)
+        return session
 
     def _legacy_reopen(self, ini: Initiative, part: Part, argv: list[str], home: Path, session: str) -> int:
         label = f"{ini.name} {part.name}"
@@ -637,9 +668,12 @@ class Cos:
         """Once Claude Code runs in the reopened tab, put the tab back where it was (the manager's:
         first). Checked again then, not only when the tab opened: a launcher can open or move tabs
         of its own while it starts, after start_tab's check has passed."""
-        tab = self.herdr.snapshot().tab(ini.space, part.tab) if place else None
-        if tab is not None:
-            self.keep_first(ini, tab["id"], label, place)
+        try:
+            tab = self.herdr.snapshot().tab(ini.space, part.tab) if place else None
+            if tab is not None:
+                self.keep_first(ini, tab["id"], label, place)
+        except HerdrError as exc:              # it runs: where its tab sits is not worth failing over
+            self.say(f"{label}: it runs, but its tab could not be put back in place ({exc})")
 
     def start_claude(self, ini: Initiative, part: Part, argv: List[str],
                      task: Optional[str] = None) -> Tuple[bool, str]:
@@ -651,6 +685,7 @@ class Cos:
         deadline = self.clock() + CLAUDE_WAIT
         if not self.start_tab(ini, part, self.herdr.snapshot(), argv, task):
             return False, f"its program isn't running after {TAB_TIMEOUT} s"
+        ended = 0
         while True:
             snap = self.herdr.snapshot()
             terms = snap.live_terminals(snap.tab(ini.space, part.tab))
@@ -659,13 +694,16 @@ class Cos:
             if terms and (agent == expected or
                           (selected == "claude" and ini.name != "👑" and harness.is_agent(agent))):
                 return True, ""
-            if self.clock() >= deadline:
+            # its launcher exited (it refused --resume, say): seen a few polls in a row
+            ended = ended + 1 if terms and herdr_lib.launcher_ended(self.herdr, terms[0]["terminal"]) else 0
+            if ended >= lifecycle.LAUNCHER_ENDED or self.clock() >= deadline:
                 break
             self.sleep(self.poll)
         if not terms:
             return False, "its tab is gone or its program ended"
         program = "pi" if selected == "pi" else "Claude Code"
-        why = f"its terminal runs {info.get('agent') or 'no agent'}, not {program}"
+        why = (("its launcher exited: " if ended >= lifecycle.LAUNCHER_ENDED else "")
+               + f"its terminal runs {info.get('agent') or 'no agent'}, not {program}")
         try:
             screen = [line.strip() for line in self.herdr.read(terms[0]["terminal"]).splitlines() if line.strip()]
         except HerdrError:
