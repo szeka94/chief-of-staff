@@ -156,6 +156,12 @@ What happened, the evidence, your recommendation, links.
   recommendation. It also becomes an item in the owner's Attention list in Herdr by itself, and
   their answer comes back to you through the hub (kind `answer`, from `owner`).
 
+**Ask the owner only what no source holds.** Before a `decision` or a `raise`, answer each question
+from what you can read: the charter, the state, the journal, the repo, the board, the owner's files
+and drive, mail, ledgers. Raise only the part no source settles, and name in the item the sources
+you read, so the owner sees it was checked. A question whose answer is in a file they pointed you
+to costs them more than the work it saves you.
+
 **A decision with options, several questions or a file to read: `raise` it** (the hub's tool),
 instead of a `decision` entry. The owner sees it in Attention with the options as buttons and the
 file beside it, and answers there or in chat; the answer comes back to you through the hub (kind
