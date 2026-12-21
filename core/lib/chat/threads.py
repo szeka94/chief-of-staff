@@ -118,9 +118,15 @@ def resolve(home: Path, found: Directory | None, name: str, spool: Path | None =
 
 
 def session_of(agent: Agent, spool: Path) -> str:
-    """The live session's id, as the hub's read_agent takes it: pi's only when its bridge agrees."""
+    """The live session's id, as the hub's read_agent takes it: pi's only when its bridge agrees.
+
+    A Claude Code session whose hub server has ended (it crashed, or Claude Code gave up on it) keeps
+    running without the hub's labels: its SessionStart hook's record still names its conversation.
+    """
     if agent.app == "pi" and agent.session != hub.read_session(spool, agent.id):
         return ""
+    if agent.app == "claude-code" and not agent.session:
+        return hub.read_session(spool, agent.id, hub.CLAUDE_SESSIONS)
     return agent.session
 
 
