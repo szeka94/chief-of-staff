@@ -16,6 +16,7 @@ from unittest import mock
 from test_cos_mcp import Base, ROOT, cos_mcp
 
 import hub
+import source_reload
 import watch
 
 
@@ -200,6 +201,29 @@ class HubSignals(Base):
         self.assertIn("channel closed", self.err.getvalue())
         with watch.watch_lock(self.state) as held:
             self.assertTrue(held)
+
+    def test_the_hub_watch_reloads_a_changed_home_source(self):
+        body = """\
+            from watch import INFO, Signal, Source
+
+            class Shop(Source):
+                every = 1
+                def poll(self, memory):
+                    memory["n"] = memory.get("n", 0) + 1
+                    return [Signal("tick", "{label} " + str(memory["n"]), level=INFO)]
+            """
+        self.source("shop", body.replace("{label}", "v1"))
+        path = self.home / "sources" / "shop.py"
+
+        def edit_once():
+            if path.read_text(encoding="utf-8").count("v1"):
+                self.source("shop", body.replace("{label}", "v2"))
+                os.utime(path, ns=(path.stat().st_mtime_ns + 10**9,) * 2)
+
+        self.server().watch_signals(Stop(self.t, 2, edit_once))
+        log = (self.state / "log.jsonl").read_text(encoding="utf-8").splitlines()
+        self.assertEqual([json.loads(line)["text"] for line in log], ["v1 1", "v2 2"])
+        self.assertIn("[signals] reloaded shop from sources/shop.py", self.err.getvalue())
 
     def test_codex_wake_survives_busy_prompt_and_hub_recovery(self):
         self.source("check", """\
@@ -418,7 +442,7 @@ class HubSignals(Base):
             resume.set()
             self.assertTrue(pushed.wait(5))
 
-        with mock.patch.object(watch, "load_sources", return_value=[Slow()]):
+        with mock.patch.object(source_reload.HomeSources, "load", return_value=[Slow()]):
             try:
                 srv.serve(requests())
             finally:

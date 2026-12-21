@@ -12,6 +12,14 @@ Sent by the watch itself: a source failed three polls in a row, or works again.
   it's a code or path problem, or tell {{owner}} in one line if it needs them (a login, a key).
 - **Reaches {{owner}}:** only when they must act. `source_up` goes in the briefing.
 
+## source_reload_failed (important) · source_reloaded (info)
+Sent by the watch itself: a file in `sources/` changed but won't load (it doesn't import, its class
+won't build, or it takes another source's name), so the watch keeps running its old copy; or, once
+a later change loads, that it runs the new copy. One line per failure, not one per poll.
+- **Do:** `python3 core/bin/signals.py --try <name>` shows the error. Fix the file if it is this
+  home's work, or tell whoever changed it (the line names the file); saving the fix reloads it.
+- **Reaches {{owner}}:** no, unless the fix needs them. `source_reloaded` needs nothing.
+
 ## owner_command (important, wakes at once)
 Sent by `core/bin/for-owner.py`, the pane the `command-for-owner` skill opens, when {{owner}}'s
 command has finished or was not run (and why). {{owner}} is waiting on you.

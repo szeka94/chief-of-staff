@@ -15,6 +15,8 @@ How it works
   is flushed with it, urgent first: one wake carries every waiting line.
 - A source that raises (or returns something that isn't a list of Signals) three polls in a row
   produces one `source_down` line; the first good poll after that produces `source_up`.
+- In the hub, a home's own source reloads when its file changes, keeping its memory; core's
+  defaults wait for the hub's restart (core/lib/source_reload.py).
 - **A local tool can drop a signal** without being a source: `drop(state_dir, Signal(...))` leaves
   it in `.signals/inbox/`, and every poll takes what's there into the queue. `core/bin/for-owner.py`
   reports the owner's command this way, and `core/bin/secret.py` a missing login; the running
@@ -32,6 +34,7 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import importlib.machinery
 import importlib.util
 import json
 import os
@@ -41,6 +44,7 @@ import time
 from itertools import count
 from pathlib import Path
 from threading import Event
+from types import CodeType
 from typing import Callable, Dict, List, Optional
 
 try:
@@ -60,6 +64,7 @@ DOWN_AFTER = 3          # failed polls in a row before a source_down line
 TEXT_LIMIT = 300        # characters; a signal is one line
 INBOX = "inbox"         # <state_dir>/inbox/*.json: signals dropped by local tools, taken on every poll
 MAX_SLEEP = 60         # check the inbox and retry a busy watch lock at least once a minute
+RELOAD = "reload"       # the source of the watch's own source_reload_failed / source_reloaded lines
 
 
 class Signal:
@@ -172,35 +177,55 @@ def load_sources(*folders: Path, home: Optional[Path] = None,
                     files[path.name] = path
     sources: List[Source] = []
     for path in files.values():
-        if not _source_enabled(path, Path(lib).parent, home):
-            continue
-        try:
-            spec = importlib.util.spec_from_file_location(f"cos_source_{path.stem}", path)
-            module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
-        except Exception as exc:  # the classic CLI still reports a bad source and exits
-            if log is None:
-                raise
-            log(f"[signals] {path.name}: {exc!r}")
-            continue
-        for value in vars(module).values():
-            if (isinstance(value, type) and issubclass(value, Source) and value is not Source
-                    and value.__module__ == module.__name__):
-                try:
-                    source = value()
-                    source.name = source.name or path.stem
-                    if home is not None and hasattr(source, "home") and source.home is None:
-                        source.home = home
-                except Exception as exc:
-                    if log is None:
-                        raise
-                    log(f"[signals] {path.name}: {exc!r}")
-                    continue
-                sources.append(source)
+        sources.extend(load_file(path, home, log))
     names = [s.name for s in sources]
     dupes = sorted({n for n in names if names.count(n) > 1})
     if dupes:
         raise ValueError(f"two sources share a name: {dupes}")
+    return sources
+
+
+class _FreshLoader(importlib.machinery.SourceFileLoader):
+    """Compile the file itself: a .pyc matches by mtime in whole seconds, so a reload could miss an edit."""
+
+    def get_code(self, _fullname: str) -> CodeType:
+        return self.source_to_code(self.get_data(self.path), self.path)
+
+
+def load_file(path: Path, home: Path | None = None, log: Callable[[str], None] | None = None) -> list[Source]:
+    """The sources one file defines; [] when it is off. A broken file raises, or is logged with a log."""
+    lib = Path(__file__).resolve().parent
+    if str(lib) not in sys.path:
+        sys.path.insert(0, str(lib))  # so a source's `from watch import Signal, Source` finds this module
+    if not _source_enabled(path, lib.parent, home):
+        return []
+    loader = _FreshLoader(f"cos_source_{path.stem}", str(path))
+    spec = importlib.util.spec_from_file_location(loader.name, path, loader=loader)
+    if spec is None:
+        raise ImportError(f"can't load {path}")
+    module = importlib.util.module_from_spec(spec)
+    try:
+        loader.exec_module(module)
+        classes = [v for v in vars(module).values() if isinstance(v, type) and issubclass(v, Source)
+                   and v is not Source and v.__module__ == module.__name__]
+    except Exception as exc:  # the classic CLI still reports a bad source and exits
+        if log is None:
+            raise
+        log(f"[signals] {path.name}: {exc!r}")
+        return []
+    sources: list[Source] = []
+    for value in classes:
+        try:
+            source = value()
+            source.name = source.name or path.stem
+            if home is not None and hasattr(source, "home") and source.home is None:
+                source.home = home
+        except Exception as exc:
+            if log is None:
+                raise
+            log(f"[signals] {path.name}: {exc!r}")
+            continue
+        sources.append(source)
     return sources
 
 
@@ -233,8 +258,11 @@ class Watch:
 
     def __init__(self, sources: List[Source], state_dir: Path,
                  clock: Callable[[], float] = time.time, log: Callable[[str], None] = None,
-                 scope: str = "") -> None:
+                 scope: str = "",
+                 reload: Callable[[], tuple[list[Source] | None, list[Signal]]] | None = None) -> None:
         self.sources = sources
+        # source_reload.HomeSources.check, each round: the sources now (None: unchanged), lines to send.
+        self.reload = reload
         self.state_dir = state_dir
         self.scope = scope    # an initiative manager's initiative: lines tagged for another are dropped
         self.clock = clock
@@ -267,6 +295,11 @@ class Watch:
     def _poll(self, force: bool, catch_exit: bool) -> List[dict]:
         now = self.clock()
         new: list[dict | None] = []
+        if self.reload is not None:  # a reloaded source keeps its entry, by name: no early poll or repeat
+            sources, notes = self.reload()
+            if sources is not None:
+                self.sources = sources
+            new.extend(self._queue(note.record(now, RELOAD), key=note.key) for note in notes)
         for source in self.sources:
             entry = self.data["sources"].setdefault(source.name, {"memory": {}, "last_poll": 0,
                                                                   "failures": 0, "down": False})

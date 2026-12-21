@@ -14,6 +14,7 @@ from typing import Callable, Optional, TextIO
 
 import hub
 import reload_receipt
+import source_reload
 from code_stamp import UpdatedUnderItError
 import watch
 from skillstore import context
@@ -407,8 +408,10 @@ class Server:
         try:
             # Homes without core sources still run only their local sources.
             defaults = (CODE / "core" / "sources",) if (home / "core" / "sources").is_dir() else ()
-            sources = watch.load_sources(*defaults, home / "sources", home=home, log=log)
-            watcher = watch.Watch(sources, home / ".signals", clock=self.hub.now, log=log, scope=self.hub.inst.scope)
+            # The home's own sources reload when their files change; core's wait for a restart.
+            sources = source_reload.HomeSources(*defaults, folder=home / "sources", home=home, log=log)
+            watcher = watch.Watch(sources.load(), home / ".signals", clock=self.hub.now, log=log,
+                                  scope=self.hub.inst.scope, reload=sources.check)
             while not stop.is_set():
                 with suppress(PiChannelUnavailableError):
                     watcher.wait(self.type_signals if self.typed_signals else push,

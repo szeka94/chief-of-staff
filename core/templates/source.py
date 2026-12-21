@@ -45,7 +45,9 @@ WHEN YOU'RE DONE
   - Try it, without saving anything:    python3 core/bin/signals.py --try <name>
     (run it twice: the first run is the baseline, the second should print only what's new.)
   - Add a section per kind to sources/PLAYBOOK.md: what it means, what to do, what reaches the owner.
-  - Commit both by explicit path. The running watch picks the source up at its next start.
+  - Commit both by explicit path. The hub's watch loads the file within a minute, and again each
+    time it changes, keeping its memory; a change that won't load keeps the old copy running and
+    sends `source_reload_failed`.
 """
 
 from __future__ import annotations
