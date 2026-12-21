@@ -5,10 +5,35 @@ the same space. Select Chat or Terminal in the pane header, or press Ctrl+` to s
 Each tab keeps its own split tree. A split goes into the tab you are looking at, and Herdr
 handles focus, navigation, resizing and closing panes in that tree.
 
-The Chat tab is created when first needed. With `front = "chat"`, opening a manager space
-for the first time opens Chat if the agent is available and the space has no paired Chat tab.
-Herdr keeps the selected tab when you return to the space. The pairing uses tab and pane IDs.
-A nested shell can keep running in either tab while the other one is visible.
+A nested shell can keep running in either tab while the other one is visible. Herdr keeps the
+selected tab when you return to the space.
+
+## One chat
+
+Every view's space has exactly one Chat tab for its manager, always: after a start or a restart
+of its manager, a window restart, a toggle, a new install. The header mod
+(`core/herdr/space-view`) is the one place that opens it and pairs it with the agent's tab:
+
+- **Found where it is.** The chat is the chat pane outside the agent's tab, in the space. The
+  pair the header saves (`space-view.pair.<agent tab id>` in Herdr's shared state: the Chat tab and
+  its pane) only says which one, when a space somehow has two. A restart gives the agent a new tab,
+  and a restored window can give a pane a new id; either way the chat that is there is adopted and
+  the pair saved again. No second tab opens.
+- **Opened only when there is none.** Each sync (every two seconds, and when asked) the leading
+  header looks at every view's space. A space with no chat pane gets one Chat tab, in the
+  background (in front when the owner asked for the chat), once: it is asked for again only if it
+  hasn't appeared in ten seconds. A space with two tabs named as the agent's opens nothing.
+- **Asked at every start.** `cos run`/`cos restart` of a manager and `cos views --build` (which
+  `bin/manager` and an install run) send `space-view.sync`, so the chat is looked at at once.
+  Nothing else opens a Chat tab.
+- **Pairs of tabs that are gone** are dropped, once a window, after every machine's layout loaded.
+- **The agent's tab is never touched**: not closed, settled, parked or renamed. Its terminal stays
+  where `cos restart`, the hub's typed delivery, `read_agent`, Discuss and `herdr_space` find it
+  (by tab name, id and labels). A tab bar may hide the agent's tab while its pair resolves.
+- **Repair.** `cos views --chats` says each space's chats, from the layout document's props (`thread`,
+  `nativeManager`), and what `--fix` would do: keep the paired one (else the first), close an extra
+  chat's tab when it holds no terminal, else only that chat pane, and ask the header for a missing
+  one. A terminal is never closed. Without `--fix` it changes nothing.
 
 The view's configured side panes and file viewer are visible alongside either tab. Unrelated
 tabs in the same space keep their usual layout. If the manager becomes blocked while you
@@ -17,7 +42,7 @@ are looking at its Chat tab, the switch shows the terminal with the prompt.
 ## Status
 
 Built. Native manager tabs replace the layout `stack` the first views build used: Chat and the
-terminal are Herdr tabs of their own, paired by tab and pane IDs. The header still reads an older
+terminal are Herdr tabs of their own, one Chat tab a manager ("One chat"). The header still reads an older
 stack layout until its first rebuild. Tested under Node stand-ins for Herdr
 (`core/tests/test_space_view.py`, `core/tests/test_views.py`).
 

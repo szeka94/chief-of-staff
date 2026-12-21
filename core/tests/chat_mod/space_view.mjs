@@ -315,4 +315,81 @@ const hidden = () => ({ side: world.layout.children[1].hidden, viewer: world.lay
   header.click("chat", cx);
   out.native = {opened, returned, reused: world.runs};
 }
+
+// One chat: each view's space has exactly one chat tab, found where it is (not by saved ids alone).
+{
+  const PAIR = mod.PAIR;
+  const nativeWorld = (spaceList, panes, pairs = {}) => {
+    reset(spaceList, [], panes);
+    world.layout.children[0] = {id: "main", content: {tab: "active"}};
+    world.shared = {...pairs};
+  };
+  const sync = async (pane = "p-t1") => {
+    const header = copy({pane});
+    await header.read(cx);
+    header.sync(header.at());
+    await new Promise((r) => setTimeout(r, 5));    // the prune's read of shared.json
+    return header;
+  };
+  const chatTab = (id, pane) => ({tab: id, pane, mod: "chat"});
+  const one = {};
+
+  // A restart: the agent's tab is new, the pair names the old one. Its chat is adopted, nothing opens.
+  nativeWorld([space(M, "tb-m2", [["tb-m2", "manager"], ["tb-chat", "chat"]])],
+    [{tab: "tb-m2", pane: "p-t1", terminal: "t1"}, chatTab("tb-chat", "p-chat")],
+    {[PAIR + "tb-m"]: {tab: "tb-chat", pane: "p-chat"}});
+  await sync();
+  one.restart = {runs: world.runs.splice(0), pair: world.shared[PAIR + "tb-m2"], old: world.shared[PAIR + "tb-m"]};
+
+  // A restore: the chat pane has a new id. Adopted, the pair put right.
+  nativeWorld([space(M, "tb-m", [["tb-m", "manager"], ["tb-chat", "chat"]])],
+    [{tab: "tb-m", pane: "p-t1", terminal: "t1"}, chatTab("tb-chat", "p-new")],
+    {[PAIR + "tb-m"]: {tab: "tb-chat", pane: "p-old"}});
+  await sync();
+  one.restored = {runs: world.runs.splice(0), pair: world.shared[PAIR + "tb-m"]};
+
+  // Another view's space with no chat, not shown: opened once, in the background; not again while asked.
+  nativeWorld([space(M, "tb-m", [["tb-m", "manager"], ["tb-chat", "chat"]]),
+    space("shop", "tb-im", [["tb-im", "im"], ["tb-sh", "chat"]], false)],
+    [{tab: "tb-m", pane: "p-t1", terminal: "t1"}, chatTab("tb-chat", "p-chat"), {tab: "tb-im", pane: "p-im", terminal: "t5"},
+      {tab: "tb-sh", pane: "p-sh", terminal: "t6"}]);
+  const header = await sync();
+  const first = world.runs.splice(0);
+  header.sync(header.at());
+  one.missing = {first, again: world.runs.splice(0)};
+  // It appears: paired, and the space is not asked again.
+  world.spaces[1].tabs.push({id: "tb-new", name: "chat 2", active: false});
+  world.panes.push(chatTab("tb-new", "p-new"));
+  header.sync(header.at());
+  one.missing.after = {runs: world.runs.splice(0), pair: world.shared[PAIR + "tb-im"]};
+
+  // Two tabs with the agent's name: whose chat it is is unclear, so nothing opens.
+  nativeWorld([space(M, "tb-m", [["tb-m", "manager"], ["tb-chat", "chat"]]),
+    space("shop", "tb-a", [["tb-a", "im"], ["tb-b", "im"]], false)],
+    [{tab: "tb-m", pane: "p-t1", terminal: "t1"}, chatTab("tb-chat", "p-chat")]);
+  await sync();
+  one.ambiguous = world.runs.splice(0);
+
+  // Pairs saved for tabs that are gone are dropped; a live one stays.
+  nativeWorld([space(M, "tb-m", [["tb-m", "manager"], ["tb-chat", "chat"]])],
+    [{tab: "tb-m", pane: "p-t1", terminal: "t1"}, chatTab("tb-chat", "p-chat")],
+    {[PAIR + "tb-gone"]: {tab: "tb-x", pane: "p-x"}, [PAIR + "tb-m"]: {tab: "tb-chat", pane: "p-chat"}});
+  world.files["/herdr/shared.json"] = JSON.stringify({...world.shared, layout: "attention"});
+  await sync();
+  one.pruned = {gone: world.shared[PAIR + "tb-gone"], live: world.shared[PAIR + "tb-m"]};
+  world.machines = [{name: null, layout: "ready"}, {name: "box", layout: "loading"}];
+  delete globalThis.cosSpaceView;
+  world.shared[PAIR + "tb-gone"] = {tab: "tb-x", pane: "p-x"};
+  await sync();
+  one.pruned.whileLoading = world.shared[PAIR + "tb-gone"];
+  delete world.machines;
+
+  one.stale = mod.stalePairs(JSON.stringify({[PAIR + "a"]: {}, [PAIR + "b"]: {}, other: 1}), [{tabs: [{id: "b"}]}]);
+  one.chatIn = {
+    saved: mod.chatIn({tabs: [{id: "a"}, {id: "c1"}, {id: "c2"}]}, {id: "a"}, [chatTab("c1", "p1"), chatTab("c2", "p2")], {pane: "p2"})?.pane,
+    first: mod.chatIn({tabs: [{id: "a"}, {id: "c2"}, {id: "c1"}]}, {id: "a"}, [chatTab("c1", "p1"), chatTab("c2", "p2")], null)?.pane,
+    notTheAgents: mod.chatIn({tabs: [{id: "a"}]}, {id: "a"}, [chatTab("a", "p1")], null),
+  };
+  out.oneChat = one;
+}
 console.log(JSON.stringify(out));

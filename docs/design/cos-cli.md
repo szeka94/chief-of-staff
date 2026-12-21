@@ -30,6 +30,7 @@ cos status [<i>]        what runs: every initiative, one line each, or one initi
 cos new <i> [--folder F] scaffold initiatives/<i>/ (charter, state, initiative.toml) and its space
 cos check [<i>]         validate initiative.toml (every initiative when no name)
 cos views [--build]     what each space's [view] shows; --build puts the views in Herdr (views.md)
+cos views --chats [--fix]  whether each manager has one chat tab; --fix closes the extras (views.md)
 cos spaces [--json]     which initiative each Herdr space belongs to (the window's Initiatives list)
 ```
 
