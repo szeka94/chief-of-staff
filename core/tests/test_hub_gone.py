@@ -258,7 +258,7 @@ class HubCheckCommandTests(Fixture):
         self.herdr.snapshot = mock.Mock(side_effect=HerdrError("down"))
         code, _, err = self.command()
         self.assertEqual(code, 2)
-        self.assertIn("nothing checked", err)
+        self.assertIn("no hub checked", err)
 
 
 if __name__ == "__main__":

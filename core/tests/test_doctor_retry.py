@@ -25,7 +25,7 @@ def test_failed_job_has_a_durable_attempt_limit(tmp_path):
     for _ in range(5):
         worker = feedback_worker.Doctor(history, tmp_path, runtime)
         worker._attempt("test-job", run)
-        now[0] += feedback_worker.RETRY + 1
+        now[0] += 3600  # past the retry delay and the subscription's pacing
     assert run.call_count == feedback_worker.MAX_ATTEMPTS
     assert history.attempts("test-job")["count"] == feedback_worker.MAX_ATTEMPTS
 
