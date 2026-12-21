@@ -767,6 +767,7 @@ review waiting on a reviewer does not hold up routine messages to the same agent
 | `herdr_arrange` | the managers | `select` a tab (refused while another space is on screen), `zoom` a pane, `rename` a tab that holds no terminal. |
 | `herdr_close` | the managers | A mod pane, or a tab of mods (closing a tab shows the tab it covered again); with neither, what its space's viewer shows. Never a terminal, never the owner's chat. |
 | `herdr_shot` | the managers | A PNG of the window, only while its own space is the one on screen. |
+| `usage` | the managers | Tokens and API-equivalent cost by initiative, then by agent role, with the top sessions and what is expensive: the manager every initiative, an initiative manager its own (section 21). |
 
 The `herdr_` tools act only in the caller's own space, the one its terminal is in, read from Herdr on
 every call: none takes a space, an id from another space is refused, and none makes a space.
@@ -1559,3 +1560,54 @@ changes, the manager can continue the record with the same id.
 past sessions. For a problem with Chief of Staff itself, use `feedback` (section 19). Keep
 secrets out of work updates. Summaries allow 800 characters and next steps 400. Repeating the latest
 identical update with the same id adds no row. Keep the id, since omitting it creates a new job.
+
+## 21. Usage: who spent what
+
+`cos usage` (or the hub's `usage` tool, for the manager and the initiative managers) says how many
+tokens each initiative and each kind of agent used in a window, what that would cost on the Claude
+API, and what is expensive.
+
+```sh
+cos usage                         # the last 7 days
+cos usage --window today          # or 30d, or --since 2026-12-01
+cos usage --initiative shop --json
+```
+
+**What it counts.** Every coding agent's own log, read-only: Claude Code's transcripts
+(`~/.claude/projects/`, the usage on each assistant message, a streamed message's repeats counted
+once; a subagent's transcript under its main conversation), pi's sessions (`~/.pi/agent/sessions/`)
+and Codex's (`~/.codex/sessions/`), and the token counts a background run (Doctor) leaves in its
+job record, since it keeps no transcript. A harness that logs no usage is "unknown"; nothing is
+estimated. Output is ids, tab, ticket and job names, and numbers: never a conversation's text.
+
+**Whose it was.** Each conversation goes to an initiative and a role: manager, initiative manager,
+ticket worker, ad-hoc agent, specialist (by class), subagent, or background. The first record that
+knows wins, and the output says which (`basis`): the hub's session ledger, a specialist job's
+record, a closed agent's record, the debug trace, the launch (`--agent manager` in the manager's
+home, `--agent initiative-manager` in an initiative manager's), a ticket worktree (a folder named
+like a ticket whose prefix is in the initiative's ticket-worker journal), and last the hub's folder
+rule (section 14), which knows the initiative but not the role: "unrecorded". A conversation none of
+them places is "unattributed".
+
+The **session ledger** is `.signals/bus/sessions.jsonl` in the manager's home: every hub appends a
+line when it registers and when its terminal moves to a new conversation (/clear, /resume, a
+compaction), with the role, initiative, terminal, space and tab. The runtime registry is gone after a
+reboot; the ledger stays. Conversations from before the ledger existed are placed by the other
+records, or by folder.
+
+**What it costs.** The table in `core/lib/usage/prices.py` holds each model's list prices (input,
+5-minute and 1-hour cache writes, cache reads, output, fast mode), dated, with the page they came
+from. It is an **API-equivalent**: an owner on a subscription doesn't pay it. A model with no price,
+or a cache write whose duration the log doesn't say, shows its tokens and "price unknown", and stays
+out of every cost and share.
+
+**What is expensive.** The biggest sessions; the cost per ticket for the loop's workers; and the
+outliers, by a rule it prints: a runaway session (over $25, or over 5 times the median of its role's sessions of more than 20
+API calls, so short checks and restarts don't lower the bar), or a
+small task with a huge context (at most 20 API calls averaging 100k prompt tokens or more).
+
+**Speed.** An index in `$XDG_STATE_HOME/cos/usage/` keeps each log's byte offset and its usage by
+hour, model and price tier: a call reads only what was appended since, and only the logs written in
+the window. The first call of a 30-day window reads everything once (some seconds); later ones take
+well under a second.
+
