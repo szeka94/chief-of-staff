@@ -12,6 +12,9 @@
 // write is refused (and the file shown again) when the line moved or changed since it was shown, or
 // the file changed between that read and the write (writeTextFile's expected text). Only a click here
 // ticks: the pane has no command that does. A missing or empty `## Now` shows nothing.
+// A line's up and down arrows swap it with the Now line shown above or below it (in an initiative's
+// space, its own neighbour): the two lines trade places in TODO.md, by the same careful write, and
+// Next follows the new first open line.
 //
 // Below Now, the open items outside Now and Done today, read-only: in an initiative's space its own,
 // in the manager's space every one, by group. An item from the Agents section says so.
@@ -21,7 +24,7 @@
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, TextView } from "gpui-base";
 import { props, theme, appHome, readTextFile, writeTextFile, watchFolder, checking } from "herdr";
-import { now, open, groups, mine, next, tick, untagged } from "./list.js";
+import { now, open, groups, mine, next, tick, swap, untagged } from "./list.js";
 
 export const POLL_MS = 15000;     // read again this often, whatever the watch says
 export const NOTE_MS = 6000;      // a refused tick says so this long
@@ -76,15 +79,28 @@ export default class Todo extends View {
   shown() { return mine(now(this.text), this.initiative); }
 
   // A click on a line's box: tick it in the file as it is now, or say why not and show the file again.
+  // A click on a line's box: tick it in the file as it is now, or say why not and show the file again.
   tickLine(item, cx) {
+    this.change("ticked", (fresh) => tick(fresh, item), cx);
+  }
+
+  // A click on a line's up or down arrow: swap it with the Now line shown next to it.
+  move(items, i, by, cx) {
+    const other = items[i + by];
+    if (other) this.change("moved", (fresh) => swap(fresh, items[i], other), cx);
+  }
+
+  // Write one change to TODO.md: `edit` gets the file as it is now and gives {text} or {refused}.
+  // Written only if the file still reads so when the write lands (writeTextFile's expected text).
+  change(what, edit, cx) {
     if (this.busy) return;
     this.busy = true;
     cx.spawn(async (cx) => {
       try {
         const fresh = await readTextFile(this.path());
-        const r = fresh === null ? { refused: `${FILE} is gone` } : tick(fresh, item);
+        const r = fresh === null ? { refused: `${FILE} is gone` } : edit(fresh);
         if (r.refused) {
-          this.say(`Not ticked: ${r.refused}. Shown again as it is now.`, cx);
+          this.say(`Not ${what}: ${r.refused}. Shown again as it is now.`, cx);
           this.text = fresh;
         } else {
           await writeTextFile(this.path(), r.text, fresh);
@@ -92,7 +108,7 @@ export default class Todo extends View {
           this.note = null;
         }
       } catch {
-        this.say(`Not ticked: ${FILE} changed while it was being written. Shown again as it is now.`, cx);
+        this.say(`Not ${what}: ${FILE} changed while it was being written. Shown again as it is now.`, cx);
         await this.load();
       } finally {
         this.busy = false;
@@ -119,7 +135,7 @@ export default class Todo extends View {
       body.child(this.head(t, "todo-now-head", "Now", at < 0 ? "all done" : `${items.filter((it) => !it.done).length} left`))
         .when(Boolean(this.note), (el) => el.child(div().id("todo-note").flex_none().mx(10).mb(6).px(8).py(5).rounded(5)
           .bg(t.blocked + "1f").text_size(11.5).text_color(t.blocked).child(this.note)))
-        .child(v_flex().id("todo-now").px(8).gap(2).children(items.map((it, i) => this.row(t, it, i === at))));
+        .child(v_flex().id("todo-now").px(8).gap(2).children(items.map((it, i) => this.row(t, items, i, i === at))));
     }
     if (rest.length) {
       body.child(this.head(t, "todo-list-head", this.initiative ? "Open" : "All open", String(rest.length)));
@@ -168,7 +184,8 @@ export default class Todo extends View {
 
   // One Now line: its box, its text (tags dropped in an initiative's space, where they are all its
   // own), and Next on the first open one.
-  row(t, it, isNext) {
+  row(t, items, i, isNext) {
+    const it = items[i];
     const box = div().id(`todo-box-${it.line}`).flex_none().mt(2).size(15).rounded(4).border(1).flex().items_center()
       .justify_center()
       .border_color(it.done ? t.done : isNext ? t.accent : t.input)
@@ -185,7 +202,20 @@ export default class Todo extends View {
       .child(box)
       .child(v_flex().flex_1().min_w(0).gap(2)
         .when(isNext, (el) => el.child(div().text_size(10.5).font_semibold().text_color(t.accent).child("NEXT")))
-        .child(it.done ? div().line_through().child(text) : text));
+        .child(it.done ? div().line_through().child(text) : text))
+      .child(v_flex().flex_none().gap(1)
+        .child(this.arrow(t, it, "up", i > 0 ? () => (cx) => this.move(items, i, -1, cx) : null))
+        .child(this.arrow(t, it, "down", i < items.length - 1 ? () => (cx) => this.move(items, i, 1, cx) : null)));
+  }
+
+  // A line's up or down arrow; dim and inert at the end of the list.
+  arrow(t, it, way, act) {
+    const live = Boolean(act) && !this.busy;
+    return div().id(`todo-${way}-${it.line}`).p(1).rounded(3).text_color(live ? t.dim : t.border)
+      .when(live, (el) => el.cursor_pointer().tooltip(way === "up" ? "Move up" : "Move down")
+        .hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .on_click((_e, cx) => { cx.stop_propagation(); act()(cx); }))
+      .child(svg(`mods/todo/icons/arrow-${way}.svg`).size(11));
   }
 }
 

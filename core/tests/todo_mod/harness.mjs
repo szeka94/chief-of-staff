@@ -142,6 +142,29 @@ world.beforeWrite = () => { world.files[PATH] = TODO + "- [ ] Someone else's lin
 await click(v, 9);
 seen.race = { writes: world.writes.length, refused: world.refused, note: v.note, kept: world.files[PATH].endsWith("Someone else's line\n") };
 
+// Moving a Now line: it trades places with the line shown next to it; nothing else moves.
+const L = TODO.split("\n");
+const swapped = (a, b) => { const c = [...L]; [c[a], c[b]] = [c[b], c[a]]; return c.join("\n"); };
+const press = async (v, id) => { const n = find(v.render(cx), id); if (!n?.on.on_click) return false; n.on.on_click({}, cx); await idle(); return true; };
+v = await pane({}, { [PATH]: TODO });
+seen.move = {
+  topUp: await press(v, "todo-up-8"),          // the first line has no way up
+  lastDown: await press(v, "todo-down-12"),
+};
+await press(v, "todo-down-9");
+seen.move.down = world.files[PATH] === swapped(9, 10);
+seen.move.next = nextRow(v);                    // the line now first among the open ones
+seen.move.nextText = v.shown()[list.next(v.shown())].text;
+v = await pane({ initiative: "shop" }, { [PATH]: TODO });
+await press(v, "todo-up-11");                   // its neighbour in this space is line 9, not 10
+seen.move.mine = world.files[PATH] === swapped(9, 11);
+seen.move.mineNext = v.shown()[list.next(v.shown())].text;
+v = await pane({}, { [PATH]: TODO });
+world.files[PATH] = TODO.replace("say merge 2300", "say merge 2301");
+await press(v, "todo-down-9");
+seen.move.refused = { writes: world.writes.length, note: v.note };
+seen.move.pure = list.swap(TODO, list.now(TODO)[1], list.now(TODO)[1]).refused ?? null;
+
 // The rest of the list: an initiative's own open items; the manager's grouped, folded, remembered.
 const rest = list.open(TODO);
 seen.open = {
