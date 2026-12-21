@@ -104,7 +104,7 @@ PACKAGE_LAYERS: dict[str, dict[str, str]] = {
     },
     "views": {
         "__init__": "service", "overlay": "store", "declare": "logic", "layout": "logic", "report": "logic",
-        "chats": "logic",
+        "chats": "logic", "carry": "logic",
     },
     "wiring": {
         "__init__": "model",

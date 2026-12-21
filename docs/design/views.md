@@ -39,10 +39,34 @@ The view's configured side panes and file viewer are visible alongside either ta
 tabs in the same space keep their usual layout. If the manager becomes blocked while you
 are looking at its Chat tab, the switch shows the terminal with the prompt.
 
+## Same panes in both faces
+
+Panes opened beside the conversation (a project's panes, the file viewer, the TODO pane, an
+Attention pane) are panes of whichever tab they were opened in. They belong beside both faces, so
+they go with the face: whenever the agent's tab or its Chat tab is shown, however it came up (the
+switch, Ctrl+`, a click on the tab, a blocked agent), the leading header has the other tab's side
+panes carried into it (`core/lib/views/carry.py`, run as `core/bin/carry-panes.py`).
+
+- **What moves**: every part of the tab made only of mod panes, the chat excepted. Terminals and
+  chats never move, so the agent's terminal stays where everything finds it, and a shell split
+  beside it stays with it.
+- **How it lands**: each part where it was beside the conversation (right of it, under it), at the
+  share it had, with the tab's own tree in the conversation's place. Pane ids stay. Carrying them
+  back puts them where they were. Panes already in the tab shown stay too.
+- **One change of Herdr's layout document**, written only over the version read (doc.set); a
+  document changed meanwhile is read again, up to five times. A failure is logged and tried again
+  after ten seconds.
+- **Zoom goes along**: a tab zoomed over its conversation (a hidden side column) gives the other
+  tab the same zoom, and an unzoomed one ends it there.
+- **Not while Attention's Discuss is on**: a tab holding a terminal Discuss moved in keeps its
+  panes, beside that discussion. Panes the leader carries into the agent's tab don't count as
+  Discuss bringing the terminal up.
+
 ## Status
 
 Built. Native manager tabs replace the layout `stack` the first views build used: Chat and the
-terminal are Herdr tabs of their own, one Chat tab a manager ("One chat"). The header still reads an older
+terminal are Herdr tabs of their own, one Chat tab a manager ("One chat"), with the side panes
+carried to the face shown ("Same panes in both faces"). The header still reads an older
 stack layout until its first rebuild. Tested under Node stand-ins for Herdr
 (`core/tests/test_space_view.py`, `core/tests/test_views.py`).
 

@@ -38,6 +38,15 @@
 // the pair saved for the agent's tab is put right; a tab is opened only when the space has no chat
 // pane at all, once, and asked again only after OPEN_WAIT_MS. A pair saved for a tab that is gone is
 // dropped. Extra chats from before are taken away by `cos views --chats --fix`, not here.
+//
+// Same panes in both faces (core/lib/views/carry.py): Chat and Terminal are two tabs, each with its own
+// splits, but the panes beside the conversation (every mod pane but a chat: the project's panes, the
+// file viewer, the TODO pane, Attention) belong to both. Whenever the agent's tab or its chat tab is
+// shown, however it came up (the switch, Ctrl+`, a click on the tab, a blocked agent), the leader has
+// the other tab's side panes carried into it (core/bin/carry-panes.py: one change of Herdr's layout
+// document, pane ids and split shares kept). Terminals and chats never move. A zoom over the
+// conversation (the project desk hidden) is carried too, and so is its absence. A tab holding a
+// terminal Attention's Discuss moved in keeps its panes.
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { props, theme, spaces, agents, panes, terminals, layout, run, exec, readTextFile, writeTextFile, shared, setShared,
@@ -51,6 +60,8 @@ const POLL_MS = 2000;                          // the views and overlays files a
 const RETRY_MS = 1500;                         // a layout command that hasn't taken by then is run again
 const OPEN_WAIT_MS = 10000;                    // a chat tab asked for and not there by then is asked for again
 export const PAIR = "space-view.pair.";        // shared: + the agent's tab id → {tab, pane} of its chat
+export const CARRY_WAIT_MS = 10000;            // a carry that failed is tried again after this long
+const CARRY_QUIET_MS = 3000;                   // after a carry, panes gained by the agent's tab are its doing
 
 // What every copy shares while the window is open.
 export function memory() {
@@ -203,6 +214,34 @@ function parent(tree, id) {
   return null;
 }
 
+// The side panes of tab `tab`: its mod panes but a chat (core/lib/views/carry.py moves these).
+export function sidePanes(all, tab) {
+  return all.filter((p) => p.tab === tab && p.mod && p.mod !== "chat" && !p.terminal);
+}
+
+// Whether tab `tab` holds a terminal Attention's Discuss moved in (its attention.tab label names
+// another tab): its panes stay with that discussion.
+export function hosting(all, terms, tab) {
+  return all.some((p) => p.tab === tab && p.terminal
+    && ![undefined, tab].includes(((terms.find((x) => x.address === p.terminal) || {}).labels || {})["attention.tab"]));
+}
+
+// The conversation's pane in a tab of the pair: its chat, else the agent's own pane.
+export function mainPane(agentList, all, tab) {
+  return all.find((p) => p.tab === tab && p.mod === "chat")?.pane || agentPane(agentList, all, { id: tab });
+}
+
+// The pane.zoom commands that give tab `to` the zoom tab `from` had over its conversation, once the
+// side panes moved: zoomed over it (the project desk hidden), or not zoomed. [[command, args]].
+export function zoomAfter(all, from, to, mainFrom, mainTo) {
+  const zf = all.find((p) => p.tab === from && p.zoomed) || null;
+  const zt = all.find((p) => p.tab === to && p.zoomed) || null;
+  if (!mainTo) return [];
+  if (zf && zf.pane === mainFrom && !zt) return [["pane.zoom", { pane: mainTo }]];
+  if (!zf && zt && zt.pane === mainTo) return [["pane.zoom", { pane: mainTo }]];
+  return [];
+}
+
 // layout.set goes through the CLI, to this window (its home named, as a window started with its own
 // HERDR_APP_HOME has one): run() refuses an argument nested more than 16 levels, and a real
 // window's tree is deeper than that (a terminal beside a chat sits ten nodes down), so from run()
@@ -260,6 +299,7 @@ export default class SpaceView extends View {
   }
 
   async read(cx) {
+    this.m.home ??= ((await readTextFile(`${appHome()}/cos-home`)) || "").trim() || null;
     const raw = await readTextFile(`${appHome()}/${CONFIG}`);
     const changed = this.m.raw !== raw;
     if (changed) {
@@ -346,6 +386,34 @@ export default class SpaceView extends View {
     } else this.ensureChat(at.space, at.view, { focus: true });
   }
 
+  // The shown face gets the side panes the other one holds (Same panes in both faces, above).
+  follow(at, agent, chat) {
+    const shown = at.tab?.id;
+    if (!chat || (shown !== agent.id && shown !== chat.id)) return;
+    const other = shown === agent.id ? chat.id : agent.id;
+    const all = panes();
+    if (sidePanes(all, other).length && !hosting(all, terminals(), other)) this.carry(other, shown);
+  }
+
+  // Have core/bin/carry-panes.py move tab `from`'s side panes into tab `to`, then give `to` the zoom
+  // `from` had over its conversation. One at a time; a failure waits CARRY_WAIT_MS.
+  carry(from, to) {
+    const c = (this.m.carrying ??= { busy: false, failed: null });
+    const key = `${from}>${to}`;
+    if (c.busy || !this.m.home || (c.failed?.key === key && Date.now() - c.failed.at < CARRY_WAIT_MS)) return;
+    c.busy = true;
+    const all = panes(), list = agents();
+    const zoom = zoomAfter(all, from, to, mainPane(list, all, from), mainPane(list, all, to));
+    exec("python3", [`${this.m.home}/core/bin/carry-panes.py`, from, to], { timeout: 15000 }).then((r) => {
+      if (r.code !== 0) throw new Error((r.stderr || r.stdout || "").trim().split("\n").pop());
+      c.failed = null;
+      for (const [command, args] of zoom) run(command, args);
+    }).catch((e) => {
+      c.failed = { key, at: Date.now() };
+      console.log(`space-view: carrying the side panes failed: ${e?.message ?? e}`);
+    }).finally(() => { c.busy = false; c.at = Date.now(); });
+  }
+
   async command(c, cx) {
     const at = this.at();
     if (c === "sync") return this.read(cx);
@@ -417,10 +485,13 @@ export default class SpaceView extends View {
         this.m.seenTabs ??= {};
         const first = !this.m.seenTabs[agent.id];
         this.m.seenTabs[agent.id] = true;
-        if (at.tab?.id === chat?.id && up.includes(at.view.space)) this.selectNative(at, "terminal");
+        // Side panes carried into the agent's tab are not Attention's Discuss: no terminal for those.
+        const carried = this.m.carrying?.busy || Date.now() - (this.m.carrying?.at || 0) < CARRY_QUIET_MS;
+        if (at.tab?.id === chat?.id && up.includes(at.view.space) && !carried) this.selectNative(at, "terminal");
         else if (first && at.home && !chat && at.view.front === "chat" && agent.status !== "blocked")
           this.selectNative(at, "chat");
         if (chat && at.tab?.id === chat.id) at = {...at, home: true};
+        this.follow(at, agent, chat);
       }
       this.ensureChats(views);
     } else for (const space of up) this.m.faces[space] = "terminal";

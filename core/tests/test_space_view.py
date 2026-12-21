@@ -35,8 +35,10 @@ class Shape(unittest.TestCase):
              "space-view.next-tab", "space-view.prev-tab"},
         )
         text = (MOD / "main.js").read_text(encoding="utf-8")
-        # One program: Herdr's own CLI, for a layout.set too deep for run().
-        self.assertEqual(re.findall(r"exec\((.*?)\)", text), ['"env", args'])
+        # Two programs: Herdr's own CLI, for a layout.set too deep for run(), and the home's
+        # carry-panes.py, which moves the side panes between the two faces.
+        self.assertEqual(re.findall(r"exec\((.*?), ", text), ['"env"', '"python3"'])
+        self.assertIn("/core/bin/carry-panes.py`, from, to]", text)
         self.assertIn('[`HERDR_APP_HOME=${appHome()}`, "herdr-app", "do", "layout.set",', text)
         self.assertLessEqual(
             set(re.findall(r'^import .* from "([^"]+)";', text, re.MULTILINE)), {"gpui-kit", "gpui-base", "herdr"}
@@ -226,6 +228,31 @@ class Header(unittest.TestCase):
         self.assertEqual(closed["runs"], [["layout.hide", {"id": "space-view-viewer"}]])  # no pane to close
         self.assertIsNone(closed["doc"])
         self.assertEqual(json.loads(closed["file"]), {})  # gone from the file too, so it doesn't come back
+
+    def test_the_shown_face_gets_the_side_panes_the_other_holds(self) -> None:
+        same = self.out["samePanes"]
+        self.assertEqual(same["toTerminal"]["calls"], [["carry-panes.py", "tb-chat", "tb-m"]])
+        self.assertEqual(same["toTerminal"]["runs"], [])  # no zoom either side: none made
+        self.assertEqual(same["toChat"], [["carry-panes.py", "tb-m", "tb-chat"]])
+        self.assertEqual(same["nothing"], [])
+
+    def test_a_tab_with_a_discussed_agent_keeps_its_panes(self) -> None:
+        self.assertEqual(self.out["samePanes"]["discuss"], [])
+
+    def test_a_hidden_desk_stays_hidden_in_the_other_face(self) -> None:
+        self.assertEqual(self.out["samePanes"]["hidden"], [["pane.zoom", {"pane": "p-t1"}]])
+        self.assertEqual(self.out["samePanes"]["pure"]["unzoom"], [["pane.zoom", {"pane": "p-chat"}]])
+        self.assertEqual(self.out["samePanes"]["pure"]["zoomedOnSide"], [])
+
+    def test_a_failed_carry_is_said_and_not_tried_again_at_once(self) -> None:
+        failed = self.out["samePanes"]["failed"]
+        self.assertEqual(failed["calls"], 1)
+        self.assertEqual(failed["said"], ["space-view: carrying the side panes failed: the layout kept changing"])
+
+    def test_side_panes_are_mod_panes_but_the_chat(self) -> None:
+        pure = self.out["samePanes"]["pure"]
+        self.assertEqual(pure["side"], ["p-desk"])
+        self.assertEqual(pure["main"], ["p-chat", "p-t1"])
 
 
 if __name__ == "__main__":
