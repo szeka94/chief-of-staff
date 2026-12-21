@@ -222,6 +222,21 @@ by hand after a change.
   it: a name Herdr made up is never one to configure. Reason: a stack CLI that names its space its
   own way (`shop-local`) and an initiative.toml that doesn't say so left two spaces for one
   initiative.
+- **One space, one initiative manager.** Every start of a command part with `up` goes through one
+  place (`start_services` in `core/bin/cos.py`): `cos run`, a restart's needs, a fleet keeper, the
+  hub's start tool. When the space was open before the command and the command built a second
+  space under the same name (by name or by id), cos moves every running terminal of the second
+  space into the first, one at a time, in a tab of the same name (`agents-2` when that name is
+  taken), and closes the emptied space; mod tabs with nothing running close with it. Nothing that
+  runs is ended. `cos hub-check`, which a fleet keeper runs every minute or so, does the same for a
+  second space it finds, once its newest terminal is 15 s old (a stack CLI may still be adding tabs
+  to it). The space kept is the one the initiative manager runs in, else the one open before.
+  `core/lib/space_merge.py`. A stack CLI may start its own initiative manager in its first tab; the
+  hub refuses that one when it registers while another runs (`core/lib/one_manager.py`): it closes
+  its pane, and only when Herdr won't close it does the owner get an item naming the terminal.
+  Reason: a stack CLI that missed the open space built its own beside it, and its first tab started
+  a second initiative manager. cos changes nothing in a CLI it doesn't own; a CLI that can start
+  without its agent (`--no-agent`) should be run so in `run`, which saves the refused start.
 - **Running** means: for a tab part, a tab of that name in the space with a live terminal (`hc ls
   --json`), or its terminal below an Attention item, moved there by Discuss (its `attention.*`
   home labels name this space and tab: docs/design/attention.md); for a command part with `up`,

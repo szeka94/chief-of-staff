@@ -57,6 +57,7 @@ import manager_lifecycle as lifecycle
 import manager_start
 import paths
 import place
+import space_merge
 import space_names
 import space_status
 import stack_space
@@ -335,7 +336,37 @@ class Cos:
         """Dispatch the part to its registered launcher."""
         if part.kind == "specialist":
             return standing.start(self, ini, part, self.standing_context())
-        return self.start_tab(ini, part, snap) if part.in_tab else self.start_command(ini.name, part)
+        return self.start_tab(ini, part, snap) if part.in_tab else self.start_services(ini, part)
+
+    def start_services(self, ini: Initiative, part: Part) -> bool:
+        """Run a command part and keep the initiative in its one space.
+
+        Every start of a command part with an up check comes through here: `cos run`, the parts a
+        restart or a fleet keeper starts, the hub's start tool. A stack CLI that builds a second
+        space under the initiative's name, beside the one that is open, has its tabs moved into that
+        one, and the empty space closed (space_merge.py). A second initiative manager it starts
+        there is the hub's to refuse (one_manager.py).
+        """
+        before: list[str] = []
+        if self.herdr.available():
+            with contextlib.suppress(HerdrError):   # no window to look in: nothing to keep apart
+                before = [str(s.get("id") or "") for s in space_merge.twins(self.herdr.snapshot(), ini.space)]
+        ok = self.start_command(ini.name, part)
+        if before:
+            self.merge_spaces(ini, before)
+        return ok
+
+    def merge_spaces(self, ini: Initiative, before: list[str]) -> None:
+        """Merge any second space under the initiative's name into the one that was open before."""
+        label = f"{ini.name} space"
+        try:
+            done = space_merge.merge(self.herdr, ini.name, ini.space, before=before,
+                                     timing=space_merge.Timing(sleep=self.sleep, ticks=self.clock))
+        except HerdrError as exc:
+            self.say(f"{label}: could not merge a second space under {ini.space!r}: {exc}")
+            return
+        for line in done.lines() if done else []:
+            self.say(line)
 
     def standing_context(self) -> standing.LaunchContext:
         """Pass machine defaults to the opted-in standing launcher."""
@@ -510,7 +541,7 @@ class Cos:
         maker = ini.parts[ini.space_by]
         self.say(f"{label}: no space {ini.space} yet; {ini.space_by} builds it")
         state, _ = self.state(ini, maker, None)
-        if state != RUNNING and not self.start_command(ini.name, maker):
+        if state != RUNNING and not self.start_services(ini, maker):
             return None
         space = space_names.settled(self.herdr, ini.space, self.herdr.snapshot()).space(ini.space)
         if space is None:

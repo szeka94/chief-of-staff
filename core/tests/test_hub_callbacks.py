@@ -212,6 +212,7 @@ class HubWaits(Base):
         moved = callbacks.hand_over(waits, "t2", hub.INITIATIVE_MANAGER, self.shop)  # what the restart does
         self.assertEqual(moved, 2)
         self.assertFalse((waits / "t2").exists())
+        im.unregister()       # the restart closed its tab: the old hub ended (a live one refuses t9)
         with patch("os.getpid", return_value=im.pid + 1):
             again = self.hub(self.shop, "t9")
         again.register()
