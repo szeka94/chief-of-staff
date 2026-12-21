@@ -105,8 +105,12 @@ the model's reasoning), open the session's transcript at the `t` you found.
 - **The window or a mod misbehaves:** `herdr-app status`, `cos logs --only-herdr --ev app.errors`,
   `herdr-app check core/herdr/<mod>`, `herdr-app shot`; then `herdr-app.log`.
 - **A manager has no signals or hub tools ("cos: failed to connect"):** `cos hub-check --dry-run`
-  says whose hub is gone and why (nothing registered, or its pid ended). In that tab: `/mcp`, cos,
-  Reconnect. Its MCP log (`~/.cache/claude-cli-nodejs/<project>/mcp-logs-cos/`) shows its last call;
+  says whose hub is gone or updated under it, and why (nothing registered, its pid ended, older
+  code). For the manager: in that tab, `/mcp`, cos, Reconnect; `cos hub-check` raises one item for
+  it and closes it once the hub is back. An initiative manager is told through the hub instead
+  (once per update or outage, recorded in `<hub dir>/hub-check.json`) and restarts itself with
+  `cos restart <initiative> manager`; a gone hub reaches the owner only if it is still gone five
+  minutes later. Its MCP log (`~/.cache/claude-cli-nodejs/<project>/mcp-logs-cos/`) shows its last call;
   the Herdr trace's `hc.labels` for the terminal shows when its labels were cleared.
 - **The trace is empty:** `cos logs --path` (on?), `cos-trace.py wire --check` (wired?),
   `trace-errors.log`.
