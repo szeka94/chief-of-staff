@@ -4,7 +4,7 @@
 // own data and calls back into the view (`v`) for what a click does; none of them reads or writes
 // anything outside the window itself.
 import { div, svg, PathBuilder } from "gpui-kit";
-import { v_flex, h_flex, TextView, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "gpui-base";
+import { v_flex, h_flex, Input, TextView, Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "gpui-base";
 import { settings, spaces, shared, run, panes, focused, openOverlay, closeOverlay } from "herdr";
 import { TEAM, LINKS, TRAFFIC, KIND_COLOR, SHORTCUTS, DEMO_COLORS, stateColor } from "./demo.js";
 
@@ -382,9 +382,72 @@ export function raisedAt(stamp, now = new Date()) {
   return `${MONTHS[d.getMonth()]} ${d.getDate()}${year} ${hm}`;
 }
 
+// A pill to pick (a question's option, or an option kept for Submit): solid when picked.
+function choice(t, id, label, on, onClick) {
+  return div().id(id).h(28).px(12).flex_none().flex().items_center().rounded(14).border_1().text_size(12)
+    .cursor_pointer().border_color(on ? t.accent : t.input).bg(on ? t.accent : t.background)
+    .text_color(on ? t.background : t.foreground).on_click((_e, cx) => onClick(cx)).child(label);
+}
+
+function field(t, id, state) {
+  return div().id(id).h(32).px(10).flex().items_center().rounded(8).border_1().border_color(t.input).cursor_text()
+    .child(Input.new(state).w_full().text_size(12.5).text_color(t.foreground));
+}
+
+// The call a card approves, exactly as the Attention panel shows it: a command's lines as they run,
+// or the item's body (a permission prompt's or a pi request's call, fenced). Until it is read, no
+// answer is offered.
+function approved(b, t, key) {
+  const c = b.call;
+  if (!c) return div().text_size(12).text_color(b.callError ? t.blocked : t.dim).child(b.callError || "Reading the call…");
+  if (c.command !== undefined) {
+    return v_flex().id(`${key}-call`).gap(4)
+      .child(div().text_size(12).font_medium().text_color(t.accent).child("Exact Bash command"))
+      .when(Boolean(c.approves), (el) => el.child(div().text_size(12).text_color(t.dim)
+        .child(`“${c.approves}” allows this command once for ${c.minutes} minutes.`)))
+      .child(v_flex().p(8).rounded(8).bg(t.surface).font_family(mono()).text_size(12)
+        .children(c.command.split("\n").map((line) => div().child(line || " "))));
+  }
+  return v_flex().id(`${key}-call`).gap(4)
+    .child(markdown(`${key}-call-${c.updated}`, c.text || "(nothing shown)", t));
+}
+
+// The answer part of a card, as the Attention panel offers it: the options as buttons (one click
+// sends); with questions, a pill row for each (and a box where it takes words), the options as pills,
+// and Submit; with neither, a box and Send.
+function answers(v, b, t, key) {
+  const part = v_flex().gap(10).pt(2);
+  const questions = b.questions || [], options = b.options || [];
+  if (!questions.length && options.length) {
+    const row = h_flex().gap(8).flex_wrap();
+    options.forEach((o, n) => row.child(button(t, `${key}-o-${n}`, o, null, (cx) => v.answer(b, o, cx), n === 0)));
+    return part.child(row);
+  }
+  questions.forEach((q, n) => {
+    const block = v_flex().gap(6).child(div().text_size(12.5).child(q.text || ""));
+    if (q.options?.length) {
+      const row = h_flex().gap(6).flex_wrap();
+      q.options.forEach((o, m) => row.child(choice(t, `${key}-q${n}-${m}`, o, b.picks?.[q.id] === o,
+        (cx) => v.source.pick(b, q.id, o, cx))));
+      block.child(row);
+    }
+    if (q.free && b.inputs?.[q.id]) block.child(field(t, `${key}-q${n}-text`, b.inputs[q.id]));
+    part.child(block);
+  });
+  if (questions.length && options.length) {
+    const row = h_flex().gap(6).flex_wrap();
+    options.forEach((o, n) => row.child(choice(t, `${key}-o-${n}`, o, b.choice === o, (cx) => v.answer(b, o, cx))));
+    part.child(row);
+  }
+  if (!questions.length && b.inputs?.[""]) part.child(field(t, `${key}-text`, b.inputs[""]));
+  return part.child(h_flex().child(button(t, `${key}-submit`, questions.length ? "Submit" : "Send", null,
+    (cx) => v.source.submitCard(b, cx), true)));
+}
+
 // b: an Attention item ({kind, initiative, title, about, decide?, recommendation?, created?, options,
-// questions?}) plus what the window keeps on it: answered (the option sent), result (what the CLI
-// said), busy, error, and `elsewhere` (why this one is answered in the Attention panel instead).
+// questions?}) plus what the window keeps on it: answered (what was sent), result (what the CLI
+// said), busy, error; picks and inputs (its questions' answers); and for one that approves a call,
+// `prompt` and the `call` itself (live.js cardOf).
 export function decision(v, b, t, key) {
   const color = t[KIND_COLOR[b.kind]] || t.accent;
   const body = v_flex().p(14).gap(10)
@@ -399,18 +462,15 @@ export function decision(v, b, t, key) {
       .text_size(12).text_color(t.muted).hover((s) => s.text_color(t.accent)).on_click(() => viewFile(b.file, v))
       .child(icon("file", 13)).child(div().truncate().font_family(mono()).child(b.file))
       .child(div().flex_none().text_color(t.accent).child("View"))));
+  if (b.prompt && b.call) body.child(approved(b, t, key));      // what it approves, kept once answered
   if (b.answered) {
     body.child(h_flex().gap(7).items_center().pt(2).text_size(12.5)
       .child(div().text_color(t.ansi2).child(icon("check", 14)))
       .child(div().child(`You answered “${b.answered}”.`))
       .child(div().text_color(t.dim).child(b.result || "")));
-  } else if (b.elsewhere) {
-    body.child(div().text_size(12).text_color(t.dim).child(b.elsewhere));
   } else {
-    const row = h_flex().gap(8).pt(2).flex_wrap();
-    (b.options || []).forEach((o, n) => row.child(button(t, `${key}-o-${n}`, o, null,
-      (cx) => v.answer(b, o, cx), n === 0)));
-    body.child(row);
+    if (b.prompt && !b.call) body.child(approved(b, t, key));       // "Reading the call…": no answers yet
+    if (!b.prompt || b.call) body.child(answers(v, b, t, key));
     if (b.busy) body.child(div().text_size(12).text_color(t.dim).child("Sending…"));
   }
   if (b.error) body.child(div().text_size(12).text_color(t.blocked).child(b.error));

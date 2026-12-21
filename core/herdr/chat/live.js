@@ -19,6 +19,7 @@
 // one plain sentence in the window. Nothing is retried on its own: a refused message stays in the
 // box with the reason.
 import { exec, appHome, readTextFile, watchFolder, run, checking, spaces, panes, notify } from "herdr";
+import { InputState } from "gpui-base";
 import { Voice } from "./voice.js";
 
 export const VERSION = 6;          // what this window needs of chat.py `version`, raised together
@@ -46,6 +47,25 @@ export function showTerminal(th, face = false) {
 }
 
 const STDIN_FROM = 'exec "$@" < "$0"';      // sh -c STDIN_FROM <file> <program> <args…>: the file is its stdin
+
+// What a card approves, as `attention.py show` gives the item: the command it runs when approved
+// (an action), else its body, which holds the call of a permission prompt or a pi request exactly.
+function callOf(item) {
+  if (item.action) {
+    return { command: String(item.action.command ?? ""), approves: String(item.approves || ""),
+      minutes: Number(item.grant_minutes) || 0, revision: String(item.action_revision || ""), updated: item.updated || "" };
+  }
+  return { text: String(item.body || ""), updated: item.updated || "" };
+}
+
+function sameCall(a, b) {
+  return Boolean(a && b) && a.command === b.command && a.revision === b.revision && a.text === b.text;
+}
+
+// An item whose answer allows or runs a call: its card shows the call before it offers an answer.
+function approvesACall(item) {
+  return Boolean(item.relay || item.policy_request || item.action || item.panel_only);
+}
 
 function plain(message) {
   return Object.assign(new Error(message), { plain: true });
@@ -461,6 +481,7 @@ export class Live {
         r.state = out.state;
         r.detail = out.detail;
         r.attention = Array.isArray(out.attention) ? out.attention : [];
+        this.prepare(r.attention, cx);
         r.error = null;
         r.loaded = true;
         r.transcript = out.transcript || null;
@@ -544,6 +565,7 @@ export class Live {
       try {
         const out = await this.attention(["list", "--json"]);
         this.inbox = Array.isArray(out.items) ? out.items : [];
+        this.prepare(this.inbox, cx);
         this.inboxError = null;
         if (typeof out.queue === "string" && out.queue.startsWith("/")) {
           this.watch(this.queue, out.queue, (cx) => { this.loadInbox(cx); if (this.selected) this.read(this.selected, cx); }, cx);
@@ -679,20 +701,45 @@ export class Live {
     return Boolean(this.reads[this.selected]?.loaded);
   }
 
-  // The card for an Attention item, kept across reads so what was clicked on it stays.
-  // A permission prompt (relayed, or a pi request) or an item that runs a command is never answered
-  // here: the card doesn't show the call it would approve, the Attention panel does.
+  // The card for an Attention item, kept across reads so what was clicked and typed on it stays.
+  // One that allows or runs a call (a permission prompt, a pi request, a command) shows that call,
+  // read with `show` (prepare), and offers its answers only once the call is drawn.
   cardOf(item) {
-    const card = this.cardsById[item.id] ??= {};
+    const card = this.cardsById[item.id] ??= { picks: {}, inputs: {} };
     Object.assign(card, item);
-    const questions = Array.isArray(item.questions) ? item.questions.length : 0;
-    card.elsewhere = item.relay || item.policy_request
-      ? "It is a permission prompt: answer it in the Attention panel, where the call is shown."
-      : item.action ? "It runs a command when approved: answer it in the Attention panel, where the command is shown."
-        : item.panel_only ? "It approves a call: answer it in the Attention panel, where the call is shown."
-        : questions ? `It asks ${questions} question${questions === 1 ? "" : "s"}: answer it in the Attention panel.`
-          : !item.options?.length ? "It needs a written answer: answer it in the Attention panel." : "";
+    card.prompt = card.prompt || approvesACall(item);
     return card;
+  }
+
+  // Ready the cards of these items, from a task (a render may not make a text box): a box for each
+  // question that takes a typed answer, and for an item answered only in words; and the call of one
+  // that approves a call, read again when the item changed.
+  prepare(items, cx) {
+    for (const item of items) {
+      if (!item?.id) continue;
+      const card = this.cardOf(item);
+      for (const q of card.questions || []) {
+        if (q?.free) card.inputs[q.id] ??= InputState.new({ placeholder: q.options?.length ? "…or type an answer" : "Your answer" });
+      }
+      if (!card.options?.length && !card.questions?.length) card.inputs[""] ??= InputState.new({ placeholder: "Your answer" });
+      if (card.prompt && !card.answered && card.call?.updated !== (item.updated || "")) this.readCall(card, cx);
+    }
+  }
+
+  readCall(card, cx) {
+    if (card.reading) return;
+    card.reading = true;
+    cx.spawn(async (cx) => {
+      try {
+        card.call = callOf(await this.attention(["show", card.id, "--json"]));
+        card.callError = null;
+      } catch (e) {
+        card.callError = `The call can't be read: ${why(e)}`;
+      } finally {
+        card.reading = false;
+        cx.notify();
+      }
+    });
   }
 
   cards() {
@@ -872,25 +919,63 @@ export class Live {
   }
 
   // An option on a card: the answer goes through attention.py with the panel's token, as the
-  // Attention panel sends it. A permission prompt, and an item that runs a command when approved, are
-  // answered there, where the call is shown: checked again here, from the item as it is now.
+  // Attention panel sends it. A card with questions, or answered in words, sends with `submitCard`.
   answer(card, option, cx) {
+    if (card.questions?.length) {                     // picked; Submit sends it with the questions
+      card.choice = card.choice === option ? "" : option;
+      cx.notify();
+      return;
+    }
+    this.send(card, { choice: option }, option, cx);
+  }
+
+  pick(card, qid, option, cx) {
+    if (card.picks[qid] === option) delete card.picks[qid]; else card.picks[qid] = option;
+    cx.notify();
+  }
+
+  // Submit on a card with questions or a written answer: what was picked and typed, as the panel's
+  // payload ({choice, answers, note}).
+  submitCard(card, cx) {
+    const answers = { ...card.picks };
+    for (const [qid, state] of Object.entries(card.inputs)) {
+      const typed = state.value().trim();
+      if (qid && typed) answers[qid] = typed;
+    }
+    const note = card.inputs[""]?.value().trim() || "";
+    const payload = { ...(card.choice ? { choice: card.choice } : {}), ...(card.questions?.length ? { answers } : {}),
+      ...(note ? { note } : {}) };
+    const said = [card.choice, ...Object.values(answers), note].filter(Boolean).join(" · ");
+    this.send(card, payload, said.length > 80 ? `${said.slice(0, 79)}…` : said, cx);
+  }
+
+  // Send one answer. A card that approves a call answers only the call it shows: the item is read
+  // again first, and a call that changed (or an item that became one) is drawn instead of answered.
+  // A command goes with the revision drawn, which the CLI checks too. A permission prompt's answer
+  // becomes the verdict its hub gives Claude Code's prompt, as the panel's does.
+  send(card, payload, label, cx) {
     if (card.busy || card.answered) return;
+    if (card.prompt && !card.call) return;            // its call isn't drawn yet: nothing to approve
     card.busy = true;
     card.error = null;
     cx.spawn(async (cx) => {
       try {
         const item = await this.attention(["show", card.id, "--json"]);
-        if (item.relay || item.policy_request) {
-          throw plain("It is a permission prompt: answer it in the Attention panel, where the call is shown.");
+        if (card.prompt || approvesACall(item)) {
+          const now = callOf(item);
+          if (!sameCall(card.call, now)) {
+            card.prompt = true;
+            card.call = now;
+            throw plain("Not sent: the call changed since it was drawn. Read it below, then answer.");
+          }
         }
-        if (item.action) throw plain("It runs a command when approved: answer it in the Attention panel, where the command is shown.");
         const token = await this.token();
         if (!token) throw plain("Not sent: the panel's token is missing, so the answer wouldn't be yours. Run core/bin/chat.py install-mod.");
-        const out = await this.attention(["answer", card.id, "--data", JSON.stringify({ choice: option }),
-          `--panel-token=${token}`]);
-        card.answered = option;
-        card.result = out.ok || "Sent.";
+        const args = ["answer", card.id, "--data", JSON.stringify(payload), `--panel-token=${token}`];
+        if (card.call?.revision) args.push(`--action-revision=${card.call.revision}`);
+        const out = await this.attention(args);
+        card.answered = label;
+        card.result = out.said || out.ok || "Sent.";
         this.loadInbox(cx);
       } catch (e) {
         card.error = e?.plain ? e.message : `Not sent: ${why(e)}`;

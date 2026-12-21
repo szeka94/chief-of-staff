@@ -1266,9 +1266,10 @@ it on; the design is `docs/design/chat.md`.
 What you will see: a thread that is not running says so ("start it from its space"); a thread
 waiting on a prompt in its terminal says so and has an **Open terminal** button; if a message
 cannot be sent (a dialog is open, or you have an unfinished draft in that terminal) the window
-says why and keeps your text. A decision an agent raised shows as a card in its thread: pick an
-option there, or, when it asks questions, runs a command once approved, or is a permission
-prompt, answer it in the Attention panel, where the call is shown. A file an agent shows offers its path and its folder, never to open the file.
+says why and keeps your text. A decision an agent raised shows as a card in its thread, and you
+answer it there as in the Attention panel: an option, the questions it asks, or a written answer. A
+permission prompt, or an item that runs a command once approved, shows the exact call on the card
+before its Allow and Deny, and your click answers the prompt itself, as the panel's does. A file an agent shows offers its path and its folder, never to open the file.
 Chat with it off, or with no home found, shows one sentence saying what is missing, never made-up
 data.
 

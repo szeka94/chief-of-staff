@@ -277,8 +277,15 @@ session.
   on every read, oldest raised first (by `created`, else `updated`). The window draws each card at its
   raise time among the rows, with its date and time; one raised before the first row read goes
   first, and one with no time last.
-  `panel_only` is true for a permission prompt (relayed from Claude Code, or a pi permission
-  request) and for an item that runs a command when approved: the window never answers those. An
+  `panel_only` (the name is older than the behaviour) is true for an item whose answer allows or
+  runs a call: a permission prompt (relayed from Claude Code, or a pi permission request) and an
+  item that runs a command when approved. The window reads such an item with `attention.py show`
+  and draws the exact call on its card (the item's body, or the command and what approving allows)
+  before it offers any answer. A click reads the item again and answers only if the call is still
+  the one drawn, else it draws the new call. The answer goes with the panel's token, and a command
+  goes with the revision drawn, so it is the owner's click exactly as in the Attention panel: a
+  relayed prompt's answer becomes the verdict its hub gives the prompt. Questions and written
+  answers are answered on the card too (pills, a box, Submit or Send), with the panel's payload. An
   item belongs to a thread when it was raised in the thread's role (the manager; or an initiative
   manager of that initiative), or in its live session; so items an earlier session raised still
   show, also when the thread is stopped.
