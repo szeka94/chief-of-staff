@@ -30,10 +30,18 @@
 // restart every space starts on its [view] front. Whatever re-lays the window (a views build, Herdr
 // pruning a block) and puts the slot back on its file's child, the face is selected again.
 // Commands (keys.json, palette, `herdr-app do space-view.<command>`): toggle, chat, terminal, close, sync.
+//
+// One chat (native manager tabs, docs/design/views.md): every view's space has exactly one chat tab for
+// its manager, and this mod is the one place that opens it. Each sync the leader looks at every view's
+// space (ensureChat): the chat is the chat pane outside the agent's tab (chatIn), found where it is, not
+// by the ids saved last time, which a restart (a new agent tab) or a restore (a new pane id) changes;
+// the pair saved for the agent's tab is put right; a tab is opened only when the space has no chat
+// pane at all, once, and asked again only after OPEN_WAIT_MS. A pair saved for a tab that is gone is
+// dropped. Extra chats from before are taken away by `cos views --chats --fix`, not here.
 import { View, div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { props, theme, spaces, agents, panes, terminals, layout, run, exec, readTextFile, writeTextFile, shared, setShared,
-  appHome, home, nextCommand, checking } from "herdr";
+  appHome, home, nextCommand, checking, machines } from "herdr";
 
 export const SHOWN = "space-view.shown";      // shared: {space, path} the viewer on screen shows, for the doc mod
 export const FACE = "space-view.face";        // shared: {space, face} on screen, for the chat's composer
@@ -41,6 +49,8 @@ export const TEAM = "space-view.team";        // shared: {thread, n}: the team b
 const CONFIG = "cos-views.json";
 const POLL_MS = 2000;                          // the views and overlays files are re-read this often (and on sync)
 const RETRY_MS = 1500;                         // a layout command that hasn't taken by then is run again
+const OPEN_WAIT_MS = 10000;                    // a chat tab asked for and not there by then is asked for again
+export const PAIR = "space-view.pair.";        // shared: + the agent's tab id → {tab, pane} of its chat
 
 // What every copy shares while the window is open.
 export function memory() {
@@ -86,6 +96,24 @@ export function node(tree, id) {
   if (tree.id === id) return tree;
   for (const c of tree.children || []) { const n = node(c, id); if (n) return n; }
   return null;
+}
+
+// The manager's chat in `space`: a chat pane outside the agent's tab (`agentTab`, null when it has
+// none), the one `saved` names if it is still there, else one in the tab it names, else the first in
+// tab order. {tab, pane} or null. Only the manager's chat opens as a chat pane in a space (ensureChat);
+// other chats are overlays.
+export function chatIn(space, agentTab, all, saved) {
+  const order = (space?.tabs || []).filter((t) => t.id !== agentTab?.id).map((t) => t.id);
+  const found = all.filter((p) => p.mod === "chat" && order.includes(p.tab))
+    .sort((a, b) => order.indexOf(a.tab) - order.indexOf(b.tab));
+  const pick = found.find((p) => p.pane === saved?.pane) || found.find((p) => p.tab === saved?.tab) || found[0];
+  return pick ? { tab: space.tabs.find((t) => t.id === pick.tab), pane: pick.pane } : null;
+}
+
+// The pair keys in shared.json's text whose agent tab is in none of `list`'s spaces.
+export function stalePairs(text, list) {
+  const ids = new Set(list.flatMap((s) => s.tabs.map((t) => t.id)));
+  return Object.keys(parse(text)).filter((k) => k.startsWith(PAIR) && !ids.has(k.slice(PAIR.length)));
 }
 
 // What changed since the last look that brings a space's terminal up by itself: its agent went from
@@ -262,25 +290,50 @@ export default class SpaceView extends View {
   // Older saved layouts keep their controller until the manager rebuilds them.
   native() { return !node(layout(), this.config().ids.stack); }
 
+  // The shown space's agent tab and its chat tab: {agent, chat}, {} when the space has no view with a
+  // chat or two tabs with the agent's name. Opens nothing.
   pair(at) {
-    const source = at.space?.tabs.filter((t) => t.name === at.view?.tab) || [];
-    if (!at.view?.child || source.length !== 1) return {};
-    const agent = source[0];
-    const all = panes();
-    const key = "space-view.pair." + agent.id;
-    const saved = shared(key);
-    const pending = this.m.opening?.[agent.id];
-    const chatPane = (tab) => all.find((p) => p.tab === tab.id && p.mod === "chat"
-      && (!saved || saved.pane === p.pane || pending));
-    let chat = at.space.tabs.find((t) => t.id === saved?.tab && chatPane(t));
-    if (!chat && pending) {
-      chat = at.space.tabs.find((t) => t.name === pending.name && !pending.before.includes(t.id) && chatPane(t));
-      if (chat) {
-        setShared(key, {tab: chat.id, pane: chatPane(chat).pane});
-        delete this.m.opening[agent.id];
-      }
+    if (!at.view?.child) return {};
+    const source = at.space?.tabs.filter((t) => t.name === at.view.tab) || [];
+    if (source.length !== 1) return {};
+    return { agent: source[0], chat: this.ensureChat(at.space, at.view, { open: false })?.tab || null };
+  }
+
+  // The one place a manager's chat tab is found, paired with the agent's tab and opened (the header's
+  // "One chat"). Its chat {tab, pane}, or null while there is none.
+  ensureChat(space, view, { open = true, focus = false } = {}) {
+    const source = space.tabs.filter((t) => t.name === view.tab);
+    if (source.length > 1) return null;          // two tabs with the agent's name: whose chat is unclear
+    const key = source.length ? PAIR + source[0].id : null;
+    const saved = key ? shared(key) : null;
+    const found = chatIn(space, source[0], panes(), saved);
+    this.m.opening ??= {};
+    if (found) {
+      delete this.m.opening[space.id];
+      if (key && (saved?.tab !== found.tab.id || saved?.pane !== found.pane)) setShared(key, { tab: found.tab.id, pane: found.pane });
+      return found;
     }
-    return {agent, chat};
+    const prior = this.m.opening[space.id];
+    if (!open || (prior && Date.now() - prior.at < OPEN_WAIT_MS)) return null;
+    let name = "chat";
+    for (let i = 2; space.tabs.some((t) => t.name === name); i++) name = `chat ${i}`;
+    this.m.opening[space.id] = { at: Date.now() };
+    run("tab.new", { space: space.id, name, mod: "chat", props: { thread: view.thread, nativeManager: true }, focus });
+    return null;
+  }
+
+  // Every view's space has its chat; pairs saved for tabs that are gone are dropped, once a window.
+  ensureChats(views) {
+    const list = spaces();
+    for (const v of views) {
+      const space = v.child ? list.find((s) => s.name === v.space) : null;
+      if (space) this.ensureChat(space, v);
+    }
+    if (this.m.pruned || machines().some((m) => m.layout !== "ready")) return;
+    this.m.pruned = true;
+    readTextFile(`${appHome()}/shared.json`).then((text) => {
+      for (const key of stalePairs(text, spaces())) setShared(key, null);
+    });
   }
 
   selectNative(at, choice) {
@@ -290,16 +343,7 @@ export default class SpaceView extends View {
       ? agent : chat;
     if (target) {
       if (target.id !== at.tab?.id) run("tab.select", {id: target.id});
-    } else {
-      this.m.opening ??= {};
-      const prior = this.m.opening[agent.id];
-      if (prior && Date.now() - prior.at < RETRY_MS) return;
-      let name = "chat";
-      for (let i = 2; at.space.tabs.some((t) => t.name === name); i++) name = `chat ${i}`;
-      this.m.opening[agent.id] = {name, before: at.space.tabs.map((t) => t.id), at: Date.now()};
-      run("tab.new", {space: at.space.id, name, mod: "chat",
-        props: {thread: at.view.thread, nativeManager: true}, focus: true});
-    }
+    } else this.ensureChat(at.space, at.view, { focus: true });
   }
 
   async command(c, cx) {
@@ -378,6 +422,7 @@ export default class SpaceView extends View {
           this.selectNative(at, "chat");
         if (chat && at.tab?.id === chat.id) at = {...at, home: true};
       }
+      this.ensureChats(views);
     } else for (const space of up) this.m.faces[space] = "terminal";
     const want = wanted(at, this.m.faces, this.m.overlays, ids);
     let tree = layout();

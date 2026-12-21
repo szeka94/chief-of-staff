@@ -73,6 +73,48 @@ class Header(unittest.TestCase):
         self.assertEqual(result["reused"], [["tab.select", {"id": "tb-chat"}]])
         self.assertEqual(result["returned"], [["tab.select", {"id": "tb-m"}]])
 
+    def test_a_restart_adopts_the_chat_its_space_has(self) -> None:
+        """The agent's tab is new after a restart: its chat is the one there, paired again; no chat 2."""
+        restart = self.out["oneChat"]["restart"]
+        self.assertEqual(restart["runs"], [])
+        self.assertEqual(restart["pair"], {"tab": "tb-chat", "pane": "p-chat"})
+
+    def test_a_chat_pane_with_a_new_id_is_adopted(self) -> None:
+        restored = self.out["oneChat"]["restored"]
+        self.assertEqual(restored["runs"], [])
+        self.assertEqual(restored["pair"], {"tab": "tb-chat", "pane": "p-new"})
+
+    def test_a_space_without_a_chat_gets_one_in_the_background_once(self) -> None:
+        missing = self.out["oneChat"]["missing"]
+        self.assertEqual(missing["first"], [["tab.new", {"space": "sp-shop", "name": "chat 2", "mod": "chat",
+                         "props": {"thread": "shop", "nativeManager": True}, "focus": False}]])
+        self.assertEqual(missing["again"], [])                 # asked already: not a second tab
+        self.assertEqual(missing["after"], {"runs": [], "pair": {"tab": "tb-new", "pane": "p-new"}})
+
+    def test_two_tabs_with_the_agents_name_open_nothing(self) -> None:
+        self.assertEqual(self.out["oneChat"]["ambiguous"], [])
+
+    def test_pairs_for_tabs_that_are_gone_are_dropped_once_every_machine_is_loaded(self) -> None:
+        pruned = self.out["oneChat"]["pruned"]
+        self.assertIsNone(pruned["gone"])
+        self.assertEqual(pruned["live"], {"tab": "tb-chat", "pane": "p-chat"})
+        self.assertEqual(pruned["whileLoading"], {"tab": "tb-x", "pane": "p-x"})
+        self.assertEqual(self.out["oneChat"]["stale"], ["space-view.pair.a"])
+
+    def test_the_chat_is_the_saved_one_else_the_first_never_in_the_agents_tab(self) -> None:
+        self.assertEqual(self.out["oneChat"]["chatIn"], {"saved": "p2", "first": "p2", "notTheAgents": None})
+
+    def test_it_never_closes_settles_or_parks_a_tab_or_terminal(self) -> None:
+        """The agent's tab and terminal stay as they are: cos restart, the hub's typed delivery,
+        read_agent, Discuss and herdr_space find them by tab name, id and labels."""
+        one = self.out["oneChat"]
+        runs = [*one["restart"]["runs"], *one["restored"]["runs"], *one["missing"]["first"], *one["missing"]["again"],
+                *one["missing"]["after"]["runs"], *one["ambiguous"]]
+        self.assertEqual({r[0] for r in runs}, {"tab.new"})
+        text = (MOD / "main.js").read_text(encoding="utf-8")
+        for command in ("tab.close", "tab.settle", "terminal.park", "terminal.kill", "tab.rename"):
+            self.assertNotIn(f'"{command}"', text, command)  # a pane's close stays the owner's own button
+
     def test_the_agents_tab_shows_its_face_and_anything_else_claude_codes_child(self) -> None:
         def want(child: str, side: str | None = None, viewer: bool = False) -> dict[str, object]:
             return {"child": child, "side": side, "viewer": viewer}

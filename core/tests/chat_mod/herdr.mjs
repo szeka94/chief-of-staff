@@ -117,6 +117,7 @@ export const openOverlay = (spec) => { world.overlays.push(spec); return `overla
 export const closeOverlay = (id) => { world.closed.push(id); };
 export const notify = (n) => { (world.notified ??= []).push(n); return `toast-${world.notified.length}`; };
 export const window = () => ({ visible: world.visible });
+export const machines = () => world.machines ?? [{ name: null, layout: "ready" }];
 export const checking = () => false;
 export const pickFolder = async () => null;
 export const writeTextFile = (path, text) => {       // kept in world.files, and listed in world.written
