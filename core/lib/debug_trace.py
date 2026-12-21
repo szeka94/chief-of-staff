@@ -97,21 +97,39 @@ def log_dir() -> Path:
     return Path(state) / "cos" / "trace"
 
 
-def _debug_section(home: Path) -> dict[str, str]:
-    """`[debug]` of the home's manager.toml, read by hand: the hook runs on every tool call."""
+def _section(home: Path, name: str) -> dict[str, str]:
+    """One table of the home's manager.toml, read by hand: the hook runs on every tool call."""
     try:
         text = (home / "manager.toml").read_text(encoding="utf-8")
-    except OSError:
+    except (OSError, UnicodeError):
         return {}
     found: dict[str, str] = {}
     inside = False
     for raw in text.splitlines():
         line = raw.split("#", 1)[0].strip()
         if line.startswith("["):
-            inside = line == "[debug]"
+            inside = line == f"[{name}]"
         elif inside and "=" in line:
             key, _, value = line.partition("=")
             found[key.strip()] = value.strip().strip('"')
+    return found
+
+
+def _debug_section(home: Path) -> dict[str, str]:
+    return _section(home, "debug")
+
+
+def switch_home(home: Path | None = None) -> Path:
+    """The manager home whose `[debug]` is the switch.
+
+    The given home, else `MANAGER_HOME`, else this checkout; an initiative manager's home gives way
+    to the parent it names. The checkout is the home only in a clone run in place: with the code
+    apart from the home, its manager.toml is not the one the owner edits.
+    """
+    found = home or (Path(os.environ["MANAGER_HOME"]) if os.environ.get("MANAGER_HOME") else ROOT)
+    instance = _section(found, "instance")
+    if instance.get("kind") == "initiative" and instance.get("parent"):
+        return Path(instance["parent"])
     return found
 
 
@@ -385,19 +403,25 @@ def hook_record(payload: dict[str, object], ident: dict[str, str]) -> Record:
     return rec
 
 
-def run_hook(stdin: str, role: str, home: Path | None, *, if_untraced: bool = False) -> None:
-    """Called by Claude Code; prints nothing and never raises."""
+def run_hook(
+    stdin: str, role: str, home: Path | None, *, if_untraced: bool = False, switch: Path | None = None
+) -> None:
+    """Called by Claude Code; prints nothing and never raises.
+
+    `switch`: the manager home the hook was called for (switch_home), when the caller knows it.
+    """
     try:
-        if not enabled() or (if_untraced and _traced_elsewhere()):
+        switch = switch_home(switch or home)
+        if not enabled(switch) or (if_untraced and _traced_elsewhere()):
             return
         payload = json.loads(stdin or "{}")
         event = payload.get("hook_event_name", "")
         session = str(payload.get("session_id", ""))
         ident = identity(session, role, home, refresh=event in ("SessionStart", "UserPromptSubmit"))
-        append("agents", hook_record(payload, ident))
+        append("agents", hook_record(payload, ident), switch)
         if event == "SessionStart":
-            prune()
-            start_follower()
+            prune(switch)
+            start_follower(switch)
     except Exception as exc:  # noqa: BLE001 - a hook must never fail the agent
         _fail(exc)
 
@@ -416,13 +440,13 @@ def _traced_elsewhere() -> bool:
 # --- the Herdr follower --------------------------------------------------------------------------
 
 
-def start_follower() -> None:
-    """Start `cos-trace.py follow` in the background unless one already runs."""
+def start_follower(home: Path = ROOT) -> None:
+    """Start `cos-trace.py follow` for this home's switch in the background unless one already runs."""
     if follower_pid():
         return
     script = ROOT / "core" / "bin" / "cos-trace.py"
     subprocess.Popen(
-        [sys.executable, str(script), "follow"],
+        [sys.executable, str(script), "follow", "--home", str(home)],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,

@@ -56,7 +56,7 @@ def put(path: Path, text: str) -> Path:
 
 def _trace_args() -> list[str]:
     """The debug trace's extension, only while the trace is on (docs/DEBUGGING.md)."""
-    return ["-e", str(CORE / "pi" / "cos-trace.ts")] if debug_trace.enabled() else []
+    return ["-e", str(CORE / "pi" / "cos-trace.ts")] if debug_trace.enabled(debug_trace.switch_home()) else []
 
 
 def agent_prompt(name: str, settings: list, dirs: list, folder: Path) -> str:

@@ -29,7 +29,10 @@ URLs are replaced by `<redacted>`/`<v>`. The window's token files are never read
 
 **The switch:** `[debug] trace = true` in the portfolio home's `manager.toml` (default off), with
 `keep_days` (14) and `max_mb` (100, per file and day). `COS_TRACE=0` or `1` in an agent's
-environment overrides it. The hooks stay wired either way and cost nothing (they run async).
+environment overrides it. The hooks, the follower and `cos-trace.py status` read the home they were
+called for (`--home`, `MANAGER_HOME`, or the home whose `core/` link they ran through), and an
+initiative manager's home reads its parent's switch, so a home kept apart from its code is traced
+too. The hooks stay wired either way and cost nothing (they run async).
 
 **What applies when:** the switch is read on every event, so turning it on or off is immediate.
 Wiring the hooks (`cos migrate`, or `cos-trace.py wire`) reaches sessions started afterwards (a

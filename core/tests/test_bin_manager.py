@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from shlex import quote
@@ -62,7 +63,8 @@ class BinManagerTest(unittest.TestCase):
         self._executable(
             self.tools / "herdr-app",
             'case "$*" in\n'
-            '  ""|status) exit 0;;\n'
+            '  "") touch "$RECORDS/window";;\n'
+            "  status) exit 0;;\n"
             '  "do space.new "*) printf "%s" "$3" >"$RECORDS/space"; echo \'{}\';;\n'
             "  *) exit 93;;\nesac\n",
         )
@@ -151,6 +153,43 @@ class BinManagerTest(unittest.TestCase):
         self._assert_space(home)
         self.assertEqual((self.user / ".local/bin/manager").readlink(), entry)
         self.assertFalse((self.user / ".local/bin/cos").is_symlink())
+
+    def _window_started(self) -> None:
+        for _ in range(50):  # the launcher starts the window in the background
+            if (self.scratch / "window").exists():
+                return
+            time.sleep(0.1)
+        self.fail("the window was not started")
+
+    def test_the_window_gets_a_scope_of_its_own_under_systemd(self) -> None:
+        """Started from a unit, the window must not be in the unit's cgroup: systemd stops it with the unit."""
+        self._executable(self.tools / "systemctl", '[ "$*" = "--user show-environment" ]\n')
+        self._executable(
+            self.tools / "systemd-run",
+            'printf "%s\\n" "$@" >"$RECORDS/systemd-run"\n'
+            'while [ "${1#-}" != "$1" ]; do shift; done\nexec "$@"\n',
+        )
+        (self.root / ".git").touch()
+        home = self.scratch / "home"
+        self._stamp(home)
+        self.env["MANAGER_HOME"] = str(home)
+        self._launch(self.launcher, home, [])
+        self._window_started()
+        argv = (self.scratch / "systemd-run").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(argv[:4], ["--user", "--scope", "--collect", "--quiet"])
+        self.assertTrue(argv[4].startswith("--unit=herdr-app-window-"), argv)
+        self.assertEqual(argv[5:], ["herdr-app"])
+
+    def test_without_a_user_systemd_the_window_starts_directly(self) -> None:
+        self._executable(self.tools / "systemctl", "exit 1\n")
+        self._executable(self.tools / "systemd-run", 'touch "$RECORDS/systemd-run"\n')
+        (self.root / ".git").touch()
+        home = self.scratch / "home"
+        self._stamp(home)
+        self.env["MANAGER_HOME"] = str(home)
+        self._launch(self.launcher, home, [])
+        self._window_started()
+        self.assertFalse((self.scratch / "systemd-run").exists())
 
     def test_from_an_initiative_managers_shell_it_starts_the_manager_of_its_parent(self) -> None:
         """MANAGER_HOME there names the initiative's home: the manager is still its parent's."""
