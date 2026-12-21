@@ -142,7 +142,8 @@ function fixtureCli(replies = {}) {
     }
     if (script === "attention.py") {
       const [cmd, id] = args;
-      if (replies[`attention ${cmd}`]) return ok(replies[`attention ${cmd}`]);
+      const reply = replies[`attention ${cmd}`];
+      if (reply) return typeof reply === "function" ? reply(args) : ok(reply);
       if (cmd === "list") return ok(fixture("attention-list"));
       if (cmd === "show") return ok(fixture(`show-${id}`));
       if (cmd === "answer") return ok({ ok: "Sent to shop." });
@@ -275,8 +276,30 @@ const SCENARIOS = {
   async live(v) { await press(v, "trace-e-3"); },
   async hidden() {},
   async relay() {},
+  // Allow on the prompt's card, drawn in the reply where `show` put it.
+  async "relay-allow"(v) { await press(v, "b-e-1-1-o-0"); },
+  async "relay-deny"(v) { await press(v, "card-shop.policy-r1-o-1"); },
+  // The call was read and drawn; then the item holds another call: the click is refused, the new call drawn.
+  async "relay-changed"(v) {
+    world.cli = fixtureCli({ read: () => ok(RELAY_READ), "attention list": RELAY_LIST,
+      "attention show": (args) => ok({ ...SHOWN[args[1]], body: "**Bash**: Tidy the build folder\n\n```\nrm -rf /\n```" }) });
+    await press(v, "b-e-1-1-o-0");
+  },
+  // A card drawn as an ordinary item that has since become a permission prompt (or a command): the
+  // first click draws the call instead of answering; the next answers that call.
   async "answer-relay"(v) { await press(v, "b-e-3-6-o-0"); },
   async "answer-policy"(v) { await press(v, "b-e-3-6-o-0"); },
+  async "answer-relay-twice"(v) { await press(v, "b-e-3-6-o-0"); await press(v, "b-e-3-6-o-0"); },
+  // A question's option picked, then Submit; a written answer typed, then Send.
+  async "answer-questions"(v) {
+    await press(v, "card-blog-3-q0-1");
+    await press(v, "card-blog-3-submit");
+  },
+  async "answer-words"(v) {
+    const card = v.source.cards().find((c) => c.id === "shop.words");
+    card.inputs[""].set_value("Friday, after the review");
+    await press(v, "card-shop.words-submit");
+  },
   async refused() {},
   async "card-order"() {},
   async incremental(v) { v.source.read("manager", asyncCx()); await idle(); },
@@ -337,7 +360,7 @@ const SCENARIOS = {
   async "say-no-token"(v) { type(v, "Merge it"); await press(v, "chat-send"); },
   async "answer-no-token"(v) { await press(v, "b-e-3-6-o-0"); },
   async answer(v) { await press(v, "b-e-3-6-o-0"); },
-  async "answer-action"(v) { await press(v, "b-e-3-6-o-0"); },
+  async "answer-action"(v) { await press(v, "b-e-3-6-o-0"); await press(v, "b-e-3-6-o-0"); },
   async "not-running"(v) { await press(v, "thread-blog"); type(v, "hello"); await press(v, "chat-send"); },
   async blocked(v) { await press(v, "thread-shop"); await press(v, "chat-open-terminal"); },
   async panel(v) { await press(v, "chat-team"); },
@@ -608,10 +631,10 @@ const SCENARIOS = {
     if (!id) throw new Error("no shown card to answer");
     await press(v, id);
   },
-  async "real-relay"(v) {      // a relayed prompt's card has no buttons; a stale click is refused all the same
+  async "real-relay"(v) {      // a relayed prompt's card: its call is read and drawn, then Allow is clicked
     const card = v.source.cards().find((c) => c.relay);
-    if (card) oneCall((cx) => v.source.answer(card, "Allow", cx));
-    await idle();
+    if (!card?.call) throw new Error("the prompt's call wasn't read");
+    await press(v, `card-${card.id}-o-0`);
   },
   // An image pasted (Ctrl+V found no text) and one dropped, then sent with no words; the record then
   // has the message as Claude Code keeps a pasted image: "[Image #1]" and a count.
@@ -684,6 +707,13 @@ const RELAY_READ = { ...fixture("read-shop"), thread: "manager",
   events: [{ id: "1", at: "", type: "assistant", text: "Please allow it: it only tidies up." },
     { id: "2", at: "", type: "blocks", call: "c1", blocks: [{ type: "attention", id: PROMPT.id }] }],
   attention: [{ ...PROMPT, relay: true, panel_only: true }, { ...PI_REQUEST, relay: false, panel_only: true }] };
+// What `attention.py show` gives for each: the call is in the body, fenced, exactly.
+const SHOWN = {
+  [PROMPT.id]: { ...PROMPT, relay: { request_id: "abcde", pid: 7 }, updated: "",
+    body: "**Bash**: Tidy the build folder\n\n```\nrm -rf build\n```" },
+  [PI_REQUEST.id]: { ...PI_REQUEST, policy_request: { id: "r1", call: "c" }, updated: "",
+    body: "## Details\n\n```\n{\"tool\": \"bash\", \"input\": {\"command\": \"git push origin main\"}}\n```" },
+};
 const RELAY_LIST = { ...fixture("attention-list"), items: [{ ...PROMPT, role: "manager", relay: { request_id: "abcde", pid: 7 } },
   { ...PI_REQUEST, role: "initiative-manager", policy_request: { id: "r1", call: "c" } }] };
 // A `send` and a `show` the hub refused: neither reached anyone.
@@ -804,14 +834,26 @@ const SETUP = {
   "notices-open": { replies: { read: () => ok(NOTICES_READ) } },
   hidden: { readToken: false, replies: { read: () => ok({ ...fixture("read-shop"), thread: "manager", detail: "none", session: "", cursor: "",
     folder: "", events: [], attention: [] }) } },
-  relay: { replies: { read: () => ok(RELAY_READ), "attention list": RELAY_LIST } },
+  relay: { replies: { read: () => ok(RELAY_READ), "attention list": RELAY_LIST, "attention show": (args) => ok(SHOWN[args[1]]) } },
+  "relay-allow": { replies: { read: () => ok(RELAY_READ), "attention list": RELAY_LIST, "attention show": (args) => ok(SHOWN[args[1]]) } },
+  "relay-deny": { replies: { read: () => ok(RELAY_READ), "attention list": RELAY_LIST, "attention show": (args) => ok(SHOWN[args[1]]) } },
+  "relay-changed": { replies: { read: () => ok(RELAY_READ), "attention list": RELAY_LIST, "attention show": (args) => ok(SHOWN[args[1]]) } },
+  "answer-relay-twice": { replies: { "attention show": { ...fixture("show-shop-12"), relay: { request_id: "abcde", pid: 7 },
+    body: "**Bash**: Merge it\n\n```\ngh pr merge 12\n```" } } },
+  "answer-questions": { replies: { "attention show": { id: "blog-3", kind: "question", initiative: "blog",
+    title: "When does the post go out?", options: [], questions: [{ id: "q1", text: "Which day?", options: ["Monday", "Tuesday"],
+    free: false }], body: "", preview: {} } } },
+  "answer-words": { replies: { "attention show": { ...ITEM, id: "shop.words", title: "When is the launch?", options: [],
+    questions: [], body: "", preview: {} }, read: () => ok({ ...fixture("read-shop"), thread: "manager", events: [],
+    attention: [{ ...ITEM, id: "shop.words", title: "When is the launch?", options: [], questions: [] }] }) } },
   refused: { replies: { read: () => ok(REFUSED_READ) } },
   "card-order": { replies: { read: () => ok(ORDER_READ) } },
   "answer-relay": { replies: { "attention show": { ...fixture("show-shop-12"), relay: { request_id: "abcde", pid: 7 } } } },
   "answer-policy": { replies: { "attention show": { ...fixture("show-shop-12"), policy_request: { id: "r1", call: "c" } } } },
   "say-refused": { replies: { say: () => refused({ sent: false,
     reason: "the owner has an unfinished draft in that terminal: nothing was typed" }) } },
-  "answer-action": { replies: { "attention show": { ...fixture("show-shop-12"), action: { command: "gh pr merge 7" } } } },
+  "answer-action": { replies: { "attention show": { ...fixture("show-shop-12"), action: { command: "gh pr merge 7\ngh pr view 7" },
+    action_revision: "rev-1", approves: "Merge it", grant_minutes: 30 } } },
   work: { replies: { traffic: { available: false, work: [{ seq: "1", id: "123456789", initiative: "shop",
     reporter: "t2", state: "waiting", summary: "Build queued", next_step: "CI will wake me",
     at: "2026-12-01T11:03:00+00:00" }] } } },

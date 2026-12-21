@@ -48,6 +48,9 @@ class Chip(unittest.TestCase):
     def test_a_manager_its_hub_labelled_counts_wherever_it_is(self) -> None:
         self.assertEqual(self.seen["labelled"]["face"], {"kind": "alive", "status": "blocked", "terminal": "t9"})
 
+    def test_a_label_without_an_agent_is_not_a_running_manager(self) -> None:
+        self.assertEqual(self.seen["labelled-shell"]["face"], {"kind": "waiting"})
+
     def test_in_the_sidebar_it_is_the_manager_s_row(self) -> None:
         shown = self.seen["sidebar-alive"]
         self.assertEqual(shown["face"]["kind"], "alive")

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import stat
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -46,7 +48,10 @@ def locate(home: Path, cwd: str, session: str) -> Path | None:
             folder = store / (day + timedelta(days=offset)).strftime("%Y/%m/%d")
             for path in folder.glob(f"rollout-*-{session}.jsonl"):
                 if path.resolve() == path and path.is_file():
-                    with path.open("rb") as src:
+                    # Opened without following a link, and only kept when it is still a plain file.
+                    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as src:
+                        if not stat.S_ISREG(os.fstat(src.fileno()).st_mode):
+                            continue
                         validate(json.loads(src.readline(HEADER_MAX)), cwd, session)
                     return path
     except (ValueError, TypeError, OSError, OverflowError, AttributeError):
@@ -161,6 +166,11 @@ def step(entry: Row) -> Step | None:
     return Step(name, " · ".join(summary), "denied" if denied else "error" if failed else "ok")
 
 
+def launch_prompt(body: str) -> bool:
+    """A manager's own launch prompt: its records and role, not something the owner said."""
+    return body.startswith("You are the installed ") and bool(MARKER.search(body))
+
+
 def messages(rows: Iterator[Row], cwd: str, session: str) -> Iterator[Row]:
     """Supply the shared read_agent renderer with messages and tool names."""
     validate(next(rows, {}), cwd, session)
@@ -168,6 +178,8 @@ def messages(rows: Iterator[Row], cwd: str, session: str) -> Iterator[Row]:
         entry = item(row)
         if body := text(entry):
             role = "user" if entry["type"] == "UserMessage" else "assistant"
+            if role == "user" and launch_prompt(body):
+                continue
             yield {"role": role, "content": MARKER.sub("", body)}
         elif tool := step(entry):
             yield {"role": "assistant", "content": [{"type": "tool_use", "name": tool.name}]}

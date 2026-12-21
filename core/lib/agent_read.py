@@ -84,13 +84,25 @@ def record_path(home: Path, app: str, cwd: str, session: str) -> Optional[Path]:
     return path if path is not None and path.resolve() == path and path.is_file() else None
 
 
-def records(path: Path) -> Iterator[dict]:
+def records(path: Path, *, codex_tail: bool = False) -> Iterator[dict]:
+    """Yield a session record's rows.
+
+    With codex_tail, a record over MAX_RECORD gives its header line, which binds it to its
+    session, then the rows of its last MAX_RECORD / 2 bytes.
+    """
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as src:
         st = os.fstat(src.fileno())
-        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_RECORD:
+        if not stat.S_ISREG(st.st_mode) or (st.st_size > MAX_RECORD and not codex_tail):
             raise ValueError("not a regular session record of readable size")
-        remaining = st.st_size
+        if st.st_size > MAX_RECORD:
+            header = json.loads(src.readline(codex_record.HEADER_MAX))
+            if not isinstance(header, dict):
+                raise ValueError("not a Codex session header")
+            yield header
+            src.seek(st.st_size - MAX_RECORD // 2)
+            src.readline(MAX_RECORD // 2)           # the rest of a row cut in half
+        remaining = st.st_size - src.tell()
         while remaining:
             line = src.readline(remaining)
             if not line:
@@ -276,7 +288,7 @@ def transcript(home: Path, app: str, cwd: str, session: str, turns: Optional[int
         path = record_path(home.resolve(), app, cwd, session)
         if path is None:
             return None
-        rows = records(path)
+        rows = records(path, codex_tail=app == "codex")
         if app == "codex":
             with_rows = codex_record.messages(rows, cwd, session)
         else:

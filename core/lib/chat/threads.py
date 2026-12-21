@@ -142,7 +142,7 @@ def card(item: dict[str, object]) -> dict[str, object]:
     out.update({k: item[k] if isinstance(item.get(k), list) else [] for k in ITEM_LISTS})
     out["relay"] = bool(item.get("relay"))
     # A permission prompt (relayed from Claude Code, or a pi request) or an item that runs a command
-    # when approved is answered only in the Attention panel, where the call is shown.
+    # when approved: the window reads it with `show` and draws the exact call before any answer.
     out["panel_only"] = bool(item.get("relay") or item.get("policy_request") or item.get("action"))
     return out
 

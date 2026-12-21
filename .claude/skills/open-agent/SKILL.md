@@ -31,7 +31,8 @@ same steps by hand, for a session without it. `open_agent` (initiative, tab = th
 Use the initiative default unless a harness was requested. Set `harness` to `"claude"`, `"pi"`
 or `"codex"` for one worker. Claude Code and pi use the initiative launcher. Native Codex uses
 the project folder, its environment and the signed-in CLI. Check the charter for anything that
-needs the project launcher. If the chosen harness fails, report why before switching.
+needs the project launcher. Keep the requested harness when you pass the work on. If it fails,
+report why and wait for direction before switching.
 For a fresh ordinary worker, `preview: true` shows how it will run without starting it.
 Use `model` for one explicit model choice. Omit both options on resume and for specialists.
 Use the returned id with `list_agents`, `send`, `read_agent` and `close_agent`. To resume a

@@ -6,13 +6,18 @@ import contextlib
 import io
 import json
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tools.quality import check
+# tools/ sits at the checkout's root. A home beside its code reaches these tests through its core/
+# link, so the root is found from the resolved file, not from where pytest was started.
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from tools.quality import check  # noqa: E402
 
 
 class QualityTests(unittest.TestCase):

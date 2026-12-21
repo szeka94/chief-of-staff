@@ -317,7 +317,7 @@ class EndToEnd(unittest.TestCase):
         found, _ = attention.find(attention.queue_dir(self.home), "manager.price-check")
         self.assertEqual((found.get("status"), found.get("answered_via")), ("answered", "panel"))
 
-    def test_a_relayed_permission_prompt_is_never_answered_from_the_chat(self) -> None:
+    def test_a_relayed_permission_prompt_is_answered_from_the_chat_as_from_the_panel(self) -> None:
         queue = attention.queue_dir(self.home)
         request = {
             "request_id": "abcde",
@@ -329,15 +329,20 @@ class EndToEnd(unittest.TestCase):
         read = self.cli("read", "manager", "--read-token-stdin", stdin=f"{self.read_token}\n")
         card = next(c for c in read["attention"] if c["id"] == prompt)
         self.assertEqual((card["relay"], card["panel_only"]), (True, True))
-        out = self.window("real-relay")  # no button is drawn; a click on its card all the same
-        self.assertFalse([i for i in out["ids"] if i.startswith(f"card-{prompt}-o-")])
-        self.assertIn(
-            "It is a permission prompt: answer it in the Attention panel, where the call is shown.", out["texts"]
-        )
-        self.assertEqual(out["calls"], [["attention.py", "show", prompt, "--json"]])  # checked, never answered
+        out = self.window("real-relay")  # the card shows the exact call, then Allow is clicked
+        self.assertTrue(any("git push origin --delete release && rm -rf build" in t for t in out["texts"]))
+        self.assertIn(["attention.py", "show", prompt, "--json"], out["setup"])
+        answered = [c for c in out["calls"] if c[1] == "answer"]
+        self.assertEqual(len(answered), 1)
+        self.assertEqual(answered[0][:4], ["attention.py", "answer", prompt, "--data"])
+        self.assertTrue(answered[0][-1].startswith("--panel-token="))
+        self.assertIn("You answered “Allow”.", out["texts"])
         found, _ = attention.find(queue, prompt)
-        self.assertEqual(found.get("status"), "open")
-        self.assertEqual(list((self.run_dir / "cos-hub").glob(f"{attention.VERDICTS}/*/abcde.json")), [])  # no verdict
+        self.assertEqual((found.get("status"), found.get("answered_via")), ("answered", "panel"))
+        # the verdict its hub hands Claude Code's prompt, as a click in the panel leaves it
+        verdicts = list((self.run_dir / "cos-hub").glob(f"{attention.VERDICTS}/*/abcde.json"))
+        self.assertEqual(len(verdicts), 1)
+        self.assertEqual(json.loads(verdicts[0].read_text())["behavior"], "allow")
 
     def agent_sessions(self) -> dict:
         world = json.loads(self.world_path.read_text())
