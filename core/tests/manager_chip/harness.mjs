@@ -125,6 +125,10 @@ const SCENARIOS = {
       terminals: [{ address: "t9", state: "live", labels: { "cos.role": "manager" } }] });
     return seen(chip);
   },
+  async "labelled-shell"() {      // its hub's label outlived it: the terminal is a plain shell now
+    const chip = await begin({ terminals: [{ address: "t9", state: "live", labels: { "cos.role": "manager" } }] });
+    return seen(chip);
+  },
   async "gone-briefly"() {
     const chip = await begin();
     await tick(chip, GRACE_MS - TICK_MS);
