@@ -1,0 +1,8 @@
+id = "board-workers"
+version = "0.1.0"
+kind = "ask"
+question = "Let the agents that initiative managers start also write to their initiative's board with no prompt?"
+why = "An initiative manager's own settings now let it create and update work items, comments, states, cycles, modules and labels on its initiative's board, with deletes and other boards still asking. Its workers start through the initiative's launcher in the initiative's folder, so they never load those settings, and their board writes still go to the permission prompt or auto mode's review. A hook in the user's Claude Code settings gives them the same rule, found from the folder each session runs in; sessions outside an initiative's folders get no decision from it."
+recommended = "Yes, once each initiative with a board has its [board] table in initiative.toml: from the manager's home run python3 core/bin/board-gate.py wire --user (it adds one PreToolUse hook to ~/.claude/settings.json, after a .bak-board copy)."
+record_to = "~/.claude/settings.json"
+done_when = "python3 core/bin/board-gate.py wire --home . --user --check >/dev/null"

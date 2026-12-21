@@ -55,7 +55,15 @@ class MigrationRecommendationsTests(unittest.TestCase):
         # then the ask steps of later releases, from core/migrations
         self.assertEqual(
             [ask["id"] for ask in actual[len(expected) :]],
-            ["chat-voice", "managed-reload", "manager-chip", "sidebar-initiatives", "space-views", "specialists-list"],
+            [
+                "board-workers",
+                "chat-voice",
+                "managed-reload",
+                "manager-chip",
+                "sidebar-initiatives",
+                "space-views",
+                "specialists-list",
+            ],
         )
 
     def test_only_asks_reach_recommend(self) -> None:
