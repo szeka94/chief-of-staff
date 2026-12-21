@@ -115,5 +115,11 @@ the model's reasoning), open the session's transcript at the `t` you found.
 - **A session can't file feedback (its hub tools fail):** `python3 <home>/core/bin/cos-mcp.py
   feedback "<text>"` from its shell writes the same record; the manager, or the agent's initiative
   manager, can file it for that agent with `--on-behalf-of <id>` (GUIDE section 19).
+- **Feedback didn't reach the manager (or the initiative manager):** the record is in
+  `<manager home>/.signals/feedback/reports/<id>.json`; `python3 core/bin/signals.py --try
+  feedback_new` in that home shows what the source would send now from its saved memory (nothing
+  for a record already passed on), and `.signals/state.json` under
+  `sources.feedback_new.memory.seen` lists the ids it passed on in the last hour. A record its own receiver filed raises no line there. A hub started before the source
+  shipped doesn't run it until `cos restart` (GUIDE section 19).
 - **The trace is empty:** `cos logs --path` (on?), `cos-trace.py wire --check` (wired?),
   `trace-errors.log`.

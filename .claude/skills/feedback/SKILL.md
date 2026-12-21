@@ -32,6 +32,11 @@ hub only queued it. Review moved to the next turn. I put the notes in the next l
 and `harness` “pi”. Keep the returned feedback ID. For another observation or new evidence,
 submit new text with the earlier ID in `related`.
 
+Each new record reaches the manager within minutes as an important `feedback_new` signal line
+with your words (and your initiative manager too, when you work in an initiative), so it is acted
+on the same hour. You don't need to `send` it as well. A manager or initiative manager that gets
+the line follows the signal playbook's `feedback_new` section.
+
 Doctor investigates asynchronously using available evidence tied to the submitting session and
 notes any gaps. It proposes a fix and verification. The portfolio manager decides whether to
 assign upstream work or route an installation change through its owner. Continue using the usual
