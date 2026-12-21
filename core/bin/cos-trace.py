@@ -5,16 +5,20 @@
                         a Claude Code hook (every event the settings wire): reads the hook's JSON
                         on stdin, appends one line to <trace>/agents-<day>.jsonl, prints nothing,
                         always exits 0. SessionStart also starts the follower and prunes old days.
-    cos-trace.py follow the Herdr follower: `hc events` and `herdr-app status` errors into
+    cos-trace.py follow [--home H]
+                        the Herdr follower: `hc events` and `herdr-app status` errors into
                         <trace>/herdr-<day>.jsonl until the switch goes off (one at a time)
-    cos-trace.py status whether the switch is on, where the files are, whether the follower runs
+    cos-trace.py status [--home H]
+                        whether the switch is on, where the files are, whether the follower runs
     cos-trace.py wire [--check] [--remove] [--user]
                         add the trace hooks to the manager's and every initiative manager's
                         .claude/settings.json (a .bak-debug copy first; permissions untouched);
                         --user: to ~/.claude/settings.json instead, for every other session (it
                         skips sessions their own settings already trace)
 
-The switch: `COS_TRACE=0|1`, else manager.toml `[debug] trace = true|false` (default off);
+The switch: `COS_TRACE=0|1`, else the manager home's manager.toml `[debug] trace = true|false`
+(default off): --home, else MANAGER_HOME, else the home whose core/bin the script was called
+through, else this checkout; an initiative manager's home stands for its parent;
 `keep_days` (14) and `max_mb` (100, per file and day) beside it. <trace> is $COS_TRACE_DIR, else
 $XDG_STATE_HOME/cos/trace (~/.local/state/cos/trace). docs/DEBUGGING.md has the rest.
 """
@@ -31,6 +35,7 @@ ROOT = Path(__file__).resolve().parents[1].parent
 sys.path.insert(0, str(ROOT / "core" / "lib"))
 
 import debug_trace as cos_trace
+import paths
 
 EVENTS = (
     "SessionStart",
@@ -97,7 +102,7 @@ def wire(home: Path, *, check: bool, remove: bool, user: bool) -> int:
         [
             (
                 Path.home() / ".claude" / "settings.json",
-                f'python3 "{ROOT}/core/bin/cos-trace.py" hook --role agent --if-untraced',
+                f'python3 "{ROOT}/core/bin/cos-trace.py" hook --role agent --if-untraced --home "{home}"',
             )
         ]
         if user
@@ -124,11 +129,25 @@ def wire(home: Path, *, check: bool, remove: bool, user: bool) -> int:
     return 1 if check and pending else 0
 
 
-def status() -> int:
+def called_home(explicit: Path | None) -> Path:
+    """The manager home the switch is read from.
+
+    --home, else MANAGER_HOME, else the home whose core/bin this script was called through (a home
+    beside its code links core/ to it), else this checkout. An initiative manager's home gives way
+    to its parent (debug_trace.switch_home). Never raises: the hook calls it.
+    """
+    try:
+        found = paths.home(explicit, sys.argv[0])
+    except paths.NoHomeError:
+        found = ROOT
+    return cos_trace.switch_home(found)
+
+
+def status(home: Path) -> int:
     """The switch, the files and the follower, in three lines."""
     folder = cos_trace.log_dir()
     pid = cos_trace.follower_pid()
-    print(f"trace: {'on' if cos_trace.enabled() else 'off'} (COS_TRACE, else {ROOT}/manager.toml [debug] trace)")
+    print(f"trace: {'on' if cos_trace.enabled(home) else 'off'} (COS_TRACE, else {home}/manager.toml [debug] trace)")
     print(f"files: {folder}/agents-<day>.jsonl, herdr-<day>.jsonl, herdr-app.log, trace-errors.log")
     print(f"follower: {'running, pid ' + str(pid) if pid else 'not running (the next traced SessionStart starts it)'}")
     return 0
@@ -142,22 +161,23 @@ def main(argv: list[str]) -> int:
     hook.add_argument("--role", default="")
     hook.add_argument("--home", type=Path)
     hook.add_argument("--if-untraced", action="store_true")
-    sub.add_parser("follow")
-    sub.add_parser("status")
+    sub.add_parser("follow").add_argument("--home", type=Path)
+    sub.add_parser("status").add_argument("--home", type=Path)
     w = sub.add_parser("wire")
-    w.add_argument("--home", type=Path, default=ROOT)
+    w.add_argument("--home", type=Path)
     w.add_argument("--check", action="store_true")
     w.add_argument("--remove", action="store_true")
     w.add_argument("--user", action="store_true")
     args = parser.parse_args(argv)
     if args.cmd == "hook":
-        cos_trace.run_hook(sys.stdin.read(), args.role, args.home, if_untraced=args.if_untraced)
+        switch = called_home(args.home)
+        cos_trace.run_hook(sys.stdin.read(), args.role, args.home, if_untraced=args.if_untraced, switch=switch)
         return 0
     if args.cmd == "follow":
-        return cos_trace.follow()
+        return cos_trace.follow(called_home(args.home))
     if args.cmd == "status":
-        return status()
-    return wire(args.home.resolve(), check=args.check, remove=args.remove, user=args.user)
+        return status(called_home(args.home))
+    return wire(called_home(args.home).resolve(), check=args.check, remove=args.remove, user=args.user)
 
 
 if __name__ == "__main__":

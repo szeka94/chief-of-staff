@@ -196,6 +196,47 @@ class HookTests(TraceCase):
         (self.home / "manager.toml").write_text("[hub]\ntrace = true\n")
         self.assertFalse(debug_trace.enabled(self.home))
 
+    def test_the_switch_is_the_homes_not_the_checkouts(self) -> None:
+        # A home beside its code (core/ a link to the checkout): the checkout's manager.toml is
+        # not the one the owner turned the trace on in.
+        del os.environ["COS_TRACE"]
+        os.environ.pop("MANAGER_HOME", None)
+        (self.home / "manager.toml").write_text("[debug]\ntrace = true\n")
+        with patch.object(debug_trace, "ROOT", self.tmp / "checkout"):
+            self.hook({"hook_event_name": "Stop", "session_id": "s1"})
+            self.assertEqual(self.lines(), [])
+            debug_trace.run_hook(json.dumps({"hook_event_name": "Stop", "session_id": "s1"}), "manager", None,
+                                 switch=self.home)
+            self.assertEqual(len(self.lines()), 1)
+            with patch.dict(os.environ, {"MANAGER_HOME": str(self.home)}):
+                self.hook({"hook_event_name": "Stop", "session_id": "s1"})
+            self.assertEqual(len(self.lines()), 2)
+
+    def test_an_initiative_manager_reads_its_parents_switch(self) -> None:
+        del os.environ["COS_TRACE"]
+        (self.home / "manager.toml").write_text("[debug]\ntrace = true\n")
+        shop = self.home / "initiatives" / "shop"
+        shop.mkdir(parents=True)
+        (shop / "manager.toml").write_text(f'[instance]\nkind = "initiative"\nparent = "{self.home}"\n')
+        self.assertEqual(debug_trace.switch_home(shop), self.home)
+        debug_trace.run_hook(json.dumps({"hook_event_name": "Stop", "session_id": "s1"}), "initiative-manager", shop)
+        self.assertEqual(len(self.lines()), 1)
+
+    def test_the_script_called_through_a_homes_core_link_reads_that_home(self) -> None:
+        home = self.tmp / "split"
+        home.mkdir()
+        (home / "core").symlink_to(CORE)
+        (home / "manager.toml").write_text("[debug]\ntrace = true\n")
+        env = {k: v for k, v in os.environ.items() if k not in ("COS_TRACE", "MANAGER_HOME")}
+        script = home / "core" / "bin" / "cos-trace.py"
+        said = subprocess.run([sys.executable, str(script), "status"], env=env, capture_output=True, text=True,
+                              check=True).stdout
+        self.assertTrue(said.startswith(f"trace: on (COS_TRACE, else {home}/manager.toml"), said)
+        (home / "manager.toml").write_text("[debug]\ntrace = false\n")
+        said = subprocess.run([sys.executable, str(script), "status"], env=env, capture_output=True, text=True,
+                              check=True).stdout
+        self.assertTrue(said.startswith("trace: off"), said)
+
     def test_a_broken_payload_is_noted_not_raised(self) -> None:
         debug_trace.run_hook("not json", "manager", None)
         self.assertIn("JSONDecodeError", (self.tmp / "trace" / "trace-errors.log").read_text())
