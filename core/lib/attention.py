@@ -1954,14 +1954,18 @@ def _wait(test, sleep, clock, what: str) -> None:
         sleep(0.2)
 
 
-def _park(herdr, terminal: str, sleep, clock) -> None:
+def park(herdr: Herdr, terminal: str, sleep: typing.Callable[[float], None],
+         clock: typing.Callable[[], float]) -> None:
     """Take the terminal's pane away, if it has one; wait until Herdr has let go of it."""
     if locate(herdr.snapshot().spaces, terminal):
         herdr.do("terminal.park", {"terminal": terminal})
         _wait(lambda: "herdr.tab" not in herdr.labels_of(terminal), sleep, clock, f"parking {terminal}")
 
 
-def _arrived(herdr, terminal: str, tab: str, sleep, clock) -> None:
+def arrived(herdr: Herdr, terminal: str, tab: str, sleep: typing.Callable[[float], None],
+            clock: typing.Callable[[], float]) -> None:
+    """Wait until Herdr shows the terminal in the tab with that id (after its labels named it)."""
+
     def there() -> bool:
         found = locate(herdr.snapshot().spaces, terminal)
         return bool(found) and found[1].get("id") == tab
@@ -1988,11 +1992,11 @@ def move_below(herdr, terminal: str, space: str, tab: str, pane: str = "", sleep
         herdr.label(terminal, {"attention.space": home_space.get("id", ""), "attention.tab": home_tab.get("id", ""),
                                "attention.index": str(index), "attention.name": "" if name == str(index) else name,
                                "attention.space_name": home_space.get("name") or ""})
-    _park(herdr, terminal, sleep, clock)
+    park(herdr, terminal, sleep, clock)
     if pane:
         herdr.do("pane.focus", {"pane": pane})
     herdr.do("terminal.keep", {"terminal": terminal, "place": "down"})
-    _arrived(herdr, terminal, tab, sleep, clock)
+    arrived(herdr, terminal, tab, sleep, clock)
     mine = pane_of(herdr, terminal)
     if mine:                       # its header says what closing it does: nothing can stop that
         try:
@@ -2023,9 +2027,9 @@ def send_back(herdr, terminal: str, sleep=time.sleep, clock=time.monotonic) -> s
     if terminal in snap.live:
         found = locate(snap.spaces, terminal)
         if found is None or found[1].get("id") != tab:
-            _park(herdr, terminal, sleep, clock)
+            park(herdr, terminal, sleep, clock)
             herdr.label(terminal, {"herdr.space": space, "herdr.tab": tab})
-            _arrived(herdr, terminal, tab, sleep, clock)
+            arrived(herdr, terminal, tab, sleep, clock)
         found = locate(herdr.snapshot().spaces, terminal)
         name = labels.get("attention.name", "")
         if found and name and found[1].get("name") != name:

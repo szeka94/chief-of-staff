@@ -13,3 +13,8 @@ def now() -> float:
 def sleep(seconds: float) -> None:
     """Wait that many seconds."""
     time.sleep(seconds)
+
+
+def monotonic() -> float:
+    """Seconds on a clock that never goes back: for timeouts."""
+    return time.monotonic()

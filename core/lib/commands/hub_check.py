@@ -1,4 +1,9 @@
-"""Find managers whose hub is gone or updated under it: tell initiative managers, raise the owner's items."""
+"""Find managers whose hub is gone or updated under it: tell initiative managers, raise the owner's items.
+
+It also keeps each initiative in one space: a second space under an initiative's name (a stack CLI's
+own) has its running tabs moved into the initiative's, and closes (space_merge.py). A fleet keeper
+runs this every minute or so.
+"""
 
 from __future__ import annotations
 
@@ -12,10 +17,12 @@ import clock
 import hub
 import hub_gone
 import instance
+import space_merge
 from herdr import Herdr, HerdrError
 
 NAME = "hub-check"
-HELP = "managers whose cos hub is gone or updated under it: tell initiative managers, raise the manager's item"
+HELP = ("managers whose cos hub is gone or updated under it: tell initiative managers, raise the manager's item; "
+        "merge a second space under an initiative's name into its own")
 
 
 def spool(home: Path) -> hub.Spool:
@@ -25,7 +32,9 @@ def spool(home: Path) -> hub.Spool:
 
 def arguments(parser: ArgumentParser) -> None:
     """Add the dry-run and output options."""
-    parser.add_argument("--dry-run", action="store_true", help="say what is gone; raise and close nothing")
+    parser.add_argument(
+        "--dry-run", action="store_true", help="say what is gone or doubled; raise, merge and close nothing",
+    )
     parser.add_argument("--json", action="store_true", help="print a JSON record")
 
 
@@ -37,6 +46,7 @@ def run(args: Namespace, _root: Path, home: Path, out: TextIO, *, err: TextIO) -
         return 2
     try:
         gone = hub_gone.find(home, herdr, clock.sleep)
+        merged, doubled = _spaces(herdr, home, dry_run=args.dry_run)
     except HerdrError as exc:
         err.write(f"cos hub-check: Herdr: {exc}; nothing checked\n")
         return 2
@@ -51,6 +61,9 @@ def run(args: Namespace, _root: Path, home: Path, out: TextIO, *, err: TextIO) -
             "told": [g.label for g in done.told],
             "raised": done.raised,
             "closed": done.closed,
+            "doubled": doubled,
+            "merged": [{"initiative": m.initiative, "into": m.into, "moved": m.moved, "closed": m.closed,
+                        "left": m.left} for m in merged],
         }
         out.write(json.dumps(record, ensure_ascii=False) + "\n")
     else:
@@ -58,5 +71,15 @@ def run(args: Namespace, _root: Path, home: Path, out: TextIO, *, err: TextIO) -
         lines += [f"told {g.label} ({g.terminal}) to restart itself" for g in done.told]
         lines += [f"raised {ident} in Attention" for ident in done.raised]
         lines += [f"closed {ident} in Attention" for ident in done.closed]
+        lines += [f"{ini}: {len(ids)} spaces answer to its space: {', '.join(ids)}" for ini, ids in doubled.items()]
+        lines += [line for m in merged for line in m.lines()]
         out.writelines(line + "\n" for line in lines)
     return 1 if gone else 0
+
+
+def _spaces(herdr: Herdr, home: Path, *, dry_run: bool) -> tuple[list[space_merge.Merged], dict[str, list[str]]]:
+    """Merge each initiative's second space (only say which are doubled, on a dry run)."""
+    spaces = hub.own_spaces(home)
+    if dry_run:
+        return [], space_merge.doubled(herdr, spaces)
+    return space_merge.merge_all(herdr, spaces), {}

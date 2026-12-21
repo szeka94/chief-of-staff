@@ -22,6 +22,7 @@ import callbacks
 import code_stamp
 import hub
 import instance
+import one_manager
 import paths
 import place
 from herdr import Herdr, HerdrError
@@ -107,6 +108,7 @@ class HubBase:
         self.bridge_session = self.claude_session is None and env.get("COS_HARNESS") == "pi"
         self.finished_reviews: set = set()       # immutable request ids that no longer need a timer
         self.registered_session: Optional[str] = None
+        self.refused = ""            # another live initiative manager of the same initiative: this one closed itself
         self.session_lock = threading.Lock()  # a last refresh must not race unregistering
         self.dispatch = hub.Dispatcher(self.herdr, self.manager_home, self.spool, me,
                                        push=(lambda c, m: self.notify(c, m)) if channel else None, now=now)
@@ -166,8 +168,38 @@ class HubBase:
 
     def register(self) -> None:
         with self._registry_lock():
-            if not self._other_tools_owner():
+            if self._other_tools_owner():
+                return
+            if self.role != INITIATIVE_MANAGER:
                 self._register()
+                return
+            with self._manager_lock():         # two managers starting at once: one of them registers
+                twin = one_manager.live_twin(self.herdr, self.inst.initiative, self.me, self.pid)
+                if not twin:
+                    self._register()
+                    return
+            self.refused = twin
+        self._refuse_twin(twin)
+
+    @contextmanager
+    def _manager_lock(self) -> Iterator[None]:
+        """Serialize initiative manager registrations of one initiative across processes."""
+        folder = self.spool.root / "registry"
+        try:
+            folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with (folder / f"manager-{self.inst.initiative}").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                yield
+        except OSError as exc:
+            raise HerdrError(f"hub registration: {exc}") from exc
+
+    def _refuse_twin(self, twin: str) -> None:
+        """A second initiative manager: close this session, or ask the owner to (one_manager.py)."""
+        name = self.inst.initiative
+        sys.stderr.write(f"cos-mcp: {name}'s initiative manager already runs in {twin}; closing {self.me}\n")
+        why = one_manager.close(self.herdr, self.me)
+        if why and self.manager_home is not None:
+            one_manager.raise_unclosed(self.manager_home, name, self.me, twin, why)
 
     def _register(self) -> None:
         session = self.claude_session
