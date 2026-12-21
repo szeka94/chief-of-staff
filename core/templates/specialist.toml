@@ -12,7 +12,8 @@ policy = "policy.json"         # class permission policy (session mode only)
 harness = ""                   # "" = home default | "claude" | "pi"
 model = ""                     # optional pi model override (provider/model[:thinking])
 # output_schema = "report.schema.json"  # optional tool-free background result for an owner job
-folder = ""                    # "" = home folder; relative path = third-party repo it never modifies
+folder = ""                    # "" = home folder; else the tool it uses (absolute, or from the home
+                               # folder), a repo it never modifies: its jobs and Set up start there
 path = ["bin"]                 # class folders added to the instance's PATH
 owner_fields = []              # extra owner.toml fields it may see (e.g. ["company"])
 outward = ["mcp__*__send_*"]  # outward patterns; each must be ask or deny in policy.json

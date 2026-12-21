@@ -1210,15 +1210,17 @@ covered by your class approval). Where the class lacks something (Needs setup, o
 its row in the list says **Set up**; on a ready class, ↻ sets it up again to refresh what it
 knows. Set up opens a tab `<class>-setup` in that initiative's space (`open_agent(initiative,
 specialist=<class>, setup=true)`, or `specialist.py open <i|owner> <class> --setup`; the initiative
-manager can start it too). The setup learns the home from its folder, asks you the rest, writes
-the class's interface (plain markdown, and any toml the class needs), and runs the check. Its
-policy is fixed: it reads the home; it writes only `specialists/<class>/interface/` (a hook,
+manager can start it too). It is the real specialist, started as its jobs are (below): in the
+class's `folder` when it has one, with the class's mission, all of its skills and the home's env.
+Its first message says `Set up: write <home>'s <class> interface`. It learns the home from the
+home's folder (named in that message), asks you the rest, writes the class's interface (plain
+markdown, and any toml the class needs), and runs the check. Its policy is fixed: it reads the home; it writes only `specialists/<class>/interface/` (a hook,
 `core/bin/setup-gate.py`, denies an edit or a write anywhere else, links followed); it has no MCP
 server but cos, and no web or network command (`curl`, `wget`, `ssh`, `scp`, `nc` and the like,
-`gh`, `git push` are denied); it may run the check; it starts in default mode, so anything else it
-wants to run asks you in its tab, never the auto mode classifier. It starts
-plain `claude` with the home's env, not the home's launcher, whose own settings could widen that
-policy. An interface of files alone is ready once the check passes; one that binds an MCP slot
+`gh`, `git push` are denied); it may run the check and message its initiative manager (cos
+`send`); it starts in default mode, so anything else it wants to run asks you in its tab, never the
+auto mode classifier. It starts plain `claude` with the home's env, not the home's launcher, whose
+own settings could widen that policy. An interface of files alone is ready once the check passes; one that binds an MCP slot
 waits for your click in Attention, as above. While it runs, the row says Setting up…, with Show.
 
 **Opening a job.** `open_agent(initiative, specialist=<class>)` opens a job in the initiative's
@@ -1227,8 +1229,27 @@ whose brief is the `task` given (or, with none, a request to ask the owner what 
 and the specialist asks for the inputs the class declares. `python3 core/bin/specialist.py open
 <i|owner> <class>` does the same as the manager, for the window. A job runs with the home's
 launcher (`initiative.toml` `launcher`, or `manager.toml` `[specialists] launcher` for the owner)
-and its env. A class with a `folder` of its own runs there with plain `claude` and the home's env,
-since the home's launcher sets up the home's own project.
+and its env. A class with a `folder` of its own (the tool it uses: a path, absolute or from the
+home's folder) runs there with plain `claude` and the home's env, since the home's launcher sets up
+the home's own project. Starting there is what makes it the real specialist: the tool's own
+`CLAUDE.md` (and the guide it points to), `.claude/skills/`, `.claude/agents/` and commands load as
+they would for anyone working in that folder, beside the class's mission and skills and the home's
+interface (named in the mission). The tool's own `.mcp.json` does not load: a specialist runs with
+`--strict-mcp-config`, and a server it needs is a class `[mcp.*]` slot the home binds, so your
+approval covers it. On pi, cos names the folder with `--add-dir` so its skills load there too.
+
+A job's tab is `<class>-<job>`, the job without the class name a made job repeats
+(`card-2030-03-12`, `card-2030-03-12-launch`), next to a Set up's `<class>-setup`; `tab` overrides
+it. Its first message says which job and what for: `Job <id> (<class>): <purpose>. Read <brief> and
+follow it.`
+
+**When the work needs something running.** A specialist never starts, installs or fakes the
+home's app or environment itself. Every specialist session's mission ends with the framework's
+rule: when a step needs the home's app up (its web app to record, a dev server, a database), it
+asks its initiative manager with cos `send` (the manager, for an owner specialist), saying what must
+run and for how long, waits for the reply in its conversation, and says when it is done. `send` is
+allowed without a prompt in jobs and in Set up; the hub lets a specialist reach only its own
+initiative manager and the manager that opened it.
 
 **A loop's ticket workers.** `core/examples/specialists/ticket-worker/` is a `mode = "skills"`
 class for an initiative whose own ticket loop already launches workers. The loop keeps admission,

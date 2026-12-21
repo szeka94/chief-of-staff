@@ -19,6 +19,7 @@ from test_cos_mcp import ROOT, Base, cos_mcp, hub
 from test_pi_harness import mark_pi
 
 JOB = "2030-03-12-card"
+TAB = "card-2030-03-12"  # a job's tab: the class, then the job without the class it repeats
 
 
 class SpecialistLaunch(Base):
@@ -103,11 +104,18 @@ class SpecialistLaunch(Base):
         address = output.split("its id: ")[1]
         self.assertEqual(self.herdr.calls[-1][0], "tab.new")
         launch = self.herdr.calls[-1][1]
-        self.assertIn(str(self.folder_job / "brief.md"), launch["task"])
+        self.assertEqual(launch["name"], TAB)
+        brief = self.folder_job / "brief.md"
+        self.assertEqual(launch["task"], f"Job {JOB} (card): Make a card. Read {brief} and follow it.")
         argv = launch["argv"]
         self.assertIn("--strict-mcp-config", argv)
-        assembled = self.spool.root / "assembly" / f"shop--{JOB}"
+        assembled = self.spool.root / "assembly" / f"shop--{TAB}"
         self.assertTrue((assembled / ".claude" / "skills" / "write-card").is_dir())
+        mission = (assembled / ".claude" / "agents" / "card.md").read_text(encoding="utf-8")
+        self.assertIn("## When the work needs something running", mission)
+        self.assertIn("shop's initiative manager with the cos `send` tool (to: \"shop\")", mission)
+        settings = json.loads((assembled / "settings.json").read_text(encoding="utf-8"))
+        self.assertIn("mcp__cos__send", settings["permissions"]["allow"])
         config = json.loads(next(a.split("=", 1)[1] for a in argv if a.startswith("--mcp-config=")))
         with mock.patch.dict(os.environ, config["mcpServers"]["cos"]["env"]):
             worker = cos_mcp.Hub.session(
@@ -140,8 +148,10 @@ class SpecialistLaunch(Base):
         self.assertEqual(command, "tab.new")
         self.assertEqual(spec["space"], f"sp-{hub.MANAGER_SPACE}")
         self.assertEqual(Path(spec["folder"]), self.home)
-        self.assertEqual(spec["name"], JOB)
-        assembled = self.spool.root / "assembly" / f"owner--{JOB}"
+        self.assertEqual(spec["name"], TAB)
+        assembled = self.spool.root / "assembly" / f"owner--{TAB}"
+        mission = (assembled / ".claude" / "agents" / "card.md").read_text(encoding="utf-8")
+        self.assertIn('ask the manager with the cos `send` tool (to: "manager")', mission)
         self.assertEqual(
             json.loads((assembled / "mcp.json").read_text(encoding="utf-8")),
             {"mcpServers": {"notes-owner": {"command": "notes"}}},
@@ -162,7 +172,7 @@ class SpecialistLaunch(Base):
         notes.write_text(notes.read_text(encoding="utf-8").replace('"sh -l"', '"claude"'), encoding="utf-8")
         mark_pi(self.herdr)
         self.im.open_agent("shop", specialist="card", job=JOB)
-        program = self.herdr.tab_argv("shop", JOB)
+        program = self.herdr.tab_argv("shop", TAB)
         result = subprocess.run(
             program,
             cwd=self.folder,
@@ -181,7 +191,7 @@ class SpecialistLaunch(Base):
         args = json.loads(result.stdout)["ran"]
         self.assertIn("--no-skills", args)
         self.assertEqual(args.count("--skill"), 1)
-        self.assertIn(str(self.spool.root / "assembly" / f"shop--{JOB}" / ".claude" / "skills"), args)
+        self.assertIn(str(self.spool.root / "assembly" / f"shop--{TAB}" / ".claude" / "skills"), args)
         resume = {"role": "specialist", "initiative": "shop", "session": "card", "folder": str(self.folder)}
         with self.assertRaisesRegex(ValueError, "needs its job launch"):
             cos_mcp.attention.resume_argv(self.home, resume)
@@ -195,7 +205,7 @@ class SpecialistLaunch(Base):
         target = store.interface_config(self.home, store.HomeRef.for_initiative("shop"), "card")
         target.write_text('[mcp]\nnotes = "notes-shop"\n', encoding="utf-8")
         self.im.open_agent("shop", specialist="card", job=JOB)
-        assembled = self.spool.root / "assembly" / f"shop--{JOB}"
+        assembled = self.spool.root / "assembly" / f"shop--{TAB}"
         self.assertEqual(
             json.loads((assembled / "mcp.json").read_text(encoding="utf-8")),
             {
@@ -219,12 +229,18 @@ class SpecialistLaunch(Base):
         self.assertIn("- message (file, required)", brief)
         self.assertFalse((job_folder / "inputs.toml").exists())
         command, launch = self.herdr.calls[-1]
-        self.assertEqual((command, launch["name"]), ("tab.new", made))
-        self.assertIn(str(job_folder / "brief.md"), launch["task"])
+        self.assertEqual((command, launch["name"]), ("tab.new", f"card-{day.isoformat()}"))
+        self.assertEqual(
+            launch["task"],
+            f"Job {made} (card): A card for the shop's opening. Read {job_folder / 'brief.md'} and follow it.",
+        )
         self.assertEqual(json.loads((job_folder / "job.json").read_text())["opened_by"], "t2")
         self.manager.open_agent("shop", specialist="card")
         brief = (job_folder.with_name(f"{made}-2") / "brief.md").read_text(encoding="utf-8")
         self.assertIn("The owner opened this job from the Specialists list", brief)
+        launch = self.herdr.calls[-1][1]
+        self.assertEqual(launch["name"], f"card-{day.isoformat()}-2")
+        self.assertTrue(launch["task"].startswith(f"Job {made}-2 (card): not given yet; ask the owner what it is for."))
         with self.assertRaisesRegex(cos_mcp.Refused, "give specialist"):
             self.im.open_agent("shop", specialist="card", resume="")
 
@@ -260,8 +276,10 @@ class SpecialistLaunch(Base):
         self.assertIn("Setting up card for shop in tab card-setup", output)
         command, launch = self.herdr.calls[-1]
         self.assertEqual((command, launch["name"]), ("tab.new", "card-setup"))
+        self.assertEqual(Path(launch["folder"]), self.folder.resolve(), "a class without a folder: the home's")
         interface = store.interface_dir(self.home, store.HomeRef("shop"), "card")
         self.assertTrue(interface.is_dir())
+        self.assertTrue(launch["task"].startswith("Set up: write shop's card interface, nothing else."))
         self.assertIn(str(interface), launch["task"])
         self.assertIn("set-up-card", launch["task"])
         argv = launch["argv"]
@@ -273,9 +291,9 @@ class SpecialistLaunch(Base):
             (assembled / ".claude" / "skills" / "set-up-card").resolve(),
             (self.cls / "skills" / "set-up-card").resolve(),
         )
-        self.assertEqual(sorted(p.name for p in (assembled / ".claude" / "skills").iterdir()), ["set-up-card"])
         settings = json.loads((assembled / "settings.json").read_text(encoding="utf-8"))
         allow = settings["permissions"]["allow"]
+        self.assertIn("mcp__cos__send", allow, "it asks its initiative manager without a prompt")
         self.assertIn(f"Edit(/{interface}/**)", allow)
         self.assertIn(f"Write(/{interface}/**)", allow)
         self.assertTrue(any(rule.startswith("Bash(python3 ") and rule.endswith(" check card shop)") for rule in allow))
@@ -293,6 +311,71 @@ class SpecialistLaunch(Base):
         script, where = shlex.split(gate["command"])[1:]
         self.assertTrue(script.endswith("core/bin/setup-gate.py") and Path(script).is_file())
         self.assertEqual(where, str(interface))
+
+    def test_setup_is_the_real_specialist_with_its_class_s_mission_and_skills(self):
+        self.prepare()
+        self.im.open_agent("shop", specialist="card", setup=True)
+        argv = self.herdr.calls[-1][1]["argv"]
+        interface = store.interface_dir(self.home, store.HomeRef("shop"), "card")
+        assembled = self.spool.root / "assembly" / "shop--card-setup"
+        skills = sorted(p.name for p in (assembled / ".claude" / "skills").iterdir())
+        self.assertEqual(skills, ["set-up-card", "write-card"], "every skill of its class")
+        settings = json.loads((assembled / "settings.json").read_text(encoding="utf-8"))
+        self.assertEqual(settings["agent"], "card", "with its class's mission")
+        mission = (assembled / ".claude" / "agents" / "card.md").read_text(encoding="utf-8")
+        self.assertIn(f"Interface: `{interface}`", mission)
+        self.assertIn("## When the work needs something running", mission)
+        self.assertIn(f"--settings={assembled / 'settings.json'}", argv)
+        self.assertIn(f"--add-dir={interface}", argv)
+
+    def test_setup_of_a_class_with_a_folder_starts_there_like_its_jobs(self):
+        tool = self.folder / "tool"
+        (tool / ".claude" / "skills" / "cut").mkdir(parents=True)
+        notes = self.shop / "initiative.toml"
+        notes.write_text(notes.read_text(encoding="utf-8") + '\n[env]\nSHOP_MODE = "local"\n', encoding="utf-8")
+        self.prepare(folder="tool")
+        self.im.open_agent("shop", specialist="card", setup=True)
+        setup = self.herdr.calls[-1][1]
+        self.assertEqual(Path(setup["folder"]), tool.resolve(), "its tool's own CLAUDE.md and skills load there")
+        self.assertIn(f"(its folder: {self.folder})", setup["task"], "it still learns the home from the home's folder")
+        argv = setup["argv"]
+        self.assertIn("SHOP_MODE=local", argv)
+        path = next(a for a in argv if a.startswith("PATH="))
+        self.assertIn(str(self.cls / "bin"), path, "with its class's tools, as a job has")
+        self.inputs()
+        self.im.open_agent("shop", specialist="card", job=JOB)
+        self.assertEqual(Path(self.herdr.calls[-1][1]["folder"]), tool.resolve())
+
+    def test_pi_job_of_a_class_with_a_folder_loads_the_tool_s_skills(self):
+        tool = self.folder / "tool"
+        (tool / ".claude" / "skills" / "cut").mkdir(parents=True)
+        self.prepare(folder="tool")
+        self.inputs()
+        adapter = self.home / "adapter.ts"
+        adapter.touch()
+        (self.home / "manager.toml").write_text(
+            f'[harness]\nagent = "pi"\n[pi]\nmodel_agent = "acme/light"\nadapter = "{adapter}"\n', encoding="utf-8"
+        )
+        mark_pi(self.herdr)
+        self.im.open_agent("shop", specialist="card", job=JOB)
+        result = subprocess.run(
+            self.herdr.tab_argv("shop", TAB),
+            cwd=tool,
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=10,
+            env={
+                "HOME": str(self.home),
+                "COS_HUB_DIR": str(self.spool.root),
+                "COS_HARNESS_PROBE": "1",
+                "HC_TERMINAL_ID": "t7",
+                "PATH": os.pathsep.join([str(Path(sys.executable).parent), os.defpath]),
+            },
+        )
+        args = json.loads(result.stdout)["ran"]
+        self.assertIn("--no-skills", args)
+        self.assertIn(str(tool.resolve() / ".claude" / "skills"), args)
 
     def test_setup_refusals(self):
         self.prepare(setup=False)

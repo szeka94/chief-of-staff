@@ -95,7 +95,7 @@ class Agents(HubBase):
         if fields.pop("setup", False):
             if resume is not None or task is not None or tab or fields.get("job"):
                 raise Refused("a specialist's setup takes only specialist and initiative")
-            return specialist_setup.open_setup(session, initiative, name)
+            return specialist_setup.open_setup(session, initiative, name, env=os.environ)
         request = specialist_launch.Request(initiative, tab or "", name, str(fields.get("job") or ""), task, resume)
         return specialist_launch.open_job(session, request, user_home=paths.user_home(os.environ), env=os.environ)
 
