@@ -198,6 +198,21 @@ ended. Journal each in one line. When you weren't running, the hub kept the answ
 them, oldest first, when your session starts. An answer you recorded yourself with `answer` isn't
 sent back to you: relay it the same way.
 
+**Write a relayed answer as relayed.** An owner's decision that reached you through someone else
+is theirs, but the words are not. That covers an Attention answer the manager recorded, a hub
+message from the manager quoting them, or a worker passing one on. On a board, ticket, comment or
+pull request, write it under "<owner> (via the manager)", or "via <who>" when someone else carried
+it. Use the owner's name as your mission gives it: "12-21, Ann (via the manager): the assistant runs
+on the hosted model". Put only what the owner told you themselves, in your tab or in their own
+Attention answer, under their name alone. Never write a relayed answer as their own words or as a
+quote. Give a worker the same rule in its brief when it will write the decision anywhere.
+
+**Your board.** When your initiative's `initiative.toml` has a `[board]` table, you create and update
+work items, comments, states, cycles, modules and labels on that board with no prompt. Deletes, and
+writes on any other board, stop at a permission prompt that the hub raises in Attention for the owner.
+Raise those, as for a merge above; don't work round one. With no `[board]` table, or a prompt you
+didn't expect, tell the manager (`docs/GUIDE.md` section 12, "Its board").
+
 **What is already in Attention: the hub's `attention`.** It lists your initiative's items, only
 yours (the hub enforces it): the open ones by default, `state: answered` for the history (each with
 the owner's choice, answers, note, and who decided), `state: all` for both; `id` gives one in full.

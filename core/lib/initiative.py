@@ -17,6 +17,7 @@ charter. docs/design/cos-cli.md has the schema; in short:
                                        # and every fleet start leave it alone)
     [profiles]                         # name = [parts]; `default` is used when no word is given
     [mcp.<name>]                       # a server an agent part names in `mcp`, as in .mcp.json
+    [board]                            # its board's connector tools and project (core/lib/board.py)
 
 `load()` reads it and never raises on a mistake in it: every problem lands in
 `Initiative.problems`, which `cos check` prints and `cos run`/`cos stop` refuse on.
@@ -37,6 +38,7 @@ from importlib import import_module
 from pathlib import Path
 from typing import Dict, List, Optional
 
+import board as board_lib
 import harness
 import instance
 import toml_lite
@@ -50,7 +52,7 @@ DEFAULT = "default"            # the profile `run` and `stop` use with no words
 WAIT = 60                      # default seconds `up` may take after `run`
 NAME = re.compile(r"[A-Za-z0-9_-]+")
 TOP_KEYS = ("folder", "repos", "space", "space_by", "launcher", "env", "parts", "profiles", "mcp",
-            "harness", "model", "view", "loops")
+            "harness", "model", "view", "board", "loops")
 COMMAND_KEYS = ("run", "up", "stop", "wait", "tab", "folder", "env", "needs", "health", "logs")
 AGENT_KEYS = ("launcher", "prompt", "task", "mcp", "tab", "folder", "env", "needs", "resume", "off", "harness",
               "model")
@@ -107,6 +109,7 @@ class Initiative:
         self.mcp: Dict[str, dict] = {}
         self.loops: dict[str, Loop] = {}
         self.view_table: dict[str, object] = {}   # its [view] section as written (core/lib/views/ reads it)
+        self.board: board_lib.Board | None = None   # its [board], when it declares one
         self.problems: List[str] = []
 
     def problem(self, text: str) -> None:
@@ -339,7 +342,14 @@ def load(home: Path, name: str, *, add_parts: Callable[[Initiative], None] | Non
     _check_parts(ini)
     if "view" in raw:
         ini.view_table = {"view": raw["view"]}
+    _read_board(raw, ini)
     return ini
+
+
+def _read_board(raw: dict[str, object], ini: Initiative) -> None:
+    if "board" in raw:
+        ini.board, problems = board_lib.parse(raw["board"])
+        ini.problems.extend(problems)
 
 
 def _read_layout(raw: dict[str, object], ini: Initiative, add_parts: Callable[[Initiative], None] | None) -> None:
