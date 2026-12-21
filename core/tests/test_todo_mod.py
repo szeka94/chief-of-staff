@@ -1,0 +1,87 @@
+"""The TODO pane (core/herdr/todo: list.js reads TODO.md, main.js draws Now and ticks a line) under
+Node, with stand-ins for Herdr's modules (todo_mod/harness.mjs). Skipped without node.
+Run: python3 -m pytest -q core/tests/test_todo_mod.py"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+
+HARNESS = Path(__file__).resolve().parent / "todo_mod" / "harness.mjs"
+NODE = shutil.which("node")
+
+
+@unittest.skipUnless(NODE, "node isn't on PATH: the TODO pane's tests run its JavaScript under Node")
+class Todo(unittest.TestCase):
+    seen: dict
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        r = subprocess.run([NODE, str(HARNESS)], capture_output=True, text=True, timeout=120, check=False)
+        if r.returncode != 0:
+            raise AssertionError(r.stderr)
+        cls.seen = json.loads(r.stdout)
+
+    def test_no_task_failed(self) -> None:
+        self.assertEqual(self.seen["errors"], [])
+
+    def test_now_is_the_items_under_its_heading_in_order_and_a_number_is_not_a_tag(self) -> None:
+        parse = self.seen["parse"]
+        self.assertEqual(parse["lines"], [8, 9, 10, 11, 12])
+        self.assertEqual(parse["done"], [True, False, False, False, False])
+        self.assertEqual(parse["tags"], [["shop"], ["shop"], ["blog"], ["shop"], []])
+        self.assertEqual(parse["untagged"], "Worker on #309 for blog")
+        self.assertEqual(parse["next"], 9)
+
+    def test_an_initiative_sees_its_own_tagged_lines(self) -> None:
+        self.assertEqual(self.seen["parse"]["shop"], [8, 9, 11])
+        self.assertEqual(self.seen["parse"]["blog"], [10])  # the tag is matched whatever its case
+        self.assertEqual(self.seen["shop"], {"rows": [8, 9, 11], "next": 9})
+
+    def test_no_now_heading_or_no_item_under_it_is_nothing(self) -> None:
+        self.assertEqual(self.seen["parse"]["none"], [])
+        self.assertEqual(self.seen["parse"]["empty"], [])
+        self.assertEqual(self.seen["noNow"], ["todo"])  # no heading, no placeholder
+        self.assertEqual(self.seen["notMine"], ["todo"])
+
+    def test_a_tick_changes_that_one_box_and_keeps_every_other_byte(self) -> None:
+        self.assertTrue(self.seen["tick"]["crlf"])
+        self.assertTrue(self.seen["manager"]["onlyThatLine"])
+        self.assertEqual(self.seen["manager"]["writes"], 1)
+
+    def test_a_tick_is_refused_when_the_line_moved_changed_or_is_done(self) -> None:
+        tick = self.seen["tick"]
+        self.assertIn("moved or changed", tick["moved"])
+        self.assertIn("moved or changed", tick["changed"])
+        self.assertIn("not an open item", tick["ticked"])
+
+    def test_the_manager_sees_every_line_and_next_moves_on_after_a_tick(self) -> None:
+        manager = self.seen["manager"]
+        self.assertEqual(manager["rows"], [8, 9, 10, 11, 12])
+        self.assertEqual(manager["next"], 9)
+        self.assertEqual(manager["nextAfter"], 10)
+        self.assertFalse(manager["doneClickable"])
+
+    def test_a_click_on_a_line_that_moved_writes_nothing_and_shows_the_file_again(self) -> None:
+        moved = self.seen["moved"]
+        self.assertEqual(moved["writes"], 0)
+        self.assertTrue(moved["same"])
+        self.assertIn("Not ticked", moved["note"])
+        self.assertEqual(moved["rows"][0], 5)  # the new first step is shown, and is Next
+        self.assertEqual(moved["next"], 5)
+
+    def test_a_change_between_the_read_and_the_write_is_kept_and_the_tick_refused(self) -> None:
+        race = self.seen["race"]
+        self.assertEqual((race["writes"], race["refused"]), (0, 1))
+        self.assertTrue(race["kept"])
+        self.assertIn("changed while it was being written", race["note"])
+
+    def test_no_todo_file_says_so(self) -> None:
+        self.assertEqual(self.seen["missing"], "No TODO.md in /srv/m.")
+
+
+if __name__ == "__main__":
+    unittest.main()

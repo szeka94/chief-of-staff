@@ -10,9 +10,10 @@ too, so it is written only when there is none and the Attention panel runs from 
 naming another home is left alone, and so is the link. Nothing runs this by itself: the owner asks
 for it (`chat.py install-mod`).
 
-The mods the chat works with are linked the same way, by the same rules: the file viewer (`doc`)
-and the space view's header (`space-view`, core/lib/views/). A mod's own keys.json is merged into
-Herdr's: its sections and keys are added, and a key the owner already uses is never replaced.
+The mods the chat works with are linked the same way, by the same rules: the file viewer (`doc`),
+the space view's header (`space-view`, core/lib/views/) and the TODO pane (`todo`). A mod's own
+keys.json is merged into Herdr's: its sections and keys are added, and a key the owner already uses
+is never replaced.
 """
 
 from __future__ import annotations
@@ -28,7 +29,11 @@ from herdr_keys import merge_keys
 
 MOD_FOLDER = Path("core/herdr/chat")
 MOD_NAME = "chat"
-SIBLINGS = {"doc": Path("core/herdr/doc"), "space-view": Path("core/herdr/space-view")}   # linked with it
+SIBLINGS = {
+    "doc": Path("core/herdr/doc"),
+    "space-view": Path("core/herdr/space-view"),
+    "todo": Path("core/herdr/todo"),
+}  # linked with it
 
 
 def link_path(herdr: Path) -> Path:

@@ -63,6 +63,7 @@ class MigrationRecommendationsTests(unittest.TestCase):
                 "sidebar-initiatives",
                 "space-views",
                 "specialists-list",
+                "todo-pane",
             ],
         )
 
