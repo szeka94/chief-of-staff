@@ -61,6 +61,7 @@ class Interface:
     optional: tuple[str, ...]
     check: str
     check_timeout: int
+    setup: str = ""  # the class's skill that builds a home's interface ("" = none)
 
 
 @dataclass(frozen=True)
@@ -270,7 +271,9 @@ def _interface(fields: _Fields) -> Interface:
     required, optional = fields.paths("required"), fields.paths("optional")
     if set(required).intersection(optional):
         raise ValueError("interface: a path cannot be both required and optional")
-    return Interface(required, optional, fields.text("check"), fields.integer("check_timeout", 60))
+    setup = fields.text("setup", "")
+    check, timeout = fields.text("check"), fields.integer("check_timeout", 60)
+    return Interface(required, optional, check, timeout, _name(setup, "interface.setup") if setup else "")
 
 
 def _inputs(fields: _Fields) -> tuple[tuple[str, JobInput], ...]:
@@ -398,11 +401,11 @@ def _load(folder: Path) -> SpecialistClass:
     if mode == "skills" and (extra := data.keys() & _SESSION):
         raise ValueError(f"{min(extra)}: not allowed in skills mode")
     summary, skills = fields.text("summary"), fields.names("skills")
-    interface = _interface(fields.table("interface", "required", "optional", "check", "check_timeout"))
+    interface = _interface(fields.table("interface", "required", "optional", "check", "check_timeout", "setup"))
     check = _check_file(interface.check)
     files[check] = _entry(folder, check).read_bytes()
     session: _Session = _session(fields, folder, files) if mode == "session" else {}
-    for skill in skills:
+    for skill in (*skills, *filter(None, [interface.setup])):
         _entry(folder, f"skills/{skill}/SKILL.md")
     _skill_tree(folder, files)
     return SpecialistClass(name, schema, summary, mode, skills, interface, _digest(files), **session)

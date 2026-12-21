@@ -18,12 +18,22 @@ _VERSION = 1
 _Record = dict[str, object]
 
 
+READY, CLASS, SETUP, CHECK, APPROVAL, SUSPENDED = "ready", "class", "setup", "check", "approval", "suspended"
+_ENABLED = ("onboarded", "suspended")
+
+
 class Availability(NamedTuple):
-    """One answer for callers, with the onboarding task when there is one."""
+    """One answer for callers, with the onboarding task when there is one.
+
+    `state` says what stands in the way, for the window's list: ready; class (the class itself is
+    not approved, or changed); setup (the home's interface lacks something); check (it needs a
+    passing check); approval (an MCP binding waits for the owner); suspended.
+    """
 
     ok: bool
     reason: str
     task: str
+    state: str = READY
 
 
 @dataclass(frozen=True)
@@ -131,10 +141,31 @@ def _matches(check: _Record, specialist: SpecialistClass, snapshot: interface.Sn
     return check.get("class_sha") == specialist.class_sha and check.get("interface_sha") == sha
 
 
-def _save_check(path: Path, record: _Record, checked: _Record) -> None:
+def _bindings(snapshot: interface.Snapshot) -> dict[str, str]:
+    return dict(snapshot.bindings)
+
+
+def _covered(record: _Record, snapshot: interface.Snapshot) -> bool:
+    """Whether the owner has seen what this home connects: nothing to see, or these bindings.
+
+    Approving the class covers every home. Only a binding of an MCP slot to one of a home's own
+    servers needs the owner's click for that home. An approval recorded before bindings were
+    tracked covered the whole interface, so it still does.
+    """
+    if not snapshot.bindings:
+        return True
+    if not _approved(record):
+        return False
+    approved = _object(record.get("approved"))
+    return "bindings" not in approved or _object(approved["bindings"]) == _bindings(snapshot)
+
+
+def _save_check(path: Path, record: _Record, checked: _Record, *, cleared: bool) -> None:
+    """Keep the check; a home is enabled by its first pass that needs no one's click."""
     record["check"] = checked
-    if _approved(record):
-        record["state"] = "onboarded" if checked.get("ok") is True else "suspended"
+    ok = checked.get("ok") is True
+    if record.get("state") in _ENABLED or _approved(record) or (ok and cleared):
+        record["state"] = "onboarded" if ok else "suspended"
     _write(path, record)
 
 
@@ -146,37 +177,52 @@ def _availability_reason(
     *,
     snapshot_of: Callable[[], interface.Snapshot],
     run_check: Run | None,
-) -> str:
+) -> tuple[str, str]:
     snapshot = snapshot_of()
-    if record.get("state") not in ("onboarded", "suspended") or not _approved(record):
-        return "; ".join(snapshot.problems) or "interface is not approved for this home"
     check = _object(record.get("check"))
     moved = not _matches(check, specialist, snapshot)
     problem = "; ".join(snapshot.problems)
-    if run_check is not None and (moved or (problem and problem != check.get("output"))):
+    # A home with nothing to check against keeps no record: a list of every home stays read-only.
+    if run_check is not None and (record or not problem) and (moved or (problem and problem != check.get("output"))):
+        record = record or {**_record(specialist.name, ref), "state": "pending"}
         check = _check_record(home, specialist, ref, snapshot_of, run=run_check)
-        _save_check(store.instance_onboarding(home, ref, specialist.name), record, check)
+        _save_check(
+            store.instance_onboarding(home, ref, specialist.name), record, check, cleared=_covered(record, snapshot)
+        )
         moved = not _matches(check, specialist, snapshot)
     if problem:
-        return problem
+        return SETUP, problem
     if moved:
-        return "interface needs a check for the current class and interface"
+        return CHECK, "interface needs a check for the current class and interface"
     if check.get("ok") is not True:
-        return _text(check.get("output")) or "interface check failed"
-    return "suspended; run check to restore availability" if record.get("state") == "suspended" else ""
+        return CHECK, _text(check.get("output")) or "interface check failed"
+    if not _covered(record, snapshot):
+        return APPROVAL, f"its MCP binding ({_binding_text(snapshot)}) waits for the owner's approval"
+    if record.get("state") == "suspended":
+        return SUSPENDED, "suspended; run check to restore availability"
+    return READY, ""
+
+
+def _binding_text(snapshot: interface.Snapshot) -> str:
+    return ", ".join(f"{slot} -> {server}" for slot, server in snapshot.bindings)
 
 
 def availability(
     home: Path, ref: HomeRef, name: str, *, run_check: Run | None = None, user_home: Path | None = None
 ) -> Availability:
-    """Say whether this home can use the class; refresh stale checks only when asked."""
-    task = ""
+    """Say whether this home can use the class; refresh stale checks only when asked.
+
+    The class's approval covers every home. A home still needs what the class asks of it (its
+    interface files and required MCP bindings), a passing check, and the owner's click only for an
+    MCP binding.
+    """
+    task, state = "", CHECK
     try:
         record = _read(store.instance_onboarding(home, ref, name), name, ref)
-        task = _text(record.get("task"))
+        task, state = _text(record.get("task")), CLASS
         specialist = _current(home, name)
-        user_home = user_home or (run_check.user_home if run_check is not None else None)
-        reason = _availability_reason(
+        user_home, state = user_home or (run_check.user_home if run_check is not None else None), CHECK
+        state, reason = _availability_reason(
             home,
             specialist,
             ref,
@@ -186,14 +232,17 @@ def availability(
         )
     except (OSError, ValueError, RecursionError) as exc:
         reason = str(exc)
-    return Availability(not reason, reason, task)
+    return Availability(not reason, reason, task, state)
 
 
-def _prompt(specialist: SpecialistClass, ref: HomeRef | None, sha: str = "") -> str:
-    if ref is None:
+def _prompt(specialist: SpecialistClass, ref: HomeRef | None, snapshot: interface.Snapshot | None = None) -> str:
+    if ref is None or snapshot is None:
         return f"Onboard {specialist.name} into cos (class {specialist.class_sha})?"
-    target = "the owner" if ref.is_owner else f"initiative {ref.initiative}"
-    return f"Onboard {specialist.name} for {target} (class {specialist.class_sha}, interface {sha})?"
+    target = "the owner's" if ref.is_owner else f"initiative {ref.initiative}'s"
+    return (
+        f"Connect {specialist.name} to {target} MCP servers ({_binding_text(snapshot)})"
+        f" (class {specialist.class_sha}, interface {snapshot.interface_sha})?"
+    )
 
 
 def _owner_answer(home: Path, item_id: str, prompt: str, at: str) -> _Record:
@@ -227,7 +276,14 @@ def _dry_run(home: Path, name: str, run: Run) -> tuple[bool, str]:
     record["dry_run"] = dry
     _write(path, record)
     ok, message = _request_text(dry, _prompt(specialist, None))
-    return ok, f"Include the class policy, MCP slots and secrets in the approval item.\n{message}" if ok else message
+    if not ok:
+        return ok, message
+    needs = specialist.interface.required or any(slot.required for _, slot in specialist.mcp)
+    note = "\nIt needs files or MCP bindings from each home but ships no setup skill ([interface] setup)." * bool(
+        needs and not specialist.interface.setup
+    )
+    covers = "Approving it lets every initiative use it, so include the class policy, MCP slots and secrets"
+    return ok, f"{covers} in the approval item.{note}\n{message}"
 
 
 def _approve_class(home: Path, name: str, item_id: str, run: Run) -> str:
@@ -245,61 +301,74 @@ def _approve_class(home: Path, name: str, item_id: str, run: Run) -> str:
 
 
 def _onboard(home: Path, name: str, ref: HomeRef, task: str) -> str:
+    """Point a home's record at the task that builds its interface (the list shows it)."""
     _current(home, name)
     path = store.instance_onboarding(home, ref, name)
-    if not ref.is_owner and not (home / "initiatives" / ref.initiative / "initiative.toml").is_file():
-        raise ValueError(f"no initiative {ref.initiative}")
+    _home(home, ref)
     if not task.strip() or Path(task).is_absolute() or ".." in Path(task).parts or "\0" in task:
         raise ValueError("the onboarding task needs a path relative to the manager home")
-    if _read(path, name, ref):
-        raise ValueError(f"{name} already has an onboarding record for {ref.label}")
-    _write(path, {**_record(name, ref), "state": "pending", "task": task})
-    return f"pending: {task}"
+    record = _read(path, name, ref) or {**_record(name, ref), "state": "pending"}
+    record["task"] = task
+    _write(path, record)
+    return f"task: {task}"
+
+
+def _home(home: Path, ref: HomeRef) -> None:
+    if not ref.is_owner and not (home / "initiatives" / ref.initiative / "initiative.toml").is_file():
+        raise ValueError(f"no initiative {ref.initiative}")
 
 
 def _home_record(home: Path, name: str, ref: HomeRef) -> tuple[Path, _Record]:
     path = store.instance_onboarding(home, ref, name)
     record = _read(path, name, ref)
     if not record:
-        raise ValueError(f"run onboard for {name} and {ref.label} first")
+        raise ValueError(f"run check for {name} and {ref.label} first")
     return path, record
 
 
 def _check_home(home: Path, name: str, ref: HomeRef, run: Run) -> tuple[bool, str]:
     specialist = _current(home, name)
-    path, record = _home_record(home, name, ref)
+    path = store.instance_onboarding(home, ref, name)
+    record = _read(path, name, ref)
+    if not record:
+        _home(home, ref)
+        record = {**_record(name, ref), "state": "pending"}
+    snapshot = interface.load(home, ref, specialist, user_home=run.user_home)
     checked = _check_record(
         home, specialist, ref, lambda: interface.load(home, ref, specialist, user_home=run.user_home), run=run
     )
-    _save_check(path, record, checked)
-    if _approved(record):
+    cleared = _covered(record, snapshot)
+    _save_check(path, record, checked, cleared=cleared)
+    if cleared or checked["ok"] is not True:
         ok = checked["ok"] is True
         return ok, _text(checked["output"]) or ("check passed" if ok else "check failed")
-    return _request_text(checked, _prompt(specialist, ref, _text(checked.get("interface_sha"))))
+    return _request_text(checked, _prompt(specialist, ref, snapshot))
 
 
 def _approve_home(home: Path, command: Command, ref: HomeRef, run: Run) -> str:
     specialist = _current(home, command.name)
     path, record = _home_record(home, command.name, ref)
-    if _approved(record):
-        raise ValueError("this home is already approved; run check to restore availability")
     snapshot = interface.load(home, ref, specialist, user_home=run.user_home)
     if snapshot.problems:
         raise ValueError("; ".join(snapshot.problems))
+    if not snapshot.bindings:
+        raise ValueError(f"{ref.label} binds no MCP server for {command.name}: nothing to approve; run check")
+    if _covered(record, snapshot):
+        raise ValueError("the owner already approved these MCP bindings; run check to restore availability")
     checked = _object(record.get("check"))
     if checked.get("ok") is not True or not _matches(checked, specialist, snapshot):
         raise ValueError("run a passing check for the current interface before approval")
-    prompt = _prompt(specialist, ref, snapshot.interface_sha)
-    approved = _owner_answer(home, command.attention_id, prompt, run.at)
+    approved = _owner_answer(home, command.attention_id, _prompt(specialist, ref, snapshot), run.at)
+    approved["bindings"] = _bindings(snapshot)
     record.update(state="onboarded", approved=approved)
     _write(path, record)
-    return f"onboarded for {ref.label}"
+    return f"MCP bindings approved for {ref.label}"
 
 
 def _suspend(home: Path, name: str, ref: HomeRef) -> str:
     path, record = _home_record(home, name, ref)
-    if not _approved(record):
-        raise ValueError("only an approved home can be suspended")
+    if record.get("state") not in _ENABLED:
+        raise ValueError("only an enabled home can be suspended")
     record["state"] = "suspended"
     _write(path, record)
     return f"suspended for {ref.label}"
@@ -348,7 +417,7 @@ def _home_command(home: Path, command: Command, run: Run) -> tuple[bool, str]:
     raise ValueError(f"unknown specialist command: {action}")
 
 
-def _approved_names(home: Path, ref: HomeRef) -> tuple[str, ...]:
+def _enabled_names(home: Path, ref: HomeRef) -> tuple[str, ...]:
     names = []
     for path in sorted(store.home_specialists_dir(home, ref).glob("*/onboarding.json")):
         name = path.parent.name
@@ -356,22 +425,26 @@ def _approved_names(home: Path, ref: HomeRef) -> tuple[str, ...]:
             record = _read(store.instance_onboarding(home, ref, name), name, ref)
         except (OSError, ValueError, RecursionError):
             continue
-        if record.get("state") in ("onboarded", "suspended") and _approved(record):
+        if record.get("state") in _ENABLED:
             names.append(name)
     return tuple(names)
 
 
-def approved_instances(home: Path, ref: HomeRef | None = None) -> tuple[tuple[HomeRef, str], ...]:
-    """List approved home records, including suspensions, without inspecting the classes."""
+def enabled_instances(home: Path, ref: HomeRef | None = None) -> tuple[tuple[HomeRef, str], ...]:
+    """List the homes a class has been usable in (suspensions included), without inspecting the classes.
+
+    A home is enabled by its first passing check that needed no click, or by the owner's approval of
+    its MCP bindings.
+    """
     refs = (ref,) if ref is not None else (HomeRef.owner(), *store.initiative_refs(home))
-    return tuple((target, name) for target in refs for name in _approved_names(home, target))
+    return tuple((target, name) for target in refs for name in _enabled_names(home, target))
 
 
 def health_enabled(home: Path) -> bool:
-    """Register the bundled source only when its selected scope has an approved record."""
+    """Register the bundled source only when its selected scope has an enabled home."""
     try:
         root, ref = store.health_scope(home)
-        return bool(approved_instances(root, ref))
+        return bool(enabled_instances(root, ref))
     except (OSError, ValueError):
         return False
 
@@ -386,7 +459,7 @@ def listeners(home: Path, *, user_home: Path | None = None) -> tuple[str, ...]:
     """Name available standing listeners; owner instances have no initiative branch."""
     return tuple(
         f"specialist.{ref.initiative}.{name}"
-        for ref, name in approved_instances(home)
+        for ref, name in enabled_instances(home)
         if not ref.is_owner and standing_class(home, name) and availability(home, ref, name, user_home=user_home).ok
     )
 

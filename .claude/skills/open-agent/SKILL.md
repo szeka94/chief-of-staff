@@ -42,12 +42,16 @@ No `initiative.toml` (`open_agent` refuses): open the agent by hand with the com
 propose making one.
 
 When the home's specialist store is in use, open packaged work with `open_agent` instead of the
-manual commands. Check `status` for the initiative's interfaces. Prepare `brief.md` and
-`inputs.toml` (`[inputs]`, using the class manifest) in its specialist's `jobs/YYYY-MM-DD-<slug>/`.
-Relative file and folder inputs start at the job folder. Give `specialist` (the class name),
-`job` (the folder name), and `initiative`. Only the manager may omit `initiative`, for a job
-under `owner/specialists/` in the manager's space. The job name is the default tab, and the
-brief is the default first message. Do not use `resume`, `folder` or `harness` for a job.
+manual commands. Check `status` for the initiative's interfaces. Give `specialist` (the class
+name) and `initiative`, and either:
+- `task` alone: cos makes the job folder with your task as its brief, and the specialist asks you
+  for the inputs the class declares that the task doesn't give; or
+- `job` (the folder name) for one you prepared: `brief.md` and `inputs.toml` (`[inputs]`, using
+  the class manifest) in its specialist's `jobs/YYYY-MM-DD-<slug>/`. Relative file and folder
+  inputs start at the job folder.
+Only the manager may omit `initiative`, for a job under `owner/specialists/` in the manager's
+space. The job name is the default tab, and the brief is the default first message. Do not use
+`resume`, `folder` or `harness` for a new job.
 Fix missing inputs yourself; if the interface or approval is missing, follow the refusal or
 ask the manager. Never work around it with a manual launch. pi gets the selected skills only;
 Claude Code adds them to its usual skills.

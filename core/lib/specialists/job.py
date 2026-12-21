@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 from collections.abc import Callable
+from contextlib import suppress
 from datetime import date
 from importlib import import_module
 from itertools import count
@@ -94,8 +95,40 @@ def locate(home: Path, ref: store.HomeRef, cls: str, name: str) -> Job:
     return Job(folder, brief, record)
 
 
-def load(home: Path, ref: store.HomeRef, specialist: SpecialistClass, name: str) -> Job:
-    """Validate the job brief and inputs; relative input paths start at the job folder."""
+def create(home: Path, ref: store.HomeRef, specialist: SpecialistClass, day: str, brief: str) -> Job:
+    """Make a new job folder named for the class and the day, with a brief and no inputs.
+
+    Its inputs come in the conversation: the brief says which the class declares.
+    """
+    slug = re.sub(r"[^a-z0-9]+", "-", specialist.name.lower()).strip("-") or "job"
+    for number in range(1, 1000):
+        name = f"{day}-{slug}" + (f"-{number}" if number > 1 else "")
+        _name(name)
+        folder = store.job_dir(home, ref, specialist.name, name)
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            folder.mkdir()
+        except FileExistsError:
+            continue
+        store.job_brief(home, ref, specialist.name, name).write_text(brief, encoding="utf-8")
+        return load(home, ref, specialist, name, asked=True)
+    raise ValueError(f"{specialist.name}: too many jobs on {day}")
+
+
+def discard(job: Job) -> None:
+    """Take back a job made for a launch that did not happen (one with no launch record)."""
+    if job.record.exists() or job.folder.is_symlink():
+        return
+    job.brief.unlink(missing_ok=True)
+    with suppress(OSError):
+        job.folder.rmdir()
+
+
+def load(home: Path, ref: store.HomeRef, specialist: SpecialistClass, name: str, *, asked: bool = False) -> Job:
+    """Validate the job brief and inputs; relative input paths start at the job folder.
+
+    `asked`: the brief asks for the inputs in the conversation, so a missing one is not refused.
+    """
     prepared = locate(home, ref, specialist.name, name)
     folder, brief, _ = prepared
     inputs = store.job_inputs(home, ref, specialist.name, name)
@@ -105,6 +138,8 @@ def load(home: Path, ref: store.HomeRef, specialist: SpecialistClass, name: str)
     if extra := values.keys() - dict(specialist.inputs).keys():
         raise ValueError(f"{inputs}: undeclared input {min(extra)!r}")
     for key, spec in specialist.inputs:
+        if asked and key not in values:
+            continue
         if why := _check_input(spec, key, values.get(key), inputs):
             raise ValueError(f"{specialist.name} {why}. Preparing the inputs is your job.")
     if not brief.is_file() or not brief.read_text(encoding="utf-8").strip():

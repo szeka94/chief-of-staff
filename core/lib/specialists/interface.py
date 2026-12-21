@@ -18,6 +18,7 @@ from . import store
 from .manifest import SpecialistClass
 
 _OUTPUT_LINES = 20
+_EMPTY = hashlib.sha256().hexdigest()  # a missing interface is an empty one: a class may need nothing
 
 
 @dataclass(frozen=True)
@@ -169,7 +170,7 @@ def _inspect(
     folder: Path, config: Path, specialist: SpecialistClass, *, servers: Callable[[], set[str]] | None = None
 ) -> Snapshot:
     try:
-        sha, names = _digest(folder)
+        sha, names = _digest(folder) if os.path.lexists(folder) else (_EMPTY, set())
         raw = _config(config)
         bindings = _bindings(raw.get("mcp", {}), specialist)
         narrow = _narrow(raw.get("narrow", {}))

@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 from collections.abc import Sequence
 from datetime import datetime, timezone
+from importlib import import_module
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
@@ -23,6 +25,15 @@ def _parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("list", help="list classes in the manager home's store")
     commands.add_parser("dry-run", help="check a class with its own sample interface").add_argument("name")
+    opener = commands.add_parser(
+        "open", help="open a job as a tab in the home's space (the window's Run; open_agent with specialist)"
+    )
+    opener.add_argument("target", metavar="initiative|owner")
+    opener.add_argument("name")
+    opener.add_argument("--job", default="", help="a prepared job (default: a new one that asks for its inputs)")
+    opener.add_argument("--task", help="a new job's brief (default: ask the owner what the job is)")
+    opener.add_argument("--tab", default="", help="the tab's name (default: the job's)")
+    opener.add_argument("--json", action="store_true", help='print {"ok": ..., "message": ...}')
     for action, help_text in (
         ("status", "show class or interface availability"),
         ("approve", "record the owner's yes from Attention"),
@@ -42,9 +53,29 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _open(home: Path, args: argparse.Namespace) -> tuple[bool, str]:
+    """The hub's own open_agent, as the manager: one launch path for the window and the agents."""
+    hub, hubtools = import_module("hub"), import_module("hubtools")
+    session = hubtools.Hub(home, me=os.environ.get("HC_TERMINAL_ID", ""), role=hub.MANAGER)
+    fields = {"specialist": args.name, **({"job": args.job} if args.job else {})}
+    initiative = "" if args.target == "owner" else args.target
+    try:
+        return True, session.open_agent(initiative, tab=args.tab or None, task=args.task, **fields)
+    except hubtools.Refused as exc:
+        return False, str(exc)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Parse the command and pass the selected home and current time to the registry."""
     args = _parser().parse_args(argv)
+    if args.action == "open":
+        try:
+            ok, message = _open(paths.home(args.home, called=__file__, env=os.environ).absolute(), args)
+        except (OSError, ValueError, paths.NoHome) as exc:
+            ok, message = False, str(exc)
+        print(json.dumps({"ok": ok, "message": message}) if args.json else message, file=sys.stdout if ok or
+              args.json else sys.stderr)
+        return 0 if ok else 1
     try:
         ref = HomeRef.parse(args.target) if getattr(args, "target", None) else None
         command = registry.Command(
