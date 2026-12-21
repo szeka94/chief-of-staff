@@ -340,7 +340,7 @@ def _codex_row(timeline: Timeline, row: codex_record.Row, key: str) -> None:
         timeline.add("step_result", call=key, status=tool.status, why="")
     elif body := codex_record.text(entry):
         role = "user" if entry["type"] == "UserMessage" else "assistant"
-        if role == "user" and body.startswith("You are the installed ") and codex_record.MARKER.search(body):
+        if role == "user" and codex_record.launch_prompt(body):
             timeline.add("notice", text="Codex session started")
         else:
             timeline.message({"role": role, "content": codex_record.MARKER.sub("", body)})
