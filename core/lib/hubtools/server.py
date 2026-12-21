@@ -7,10 +7,10 @@ import os
 import sys
 import threading
 import time
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from contextlib import suppress
 from pathlib import Path
-from typing import Callable, Optional
+from typing import Callable, Optional, TextIO
 
 import hub
 import reload_receipt
@@ -483,24 +483,74 @@ class Server:
                 sys.stderr.write(f"cos-mcp: permission prompts: {exc}\n")
 
 
+def take_wire() -> tuple[int, TextIO]:
+    """Move the MCP wire off fds 0 and 1, so no process the hub starts inherits it.
+
+    Every subprocess inherits fds 0-2. stdin is a socket shared with Claude Code, and a child that
+    sets O_NONBLOCK on it sets it for the hub too, because the flag belongs to the open file, not
+    the fd. The hub's next read then gets EAGAIN, Python's line reader takes that for EOF, and the
+    hub ends cleanly, unregistering, right after its next reply (12-21: the manager's hub died twice
+    this way, and Claude Code never noticed). The wire moves to fresh close-on-exec fds; children
+    get /dev/null on 0 and the hub's stderr on 1.
+    """
+    sys.stdout.flush()
+    read_fd, write_fd = os.dup(0), os.dup(1)        # os.dup: not inheritable
+    null = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(null, 0)
+    os.close(null)
+    os.dup2(2, 1)
+    for fd in (read_fd, write_fd):
+        os.set_blocking(fd, True)
+    return read_fd, os.fdopen(write_fd, "w", encoding="utf-8", errors="replace")
+
+
+def wire_lines(fd: int) -> Iterator[str]:
+    """The wire's lines until a real EOF.
+
+    EAGAIN means something made the file non-blocking: restore blocking and read again.
+    """
+    buf = b""
+    while True:
+        try:
+            chunk = os.read(fd, 65536)
+        except BlockingIOError:
+            sys.stderr.write("cos-mcp: the wire was made non-blocking; restored\n")
+            os.set_blocking(fd, True)
+            continue
+        if not chunk:
+            break
+        buf += chunk
+        *done, buf = buf.split(b"\n")
+        for line in done:
+            yield line.decode("utf-8", errors="replace")
+    if buf:
+        yield buf.decode("utf-8", errors="replace")
+
+
 def serve_session(h: Hub, me: str, make_server: Callable[[Hub], Server]) -> int:
     """Register the session, serve stdio, and unregister on exit."""
+    # The real process takes the wire first (register and setup start subprocesses too); a test
+    # that hands in its own sys.stdin keeps its streams.
+    read_fd, out = take_wire() if sys.stdin is sys.__stdin__ else (None, None)
     registered = False
-    if h.me and h.herdr.available():
-        try:
-            h.register()
-            registered = True
-        except HerdrError as exc:
-            print(f"cos-mcp: registering {me}: {exc}", file=sys.stderr)
     try:
+        if h.me and h.herdr.available():
+            try:
+                h.register()
+                registered = True
+            except HerdrError as exc:
+                sys.stderr.write(f"cos-mcp: registering {me}: {exc}\n")
         server = make_server(h)
-        if server.hub_signals or server.bus_session:
+        if read_fd is not None and out is not None:
+            server.out = out
+            server.serve(wire_lines(read_fd))
+        elif server.hub_signals or server.bus_session:
             # Keep the wire separate from sources and Attention dispatch.
             sys.stdout.flush()
             with os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding=sys.stdout.encoding,
-                           errors=sys.stdout.errors) as out:
+                           errors=sys.stdout.errors) as test_out:
                 os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
-                server.out = out
+                server.out = test_out
                 server.serve(sys.stdin)
         else:
             server.serve(sys.stdin)
@@ -510,4 +560,7 @@ def serve_session(h: Hub, me: str, make_server: Callable[[Hub], Server]) -> int:
                 h.unregister()
             except HerdrError:
                 pass
+        if read_fd is not None and out is not None:
+            out.close()
+            os.close(read_fd)
     return 0

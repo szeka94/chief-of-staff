@@ -1,4 +1,4 @@
-# core/herdr: the Herdr mods (Attention panel, chat window, space view, doc viewer, manager chip, Initiatives list)
+# core/herdr: the Herdr mods (Attention panel, chat window, space view, doc viewer, manager chip, Initiatives list, TODO pane)
 
 Each folder is a Herdr mod: JavaScript on gpui-kit, not a DOM. `~/.config/herdr-app/mods/<name>`
 links here, and **Herdr reloads a mod the moment a file in it is saved**: in an installed manager's
@@ -12,13 +12,13 @@ another mod name (CONTRIBUTING.md, "Trying a Herdr mod live").
   `herdr-app status` (no `errors`) and `herdr-app shot` to see it.
 - Link and reload: `python3 core/bin/attention.py install-mod`, `python3 core/bin/chat.py
   install-mod` (`--check` changes nothing).
-- Tests: node harnesses in `core/tests/chat_mod/`, `core/tests/attention_mod/` and
+- Tests: node harnesses in `core/tests/chat_mod/`, `core/tests/attention_mod/`, `core/tests/todo_mod/` and
   `core/tests/manager_chip/` (fake gpui and herdr; `sidebar.mjs` for the Initiatives list), driven
   by `test_chat_mod.py`, `test_space_view.py`, `test_attention_mod.py`, `test_manager_chip.py`,
-  `test_sidebar.py`.
+  `test_sidebar.py`, `test_todo_mod.py`.
   `python3 -m pytest -q core/tests/test_chat_mod.py`.
 - Design: `docs/design/chat.md`, `docs/design/views.md`, `docs/design/attention.md`,
-  `docs/design/manager-start.md`. A change to what a mod asks of its
+  `docs/design/manager-start.md`, `docs/design/todo.md`. A change to what a mod asks of its
   CLI raises the `PROTOCOL` on both sides.
 - Debugging: `docs/DEBUGGING.md`; `cos logs --only-herdr` has terminal events and window errors.
   The `herdr-mod` skill has the steps.
