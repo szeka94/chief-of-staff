@@ -44,8 +44,9 @@ class Todo(unittest.TestCase):
     def test_no_now_heading_or_no_item_under_it_is_nothing(self) -> None:
         self.assertEqual(self.seen["parse"]["none"], [])
         self.assertEqual(self.seen["parse"]["empty"], [])
-        self.assertEqual(self.seen["noNow"], ["todo"])  # no heading, no placeholder
-        self.assertEqual(self.seen["notMine"], ["todo"])
+        self.assertEqual(self.seen["noNow"], ["todo", "todo-body"])  # no heading, no placeholder
+        self.assertEqual(self.seen["notMine"], ["todo", "todo-body"])
+        self.assertEqual(self.seen["listOnly"], ["todo-list-head"])  # the list without a Now block
 
     def test_a_tick_changes_that_one_box_and_keeps_every_other_byte(self) -> None:
         self.assertTrue(self.seen["tick"]["crlf"])
@@ -78,6 +79,25 @@ class Todo(unittest.TestCase):
         self.assertEqual((race["writes"], race["refused"]), (0, 1))
         self.assertTrue(race["kept"])
         self.assertIn("changed while it was being written", race["note"])
+
+    def test_the_list_is_every_open_item_outside_now_and_done_today_sub_items_left_out(self) -> None:
+        listed = self.seen["open"]
+        self.assertEqual(listed["lines"], [17, 21, 22, 24, 27])
+        self.assertEqual(listed["under"], ["Shop", "Blog", "Blog", "Garden", "Agents"])
+        self.assertEqual(listed["agents"], [False, False, False, False, True])
+
+    def test_the_manager_s_groups_are_by_first_tag_else_by_heading_in_file_order(self) -> None:
+        self.assertEqual(self.seen["open"]["groups"], [["shop", [17, 22, 27]], ["blog", [21]], ["Garden", [24]]])
+
+    def test_an_initiative_lists_its_own_items_wherever_they_are_filed(self) -> None:
+        self.assertEqual(self.seen["shopList"], [17, 22, 27])
+
+    def test_groups_start_folded_a_click_opens_one_and_it_is_remembered(self) -> None:
+        self.assertEqual(self.seen["folded"]["groups"], ["todo-group-shop", "todo-group-blog", "todo-group-Garden"])
+        self.assertEqual(self.seen["folded"]["items"], [])
+        self.assertEqual(self.seen["opened"], [21])
+        self.assertEqual(self.seen["remembered"], [21])  # a new copy of the pane
+        self.assertEqual(self.seen["foldedAgain"], [])
 
     def test_no_todo_file_says_so(self) -> None:
         self.assertEqual(self.seen["missing"], "No TODO.md in /srv/m.")

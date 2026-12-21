@@ -6,6 +6,8 @@ import { register } from "node:module";
 import { world } from "./herdr.mjs";
 
 register("./hooks.mjs", import.meta.url);
+const store = {};
+globalThis.localStorage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); } };
 const list = await import(new URL("../../herdr/todo/list.js", import.meta.url).href);
 const { default: Todo } = await import(new URL("../../herdr/todo/main.js", import.meta.url).href);
 
@@ -56,6 +58,19 @@ const TODO = [
   "",
   "### Shop",
   "- [ ] Not a Now item #shop",
+  "  - [ ] a sub-item #shop",
+  "- [x] Done but not moved yet #shop",
+  "### Blog",
+  "- [ ] A blog item #blog",
+  "- [ ] A second shop item filed here #shop",
+  "### Garden",
+  "- [ ] No tag at all",
+  "",
+  "## Agents",
+  "- [ ] (manager) an agent's item #shop",
+  "",
+  "## Done today",
+  "- [x] Finished #shop ✅ 2026-12-21",
   "",
 ].join("\n");
 
@@ -127,10 +142,32 @@ world.beforeWrite = () => { world.files[PATH] = TODO + "- [ ] Someone else's lin
 await click(v, 9);
 seen.race = { writes: world.writes.length, refused: world.refused, note: v.note, kept: world.files[PATH].endsWith("Someone else's line\n") };
 
+// The rest of the list: an initiative's own open items; the manager's grouped, folded, remembered.
+const rest = list.open(TODO);
+seen.open = {
+  lines: rest.map((it) => it.line),
+  under: rest.map((it) => it.under),
+  agents: rest.map((it) => it.agents),
+  groups: list.groups(rest).map((g) => [g.name, g.items.map((it) => it.line)]),
+};
+const itemIds = (v) => ids(v.render(cx)).filter((i) => /^todo-item-\d+$/.test(i)).map((i) => Number(i.slice(10)));
+v = await pane({ initiative: "shop" }, { [PATH]: TODO });
+seen.shopList = itemIds(v);
+v = await pane({}, { [PATH]: TODO });
+seen.folded = { groups: ids(v.render(cx)).filter((i) => i.startsWith("todo-group-")), items: itemIds(v) };
+find(v.render(cx), "todo-fold-blog").on.on_click({}, cx);
+seen.opened = itemIds(v);
+v = await pane({}, { [PATH]: TODO });   // a new copy: the group the owner opened is still open
+seen.remembered = itemIds(v);
+find(v.render(cx), "todo-fold-blog").on.on_click({}, cx);
+seen.foldedAgain = itemIds(v);
+
 // No Now, or an empty one: nothing at all.
-v = await pane({}, { [PATH]: "# TODO\n\n## Owner\n- [ ] x #shop\n" });
+v = await pane({}, { [PATH]: "# TODO\n\n## Owner\n" });
 seen.noNow = ids(v.render(cx));
-v = await pane({ initiative: "garden" }, { [PATH]: TODO });
+v = await pane({}, { [PATH]: "# TODO\n\n## Owner\n- [ ] x #shop\n" });
+seen.listOnly = ids(v.render(cx)).filter((i) => i.startsWith("todo-now") || i === "todo-list-head");
+v = await pane({ initiative: "pond" }, { [PATH]: TODO });
 seen.notMine = ids(v.render(cx));
 
 // No TODO.md: it says so.
