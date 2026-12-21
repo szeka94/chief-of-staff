@@ -1,0 +1,9 @@
+name = "ticket-worker"
+schema = 1
+summary = "Work one admitted ticket in the initiative's existing isolated worker."
+mode = "skills"
+skills = ["run-ticket"]
+
+[interface]
+required = ["worker.json"]
+check = "python3 check.py"
