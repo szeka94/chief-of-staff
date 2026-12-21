@@ -110,7 +110,7 @@ function answer(args) {
   }
   if (cmd === "show") {
     const it = items.find((i) => i.id === id);
-    return it ? ok({ ...it, about: "a", decide: "d", options: ["Yes", "No"] }) : { code: 1, stdout: "", stderr: "no such item" };
+    return it ? ok({ ...it, about: "a", decide: "d", options: it.options ?? ["Yes", "No"] }) : { code: 1, stdout: "", stderr: "no such item" };
   }
   if (cmd === "answer" || cmd === "drop") {
     items = items.filter((i) => i.id !== id);
@@ -168,6 +168,17 @@ const SCENARIOS = {
     await idle();
     if (v.choice) throw new Error("the panel retained a choice from a different action");
     await press(v, "opt-0");
+    await press(v, "attention-submit");
+  },
+  // An error with nothing to choose: Done (answered with no note) and Dismiss.
+  async "error-done"(v) {
+    Object.assign(items[0], { kind: "error", options: [], questions: [] });
+    await v.refresh(asyncCx(), true);
+    await idle();
+    const label = (id) => find(draw(v), id)?.kids.filter((k) => typeof k === "string").join("");
+    if (label("attention-submit") !== "Done" || label("attention-drop") !== "Dismiss") {
+      throw new Error(`the buttons read ${label("attention-submit")} / ${label("attention-drop")}`);
+    }
     await press(v, "attention-submit");
   },
   async "submit-twice"(v) { await press(v, "attention-submit", 2); },
