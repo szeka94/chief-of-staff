@@ -104,5 +104,9 @@ the model's reasoning), open the session's transcript at the `t` you found.
 - **A tab or terminal vanished:** `cos logs --only-herdr --ev hc.finished`, and `hc ls --all`.
 - **The window or a mod misbehaves:** `herdr-app status`, `cos logs --only-herdr --ev app.errors`,
   `herdr-app check core/herdr/<mod>`, `herdr-app shot`; then `herdr-app.log`.
+- **A manager has no signals or hub tools ("cos: failed to connect"):** `cos hub-check --dry-run`
+  says whose hub is gone and why (nothing registered, or its pid ended). In that tab: `/mcp`, cos,
+  Reconnect. Its MCP log (`~/.cache/claude-cli-nodejs/<project>/mcp-logs-cos/`) shows its last call;
+  the Herdr trace's `hc.labels` for the terminal shows when its labels were cleared.
 - **The trace is empty:** `cos logs --path` (on?), `cos-trace.py wire --check` (wired?),
   `trace-errors.log`.

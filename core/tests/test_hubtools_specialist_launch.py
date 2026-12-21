@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -279,7 +280,19 @@ class SpecialistLaunch(Base):
         self.assertIn(f"Write(/{interface}/**)", allow)
         self.assertTrue(any(rule.startswith("Bash(python3 ") and rule.endswith(" check card shop)") for rule in allow))
         self.assertNotIn("Write", allow)
-        self.assertIn("mcp__claude_ai_*", settings["permissions"]["deny"])
+        deny = settings["permissions"]["deny"]
+        for rule in ("mcp__claude_ai_*", "WebFetch", "WebSearch", "Bash(git push *)", "Bash(gh *)"):
+            self.assertIn(rule, deny)
+        for command in ("curl", "wget", "ssh", "scp", "nc"):
+            self.assertIn(f"Bash({command} *)", deny)
+        self.assertEqual(settings["permissions"]["defaultMode"], "default")
+        self.assertEqual(argv[argv.index("--permission-mode") + 1], "default", "not auto: the owner decides the rest")
+        (entry,) = settings["hooks"]["PreToolUse"]
+        self.assertEqual(entry["matcher"], "^(Edit|Write|MultiEdit|NotebookEdit)$")
+        (gate,) = entry["hooks"]
+        script, where = shlex.split(gate["command"])[1:]
+        self.assertTrue(script.endswith("core/bin/setup-gate.py") and Path(script).is_file())
+        self.assertEqual(where, str(interface))
 
     def test_setup_refusals(self):
         self.prepare(setup=False)

@@ -8,3 +8,8 @@ import time
 def now() -> float:
     """Seconds since the epoch."""
     return time.time()
+
+
+def sleep(seconds: float) -> None:
+    """Wait that many seconds."""
+    time.sleep(seconds)

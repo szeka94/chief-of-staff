@@ -95,6 +95,7 @@ PACKAGE_LAYERS: dict[str, dict[str, str]] = {
         "interface": "logic",
         "mcp_access": "logic",
         "decision": "logic",
+        "setup_gate": "logic",
         "registry": "service",
         "listing": "service",
         "background": "service",
