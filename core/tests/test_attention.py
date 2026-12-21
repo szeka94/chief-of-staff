@@ -224,6 +224,12 @@ class Answering(AttentionBase):
         self.assertIn("write the answer in note", str(ctx.exception))
         self.respond("shop.look", {"note": "Looks fine."})
 
+    def test_an_error_with_nothing_to_choose_is_done_with_no_note(self) -> None:
+        self.raise_as("t3", key="hub", kind="error", options=[], questions=[])
+        self.respond("shop.hub", {})
+        [msg] = [m for m in self.messages("t2") if "shop.hub" in m["body"]]
+        self.assertIn("Note: Done.", msg["body"])
+
 
 class Routing(AttentionBase):
     """Which manager gets an answer: the item's initiative's, else the manager."""

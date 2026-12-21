@@ -21,6 +21,7 @@
 import { exec, appHome, readTextFile, watchFolder, run, checking, spaces, panes, notify } from "herdr";
 import { InputState } from "gpui-base";
 import { Voice } from "./voice.js";
+import { wordsOnly } from "./blocks.js";
 
 export const VERSION = 6;          // what this window needs of chat.py `version`, raised together
 const POLL_MS = 5000;              // the shown thread is read this often while nothing watches it
@@ -719,11 +720,30 @@ export class Live {
       if (!item?.id) continue;
       const card = this.cardOf(item);
       for (const q of card.questions || []) {
-        if (q?.free) card.inputs[q.id] ??= InputState.new({ placeholder: q.options?.length ? "…or type an answer" : "Your answer" });
+        if (q?.free) card.inputs[q.id] ??= this.field(card, q.options?.length ? "…or type an answer" : "Your answer");
       }
-      if (!card.options?.length && !card.questions?.length) card.inputs[""] ??= InputState.new({ placeholder: "Your answer" });
+      if (wordsOnly(card)) card.inputs[""] ??= this.field(card, "Your answer");
       if (card.prompt && !card.answered && card.call?.updated !== (item.updated || "")) this.readCall(card, cx);
     }
+  }
+
+  // A box on a card. It keeps the keys while it has them (the view's key handler stands aside for
+  // it), Enter sends the card, and Esc goes back to the composer (main.js).
+  field(card, placeholder) {
+    const state = InputState.new({ placeholder });
+    state.on("focus", () => { this.view.cardField = state; });
+    state.on("blur", () => { if (this.view.cardField === state) this.view.cardField = null; });
+    state.on("submit", (_e, cx) => this.submitCard(card, cx));
+    return state;
+  }
+
+  // Whether this box is on a card still open: one of the thread's items or the inbox's, not answered.
+  openField(state) {
+    const open = [...(this.reads[this.selected]?.attention || []), ...(this.inbox || [])];
+    return open.some((i) => {
+      const c = this.cardsById[i.id];
+      return c && !c.answered && Object.values(c.inputs).includes(state);
+    });
   }
 
   readCall(card, cx) {
@@ -943,14 +963,29 @@ export class Live {
       if (qid && typed) answers[qid] = typed;
     }
     const note = card.inputs[""]?.value().trim() || "";
+    if (wordsOnly(card) && !note) {                   // the CLI would refuse it: say so here, send nothing
+      card.error = "Write your answer in the box first.";
+      cx.notify();
+      return;
+    }
     const payload = { ...(card.choice ? { choice: card.choice } : {}), ...(card.questions?.length ? { answers } : {}),
       ...(note ? { note } : {}) };
     const said = [card.choice, ...Object.values(answers), note].filter(Boolean).join(" · ");
     this.send(card, payload, said.length > 80 ? `${said.slice(0, 79)}…` : said, cx);
   }
 
-  // Send one answer. A card that approves a call answers only the call it shows: the item is read
-  // again first, and a call that changed (or an item that became one) is drawn instead of answered.
+  // An error item's two buttons: Done tells its agent it was done (no note needed); Dismiss drops it.
+  doneCard(card, cx) {
+    this.send(card, {}, "Done", cx);
+  }
+
+  dismissCard(card, cx) {
+    this.send(card, null, "Dismissed", cx);
+  }
+
+  // Send one answer, or with a null payload drop the item. A card that approves a call answers only
+  // the call it shows: the item is read again first, and a call that changed (or an item that
+  // became one) is drawn instead of answered.
   // A command goes with the revision drawn, which the CLI checks too. A permission prompt's answer
   // becomes the verdict its hub gives Claude Code's prompt, as the panel's does.
   send(card, payload, label, cx) {
@@ -971,10 +1006,14 @@ export class Live {
         }
         const token = await this.token();
         if (!token) throw plain("Not sent: the panel's token is missing, so the answer wouldn't be yours. Run core/bin/chat.py install-mod.");
-        const args = ["answer", card.id, "--data", JSON.stringify(payload), `--panel-token=${token}`];
-        if (card.call?.revision) args.push(`--action-revision=${card.call.revision}`);
+        const args = payload ? ["answer", card.id, "--data", JSON.stringify(payload), `--panel-token=${token}`]
+          : ["drop", card.id, `--panel-token=${token}`];
+        if (payload && card.call?.revision) args.push(`--action-revision=${card.call.revision}`);
         const out = await this.attention(args);
         card.answered = label;
+        card.dropped = !payload;
+        // Its box goes with the answer: the keyboard goes back to the composer.
+        if (Object.values(card.inputs).includes(this.view.cardField)) this.view.input.focus();
         card.result = out.said || out.ok || "Sent.";
         this.loadInbox(cx);
       } catch (e) {

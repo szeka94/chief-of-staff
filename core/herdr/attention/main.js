@@ -53,6 +53,12 @@ import { exec, appHome, props, theme, settings, spaces, panes, run, watchFolder,
   closeOverlay, window, checking, nextCommand, shared, setShared, layout, readTextFile,
   writeTextFile, focused } from "herdr";
 
+// An error with neither options nor questions asks for something to be done, not for an answer:
+// Done (attention.py check_answer takes it with no note) and Dismiss, as the chat's card offers.
+function noAnswer(item) {
+  return item.kind === "error" && !item.options?.length && !item.questions?.length;
+}
+
 const PROTOCOL = 6;             // what this mod needs of the CLI: core/lib/attention.py PROTOCOL, raised together
 const NAME = "attention";       // this mod's folder in mods/ (a trial copy under another name says its own)
 const SHOWN = `${NAME}.shown`;  // shared: the id of the item the pane shows
@@ -383,7 +389,7 @@ export default class Attention extends View {
         const previousRevision = this.detail?.action_revision;
         this.reset();
         this.detail = item;
-        const choices = item.options?.length || item.questions?.length;
+        const choices = item.options?.length || item.questions?.length || noAnswer(item);
         this.note = was?.note || InputState.new({ placeholder: choices ? "A note for the agent (optional)" : "Your answer" });
         for (const q of item.questions || []) {
           if (q.free) this.free[q.id] = was?.free[q.id] || InputState.new({ placeholder: q.options.length ? "…or type an answer" : "Your answer" });
@@ -1017,21 +1023,25 @@ export default class Attention extends View {
     const endable = Boolean(d && !d.here);
     const row = h_flex().px(22).pt(10).pb(this.flash?.text ? 4 : 10).gap(8).items_center().flex_wrap();
     const gone = this.gone;                 // closed elsewhere, kept for what was typed: one way on
+    const done = Boolean(this.detail && noAnswer(this.detail));   // an error: Done and Dismiss
     const more = Boolean(gone && this.items?.length);
     const buttons = gone
       ? row.child(button("attention-move-on", more ? "Next item" : "Close", true,
         `${more ? "On to the next item" : "Close Attention"}: what you typed here goes`,
         (cx) => this.moveOn(gone.id, gone.before, cx)))
       : row
-        .child(button("attention-submit", "Submit", true, "Send the answer to its initiative manager (or the manager), which relays it",
-          (cx) => this.submit(cx, false)))
+        .child(done
+          ? button("attention-submit", "Done", true, "Tell its initiative manager (or the manager) it was done, with the note if you wrote one",
+            (cx) => this.submit(cx, false))
+          : button("attention-submit", "Submit", true, "Send the answer to its initiative manager (or the manager), which relays it",
+            (cx) => this.submit(cx, false)))
         .child(endable && d.item === this.selected
           ? button("attention-discuss", "End", false, d.assistant ? "Close the assistant below (Discuss resumes it)"
             : d.resumed ? "Close the resumed conversation below"
             : "Send the agent back to its own tab (closing its pane here would end it)", (cx) => this.discuss(cx))
           : button("attention-discuss", "Discuss", false, "Talk it over with the agent that raised it (or an assistant in its initiative), below the item",
             (cx) => this.discuss(cx)))
-        .child(button("attention-drop", "Drop", false, "Take it off the list; the agent is told",
+        .child(button("attention-drop", done ? "Dismiss" : "Drop", false, "Take it off the list; the agent is told",
           (cx) => this.submit(cx, true)))
         .when(endable && d.item !== this.selected, (el) => el.child(button("attention-end", "End discussion",
           false, "Send the agent below back to its own tab", (cx) => this.sendBack(cx))));
