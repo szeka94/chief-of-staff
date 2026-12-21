@@ -567,6 +567,9 @@ Initiatives                  +   spaces: drawn by core/herdr/initiatives
  ■ shop          needs you
     ■ shop-ticket-42         ●
  ■ blog
+▾ Specialists                3   specialists-section: core/herdr/specialists
+ card                      [Run]
+ Makes a card.
 Attention 2                      attention-section
 ```
 
@@ -592,6 +595,18 @@ Attention 2                      attention-section
   every space, the manager's too. `tab.next` and `tab.prev` (Ctrl+A N/P) wrap inside the space and
   never cross into another, so they stay as they are. A mod command reaches only a copy Herdr
   draws: with the sidebar hidden, the keys do nothing but say so.
+- **Specialists** (`specialists-section`, our `specialists` mod; GUIDE section 17): every class
+  in the manager's store, one row each with what it does, and what it takes in the home of the
+  space shown (its initiative; the manager's space: the owner): **Run** when it is ready (it opens a
+  job as a tab in that initiative's space, and the specialist asks what the job is:
+  `specialist.py open`), **Open in Attention** when the home's MCP binding waits for the owner, else
+  in words: Needs setup, Check failed, Suspended, or greyed, Not approved. The row's tip says what is
+  missing and where else it is ready. A space that is no initiative's shows the rows without a
+  button. Its answers come from `specialist.py list --json --space <id>`, asked when it opens, when
+  the space shown changes and every 15 s while it is open; that call checks again a class whose
+  check is stale for the home. It starts folded to its heading (30 px); the heading and the
+  palette's "Specialists: list" open it (`layout.resize` to weight 1) and fold it, remembered in
+  shared `specialists.open`. Folded to a rail, one mark.
 - **Agents** is taken out of the layout.
 
 Herdr's list takes no heading or filter, and a mod can't import another mod's files ("resolves

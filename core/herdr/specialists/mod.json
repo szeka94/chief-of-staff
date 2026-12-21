@@ -1,0 +1,7 @@
+{
+  "place": "none",
+  "title": "Specialists",
+  "palette": [
+    { "title": "Specialists: list", "command": "specialists.toggle", "words": "specialist agent run setup list class" }
+  ]
+}
