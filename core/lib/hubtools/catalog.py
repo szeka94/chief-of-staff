@@ -15,6 +15,8 @@ from pathlib import Path
 from types import ModuleType
 from typing import Protocol, TypedDict, cast
 
+from code_stamp import UpdatedUnderItError
+
 ORDER = (
     "send",
     "context",
@@ -106,7 +108,10 @@ def tools(hub: Session) -> list[ToolSpec]:
     found: dict[str, ToolSpec] = {}
     for path in sorted(hub.tool_folder.glob("[a-z]*.py")):
         if path.is_file():
-            module = hub.load_tool_module(f"hubtools.{path.stem}")
+            try:
+                module = hub.load_tool_module(f"hubtools.{path.stem}")
+            except UpdatedUnderItError:  # a tool file newer than this hub: the loaded ones still serve
+                continue
             specs = cast("_Specs | None", getattr(module, "specs", None))
             if specs is not None:
                 found.update(specs(hub))

@@ -14,6 +14,7 @@ from typing import Callable, Optional, TextIO
 
 import hub
 import reload_receipt
+from code_stamp import UpdatedUnderItError
 import watch
 from skillstore import context
 from herdr import AT_REST, HerdrError
@@ -267,7 +268,7 @@ class Server:
             params = msg.get("params") or {}
             try:
                 text, error = self.hub.call(params.get("name", ""), params.get("arguments") or {}), False
-            except Refused as exc:
+            except (Refused, UpdatedUnderItError) as exc:
                 text, error = str(exc), True
             except TypeError as exc:          # arguments the tool doesn't take
                 text, error = f"bad arguments: {exc}", True
