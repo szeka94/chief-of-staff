@@ -19,6 +19,7 @@ from typing import Any, Callable, Dict, List, Optional, TypeVar
 
 import attention
 import callbacks
+import code_stamp
 import hub
 import instance
 import paths
@@ -85,6 +86,7 @@ class HubBase:
                  role: Optional[str] = None, channel: bool = False, opened_by: str = "", initiative: str = "",
                  spool: Optional["hub.Spool"] = None, now: Callable[[], float] = time.time,
                  *, Herdr: Callable[[place.Place], Herdr] = Herdr) -> None:
+        self.code = code_stamp.Stamp.take(CODE)  # the code this hub has loaded, or will load later
         self.inst = instance.load(home)
         self.manager_home = home if self.inst.kind == "manager" else self.inst.parent
         self.codex_model_changes: dict[str, Any] = {}  # codex_models.Change by initiative
@@ -177,7 +179,7 @@ class HubBase:
             session = hub.read_session(self.spool.root, self.me)
         hub.register(self.herdr, self.me, self.role, self.channel, self.opened_by,
                      self.inst.initiative if self.role == INITIATIVE_MANAGER else self.initiative,
-                     session)
+                     session, (str(self.code.code), self.code.digest))
         if self.specialist is not None:
             self.herdr.label(self.me, self.specialist.labels())
         self.registered_session = session
@@ -247,6 +249,13 @@ class HubBase:
     def manages(self) -> bool:
         return self.role in (MANAGER, INITIATIVE_MANAGER)
 
+
+    def updated_fix(self) -> str:
+        """What this session can do once the framework was updated under its hub (code_stamp.guard)."""
+        if self.role == INITIATIVE_MANAGER and not self.opened_by:
+            return (f"run `cos restart {self.inst.initiative} manager` from your shell at a quiet moment "
+                    "(journal first, last thing in your turn)")
+        return "ask the owner to reconnect it: /mcp in this tab, pick cos, then Reconnect (the conversation stays)"
 
     def tools(self) -> List[ToolSpec]:
         """List tools available to this session in wire order."""

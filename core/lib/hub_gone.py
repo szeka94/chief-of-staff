@@ -7,6 +7,10 @@ see a sibling's hub end, so the check runs from outside: `cos status` shows it, 
 which a fleet keeper runs on its timer, raises one Attention item per agent and closes it once
 the hub is back.
 
+A hub that runs while the framework is updated under it is flagged the same way, so it is
+restarted at a quiet moment rather than on a failure: its terminal's `cos.code.stamp` no longer
+matches the checkout, and it refuses whatever needs code it hadn't loaded (core/lib/code_stamp.py).
+
 Nothing is restarted: only the session can reconnect its own MCP server and keep its
 conversation, so the item tells the owner how (/mcp, then reconnect cos, in that tab).
 """
@@ -19,6 +23,7 @@ from pathlib import Path
 from typing import Callable
 
 import attention
+import code_stamp
 import harness
 import hub
 import initiative as ini_lib
@@ -27,6 +32,7 @@ from herdr import Herdr, Snapshot
 
 KEY = "hub-gone"  # one item per agent: its scope (initiative or manager) and this key
 SOURCE = "hub-check"
+UPDATED = "the framework was updated"
 RECHECK = 3.0  # seconds: a hub that a reconnect is replacing is back by then
 
 
@@ -39,6 +45,7 @@ class Gone:
     space: str
     tab: str
     why: str
+    updated: bool = False  # its hub runs, from code that changed under it
 
     @property
     def label(self) -> str:
@@ -52,6 +59,8 @@ class Gone:
 
     def line(self) -> str:
         """One line for a status or a log."""
+        if self.updated:
+            return f"{self.label}: updated under it ({self.why}); tools that need new code are refused: {self.fix}"
         return f"{self.label}: hub gone ({self.why}); no signals, no hub tools: {self.fix}"
 
 
@@ -67,11 +76,17 @@ def watched(home: Path) -> list[tuple[str, str, str]]:
 
 
 def hubless(
-    snap: Snapshot, labels: dict[str, dict[str, str]], space: str, tab: str, alive: Callable[[int], bool]
+    snap: Snapshot,
+    labels: dict[str, dict[str, str]],
+    space: str,
+    tab: str,
+    alive: Callable[[int], bool],
+    stamp: Callable[[str], str] = lambda code: code_stamp.digest(Path(code)),
 ) -> list[tuple[str, str]]:
-    """(terminal, why) for each agent in that tab that has finished a turn and has no live hub.
+    """(terminal, why) for each agent in that tab that has finished a turn and has no working hub.
 
-    A session still in its first turn is skipped: its hub may not have registered yet.
+    A session still in its first turn is skipped: its hub may not have registered yet. A hub whose
+    checkout changed under it counts, with a why that starts with UPDATED.
     """
     found = []
     for term in lifecycle.agent_terminals(snap, snap.live_terminals(snap.tab(space, tab))):
@@ -85,6 +100,8 @@ def hubless(
             found.append((address, "nothing registered in its terminal"))
         elif not alive(int(pid)):
             found.append((address, f"its hub, pid {pid}, has ended"))
+        elif mine.get(hub.CODE_STAMP_LABEL) and stamp(mine.get(hub.CODE_LABEL, "")) != mine[hub.CODE_STAMP_LABEL]:
+            found.append((address, f"{UPDATED}: its hub, pid {pid}, started from older code"))
     return found
 
 
@@ -94,13 +111,20 @@ def find(
     """The managers whose hub is gone, seen twice RECHECK apart. Raises HerdrError."""
     places = watched(home)
     is_alive = alive or hub.pid_alive
+    stamps: dict[str, str] = {}  # one stamp per checkout and look
+
+    def stamp(code: str) -> str:
+        if code not in stamps:
+            stamps[code] = code_stamp.digest(Path(code))
+        return stamps[code]
 
     def look() -> dict[str, Gone]:
         snap, labels = herdr.snapshot(), herdr.labeled()
+        stamps.clear()
         return {
-            address: Gone(name, address, space, tab, why)
+            address: Gone(name, address, space, tab, why, why.startswith(UPDATED))
             for name, space, tab in places
-            for address, why in hubless(snap, labels, space, tab, is_alive)
+            for address, why in hubless(snap, labels, space, tab, is_alive, stamp)
         }
 
     first = look()
@@ -122,6 +146,8 @@ def _raiser(home: Path, initiative: str) -> dict[str, str]:
 
 
 def _fields(gone: Gone) -> dict[str, str]:
+    if gone.updated:
+        return _updated_fields(gone)
     body = "\n\n".join(
         [
             f"The {gone.label} agent runs in {gone.space} / {gone.tab} (terminal {gone.terminal}), but "
@@ -138,6 +164,28 @@ def _fields(gone: Gone) -> dict[str, str]:
         "title": f"{gone.label}: hub gone, no signals or hub tools",
         "about": f"{gone.label}'s cos hub has ended ({gone.why}).",
         "decide": f"Reconnect it: {gone.fix}.",
+        "body": body,
+    }
+
+
+def _updated_fields(gone: Gone) -> dict[str, str]:
+    body = "\n\n".join(
+        [
+            f"The {gone.label} agent runs in {gone.space} / {gone.tab} (terminal {gone.terminal}), but "
+            f"{gone.why}: the cos framework on disk changed since its hub started.",
+            "What it had loaded keeps working, but it refuses to load any framework code it hadn't, "
+            "rather than mix old and new: a tool or signal that needs it fails until the hub restarts.",
+            "To reconnect, in that tab: type /mcp, pick cos, then Reconnect. That keeps the conversation. "
+            "An initiative manager can instead run `cos restart <initiative> manager` at a quiet moment. "
+            "This item closes by itself once the hub runs the new code.",
+        ]
+    )
+    return {
+        "key": KEY,
+        "kind": "error",
+        "title": f"{gone.label}: updated under it, reconnect its hub",
+        "about": f"The cos framework was updated under {gone.label}'s hub.",
+        "decide": f"Updated under it: {gone.fix}.",
         "body": body,
     }
 

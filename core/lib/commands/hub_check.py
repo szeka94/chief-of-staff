@@ -37,7 +37,10 @@ def run(args: Namespace, _root: Path, home: Path, out: TextIO, *, err: TextIO) -
     raised, closed = ([], []) if args.dry_run else hub_gone.report(home, gone, now)
     if args.json:
         record = {
-            "gone": [{"agent": g.label, "terminal": g.terminal, "why": g.why, "fix": g.fix} for g in gone],
+            "gone": [
+                {"agent": g.label, "terminal": g.terminal, "why": g.why, "fix": g.fix, "updated": g.updated}
+                for g in gone
+            ],
             "raised": raised,
             "closed": closed,
         }
