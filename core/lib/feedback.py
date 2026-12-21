@@ -95,8 +95,19 @@ class History:
         ]
         return sorted(rows, key=lambda row: (row["created"], row["id"]))
 
-    def capture(self, reporter: Record, wording: str, *, related: list[str], references: list[str]) -> Record:
-        """Save the words as supplied and leave the observation pending for Doctor."""
+    def capture(
+        self,
+        reporter: Record,
+        wording: str,
+        *,
+        related: list[str],
+        references: list[str],
+        relayed_by: Record | None = None,
+    ) -> Record:
+        """Save the words as supplied and leave the observation pending for Doctor.
+
+        `relayed_by` is the manager or initiative manager that filed it for `reporter`.
+        """
         if not isinstance(wording, str) or not wording.strip() or len(wording) > MAX_TEXT:
             raise ValueError(f"text must contain a real observation of at most {MAX_TEXT} characters")
         links = _items(related, "related feedback")
@@ -113,6 +124,8 @@ class History:
             "related": links,
             "references": _items(references, "references"),
         }
+        if relayed_by is not None:
+            row["relayed_by"] = relayed_by
         self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         _write(self.path(report_id), row)
         return row
@@ -208,7 +221,7 @@ class History:
         matches = [row for row in rows if not words or self._matches(row, words)]
         return {
             "reports": [
-                {name: row[name] for name in ("id", "created", "title", "reporter", "related")}
+                {key: row[key] for key in ("id", "created", "title", "reporter", "related", "relayed_by") if key in row}
                 for row in matches[:limit]
             ],
             "next_before": matches[limit - 1]["id"] if len(matches) > limit else "",

@@ -538,6 +538,7 @@ transport has no acknowledgment that the harness displayed the message or began 
   tab by its Herdr id: space and tab names repeat (`conflict-pr-12` in two initiatives).
 - **From a shell:** `cos-mcp.py send <id> <text> [--kind --title]` and `cos-mcp.py agents`, for a
   ticket agent a project's loop started without the hub; every typed message says how to answer.
+  `cos-mcp.py feedback <text>` files feedback when a session's hub tools fail (GUIDE section 19).
 - **An initiative's own launcher** can start its initiative manager with the hub: add the
   arguments `python3 core/lib/hub.py args <home>` prints, and run `hub.py confirm <terminal>` on
   its tab.

@@ -770,7 +770,7 @@ An initiative manager's hub acts on its own initiative only, and doesn't stop it
 itself with `restart`). An agent
 without the hub's tools (a ticket agent) uses the same thing from its shell:
 `python3 <this repo>/core/bin/cos-mcp.py send <id> "<text>"` (and `agents`); every message typed
-into it says so.
+into it says so. `cos-mcp.py feedback "<text>"` files feedback the same way (section 19).
 
 **Waiting instead of polling.** A manager that has to wait for something (a worker to finish, a
 PR's checks, a stack to come up) registers it with `notify_when`, writes in `note` what it will do
@@ -1364,6 +1364,21 @@ fills trusted metadata and checks supplied values against it. An ad hoc session 
 initiative. If the hub cannot verify the current conversation and working folder, Doctor
 investigates from the account and records the evidence gap. A supplied session ID alone never
 authorizes transcript access.
+
+When a session's hub tools fail (the hub ended, or it can't load the code), file from its shell
+instead: `python3 <home>/core/bin/cos-mcp.py feedback "<text>" [--initiative <i>] [--session <id>]`.
+It runs the hub tool's own handler in that process, so it writes the same record with the same
+checks, and it needs no running hub. Its harness and session default to the shell's own (Claude
+Code's `CLAUDE_CODE_SESSION_ID`). With no hub process to match, the shell's session is verified
+against its terminal's own record, which the harness writes at session start.
+
+The manager, and an initiative manager for its own initiative's agents, can file for another agent:
+`feedback` with `on_behalf_of: <its id>` (or `--on-behalf-of <id>` from the shell). `harness`,
+`initiative` and `session` then describe that agent, not the caller. The record keeps the agent's
+provenance under `reporter` and the caller under `relayed_by`, so a relay is never silent. Any other
+caller, an initiative manager naming another initiative's agent, or an initiative that doesn't
+match the agent's is refused. The agent's session is verified against its terminal's record, so a
+relay still gives Doctor its transcript when the agent's own hub is gone.
 
 The startup instruction in the cos MCP connection points to `feedback_guide`, which returns
 the shared skill. Pi also receives the instruction in its launch prompt. Codex uses the MCP

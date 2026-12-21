@@ -48,7 +48,7 @@ def cli(argv: list[str]) -> int:
 def main(argv: list[str] | None = None) -> int:
     """Run the hub on stdio or dispatch a shell command."""
     argv = sys.argv[1:] if argv is None else argv
-    if argv and argv[0] in ("send", "agents", "read"):
+    if argv and argv[0] in ("send", "agents", "read", "feedback"):
         return cli(argv)
     ap = argparse.ArgumentParser(
         prog="cos-mcp.py",
@@ -57,13 +57,15 @@ def main(argv: list[str] | None = None) -> int:
         usage="%(prog)s --home <home> [--channel] [--agent [--opened-by <id>]]\n"
         "       %(prog)s send <to> <text> [--kind K --title T]\n"
         "       %(prog)s agents\n"
-        "       %(prog)s read <id> [--mode clean|transcript|raw]",
+        "       %(prog)s read <id> [--mode clean|transcript|raw]\n"
+        "       %(prog)s feedback <text> [--session S --initiative I --on-behalf-of ID]",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="from a shell, without the hub's tools (a ticket agent):\n"
         '  send <to> <text>   message an agent: an id from `agents`, "manager", or an initiative\'s\n'
         "                     name (send --help for --kind and --title)\n"
         "  agents             who you may message\n"
-        "  read <id>          what a live agent is doing (read --help for the modes)",
+        "  read <id>          what a live agent is doing (read --help for the modes)\n"
+        "  feedback <text>    file feedback for Doctor when the hub's tools fail (feedback --help)",
     )
     ap.add_argument("--home", required=True, help="the manager's home, or an initiative manager's initiatives/<i>/")
     ap.add_argument("--channel", action="store_true", help="the session listens on the channel")

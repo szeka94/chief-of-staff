@@ -12,7 +12,7 @@ import feedback
 import harness
 import hub
 from herdr import AT_REST, HerdrError
-from hub import MANAGER
+from hub import INITIATIVE_MANAGER, MANAGER
 
 from .base import CODE, HubBase, Refused, S, _schema, _specs, _ToolEntry
 from .catalog import ToolSpec
@@ -45,14 +45,17 @@ def _source(session: HubBase) -> feedback.Record:
         found = directory.get(session.me)
         expected = "pi" if session.bridge_session else "claude-code" if session.claude_session else "codex"
         native, current, cwd = "", "", ""
-        if found and found.hub and found.pid == session.pid and found.app == expected:
+        # A shell (`cos-mcp.py feedback`, role None) has no hub process to match the labels against,
+        # and its session's hub may be gone: its terminal's own session record vouches for it instead.
+        shell = session.role is None
+        if found and found.app == expected and (shell or (found.hub and found.pid == session.pid)):
             native, cwd = found.app, found.cwd
             if native == "claude-code":
-                current = (
-                    hub.read_session(session.spool.root, session.me, hub.CLAUDE_SESSIONS)
-                    or session.claude_session
-                    or ""
-                )
+                recorded = hub.read_session(session.spool.root, session.me, hub.CLAUDE_SESSIONS)
+                if shell:
+                    current = recorded if recorded == session.claude_session else ""
+                else:
+                    current = recorded or session.claude_session or ""
             elif native == "pi":
                 current = hub.read_session(session.spool.root, session.me, hub.PI_SESSIONS) or found.session
             elif found.session != session.registered_session:
@@ -68,34 +71,107 @@ def _source(session: HubBase) -> feedback.Record:
     }
 
 
-def _provenance(session: HubBase, fields: dict[str, object]) -> feedback.Record:
-    if extra := fields.keys() - {"harness", "initiative", "session", "related", "references"}:
+def _supplied(fields: dict[str, object], allowed: set[str]) -> dict[str, str]:
+    if extra := fields.keys() - allowed:
         raise ValueError(f"unknown feedback field {min(extra)}")
+    supplied = {}
+    for name in ("harness", "initiative", "session"):
+        value = fields.get(name, "")
+        if not isinstance(value, str) or len(value) > MAX_PROVENANCE:
+            raise ValueError(f"{name} must be short text")
+        supplied[name] = value
+    if supplied["harness"] and supplied["harness"] not in HARNESSES:
+        raise ValueError("harness must be pi, codex or claude-code")
+    return supplied
+
+
+def _provenance(session: HubBase, fields: dict[str, object]) -> feedback.Record:
+    supplied = _supplied(fields, {"harness", "initiative", "session", "related", "references"})
     reporter = _source(session)
     reporter["verified"] = bool(reporter["session"] and reporter["harness"] and reporter["cwd"])
-    for name in ("harness", "initiative", "session"):
-        supplied = fields.get(name, "")
-        if not isinstance(supplied, str) or len(supplied) > MAX_PROVENANCE:
-            raise ValueError(f"{name} must be short text")
-        if supplied and reporter[name] and supplied != reporter[name]:
+    for name, value in supplied.items():
+        if value and reporter[name] and value != reporter[name]:
             raise ValueError(f"{name} does not match the submitting session")
-        reporter[name] = reporter[name] or supplied
-    if reporter["harness"] and reporter["harness"] not in HARNESSES:
-        raise ValueError("harness must be pi, codex or claude-code")
+        reporter[name] = reporter[name] or value
     return reporter
 
 
-def _submit(session: HubBase, /, text: str, **fields: object) -> str:
+def _recorded_session(session: HubBase, target: str, harness_name: str, found: hub.Agent | None) -> str:
+    """The conversation the target's terminal says it runs: its harness's own record, Codex's label."""
+    if harness_name == "codex":
+        return found.session if found else ""
+    folder = hub.PI_SESSIONS if harness_name == "pi" else hub.CLAUDE_SESSIONS
+    return hub.read_session(session.spool.root, target, folder) if harness_name else ""
+
+
+def _relayed(session: HubBase, target: str, fields: dict[str, object]) -> tuple[feedback.Record, feedback.Record]:
+    """The agent's provenance and the relayer's, for feedback filed on another agent's behalf.
+
+    Only the manager, or an initiative manager for its own initiative's agents, may relay. The
+    agent's session is checked against its terminal's own record, which its harness writes without
+    the hub, so a relay still finds it when that agent's hub is gone.
+    """
+    supplied = _supplied(fields, {"harness", "initiative", "session", "related", "references"})
+    if not isinstance(target, str) or len(target) > MAX_PROVENANCE or not hub.TERMINAL_ID.fullmatch(target):
+        raise ValueError("on_behalf_of must be an agent's id, from list_agents")
+    relayer = _source(session)
+    relayer["verified"] = bool(relayer["session"] and relayer["harness"] and relayer["cwd"])
+    if relayer["role"] not in (MANAGER, INITIATIVE_MANAGER):
+        raise ValueError("only the manager, or an initiative manager for its own agents, files for another agent")
+    if target == relayer["terminal"]:
+        raise ValueError("leave on_behalf_of out to file for yourself")
+    with session.session_lock:
+        try:
+            found = session.directory().get(target)
+        except Refused:
+            found = None
+    initiative = found.initiative if found else supplied["initiative"]
+    if found and supplied["initiative"] and supplied["initiative"] != initiative:
+        raise ValueError(f"initiative does not match agent {target}'s")
+    if relayer["role"] == INITIATIVE_MANAGER:
+        initiative = initiative if found else initiative or relayer["initiative"]
+        if initiative != relayer["initiative"]:
+            own = relayer["initiative"]
+            raise ValueError(f"an initiative manager files only for its own initiative's agents ({own})")
+    native = found.app if found and found.app in HARNESSES else ""
+    if supplied["harness"] and native and supplied["harness"] != native:
+        raise ValueError(f"harness does not match agent {target}'s")
+    harness_name = supplied["harness"] or native
+    known = _recorded_session(session, target, harness_name, found)
+    current = supplied["session"] or known
+    cwd = found.cwd if found else ""
+    reporter: feedback.Record = {
+        "role": found.role if found else "",
+        "initiative": initiative,
+        "terminal": target,
+        "harness": harness_name,
+        "session": current,
+        "cwd": cwd,
+        # The relayer is trusted for its role; the agent's own terminal record vouches for its session.
+        "verified": bool(native and cwd and known and current == known),
+    }
+    relayed_by = {name: relayer[name] for name in ("terminal", "role", "initiative", "session", "verified")}
+    return reporter, relayed_by
+
+
+def submit(session: HubBase, /, text: str, on_behalf_of: str = "", **fields: object) -> str:
+    """Save feedback from this session, or relayed for another agent: the hub tool and the shell command."""
     try:
+        if on_behalf_of:
+            reporter, relayed_by = _relayed(session, on_behalf_of, fields)
+        else:
+            reporter, relayed_by = _provenance(session, fields), None
         row = history(session).capture(
-            _provenance(session, fields),
+            reporter,
             text,
             related=cast(list[str], fields.get("related", [])),
             references=cast(list[str], fields.get("references", [])),
+            relayed_by=relayed_by,
         )
     except ValueError as exc:
         raise Refused(str(exc)) from None
-    return f"{row['id']} saved verbatim in private feedback history and queued for Doctor."
+    relayed = f" for {reporter['terminal']}, relayed by {relayed_by['terminal']}," if relayed_by else ""
+    return f"{row['id']} saved verbatim{relayed} in private feedback history and queued for Doctor."
 
 
 def _browse(session: HubBase, query: str = "", limit: int = 20, before: str = "", **kwargs: str) -> str:
@@ -197,10 +273,15 @@ def specs(session: HubBase) -> dict[str, ToolSpec]:
                     "session": {**S, "description": "This conversation's session ID, if known"},
                     "references": STRINGS,
                     "related": STRINGS,
+                    "on_behalf_of": {
+                        **S,
+                        "description": "Managers only: the id of the agent this is from, when filing for it; "
+                        "harness, initiative and session then describe that agent",
+                    },
                 },
                 ["text"],
             ),
-            partial(_submit, session),
+            partial(submit, session),
         ),
     ]
     if session.role == MANAGER:

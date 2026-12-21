@@ -77,6 +77,10 @@
        "type": "string"
       },
       "maxItems": 20
+     },
+     "on_behalf_of": {
+      "type": "string",
+      "description": "Managers only: the id of the agent this is from, when filing for it; harness, initiative and session then describe that agent"
      }
     },
     "required": [
@@ -943,6 +947,10 @@
        "type": "string"
       },
       "maxItems": 20
+     },
+     "on_behalf_of": {
+      "type": "string",
+      "description": "Managers only: the id of the agent this is from, when filing for it; harness, initiative and session then describe that agent"
      }
     },
     "required": [
@@ -1809,6 +1817,10 @@
        "type": "string"
       },
       "maxItems": 20
+     },
+     "on_behalf_of": {
+      "type": "string",
+      "description": "Managers only: the id of the agent this is from, when filing for it; harness, initiative and session then describe that agent"
      }
     },
     "required": [
@@ -2572,6 +2584,10 @@
        "type": "string"
       },
       "maxItems": 20
+     },
+     "on_behalf_of": {
+      "type": "string",
+      "description": "Managers only: the id of the agent this is from, when filing for it; harness, initiative and session then describe that agent"
      }
     },
     "required": [
@@ -2872,6 +2888,10 @@
        "type": "string"
       },
       "maxItems": 20
+     },
+     "on_behalf_of": {
+      "type": "string",
+      "description": "Managers only: the id of the agent this is from, when filing for it; harness, initiative and session then describe that agent"
      }
     },
     "required": [
@@ -3172,6 +3192,10 @@
        "type": "string"
       },
       "maxItems": 20
+     },
+     "on_behalf_of": {
+      "type": "string",
+      "description": "Managers only: the id of the agent this is from, when filing for it; harness, initiative and session then describe that agent"
      }
     },
     "required": [
@@ -3501,6 +3525,10 @@
        "type": "string"
       },
       "maxItems": 20
+     },
+     "on_behalf_of": {
+      "type": "string",
+      "description": "Managers only: the id of the agent this is from, when filing for it; harness, initiative and session then describe that agent"
      }
     },
     "required": [
@@ -4310,6 +4338,10 @@
        "type": "string"
       },
       "maxItems": 20
+     },
+     "on_behalf_of": {
+      "type": "string",
+      "description": "Managers only: the id of the agent this is from, when filing for it; harness, initiative and session then describe that agent"
      }
     },
     "required": [
@@ -5090,6 +5122,10 @@
        "type": "string"
       },
       "maxItems": 20
+     },
+     "on_behalf_of": {
+      "type": "string",
+      "description": "Managers only: the id of the agent this is from, when filing for it; harness, initiative and session then describe that agent"
      }
     },
     "required": [
