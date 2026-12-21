@@ -239,8 +239,8 @@ def herdr_do(command: str, args: dict) -> dict:
 def bring_up_to_date(tree: dict) -> list:
     """Bring an earlier release's layout up to date; what was done.
 
-    Its button and column out, section and chip in, the sidebar's Manager block and Initiatives in
-    and its Agents list out (core/lib/sidebar.py).
+    Its button and column out, section and chip in, the sidebar's Manager block, Initiatives and
+    Specialists in and its Agents list out (core/lib/sidebar.py).
     """
     steps = (("removed the Attention column", drop_column),
              ("removed the Attention button", drop_button),
@@ -248,6 +248,7 @@ def bring_up_to_date(tree: dict) -> list:
              ("added the manager chip to the top bar", manager_chip.add),
              ("put the Manager block at the top of the sidebar", sidebar.add_manager),
              ("named the spaces list Initiatives, without the manager's space", sidebar.initiatives),
+             ("added the Specialists section under the Initiatives", sidebar.add_specialists),
              ("took the Agents list out of the sidebar", sidebar.drop_agents))
     return [what for what, step in steps if step(tree)]
 

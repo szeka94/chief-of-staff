@@ -1194,6 +1194,14 @@ manager (`specialist_suspended`) until `check` passes again (`specialist_back`).
 Editing a class file changes `class_sha` and requires your approval again; editing a home's
 interface only re-runs `check`, unless it changes an MCP binding.
 
+**The Specialists list.** The window's sidebar has a **Specialists** section under the
+Initiatives: every class in the store, what it does, and what it takes in the initiative of the
+space shown (the manager's space: yours). **Run** on a ready class opens a job as a tab in that
+initiative's space, and the specialist asks you what the job is. Otherwise the row says what is
+missing (Needs setup, Check failed, Waiting for you, Not approved), and its tip where else the class
+is ready. Click the heading, or "Specialists: list" in the palette, to open or fold it.
+`specialist.py list [--json] [--space <id> | --target <i|owner>]` says the same in a shell.
+
 **Opening a job.** `open_agent(initiative, specialist=<class>)` opens a job in the initiative's
 space. With `job`, it runs a job prepared under `jobs/` (below). Without one it makes a new job
 whose brief is the `task` given (or, with none, a request to ask the owner what the job is for),
