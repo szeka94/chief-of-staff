@@ -13,6 +13,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 import callbacks
+import hub
 from hubtools import callbacks_tool
 from hubtools.base import Refused
 from test_cos_mcp import Base
@@ -197,6 +198,84 @@ class HubWaits(Base):
         self.assertIn("merge it", self.delivered("t2")[0]["body"])
         self.assertEqual(self.hub(self.shop, "t2").call("notify_when", {}), "no open waits")
         self.assertEqual(self.hub(self.shop, "t3").call("notify_when", {}), "no open waits")
+
+    def test_waits_survive_cos_restart_into_a_new_terminal(self) -> None:
+        """`cos restart` closes the manager's tab and opens it again: a new terminal, a new hub
+        (its own pid and registration). The closed terminal's waits are handed over and fire."""
+        im = self.hub(self.shop, "t2")
+        im.register()
+        review = self.term("shop", "review")["terminal"]
+        self.herdr.working.add("review")
+        im.call("notify_when", {"when": "agent_idle", "target": review, "note": "merge it"})
+        im.call("notify_when", {"when": "checks_done", "target": "acme/shop#1"})
+        waits = self.spool.root / "waits"
+        moved = callbacks.hand_over(waits, "t2", hub.INITIATIVE_MANAGER, self.shop)  # what the restart does
+        self.assertEqual(moved, 2)
+        self.assertFalse((waits / "t2").exists())
+        with patch("os.getpid", return_value=im.pid + 1):
+            again = self.hub(self.shop, "t9")
+        again.register()
+        self.assertNotEqual((again.me, again.pid), (im.me, im.pid))
+        self.assertEqual(again.call("notify_when", {}),
+                         f"w1: agent_idle {review} · gives up in 60 min\n"
+                         "w2: checks_done acme/shop#1 · gives up in 60 min")
+        self.assertIn("(w3)", again.call("notify_when", {"when": "checks_done", "target": "acme/shop#3"}))
+        self.herdr.working.discard("review")
+        self.t[0] += 10
+        with patch.object(callbacks_tool, "run_gh", lambda argv: rollup({"name": "t", "status": "QUEUED"})):
+            self.assertEqual(callbacks_tool.run_pass(again), 1)
+        (msg,) = self.delivered("t9")
+        self.assertEqual(msg["title"], f"agent_idle {review}")
+        self.assertIn("merge it", msg["body"])
+        self.assertEqual(self.delivered("t2"), [])
+
+    def test_only_the_same_manager_takes_handed_waits(self) -> None:
+        im = self.hub(self.shop, "t2")
+        im.call("notify_when", {"when": "checks_done", "target": "acme/shop#1"})
+        callbacks.hand_over(self.spool.root / "waits", "t2", hub.INITIATIVE_MANAGER, self.shop)
+        worker = self.hub(self.shop, "t3", agent=True, opened_by="t9")  # an agent of the same home
+        worker.register()
+        self.assertEqual(worker.waits.listing(0), [])
+        fresh = self.hub(self.shop, "t9")
+        fresh.register()
+        self.assertEqual(fresh.call("notify_when", {}), "w1: checks_done acme/shop#1 · gives up in 60 min")
+        nothing_left = self.hub(self.shop, "t8")
+        nothing_left.register()
+        self.assertEqual(nothing_left.call("notify_when", {}), "no open waits")
+
+
+class HandOver(unittest.TestCase):
+    def test_merge_keeps_ids_and_skips_the_same_condition(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "waits"
+            old = callbacks.Waits.kept(folder / "t1")
+            old.add("agent_idle", "t5", "", now=0, minutes=1)
+            old.add("agent_idle", "t6", "", now=0, minutes=1)
+            old.cancel("w1")
+            home = Path(tmp) / "home"
+            self.assertEqual(callbacks.hand_over(folder, "t1", "initiative-manager", home), 1)
+            self.assertEqual(callbacks.hand_over(folder, "t1", "initiative-manager", home), 0)  # nothing left
+            self.assertEqual(callbacks.hand_over(folder, "../t1", "initiative-manager", home), 0)
+            new = callbacks.Waits.kept(folder / "t2")
+            new.add("agent_idle", "t7", "", now=0, minutes=1)  # w1 here already
+            new.add("agent_idle", "t6", "", now=0, minutes=1)  # the same condition as the handed w2
+            other = callbacks.handoff_path(folder, "manager", home)
+            self.assertEqual(new.adopt(other), 0)               # another role's place: nothing
+            self.assertEqual(new.adopt(callbacks.handoff_path(folder, "initiative-manager", home)), 0)
+            self.assertEqual(sorted(new.waits), ["w1", "w2"])
+            self.assertFalse(callbacks.handoff_path(folder, "initiative-manager", home).exists())
+
+    def test_a_clashing_id_is_renumbered(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / "waits"
+            callbacks.Waits.kept(folder / "t1").add("agent_idle", "t5", "", now=0, minutes=1)
+            callbacks.hand_over(folder, "t1", "manager", Path(tmp))
+            new = callbacks.Waits.kept(folder / "t2")
+            new.add("agent_idle", "t7", "", now=0, minutes=1)
+            self.assertEqual(new.adopt(callbacks.handoff_path(folder, "manager", Path(tmp))), 1)
+            self.assertEqual(new.listing(0), ["w1: agent_idle t7 · gives up in 1 min",
+                                              "w2: agent_idle t5 · gives up in 1 min"])
+            self.assertEqual(callbacks.Waits.kept(folder / "t2").count, 2)
 
 
 class KeptWaits(unittest.TestCase):

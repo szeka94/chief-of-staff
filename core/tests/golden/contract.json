@@ -6097,6 +6097,10 @@
    "every": 120
   },
   {
+   "name": "feedback_new",
+   "every": 60
+  },
+  {
    "name": "initiative_inbox",
    "every": 60
   },

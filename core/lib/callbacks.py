@@ -7,11 +7,16 @@ out, puts one message on the session's own queue, delivered like any other. The 
 
 The open waits are kept in a file per terminal in the hub's runtime folder, so a hub that restarts
 in the same terminal (Claude Code restarted or resumed there, the MCP server reconnected) picks them
-up again. A wait past its time when it is picked up is checked once more, then given up.
+up again. `cos restart` closes a manager's tab and opens it again, so its terminal changes: the
+restart hands the closed terminal's waits over (`hand_over`), kept by the manager's role and home,
+and the manager's next hub takes them when it registers (`Waits.adopt`). A tab that just closes
+hands nothing over: its waits end with it. A wait past its time when it is picked up is checked
+once more, then given up.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import threading
@@ -29,6 +34,7 @@ _PENDING_RUN = {"QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "REQUESTED"}
 _PENDING_STATE = {"PENDING", "EXPECTED"}
 _GOOD = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 
+HANDOFF = "handoff"  # in the waits folder: a restarted manager's waits, until its next hub takes them
 Check = Callable[[str], "str | None"]  # target -> what happened, or None while it hasn't yet
 
 
@@ -82,6 +88,36 @@ class Waits:
             tmp.replace(self.path)
         except OSError:
             pass  # the waits still hold in memory; only a restart would lose them
+
+    def merge(self, carried: list[Wait]) -> int:
+        """Take waits another hub kept; how many came in.
+
+        Their ids stay unless one is taken here; a wait for the same thing, or one past the limit,
+        is left out.
+        """
+        with self.lock:
+            taken = 0
+            for wait in carried:
+                if len(self.waits) >= MAX_WAITS or any(
+                    (w.when, w.target) == (wait.when, wait.target) for w in self.waits.values()
+                ):
+                    continue
+                if wait.ident in self.waits or not wait.ident[1:].isdigit():
+                    wait.ident = f"w{self.count + 1}"
+                self.count = max(self.count, int(wait.ident[1:]))
+                self.waits[wait.ident] = wait
+                taken += 1
+            if taken:
+                self._keep()
+            return taken
+
+    def adopt(self, path: Path) -> int:
+        """Take the waits a restart handed over at `path` (see hand_over); how many."""
+        if not path.is_file():
+            return 0
+        taken = self.merge(list(Waits.kept(path).waits.values()))
+        path.unlink(missing_ok=True)
+        return taken
 
     def add(self, when: str, target: str, note: str, *, now: float, minutes: int) -> Wait:
         """Register a wait; refuses a duplicate or too many."""
@@ -147,6 +183,29 @@ class Waits:
             del self.waits[wait.ident]
             self._keep()
         return f"stopped waiting: {wait.when} {wait.target}", f"Its check failed three times: {why}"
+
+
+def handoff_path(folder: Path, role: str, home: Path) -> Path:
+    """Where a restarted manager's waits are kept for its next hub, in the waits `folder`.
+
+    One place per role and home, which stay the same across `cos restart` while the terminal changes.
+    """
+    digest = hashlib.sha256(f"{role}\0{Path(home).resolve()}".encode()).hexdigest()[:16]
+    return folder / HANDOFF / digest
+
+
+def hand_over(folder: Path, terminal: str, role: str, home: Path) -> int:
+    """Carry a closed terminal's open waits to its manager's next hub (`cos restart`); how many.
+
+    Merged with any an earlier restart left there that no hub took yet (one that failed to start).
+    """
+    source = folder / terminal
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", terminal) or not source.is_file():
+        return 0
+    waits = Waits.kept(source).waits
+    taken = Waits.kept(handoff_path(folder, role, home)).merge(list(waits.values())) if waits else 0
+    source.unlink(missing_ok=True)
+    return taken
 
 
 def run_pass(waits: Waits, checks: Mapping[str, Check], now: float) -> list[tuple[str, str]]:

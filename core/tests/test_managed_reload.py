@@ -13,6 +13,7 @@ from unittest import TestCase, mock
 from test_cos import FakeHerdr, cos
 
 hub = cos.hub
+import callbacks
 import reload_receipt
 import reload_target
 
@@ -89,7 +90,10 @@ class ManagedReload(TestCase):
         adapter.parent.mkdir(parents=True)
         adapter.touch()
         (home / "manager.toml").write_text("[reload]\nenabled = true\n", encoding="utf-8")
-        self.enter_patch(mock.patch.dict(os.environ, {"HOME": temporary.name}))
+        # never the machine's own hub folder: a reload hands its old terminal's waits over there
+        self.enter_patch(
+            mock.patch.dict(os.environ, {"HOME": temporary.name, "XDG_RUNTIME_DIR": temporary.name, "COS_HUB_DIR": ""})
+        )
         self.enter_patch(mock.patch.object(hub, "pid_alive", side_effect=lambda pid: pid in {101, 102}))
         self.window = Window(home)
         now = [0.0]
@@ -148,6 +152,25 @@ class ManagedReload(TestCase):
         }
         assert len(calls) == 2
         assert "resume-proof" not in str(receipt)
+
+    def test_the_old_terminals_waits_go_to_the_reloaded_session(self):
+        cli = self.cli
+        waits = cli.place.hub_dir / "waits"
+        assert waits.is_relative_to(Path(os.environ["HOME"]))
+        callbacks.Waits.kept(waits / "t1").add("checks_done", "acme/shop#1", "merge it", now=0, minutes=60)
+
+        def adapter(command, **kwargs):
+            data = json.loads(kwargs["input"])
+            if data.get("action") == "verify":
+                return reply({"version": 1, "harness": "codex", "session": "session-one"})
+            return reply(adapter_plan(marker="resume-proof"))
+
+        with mock.patch.object(subprocess, "run", side_effect=adapter):
+            assert cli.restart(None, []) == 0, cli.out.getvalue()
+        assert not (waits / "t1").exists()
+        handed = callbacks.handoff_path(waits, hub.MANAGER, cli.home)
+        assert [w.note for w in callbacks.Waits.kept(handed).waits.values()] == ["merge it"]
+        assert "carried 1 open wait(s)" in cli.out.getvalue()
 
     def check_preflight(self, obstacle):
         cli, window = self.cli, self.window

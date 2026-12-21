@@ -778,8 +778,11 @@ then, and ends its turn: it never sleeps or loops in a shell. The hub checks the
 beside its tool calls, so a slow `gh` never holds up a message. A check that fails three times in a
 row (`gh` not logged in, Herdr gone) ends the wait with a message that says why. A session has at
 most 20 open waits, and one wait per event. They are kept in a file per terminal in the hub's
-runtime folder (`waits/<terminal id>`), so a restart in the same tab keeps them; a wait past its
-time by then is checked once more and then given up. Closing the tab ends them.
+runtime folder (`waits/<terminal id>`), so a restart in the same tab keeps them. `cos restart`
+closes the tab and opens it again in a new terminal: it hands the closed terminal's waits over
+(`waits/handoff/`, by the manager's role and home), and the manager's next hub takes them, with
+their ids, when it registers. A wait past its time by then is checked once more and then given up.
+Closing the tab ends them.
 
 **Choosing a worker.** The manager or the initiative manager can open a worker in its
 own Herdr tab. For example, to ask for a Codex review, call `open_agent` with
@@ -1379,6 +1382,28 @@ provenance under `reporter` and the caller under `relayed_by`, so a relay is nev
 caller, an initiative manager naming another initiative's agent, or an initiative that doesn't
 match the agent's is refused. The agent's session is verified against its terminal's record, so a
 relay still gives Doctor its transcript when the agent's own hub is gone.
+
+### Who hears of it, and when
+
+Feedback is usually the owner speaking through an agent, so it must not wait for Doctor. The
+`feedback_new` source (`core/sources/feedback_new.py`, a core default) reads the history in the
+manager's home and in every initiative manager's, and gives one important line per new record:
+
+    IMPORTANT [shop] feedback_new: fb-… from t7 (specialist, shop): <the words, cut to the line> → <what to do> · <record file>
+
+The manager gets every record; an initiative manager gets the records of its own initiative's
+agents (relayed ones included). Nobody gets a record it filed itself, itself or as the relay. When
+the initiative has an initiative manager, the manager's line says so: that one acts, the manager
+checks it was handled and tells the owner. The playbook's `feedback_new` section has the steps.
+
+It is a signal source rather than a push from the `feedback` handler because the shell path
+(`cos-mcp.py feedback`) runs with no hub, the receiver may be down, and the watch already keeps a
+line pending across restarts and wakes the session by level (important: within 10 minutes). Each
+record is passed on once: the source's memory keeps a floor (the last poll less an hour) and the
+ids since it, so a record written a moment after its timestamp still arrives, a restart sends
+nothing twice, and nothing filed while the watch was down is lost. A home's first poll passes on
+only the last hour's records (none are lost on a fresh install: with no history yet, every later
+record is new). Doctor still investigates every record, as before.
 
 The startup instruction in the cos MCP connection points to `feedback_guide`, which returns
 the shared skill. Pi also receives the instruction in its launch prompt. Codex uses the MCP

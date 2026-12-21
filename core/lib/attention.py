@@ -585,6 +585,9 @@ def from_decision(queue: Path, entry_path: Path, initiative: str, meta: Dict[str
 
 # --- answering --------------------------------------------------------------------------------------
 
+DONE = "Done."       # an error item's answer when the owner says only that it was done
+
+
 def check_answer(item: dict, payload: dict, drop: bool = False) -> dict:
     """The owner's answer, checked against the item: {choice, answers, note}; raises ValueError."""
     if not isinstance(payload, dict):
@@ -626,7 +629,9 @@ def check_answer(item: dict, payload: dict, drop: bool = False) -> dict:
             raise ValueError(f"{qid}: answer one of {', '.join(q['options'])}")
         answers[qid] = value
     if not options and not questions and not note:
-        raise ValueError("this item has no options or questions: write the answer in note")
+        if item.get("kind") != "error":
+            raise ValueError("this item has no options or questions: write the answer in note")
+        note = DONE         # an error asks for something to be done: answered with nothing, it was
     return {"choice": choice, "answers": answers, "note": note}
 
 
