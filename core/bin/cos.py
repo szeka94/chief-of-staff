@@ -45,6 +45,7 @@ from typing import List, Optional, Tuple
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 import attention  # noqa: E402
+import doctor_silence
 import harness  # noqa: E402
 import herdr as herdr_lib
 import hub  # noqa: E402
@@ -253,7 +254,18 @@ class Cos:
                 gone = []
             for g in gone:
                 self.say(g.line())
+        self.status_doctor()
         return 0
+
+    def status_doctor(self) -> None:
+        """Say when feedback waits and Doctor is silent (core/lib/doctor_silence.py)."""
+        try:
+            silence = doctor_silence.find(self.home, time.time())
+        except (OSError, ValueError) as exc:
+            self.say(f"cos: can't tell whether Doctor is working off the feedback: {exc}")
+            return
+        if silence is not None:
+            self.say(silence.line())
 
     def status_one(self, name: str) -> int:
         ini = standing.load(self.home, name)
@@ -613,8 +625,7 @@ class Cos:
             if not position:
                 ids = [t.get("id") for t in (snap.space(ini.space) or {}).get("tabs", [])]
                 position = ids.index(tab["id"]) + 1
-            self.herdr.do("tab.close", {"id": tab["id"], "confirmed": True})
-            self.say(f"{label}: closed tab {part.tab}")
+            self.close_for_restart(snap, tab, hub.INITIATIVE_MANAGER if name else hub.MANAGER, home, label)
         self.end_old_watch(home, label)
         if not session:
             self.say(f"{label}: not running; starting it afresh")
@@ -641,6 +652,14 @@ class Cos:
             return 0
         self.restart_failed(name, part, label, why)
         return 1
+
+    def close_for_restart(self, snap: Snapshot, tab: dict, role: str, home: Path, label: str) -> None:
+        """Close the manager's tab; its agent's open waits go to the session the restart opens."""
+        closed = lifecycle.agent_terminals(snap, snap.live_terminals(tab))
+        self.herdr.do("tab.close", {"id": tab["id"], "confirmed": True})
+        self.say(f"{label}: closed tab {tab.get('name', '')}")
+        if closed:
+            lifecycle.hand_over_waits(self.say, instance.hub_dir(self.place), closed[0]["terminal"], role, home, label)
 
     def restart_from_inside(self, name: str | None, words: list[str], ini: Initiative, part: Part,
                             session: str, term: str) -> int:

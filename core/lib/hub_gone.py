@@ -11,14 +11,20 @@ A hub that runs while the framework is updated under it is flagged the same way,
 restarted at a quiet moment rather than on a failure: its terminal's `cos.code.stamp` no longer
 matches the checkout, and it refuses whatever needs code it hadn't loaded (core/lib/code_stamp.py).
 
-Nothing is restarted: only the session can reconnect its own MCP server and keep its
-conversation, so the item tells the owner how (/mcp, then reconnect cos, in that tab).
+Who hears about it: an initiative manager can restart itself (`cos restart <initiative> manager`),
+so it is told, through the hub, once per update or outage; nothing reaches the owner for a hub
+updated under it, and a gone hub reaches the owner only when it is still gone ESCALATE after the
+initiative manager was told (12-21: one item per hub flooded the owner). Only the manager's own hub
+needs the owner (/mcp, then reconnect cos, in its tab): one item, closed once its hub is back.
+
+Nothing is restarted here: only the session can restart or reconnect its own MCP server.
 """
 
 from __future__ import annotations
 
 import datetime
-from dataclasses import dataclass
+import json
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
@@ -34,6 +40,8 @@ KEY = "hub-gone"  # one item per agent: its scope (initiative or manager) and th
 SOURCE = "hub-check"
 UPDATED = "the framework was updated"
 RECHECK = 3.0  # seconds: a hub that a reconnect is replacing is back by then
+ESCALATE = datetime.timedelta(minutes=5)  # an initiative manager told its hub is gone, still gone: the owner
+TOLD = "hub-check.json"  # beside the spool: whom it told, about what, since when
 
 
 @dataclass(frozen=True)
@@ -46,6 +54,12 @@ class Gone:
     tab: str
     why: str
     updated: bool = False  # its hub runs, from code that changed under it
+    stamp: str = ""  # updated: the checkout's code_stamp now, so a later update tells it again
+
+    @property
+    def key(self) -> str:
+        """What it is told about once: this outage (whatever its why becomes), or this update."""
+        return f"{self.terminal}:updated:{self.stamp}" if self.updated else f"{self.terminal}:gone"
 
     @property
     def label(self) -> str:
@@ -121,11 +135,13 @@ def find(
     def look() -> dict[str, Gone]:
         snap, labels = herdr.snapshot(), herdr.labeled()
         stamps.clear()
-        return {
-            address: Gone(name, address, space, tab, why, why.startswith(UPDATED))
-            for name, space, tab in places
-            for address, why in hubless(snap, labels, space, tab, is_alive, stamp)
-        }
+        found = {}
+        for name, space, tab in places:
+            for address, why in hubless(snap, labels, space, tab, is_alive, stamp):
+                updated = why.startswith(UPDATED)
+                now = stamp(labels.get(address, {}).get(hub.CODE_LABEL, "")) if updated else ""
+                found[address] = Gone(name, address, space, tab, why, updated, now)
+        return found
 
     first = look()
     if not first:
@@ -154,6 +170,14 @@ def _fields(gone: Gone) -> dict[str, str]:
             f"its cos hub doesn't: {gone.why}.",
             "Until it reconnects it gets no signals and has no hub tools: no send, journal, "
             "attention or status. Messages to it are still typed in.",
+            *(
+                [
+                    f"It was told to restart itself (`cos restart {gone.initiative} manager`) and its hub is "
+                    f"still gone {int(ESCALATE.total_seconds() // 60)} minutes later."
+                ]
+                if gone.initiative
+                else []
+            ),
             "To reconnect, in that tab: type /mcp, pick cos, then Reconnect. That keeps the conversation. "
             "This item closes by itself once the hub is back.",
         ]
@@ -176,7 +200,6 @@ def _updated_fields(gone: Gone) -> dict[str, str]:
             "What it had loaded keeps working, but it refuses to load any framework code it hadn't, "
             "rather than mix old and new: a tool or signal that needs it fails until the hub restarts.",
             "To reconnect, in that tab: type /mcp, pick cos, then Reconnect. That keeps the conversation. "
-            "An initiative manager can instead run `cos restart <initiative> manager` at a quiet moment. "
             "This item closes by itself once the hub runs the new code.",
         ]
     )
@@ -190,29 +213,103 @@ def _updated_fields(gone: Gone) -> dict[str, str]:
     }
 
 
-def report(home: Path, gone: list[Gone], now: datetime.datetime) -> tuple[list[str], list[str]]:
-    """Raise an item for each agent without a hub, and close those of the ones whose hub is back.
+@dataclass
+class Outcome:
+    """What one check did: items raised and closed, initiative managers told."""
 
-    An item already open is left as it is, so a keeper running every minute raises it once.
-    Returns (raised ids, closed ids).
+    raised: list[str] = field(default_factory=list)
+    closed: list[str] = field(default_factory=list)
+    told: list[Gone] = field(default_factory=list)
+
+
+def _message(gone: Gone) -> dict[str, str]:
+    restart = f"`cos restart {gone.initiative} manager`"
+    if gone.updated:
+        title = "your hub was updated under it: restart yourself at a quiet moment"
+        body = (
+            f"The cos framework was updated under your hub ({gone.why}). What it loaded still works; "
+            "a tool or signal that needs new code is refused until it restarts. At a quiet moment: "
+            f"journal, then run {restart} from your shell as the last thing in your turn. "
+            "Nothing was raised to the owner."
+        )
+    else:
+        title = "your hub is gone: restart yourself"
+        minutes = int(ESCALATE.total_seconds() // 60)
+        body = (
+            f"Your cos hub is gone ({gone.why}): no signals and no hub tools; this message was typed in. "
+            f"Journal, then run {restart} from your shell as the last thing in your turn. "
+            f"If it is still gone in {minutes} minutes, the owner is asked to reconnect it."
+        )
+    return hub.message(hub.Agent("hub", "hub"), gone.terminal, body, "task", title)
+
+
+def _load_told(path: Path) -> dict[str, dict[str, str]]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _save_told(path: Path, told: dict[str, dict[str, str]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".tmp-{path.name}")
+    tmp.write_text(json.dumps(told, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _tell(gone: list[Gone], spool: hub.Spool, now: datetime.datetime, out: Outcome) -> set[str]:
+    """Tell each initiative manager without a working hub, once per key.
+
+    Returns the initiatives whose gone hub has outlasted ESCALATE since they were told.
+    """
+    path = spool.root / TOLD
+    before, told = _load_told(path), {}
+    late = set()
+    for g in gone:
+        if not g.initiative:
+            continue
+        entry = before.get(g.terminal, {})
+        if entry.get("key") != g.key:
+            spool.put(g.terminal, _message(g))
+            out.told.append(g)
+            entry = {"key": g.key, "initiative": g.initiative, "since": now.isoformat(timespec="seconds")}
+        told[g.terminal] = entry  # a terminal whose hub is back drops out: its next update is told again
+        since = datetime.datetime.fromisoformat(entry["since"])
+        if not g.updated and now - since >= ESCALATE:
+            late.add(g.initiative)
+    if told != before:
+        _save_told(path, told)
+    return late
+
+
+def report(home: Path, gone: list[Gone], now: datetime.datetime, spool: hub.Spool) -> Outcome:
+    """Tell initiative managers, raise the owner's items, and close those no longer the owner's.
+
+    The owner gets an item for the manager, and for an initiative manager whose hub is still gone
+    ESCALATE after it was told; never for one updated under it. An item already open is left as
+    it is, so a keeper running every minute raises it once. Any other item of ours closes: its hub
+    is back, or the initiative manager restarts its own.
     """
     queue = attention.queue_dir(home)
-    stamp = now
-    raised, closed = [], []
-    down = {g.initiative for g in gone}
-    for g in gone:
-        ident = attention.item_id(attention.scope_of(_raiser(home, g.initiative)), KEY)
+    out = Outcome()
+    late = _tell(gone, spool, now, out)
+    owners = {g.initiative: g for g in gone if not g.initiative or g.initiative in late}
+    for name, g in owners.items():
+        ident = attention.item_id(attention.scope_of(_raiser(home, name)), KEY)
         if not attention.path_of(queue, ident).is_file():
-            attention.raise_item(queue, _fields(g), _raiser(home, g.initiative), stamp)
-            raised.append(ident)
+            attention.raise_item(queue, _fields(g), _raiser(home, name), now)
+            out.raised.append(ident)
+    down = {g.initiative for g in gone}
     for name, _, _ in watched(home):
         ident = attention.item_id(attention.scope_of(_raiser(home, name)), KEY)
-        if name in down or not attention.path_of(queue, ident).is_file():
+        if name in owners or not attention.path_of(queue, ident).is_file():
             continue
         item, body = attention.load(queue, ident)
         if item.get("source") != SOURCE:
             continue  # an agent's own item under the same key: not ours to close
-        answer = {"choice": "", "answers": {}, "note": "The hub is back."}
-        attention.close(queue, item, body, attention.DROPPED, answer, "replaced", "", stamp, decided_by="hub")
-        closed.append(ident)
-    return raised, closed
+        note = "The initiative manager was told to restart its own hub." if name in down else "The hub is back."
+        answer = {"choice": "", "answers": {}, "note": note}
+        attention.close(queue, item, body, attention.DROPPED, answer, "replaced", "", now, decided_by="hub")
+        out.closed.append(ident)
+    return out

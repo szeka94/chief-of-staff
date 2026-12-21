@@ -11,6 +11,7 @@ import os
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -18,6 +19,8 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "core" / "lib"))
 
+import callbacks
+import feedback
 import initiative  # noqa: E402
 import toml_lite  # noqa: E402
 import winddown
@@ -879,6 +882,15 @@ class StatusCheckNew(StackBase):
         self.assertIn("broken  1 problem(s)", self.output())
         self.assertIn("shop    2/3 running (services, worker) · space open (2 tabs)", self.output())
 
+    def test_status_says_when_feedback_waits_and_doctor_is_silent(self) -> None:
+        self.stack()
+        history = feedback.History(self.home, time.time)
+        history.capture({"id": "w1"}, "The review tab was idle.", related=[], references=[])
+        self.out.truncate(0)
+        self.out.seek(0)
+        self.assertEqual(self.cos.status(None), 0)
+        self.assertIn("doctor: 1 feedback report(s) wait and Doctor is silent: ", self.output())
+
     def test_status_shows_a_stacks_own_tab_as_its_part(self) -> None:
         self.manager_toml()
         self.write("""\
@@ -1106,6 +1118,26 @@ class Restart(StackBase):
         self.assertEqual(self.opened()["task"], cos.RESUMED)             # its home has its settings
         self.assertNotEqual(self.live("shop", "manager"), self.im)
         self.assertIn("resuming conversation s-1", self.output())
+
+    def test_its_open_waits_go_to_its_next_session(self) -> None:
+        # notify_when keeps waits per terminal; the reopened tab is a new terminal, so the restart
+        # hands the closed one's waits to the manager's next hub (callbacks.hand_over)
+        waits = self.hub_dir / "waits"
+        callbacks.Waits.kept(waits / self.im).add("agent_idle", "t5", "merge it", now=0, minutes=60)
+        self.assertEqual(self.cos.restart("shop", ["manager"]), 0)
+        self.assertFalse((waits / self.im).exists())
+        handed = callbacks.handoff_path(waits, cos.hub.INITIATIVE_MANAGER, self.home / "initiatives" / "shop")
+        self.assertEqual([w.note for w in callbacks.Waits.kept(handed).waits.values()], ["merge it"])
+        self.assertIn("shop manager: carried 1 open wait(s) (notify_when) over to the restarted session",
+                      self.output())
+
+    def test_the_managers_open_waits_go_to_its_next_session(self) -> None:
+        self.manager_running()
+        old = self.live(cos.hub.MANAGER_SPACE, "manager")
+        callbacks.Waits.kept(self.hub_dir / "waits" / old).add("checks_done", "acme/shop#1", "", now=0, minutes=60)
+        self.assertEqual(self.cos.restart(None, [], session="s-9"), 0)
+        handed = callbacks.handoff_path(self.hub_dir / "waits", cos.hub.MANAGER, self.home)
+        self.assertEqual(list(callbacks.Waits.kept(handed).waits), ["w1"])
 
     def test_it_is_first_again_when_its_launcher_moved_it_while_starting(self) -> None:
         # a launcher can open or move tabs of its own while Claude Code starts, after start_tab's

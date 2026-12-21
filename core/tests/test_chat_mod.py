@@ -714,6 +714,33 @@ class Window(unittest.TestCase):
               "--panel-token=tok"]],
         )
 
+    def test_a_cards_box_keeps_its_keys_enter_sends_it_and_escape_goes_back(self) -> None:
+        out = self.scenario("card-keys")
+        self.assertEqual(out["mid"], {"typedInComposer": "", "afterEscape": 1, "field": False,
+                                      "composerAfterSend": 2})
+        self.assertEqual(
+            [c for c in out["calls"] if c[1] == "answer"],
+            [["attention.py", "answer", "shop.words", "--data", '{"note":"Fri"}', "--panel-token=tok"]],
+        )
+
+    def test_an_empty_written_answer_is_not_sent_and_says_why(self) -> None:
+        out = self.scenario("answer-words-empty")
+        self.assertNotIn("answer", [c[1] for c in out["calls"]])
+        self.assert_drawn(out, "Write your answer in the box first.")
+
+    def test_an_error_card_offers_done_and_dismiss_and_no_box(self) -> None:
+        out = self.scenario("answer-done")
+        self.assertEqual(
+            [c for c in out["calls"] if c[1] == "answer"],
+            [["attention.py", "answer", "shop.hub", "--data", "{}", "--panel-token=tok"]],
+        )
+        self.assert_drawn(out, "You answered “Done”.")
+        out = self.scenario("answer-dismiss")
+        self.assertEqual([c for c in out["calls"] if c[1] in ("answer", "drop")],
+                         [["attention.py", "drop", "shop.hub", "--panel-token=tok"]])
+        self.assert_drawn(out, "You dismissed it.")
+        self.assertNotIn("card-shop.hub-text", out["ids"])
+
     def test_no_microphone_unless_the_cli_says_voice_is_on(self) -> None:
         out = self.scenario("live")
         self.assertNotIn("chat-mic", out["ids"])

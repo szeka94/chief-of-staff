@@ -62,7 +62,9 @@ the agent that raised it.
    Markdown it would be a heading of its fields. When the body is the file's text (a decision's),
    the file shows only its path and "open". A web address anywhere in the item opens in the
    browser when clicked (`show` makes a bare one a link; a link to anything else, a file path say,
-   does nothing). Three buttons: **Submit**, **Discuss**, **Drop**.
+   does nothing). Three buttons: **Submit**, **Discuss**, **Drop**. An error with neither options
+   nor questions asks for something to be done, not for an answer: they read **Done** (the note is
+   optional; with none, `check_answer` records "Done."), **Discuss**, **Dismiss**.
 7. **Discuss** puts the conversation below the item, as a horizontal split inside the pane's
    column: the item on top, the agent below, the pane on the left untouched. When the agent that
    raised it is still running, its terminal moves there, focused, so the owner types to it at once,

@@ -412,12 +412,28 @@ function approved(b, t, key) {
     .child(markdown(`${key}-call-${c.updated}`, c.text || "(nothing shown)", t));
 }
 
+// An item with neither options nor questions is answered in words, in its note…
+export function wordsOnly(b) {
+  return !b.options?.length && !b.questions?.length && !noAnswer(b);
+}
+
+// …unless it is an error: that one asks for something to be done, not for an answer. Done tells its
+// agent it was (attention.py check_answer takes it with no note); Dismiss drops it.
+export function noAnswer(b) {
+  return b.kind === "error" && !b.options?.length && !b.questions?.length;
+}
+
 // The answer part of a card, as the Attention panel offers it: the options as buttons (one click
 // sends); with questions, a pill row for each (and a box where it takes words), the options as pills,
-// and Submit; with neither, a box and Send.
+// and Submit; an error with neither, Done and Dismiss; any other item with neither, a box and Send.
 function answers(v, b, t, key) {
   const part = v_flex().gap(10).pt(2);
   const questions = b.questions || [], options = b.options || [];
+  if (noAnswer(b)) {
+    return part.child(h_flex().gap(8)
+      .child(button(t, `${key}-done`, "Done", null, (cx) => v.source.doneCard(b, cx), true))
+      .child(button(t, `${key}-dismiss`, "Dismiss", null, (cx) => v.source.dismissCard(b, cx), false)));
+  }
   if (!questions.length && options.length) {
     const row = h_flex().gap(8).flex_wrap();
     options.forEach((o, n) => row.child(button(t, `${key}-o-${n}`, o, null, (cx) => v.answer(b, o, cx), n === 0)));
@@ -466,7 +482,7 @@ export function decision(v, b, t, key) {
   if (b.answered) {
     body.child(h_flex().gap(7).items_center().pt(2).text_size(12.5)
       .child(div().text_color(t.ansi2).child(icon("check", 14)))
-      .child(div().child(`You answered “${b.answered}”.`))
+      .child(div().child(b.dropped ? "You dismissed it." : `You answered “${b.answered}”.`))
       .child(div().text_color(t.dim).child(b.result || "")));
   } else {
     if (b.prompt && !b.call) body.child(approved(b, t, key));       // "Reading the call…": no answers yet

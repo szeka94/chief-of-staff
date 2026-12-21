@@ -529,6 +529,11 @@ traffic rail (hidden with its reason when unavailable).
   `attention.py show` again before any answer and refuses those. An item that asks questions and
   one that needs a written answer are answered in the Attention panel too; so is any answer when
   the panel's token is missing.
+- **A card's box keeps the keyboard.** Keys that reach the pane with no box taking them go to the
+  composer, except while a card's box has focus: its keys are its own, Enter sends the card, Esc
+  goes back to the composer, and an answered card hands the keyboard back. Send with the box empty
+  says so on the card and sends nothing. An error with neither options nor questions has no box:
+  **Done** answers it with no note (the CLI records "Done.") and **Dismiss** drops it.
 - **Hub rows.** A message in and a message out are the same card, in the other end's initiative
   colour, with a direction marker (↓ received, ↑ sent), who it is from or to by name, and its kind.
   It shows the title and the body's first four lines (at most 320 characters); a longer one opens

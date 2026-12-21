@@ -13,6 +13,8 @@ from pathlib import Path
 import flat_toml
 import hub
 import initiative
+import instance
+import manager_lifecycle
 import paths
 from herdr import AT_REST, BLOCKED, HerdrError, clean_env
 from reload_receipt import Json, ReloadError, fleet_lock, read, receipt_path, save, status
@@ -138,6 +140,8 @@ def _reopen(run: Runtime, path: Path, record: Json, old: Target, plan: Json) -> 
         raise
     run.herdr.do("tab.close", {"id": old["tab"], "confirmed": True})
     same = _wait_closed(run, old, space)
+    manager_lifecycle.hand_over_waits(run.say, instance.hub_dir(run.place), old["terminal"], record["role"],
+                                      session_home, "managed reload")
     if watch_pid.isdecimal():
         run.end_old_watch(session_home, "managed reload", expected_pid=watch_pid)
     if same:

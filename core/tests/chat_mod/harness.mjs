@@ -147,6 +147,7 @@ function fixtureCli(replies = {}) {
       if (cmd === "list") return ok(fixture("attention-list"));
       if (cmd === "show") return ok(fixture(`show-${id}`));
       if (cmd === "answer") return ok({ ok: "Sent to shop." });
+      if (cmd === "drop") return ok({ ok: "Dropped: shop is told." });
       if (cmd === "token") return ok({});
       return { code: 2, stdout: "", stderr: `unknown command ${cmd}` };
     }
@@ -300,6 +301,29 @@ const SCENARIOS = {
     card.inputs[""].set_value("Friday, after the review");
     await press(v, "card-shop.words-submit");
   },
+  // A card's box keeps the keys typed in it: the view's key handler leaves them alone, Enter sends
+  // the card, and Esc goes back to the composer.
+  async "card-keys"(v) {
+    const card = v.source.cards().find((c) => c.id === "shop.words");
+    const box = card.inputs[""];
+    let composer = 0;
+    v.input.focus = () => { composer++; v.cardField = null; };
+    const handler = () => find(draw(v), "chat").on.on_key_down;
+    const key = (key_char, keystroke = key_char) => oneCall((cx) => handler()({ key_char, keystroke, modifiers: {} }, cx));
+    box.handlers.focus({});                     // clicked: the box has the keyboard
+    key("F"); key("r"); key("i");
+    box.set_value("Fri");                         // what the native box typed in
+    const typedInComposer = v.input.value();
+    key(undefined, "escape");
+    const afterEscape = composer;
+    box.handlers.focus({});
+    oneCall((cx) => box.handlers.submit({}, cx));  // Enter
+    await idle();
+    world.mid = { typedInComposer, afterEscape, field: v.cardField === box, composerAfterSend: composer };
+  },
+  async "answer-words-empty"(v) { await press(v, "card-shop.words-submit"); },
+  async "answer-done"(v) { await press(v, "card-shop.hub-done"); },
+  async "answer-dismiss"(v) { await press(v, "card-shop.hub-dismiss"); },
   async refused() {},
   async "card-order"() {},
   async incremental(v) { v.source.read("manager", asyncCx()); await idle(); },
@@ -731,6 +755,10 @@ const REFUSED_READ = { ...fixture("read-shop"), thread: "manager",
 // one with no time (last). The times are local, as the Attention queue writes them.
 const ITEM = { kind: "decide", initiative: "shop", about: "", decide: "", recommendation: "", file: "",
   options: ["Yes", "No"], questions: [], relay: false, panel_only: false };
+// An error item: something to do, nothing to choose. Its card offers Done and Dismiss.
+const ERROR_ITEM = { ...ITEM, id: "shop.hub", kind: "error", title: "shop: reconnect its hub", options: [], questions: [] };
+const ERROR_REPLIES = { "attention show": { ...ERROR_ITEM, body: "", preview: {} },
+  read: () => ok({ ...fixture("read-shop"), thread: "manager", events: [], attention: [ERROR_ITEM] }) };
 const ORDER_READ = { ...fixture("read-shop"), thread: "manager",
   events: [{ id: "1", at: "2026-12-16T10:00:00", type: "owner", text: "Plan the week" },
     { id: "2", at: "2026-12-16T10:05:00", type: "assistant", text: "Raising the launch date." },
@@ -846,6 +874,13 @@ const SETUP = {
   "answer-words": { replies: { "attention show": { ...ITEM, id: "shop.words", title: "When is the launch?", options: [],
     questions: [], body: "", preview: {} }, read: () => ok({ ...fixture("read-shop"), thread: "manager", events: [],
     attention: [{ ...ITEM, id: "shop.words", title: "When is the launch?", options: [], questions: [] }] }) } },
+  "card-keys": { replies: { "attention show": { ...ITEM, id: "shop.words", title: "When is the launch?", options: [],
+    questions: [], body: "", preview: {} }, read: () => ok({ ...fixture("read-shop"), thread: "manager", events: [],
+    attention: [{ ...ITEM, id: "shop.words", title: "When is the launch?", options: [], questions: [] }] }) } },
+  "answer-words-empty": { replies: { read: () => ok({ ...fixture("read-shop"), thread: "manager", events: [],
+    attention: [{ ...ITEM, id: "shop.words", title: "When is the launch?", options: [], questions: [] }] }) } },
+  "answer-done": { replies: ERROR_REPLIES },
+  "answer-dismiss": { replies: ERROR_REPLIES },
   refused: { replies: { read: () => ok(REFUSED_READ) } },
   "card-order": { replies: { read: () => ok(ORDER_READ) } },
   "answer-relay": { replies: { "attention show": { ...fixture("show-shop-12"), relay: { request_id: "abcde", pid: 7 } } } },

@@ -105,11 +105,30 @@ the model's reasoning), open the session's transcript at the `t` you found.
 - **The window or a mod misbehaves:** `herdr-app status`, `cos logs --only-herdr --ev app.errors`,
   `herdr-app check core/herdr/<mod>`, `herdr-app shot`; then `herdr-app.log`.
 - **A manager has no signals or hub tools ("cos: failed to connect"):** `cos hub-check --dry-run`
-  says whose hub is gone and why (nothing registered, or its pid ended). In that tab: `/mcp`, cos,
-  Reconnect. Its MCP log (`~/.cache/claude-cli-nodejs/<project>/mcp-logs-cos/`) shows its last call;
+  says whose hub is gone or updated under it, and why (nothing registered, its pid ended, older
+  code). For the manager: in that tab, `/mcp`, cos, Reconnect; `cos hub-check` raises one item for
+  it and closes it once the hub is back. An initiative manager is told through the hub instead
+  (once per update or outage, recorded in `<hub dir>/hub-check.json`) and restarts itself with
+  `cos restart <initiative> manager`; a gone hub reaches the owner only if it is still gone five
+  minutes later. Its MCP log (`~/.cache/claude-cli-nodejs/<project>/mcp-logs-cos/`) shows its last call;
   the Herdr trace's `hc.labels` for the terminal shows when its labels were cleared.
+- **Feedback waits and Doctor is silent:** `cos status` prints the `doctor:` line with the reason;
+  `cos hub-check` raises it in Attention (key `doctor-silent`) and closes it once Doctor runs. No
+  `background_claude`: set it under `[specialists]` in `manager.toml`. No doctor ready: `python3
+  core/bin/specialist.py status doctor owner` (class approved? owner check passed?). No
+  investigation in 6 hours: Doctor runs inside the manager's hub, so is the manager running with
+  its hub (`cos hub-check --dry-run`)? `.signals/feedback/pace.json` shows the runs started in the
+  last day and any usage-limit hold (`held_until`); `feedback_history` on a waiting ID shows its
+  attempts. A run that fails on auth means the owner's Claude Code login is gone: `claude` in a
+  terminal logs in again. Doctor never uses an API key (GUIDE section 19).
 - **A session can't file feedback (its hub tools fail):** `python3 <home>/core/bin/cos-mcp.py
   feedback "<text>"` from its shell writes the same record; the manager, or the agent's initiative
   manager, can file it for that agent with `--on-behalf-of <id>` (GUIDE section 19).
+- **Feedback didn't reach the manager (or the initiative manager):** the record is in
+  `<manager home>/.signals/feedback/reports/<id>.json`; `python3 core/bin/signals.py --try
+  feedback_new` in that home shows what the source would send now from its saved memory (nothing
+  for a record already passed on), and `.signals/state.json` under
+  `sources.feedback_new.memory.seen` lists the ids it passed on in the last hour. A record its own receiver filed raises no line there. A hub started before the source
+  shipped doesn't run it until `cos restart` (GUIDE section 19).
 - **The trace is empty:** `cos logs --path` (on?), `cos-trace.py wire --check` (wired?),
   `trace-errors.log`.

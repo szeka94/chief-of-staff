@@ -254,7 +254,8 @@ export default class Chat extends View {
 
   action(name, cx) {
     const s = this.source;
-    if (name === "team") this.togglePanel(cx);
+    if (name === "escape" && this.cardField) this.leaveCard(cx);
+    else if (name === "team") this.togglePanel(cx);
     else if (name === "traces") {
       const traced = s.rows().filter((m) => m.trace?.steps.length);
       const open = !traced.some((m) => m.trace.open);
@@ -392,7 +393,14 @@ export default class Chat extends View {
       && (!this.panel || this.width >= WIDE);
   }
 
+  // Keys that reach the pane with no box of its own taking them go to the composer. A card's box
+  // keeps its own (live.js field): Esc there goes back to the composer, and the rest are its.
   typeInComposer(event, cx) {
+    if (this.cardField && !this.source.openField?.(this.cardField)) this.cardField = null;   // its card went
+    if (this.cardField) {
+      if (event.keystroke === "escape") this.leaveCard(cx);
+      return;
+    }
     const { control, alt, platform, function: fn } = event.modifiers;
     const text = event.key_char;
     if (this.inComposer || !this.canType() || control || alt || platform || fn
@@ -401,6 +409,13 @@ export default class Chat extends View {
     this.input.focus();
     this.input.replace(text);
     cx.stop_propagation();
+  }
+
+  leaveCard(cx) {
+    this.cardField = null;
+    this.input.focus();
+    cx.stop_propagation();
+    cx.notify();
   }
 
   render(cx) {

@@ -38,6 +38,10 @@ class ModClicks(unittest.TestCase):
         self.assertEqual(out["flash"], {"text": "Sent.", "error": False})
         self.assertEqual(out["selected"], "B")
 
+    def test_an_error_item_reads_done_and_dismiss_and_done_sends_an_empty_answer(self) -> None:
+        out = self.click("error-done")
+        self.assertEqual(out["calls"][0][:4], ["answer", "A", "--data", '{"choice":"","answers":{},"note":""}'])
+
     def test_submit_clicked_twice_answers_once(self) -> None:
         out = self.click("submit-twice")
         self.assertEqual([a[:2] for a in out["calls"]], [["answer", "A"]])

@@ -778,8 +778,11 @@ then, and ends its turn: it never sleeps or loops in a shell. The hub checks the
 beside its tool calls, so a slow `gh` never holds up a message. A check that fails three times in a
 row (`gh` not logged in, Herdr gone) ends the wait with a message that says why. A session has at
 most 20 open waits, and one wait per event. They are kept in a file per terminal in the hub's
-runtime folder (`waits/<terminal id>`), so a restart in the same tab keeps them; a wait past its
-time by then is checked once more and then given up. Closing the tab ends them.
+runtime folder (`waits/<terminal id>`), so a restart in the same tab keeps them. `cos restart`
+closes the tab and opens it again in a new terminal: it hands the closed terminal's waits over
+(`waits/handoff/`, by the manager's role and home), and the manager's next hub takes them, with
+their ids, when it registers. A wait past its time by then is checked once more and then given up.
+Closing the tab ends them.
 
 **Choosing a worker.** The manager or the initiative manager can open a worker in its
 own Herdr tab. For example, to ask for a Codex review, call `open_agent` with
@@ -1401,6 +1404,28 @@ caller, an initiative manager naming another initiative's agent, or an initiativ
 match the agent's is refused. The agent's session is verified against its terminal's record, so a
 relay still gives Doctor its transcript when the agent's own hub is gone.
 
+### Who hears of it, and when
+
+Feedback is usually the owner speaking through an agent, so it must not wait for Doctor. The
+`feedback_new` source (`core/sources/feedback_new.py`, a core default) reads the history in the
+manager's home and in every initiative manager's, and gives one important line per new record:
+
+    IMPORTANT [shop] feedback_new: fb-… from t7 (specialist, shop): <the words, cut to the line> → <what to do> · <record file>
+
+The manager gets every record; an initiative manager gets the records of its own initiative's
+agents (relayed ones included). Nobody gets a record it filed itself, itself or as the relay. When
+the initiative has an initiative manager, the manager's line says so: that one acts, the manager
+checks it was handled and tells the owner. The playbook's `feedback_new` section has the steps.
+
+It is a signal source rather than a push from the `feedback` handler because the shell path
+(`cos-mcp.py feedback`) runs with no hub, the receiver may be down, and the watch already keeps a
+line pending across restarts and wakes the session by level (important: within 10 minutes). Each
+record is passed on once: the source's memory keeps a floor (the last poll less an hour) and the
+ids since it, so a record written a moment after its timestamp still arrives, a restart sends
+nothing twice, and nothing filed while the watch was down is lost. A home's first poll passes on
+only the last hour's records (none are lost on a fresh install: with no history yet, every later
+record is new). Doctor still investigates every record, as before.
+
 The startup instruction in the cos MCP connection points to `feedback_guide`, which returns
 the shared skill. Pi also receives the instruction in its launch prompt. Codex uses the MCP
 instruction and tool descriptions without Claude hooks.
@@ -1409,7 +1434,8 @@ instruction and tool descriptions without Claude hooks.
 
 Doctor is an owner specialist supplied in `core/examples/specialists/doctor/`. Install the
 class in the private specialist store and use the normal class and owner-interface onboarding
-and approvals in section 17. On a manager the owner has authorized to run model-backed
+and approvals in section 17. Its interface binds no MCP server, so after your class approval the
+manager's `specialist.py check doctor owner` is all the owner instance needs: no second click. On a manager the owner has authorized to run model-backed
 investigations, configure the trusted Claude Code executable in the installation:
 
 ```toml
@@ -1417,11 +1443,35 @@ investigations, configure the trusted Claude Code executable in the installation
 background_claude = "claude"
 ```
 
-The background process needs an `ANTHROPIC_API_KEY` supplied to the portfolio MCP process through
-the installation's normal credential mechanism. Keep it out of records and config files.
-The runner uses an empty temporary working directory, no built-in tools, no MCP servers and
-no persisted model session. It supplies only the prepared evidence packet. Feedback waits
-durably while Doctor or the configured runner is unavailable. The manager's startup skill loads
+Doctor runs on your own Claude Code login, the subscription your sessions use: no API key. The
+runner never passes `ANTHROPIC_API_KEY` (or any `ANTHROPIC_*` variable) on, since one would switch
+Claude Code to API billing; it keeps `HOME` and `CLAUDE_CONFIG_DIR` (or a `CLAUDE_CODE_OAUTH_TOKEN`
+from `claude setup-token`) so Claude Code finds the login. It starts Claude Code in `--safe-mode`,
+which keeps the login and drops your CLAUDE.md, skills, plugins, hooks and MCP servers, from an
+empty temporary working directory, with no built-in tools, no settings files and no persisted
+session. It supplies only the prepared evidence packet. Feedback waits durably while Doctor or the
+configured runner is unavailable.
+
+Its runs share your subscription with your own sessions, so they are paced:
+
+- **One at a time**, for the whole installation.
+- **Spread out:** at most `background_per_hour` starts an hour (default 4, so one every 15
+  minutes) and `background_per_day` a day (default 24), set under `[specialists]` in
+  `manager.toml`. A backlog is worked off over hours, never in a burst: 38 waiting reports take
+  about ten hours at the defaults.
+- **Held on a usage limit:** when the subscription refuses a run for its usage limit, every run
+  waits until the limit resets (when Claude Code says when) or for a backoff of 30 minutes that
+  doubles up to 5 hours. The report keeps its attempts: a limit is not a failure.
+
+The pacing state is `.signals/feedback/pace.json`: when runs started, and the hold.
+
+**When Doctor is silent.** `cos status` prints a `doctor:` line, and `cos hub-check` raises one
+Attention item (key `doctor-silent`), while feedback waits and Doctor isn't working it off: no
+`background_claude`, no doctor ready for the owner (class not approved, or its owner check not
+passed), or no investigation finished in 6 hours while a report has waited that long. A day's cap
+reached since an investigation that finished within the day is pacing, not silence. The item
+says why and what to do, and closes by itself once Doctor finishes an investigation or nothing
+waits. The manager's startup skill loads
 `feedback_guide` on its first turn, which also lets completion notices wait until the launch
 prompt has arrived. A failed investigation retries up to three times, even across restarts.
 The history shows its attempt count and last failure. After resolving the worker problem, submit

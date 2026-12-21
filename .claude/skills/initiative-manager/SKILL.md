@@ -67,6 +67,10 @@ Take every line as the `signals` skill says, with the signal playbook,
 `playbook.md` (below). Your sources watch only your initiative; the watch drops a line tagged
 for another one.
 
+A `feedback_new` line is feedback one of your initiative's agents filed, usually the owner's words:
+act on it within the hour, or `send` it to the manager when it isn't yours to fix (the playbook's
+`feedback_new` section).
+
 A `news` line is a release note (`core/news/`): read the note it names and follow it. When a managed
 fleet session needs new hub tools, journal the handoff and tell the portfolio manager when your
 turn and any worker handoffs are finished. The portfolio manager can request the exact initiative
