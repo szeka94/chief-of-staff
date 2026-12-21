@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -13,6 +14,7 @@ from uuid import UUID
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import agent_read
+import codex_record
 from chat import transcript
 from chat.timeline import Timeline
 
@@ -104,3 +106,26 @@ class CodexRead(unittest.TestCase):
         self.message("AgentMessage", "done")
         page = transcript.read(self.record, "", limit=2, make=self.make)
         self.assertEqual([x["type"] for x in page.events], ["assistant"])
+
+    def test_a_managers_launch_prompt_is_not_owner_speech(self):
+        launch = "You are the installed manager in Herdr. Read your records.\nHerdr launch ID: " + "a" * 32
+        self.message("UserMessage", launch)
+        self.message("UserMessage", "You are the installed one, I said")
+        self.message("AgentMessage", "Ready")
+        with self.path.open() as src:
+            rows = (json.loads(line) for line in src)
+            said = [m["content"] for m in codex_record.messages(rows, str(self.root), self.sid)]
+        self.assertEqual(said, ["You are the installed one, I said", "Ready"])
+        read = transcript.read(self.record, "", limit=20, make=self.make)
+        self.assertEqual([x["type"] for x in read.events], ["notice", "owner", "assistant"])
+
+    def test_a_rollout_swapped_for_a_link_or_a_pipe_is_not_read(self):
+        here = codex_record.locate(self.root, str(self.root), self.sid)
+        self.assertEqual(here, self.path)
+        real = self.path.with_name("elsewhere.jsonl")
+        self.path.rename(real)
+        self.path.symlink_to(real)
+        self.assertIsNone(codex_record.locate(self.root, str(self.root), self.sid))
+        self.path.unlink()
+        os.mkfifo(self.path)
+        self.assertIsNone(codex_record.locate(self.root, str(self.root), self.sid))
