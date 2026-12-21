@@ -1,0 +1,5 @@
+id = "board-gate"
+version = "0.1.0"
+kind = "auto"
+apply = "python3 core/bin/board-gate.py wire --home ."
+done_when = "python3 core/bin/board-gate.py wire --home . --check >/dev/null"

@@ -28,6 +28,14 @@
 [profiles]
 # default = ["services", "agent"]
 
+# Its ticket board: its agents create and update there with no prompt; deletes and other boards ask.
+# The connector's tools (Claude Code names, * patterns) and the project id its calls carry.
+# [board]
+# tools   = ["mcp__claude_ai_Plane_MCP__*"]
+# project = "<the board's project id>"
+# project_arg = "project_id"         # the argument that names the project (default)
+# action_arg  = "action"             # the argument that names what a call does (default)
+
 # Opt in to loop watch in this initiative manager's home. Relative paths are from this folder.
 # [loops.shop]
 # socket = "shop.sock"             # process-compose Unix socket
