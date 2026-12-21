@@ -92,11 +92,22 @@ function find(el, id) {
 let items = [];
 let discussed = null;      // the agent a discuss moved below, until `back`
 let starts = 0;            // discuss answers {starting} this many times first (an initiative manager starting)
+const gates = {};          // "<cmd> <id>" → a promise: that call's result comes back once it settles
+let staleList = null;      // the next list returns these items: a read made just before an item closed
+function hold(key) {
+  let open;
+  gates[key] = new Promise((resolve) => { open = resolve; });
+  return () => { delete gates[key]; open(); };
+}
 function answer(args) {
   const ok = (out) => ({ code: 0, stdout: JSON.stringify(out), stderr: "" });
   const [cmd, id] = args;
   if (cmd === "version") return ok({ protocol: PROTOCOL });
-  if (cmd === "list") return ok({ items, queue: "/q", spaces: {} });
+  if (cmd === "list") {
+    const listed = staleList || items;
+    staleList = null;
+    return ok({ items: listed, queue: "/q", spaces: {} });
+  }
   if (cmd === "show") {
     const it = items.find((i) => i.id === id);
     return it ? ok({ ...it, about: "a", decide: "d", options: ["Yes", "No"] }) : { code: 1, stdout: "", stderr: "no such item" };
@@ -116,7 +127,10 @@ async function start(props = {}) {
   items = ["A", "B", "C"].map((id, n) => ({ id, title: `Item ${id}`, kind: "question", updated: `2026-12-0${n + 1}` }));
   world.props = props;
   world.files["/herdr/cos-panel-token"] = "tok\n";
-  world.cli = answer;
+  world.cli = (args) => {          // worked out at the call, as the CLI would; a gate holds only the reply
+    const out = answer(args), gate = gates[`${args[0]} ${args[1]}`];
+    return gate ? gate.then(() => out) : out;
+  };
   const view = new Attention();
   view.init(props, asyncCx());
   await idle();
@@ -188,6 +202,25 @@ const SCENARIOS = {
     await press(v, "attention-discuss");
     await press(v, "attention-next");
     for (let n = 0; n < 4; n++) await tick();
+  },
+  async "answered-under-a-read"(v) {               // a queue read from just before A closed re-reads A
+    const releaseAnswer = hold("answer A"), releaseShow = hold("show A");
+    const before = items.slice();
+    await press(v, "attention-submit");            // A is closed now; the reply is still on its way
+    staleList = before;
+    await v.refresh(asyncCx(), true);              // the watch: A is listed still, and changed
+    await idle();
+    releaseAnswer();                               // Sent: on to B
+    await idle();
+    releaseShow();                                 // the read of A comes back: no open item A
+    await idle();
+  },
+  async "closed-while-reading"(v) {                // another copy's answer closes A while this pane reads it
+    const releaseShow = hold("show A");
+    v.select("A", asyncCx());
+    items = items.filter((i) => i.id !== "A");
+    releaseShow();
+    await idle();
   },
   async close(v) { await press(v, "attention-close"); },
   async refresh(v) { await press(v, "attention-refresh"); },

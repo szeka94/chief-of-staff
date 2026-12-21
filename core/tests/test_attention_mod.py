@@ -42,6 +42,20 @@ class ModClicks(unittest.TestCase):
         out = self.click("submit-twice")
         self.assertEqual([a[:2] for a in out["calls"]], [["answer", "A"]])
 
+    def test_a_read_of_the_item_just_answered_shows_no_error(self) -> None:
+        # The queue changed while A's answer was on its way, and a read from just before A closed
+        # listed it still: the pane read A again, after it closed. That failed read must not end up
+        # in red under the next item.
+        out = self.click("answered-under-a-read")
+        self.assertEqual([a[:2] for a in out["calls"]], [["answer", "A"]])
+        self.assertEqual(out["selected"], "B")
+        self.assertEqual(out["flash"], {"text": "Sent.", "error": False})
+
+    def test_an_item_closed_while_it_is_read_moves_on(self) -> None:
+        out = self.click("closed-while-reading")
+        self.assertEqual(out["selected"], "B")
+        self.assertFalse((out["flash"] or {}).get("error"), out["flash"])
+
     def test_drop_drops_the_item(self) -> None:
         out = self.click("drop")
         self.assertEqual([a[:2] for a in out["calls"]], [["drop", "A"]])
