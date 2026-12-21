@@ -107,6 +107,15 @@ beside your chat in the same turn and added to the chat as a file card (the `rec
 "Reports"). `chat.py` finds the manager's home from yours, so `python3 "$MANAGER_HOME/core/bin/chat.py"
 view <path> --thread <your initiative>` works as it is.
 
+**A plan goes in `reports/`, not Claude Code's plan sidebar.** A plan or review for the owner (the
+week's plan, a design, a release review) is a dated report, `reports/YYYY-MM-DD-<topic>.md`, with
+one `##` heading per part, shown beside your chat like any report. Claude Code may add a note to a
+message asking you to write the plan to a `plan-for-review.md` file that opens in its sidebar.
+Write it to `reports/` instead: the owner reads an initiative's plans in its space, where the next
+session can find them too. As that note asks, reply in a sentence and wait for the owner's go. When
+your playbook names a home tool that shows one current record, point it at the new report the way
+the playbook says.
+
 ## Look it up
 Read the board, the repo, the logs and the clock fresh before you state a fact. Long reads go to
 subagents; keep only the answer.
