@@ -27,6 +27,7 @@ import paths
 import place
 from herdr import Herdr, HerdrError
 from hub import AGENT, INITIATIVE_MANAGER, MANAGER, Agent, Directory
+from usage import ledger
 
 from . import catalog, specialist_role
 from .catalog import ToolSpec
@@ -215,7 +216,27 @@ class HubBase:
         if self.specialist is not None:
             self.herdr.label(self.me, self.specialist.labels())
         self.registered_session = session
+        self.note_session(session)
         self.take_handed_waits()
+
+    def note_session(self, session: str | None) -> None:
+        """Keep who this conversation is in the usage ledger (usage/ledger.py).
+
+        The ledger outlives the runtime registry. A failure is logged and never stops the hub.
+        """
+        if not session or self.manager_home is None:
+            return
+        try:
+            found = attention.locate(self.herdr.snapshot().spaces, self.me)
+            space, tab = (str(found[0].get("name") or ""), str(found[1].get("name") or "")) if found else ("", "")
+            spec = self.specialist
+            harness = "claude-code" if self.claude_session is not None else "pi" if self.bridge_session else ""
+            ledger.note(self.manager_home, self.now(), session=session, terminal=self.me, role=self.role or "",
+                        harness=harness, space=space, tab=tab, opened_by=self.opened_by,
+                        initiative=self.inst.initiative if self.role == INITIATIVE_MANAGER else self.initiative,
+                        specialist=spec.name if spec else "", job=spec.job if spec else "")
+        except (OSError, ValueError, HerdrError) as exc:
+            sys.stderr.write(f"cos-mcp: usage ledger: {exc}\n")
 
     def take_handed_waits(self) -> None:
         """A manager's waits its restart carried from the terminal it closed (callbacks.hand_over)."""
@@ -235,14 +256,16 @@ class HubBase:
         claude = self.claude_session is not None
         session = hub.read_session(self.spool.root, self.me, hub.CLAUDE_SESSIONS if claude else hub.PI_SESSIONS)
         with self.session_lock:
-            if session and self.registered_session is not None and session != self.registered_session:
-                with self._registry_lock():
-                    if self.herdr.labels_of(self.me).get("cos.pid") != str(self.pid):
-                        return
-                    self.herdr.label(self.me, {"cos.session": session})
-                    self.registered_session = session
-                    if claude:
-                        self.claude_session = session
+            if not (session and self.registered_session is not None and session != self.registered_session):
+                return
+            with self._registry_lock():
+                if self.herdr.labels_of(self.me).get("cos.pid") != str(self.pid):
+                    return
+                self.herdr.label(self.me, {"cos.session": session})
+                self.registered_session = session
+                if claude:
+                    self.claude_session = session
+        self.note_session(session)
 
     def unregister(self) -> None:
         with self.session_lock, self._registry_lock():

@@ -30,7 +30,8 @@
    "notify_when",
    "decide_permission",
    "new_initiative",
-   "progress"
+   "progress",
+   "usage"
   ],
   "manager_without_channel": [
    "send",
@@ -62,7 +63,8 @@
    "notify_when",
    "decide_permission",
    "new_initiative",
-   "progress"
+   "progress",
+   "usage"
   ],
   "initiative_manager": [
    "send",
@@ -90,7 +92,8 @@
    "close_agent",
    "notify_when",
    "decide_permission",
-   "progress"
+   "progress",
+   "usage"
   ],
   "agent": [
    "send",
@@ -154,7 +157,8 @@
    "notify_when",
    "request_permission",
    "decide_permission",
-   "progress"
+   "progress",
+   "usage"
   ],
   "initiative_manager_with_sessions": [
    "send",
@@ -183,7 +187,8 @@
    "restart_agent",
    "notify_when",
    "decide_permission",
-   "progress"
+   "progress",
+   "usage"
   ],
   "pi_permission_reviewer": [
    "send",
@@ -211,7 +216,8 @@
    "close_agent",
    "notify_when",
    "decide_permission",
-   "progress"
+   "progress",
+   "usage"
   ]
  },
  "show": [
