@@ -7,11 +7,14 @@ from __future__ import annotations
 
 import io
 import os
+import sys
 import time
 from argparse import Namespace
+from pathlib import Path
 from unittest import mock
 
-# core/lib is on the path once test_cos is imported
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+
 import hub
 import one_manager
 import space_merge
