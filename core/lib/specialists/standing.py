@@ -74,7 +74,7 @@ class RestartOptions(NamedTuple):
 
 
 def _add_parts(home: Path, ref: store.HomeRef, room: initiative.Initiative) -> None:
-    for _, name in registry.approved_instances(home, ref):
+    for _, name in registry.enabled_instances(home, ref):
         cls = registry.standing_class(home, name)
         if cls is None and not store.standing_record(home, ref, name).is_file():
             continue
@@ -289,7 +289,7 @@ def restart(
     ref = store.HomeRef.for_initiative(name)
     if name == "owner" and not (initiative.notes_folder(cos.home, name) / initiative.FILE).is_file():
         ref = store.HomeRef.owner()
-    if (ref, words[0]) not in registry.approved_instances(cos.home, ref):
+    if (ref, words[0]) not in registry.enabled_instances(cos.home, ref):
         return None
     room = load(cos.home, name)
     part = room.parts.get(words[0])
@@ -334,6 +334,6 @@ def tracked(home: Path) -> dict[tuple[str, str], str]:
     """Return terminals of expected standing parts, excluding intentional stops."""
     return {
         (ref.initiative, name): terminal
-        for ref, name in registry.approved_instances(home)
+        for ref, name in registry.enabled_instances(home)
         if (terminal := _terminal(store.standing_record(home, ref, name)))
     }

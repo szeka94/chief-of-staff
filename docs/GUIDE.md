@@ -1156,32 +1156,52 @@ initiatives/<i>/specialists/<class>/     instance in an initiative (or owner/spe
   onboarding.json, interface/, memory/, jobs/<job>/, transcripts/<job>/
 ```
 
-**No interface, no specialist.** Class skills live in `store/specialists/<class>/skills/`, never
-in `.claude/skills/`. Until the class is approved, the home's interface is approved, and its
-check passes for the current class and interface hashes:
-- no session in that home receives the specialist's skills;
+**Approve a class once; every home can use it.** Your approval of a class covers every
+initiative and the owner. A home can use the class once it has what the class asks of it, and the
+class's check passes there:
+- the files the class requires (`[interface] required`) in the home's
+  `specialists/<class>/interface/`; a class that requires none needs nothing from a home;
+- a binding in `interface/interface.toml` for each required `[mcp.*]` slot;
+- **your click for that home only when it binds an MCP slot** to one of its own servers: that is
+  where a specialist touches a home's real systems. The approval records the bindings; changing
+  them asks again.
+
+Until then, in that home:
+- no session receives the specialist's skills;
 - `open_agent` refuses to launch an instance there, naming what is missing and the onboarding
   task;
 - a `mode = "skills"` class (which adds its skills to a home's own sessions rather than running
   its own tab) stays inactive.
 
-If a later change breaks the interface (such as a deleted brand file), the `specialist_health`
-source suspends the instance and notifies the manager (`specialist_suspended`) until `check`
-passes again (`specialist_back`).
+Class skills live in `store/specialists/<class>/skills/`, never in `.claude/skills/`. A home's
+first passing check writes its `onboarding.json`. If a later change breaks the interface (such as
+a deleted brand file), the `specialist_health` source suspends the instance and notifies the
+manager (`specialist_suspended`) until `check` passes again (`specialist_back`).
 
-**Onboarding in two steps (`core/bin/specialist.py`):**
-1. **Into cos:** the manager writes the class (see `core/templates/specialist.toml` and
+**Onboarding (`core/bin/specialist.py`):**
+1. **Into cos, once:** the manager writes the class (see `core/templates/specialist.toml` and
    `core/examples/specialists/`), runs `python3 core/bin/specialist.py dry-run <class>` against
    `interface/sample/`, and raises an `approve` Attention item listing the policy, `[mcp.*]`
    slots, and `[secrets]`. After your `Approve` click, `approve <class> --attention <id>` records
-   it.
-2. **To a home:** the manager records `onboard <class> <i|owner> --task <path>` and tasks the
-   initiative manager (or builds `owner/specialists/<class>/interface/` itself). Once
-   `specialist.py check <class> <i|owner>` passes, you approve it in Attention and
-   `approve <class> <i|owner> --attention <id>` records it.
+   it. From then on every home can use it.
+2. **A home that needs something:** its initiative manager (or the manager, for the owner) builds
+   `specialists/<class>/interface/` and runs `specialist.py check <class> <i|owner>`. A class can
+   name the skill of its own that writes it: `[interface] setup = "<skill>"`. `onboard <class> <i|owner> --task <path>`
+   records the brief that asks for it, for the status lines. When the interface binds an MCP slot,
+   `check` prints the approval to raise, and `approve <class> <i|owner> --attention <id>` records
+   your answer.
 
 Editing a class file changes `class_sha` and requires your approval again; editing a home's
-interface only re-runs `check`.
+interface only re-runs `check`, unless it changes an MCP binding.
+
+**Opening a job.** `open_agent(initiative, specialist=<class>)` opens a job in the initiative's
+space. With `job`, it runs a job prepared under `jobs/` (below). Without one it makes a new job
+whose brief is the `task` given (or, with none, a request to ask the owner what the job is for),
+and the specialist asks for the inputs the class declares. `python3 core/bin/specialist.py open
+<i|owner> <class>` does the same as the manager, for the window. A job runs with the home's
+launcher (`initiative.toml` `launcher`, or `manager.toml` `[specialists] launcher` for the owner)
+and its env. A class with a `folder` of its own runs there with plain `claude` and the home's env,
+since the home's launcher sets up the home's own project.
 
 **A loop's ticket workers.** `core/examples/specialists/ticket-worker/` is a `mode = "skills"`
 class for an initiative whose own ticket loop already launches workers. The loop keeps admission,
@@ -1206,9 +1226,9 @@ only the exact draft you approved. Standing `allow` rules are proposed only afte
 enough approved drafts (counted in `policies/log.md`), and moving a rule from `ask` to `allow`
 re-triggers your class approval.
 
-**Jobs, transcripts, and standing instances.** Before calling `open_agent(specialist=..., job=...,
-initiative=...)`, the opener prepares `jobs/YYYY-MM-DD-<slug>/` with `brief.md` and
-`inputs.toml` (`[inputs]`); missing declared inputs refuse the launch. `close_agent` archives the
+**Jobs, transcripts, and standing instances.** To run a prepared job with `open_agent(specialist=...,
+job=..., initiative=...)`, the opener prepares `jobs/YYYY-MM-DD-<slug>/` with `brief.md` and
+`inputs.toml` (`[inputs]`); missing declared inputs refuse that launch. `close_agent` archives the
 transcript and launch `manifest.json` under `transcripts/<job>/` for the manager only;
 `open_agent` with `resume` reopens the closed job. Owner-homed instances (`owner/specialists/`)
 run in the manager's space. A `lifetime = "standing"` class appears as a part in `cos status`,

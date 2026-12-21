@@ -29,7 +29,7 @@ def changes(home: Path, memory: dict[str, bool], *, run: registry.Run | None, us
     root, scope = store.health_scope(home)
     signals = []
     current = {}
-    for ref, name in registry.approved_instances(root, scope):
+    for ref, name in registry.enabled_instances(root, scope):
         key = f"{'owner' if ref.is_owner else 'initiative'}/{ref.label}/{name}"
         available = registry.availability(root, ref, name, run_check=run, user_home=user_home)
         current[key] = available.ok

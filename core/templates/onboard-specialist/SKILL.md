@@ -17,7 +17,8 @@ Templates live in `core/templates/` (`specialist.toml`, `specialist-policy.json`
 
 A class folder holds:
 - `specialist.toml`: `name` (matches folder name), `schema = 1`, `summary`, `mode` (`"session"` or
-  `"skills"`), `skills`, and `[interface]` (`required`, `optional`, `check`, `check_timeout`).
+  `"skills"`), `skills`, and `[interface]` (`required`, `optional`, `check`, `check_timeout`, and
+  `setup`: the class's own skill that writes a home's interface, when it needs one).
   Session classes also set `lifetime` (`"on-demand"` or `"standing"`), `mission`, `policy`,
   `path`, `owner_fields`, `outward`, `[inputs.*]`, `[mcp.*]`, and `[secrets]`.
 - `mission.md` (session mode): system prompt for the instance.
@@ -49,7 +50,8 @@ python3 core/bin/specialist.py dry-run <name>
 ```
 
 This checks the class against `interface/sample/` and prints the exact `decide` line to use.
-Raise an `approve` Attention item with `options: ["Approve", "Not yet"]`, `decide` set to that
+The owner's approval lets **every** initiative use the class, so say so in the item. Raise an
+`approve` Attention item with `options: ["Approve", "Not yet"]`, `decide` set to that
 exact prompt (`Onboard <name> into cos (class <sha>)?`), and the class policy (`allow`, `ask`,
 `deny`, `may_grant`), MCP slots (`[mcp.*]`), and declared secrets (`[secrets]`) in the item.
 
@@ -59,14 +61,18 @@ Only after the owner clicks `Approve`:
 python3 core/bin/specialist.py approve <name> --attention <item-id>
 ```
 
-## 3. Onboard the class to a home (initiative or owner)
+## 3. A home's interface (initiative or owner)
 
-**For an initiative `<i>`:**
+Once the class is approved, every home can use it, as soon as it has what the class asks for and
+the check passes there. A class that requires no files and no MCP bindings needs nothing more: the
+first launch or `check` in a home writes its record.
+
+**For an initiative `<i>` that needs an interface:**
 1. Write a brief in `initiatives/<i>/briefs/` asking the initiative manager to build
    `initiatives/<i>/specialists/<name>/interface/` per `store/specialists/<name>/interface/README.md`
    (required/optional files, `interface.toml` with `[mcp]` slot bindings and optional `[narrow]`
    `deny`, `ask`, or `only` — never `allow`), and run `check` when ready.
-2. Record the pending onboarding with that brief's path relative to the manager home:
+2. Record the brief's path, relative to the manager home, so status lines point to it:
 
 ```bash
 python3 core/bin/specialist.py onboard <name> <i> --task initiatives/<i>/briefs/<topic>.md
@@ -74,21 +80,18 @@ python3 core/bin/specialist.py onboard <name> <i> --task initiatives/<i>/briefs/
 
 3. Send the task to the initiative manager with `send`.
 
-**For the owner (`owner/specialists/<name>/`):**
-Prepare `owner/specialists/<name>/interface/` (using `core/templates/specialist-interface.toml`
-as a guide), record onboarding with `--task`, and run `check` yourself:
+**For the owner (`owner/specialists/<name>/`):** prepare `owner/specialists/<name>/interface/`
+(using `core/templates/specialist-interface.toml` as a guide) and run `check` yourself:
 
 ```bash
-python3 core/bin/specialist.py onboard <name> owner --task <brief-path>
 python3 core/bin/specialist.py check <name> owner
 ```
 
-When `check` passes, it prints the exact `decide` prompt
-(`Onboard <name> for initiative <i> (class <sha>, interface <sha>)?`, or `for the owner`). Raise
-an `approve` Attention item with `options: ["Approve", "Not yet"]`, that exact `decide` line,
-the bound MCP servers, any `[narrow]` rules, and the check output.
-
-Only after the owner clicks `Approve`:
+A passing check makes the class available there. **Only when the interface binds an MCP slot**
+does `check` print a `decide` prompt (`Connect <name> to initiative <i>'s MCP servers (<slot> ->
+<server>, …) (class <sha>, interface <sha>)?`, or `the owner's`). Raise an `approve` Attention
+item with `options: ["Approve", "Not yet"]`, that exact `decide` line, the bound servers, any
+`[narrow]` rules, and the check output. Only after the owner clicks `Approve`:
 
 ```bash
 python3 core/bin/specialist.py approve <name> <i|owner> --attention <item-id>
@@ -99,12 +102,14 @@ python3 core/bin/specialist.py approve <name> <i|owner> --attention <item-id>
 - **Class changes:** editing any file covered by `class_sha` makes every instance unavailable
   until you re-run `dry-run`, get the owner's `Approve`, and each home re-runs `check`.
 - **Interface changes:** re-running `specialist.py check <name> <i|owner>` updates the record and
-  restores availability without a second owner approval.
+  restores availability without a second owner approval, unless it changes an MCP binding.
 - **Status and suspension:** `specialist.py list`, `specialist.py status <name> [i|owner]`, and
   `specialist.py suspend <name> <i|owner>`. The `specialist_health` source emits
   `specialist_suspended` and `specialist_back`.
-- **Running jobs:** use `open_agent` with `specialist`, `job`, and `initiative` (omit `initiative`
-  for `owner/specialists/`). `close_agent` archives the transcript and launch `manifest.json`
+- **Running jobs:** use `open_agent` with `specialist` and `initiative` (omit `initiative` for
+  `owner/specialists/`): with `task` and no `job`, cos makes the job and the specialist asks for its
+  inputs; with `job`, it runs one you prepared. `specialist.py open <i|owner> <name>` does the same
+  from a shell or the window. `close_agent` archives the transcript and launch `manifest.json`
   under `transcripts/<job>/` for the manager only.
 - **Standing specialists:** an approved `lifetime = "standing"` class appears as a part in
   `cos status`, `cos run`, `cos stop`, and `cos restart`, and can be a route leaf

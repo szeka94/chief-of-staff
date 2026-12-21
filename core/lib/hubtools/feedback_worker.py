@@ -57,7 +57,7 @@ class Doctor:
         self.runtime = runtime
 
     def _run(self, command: str) -> None:
-        for _, name in registry.approved_instances(self.home, _OWNER):
+        for _, name in registry.enabled_instances(self.home, _OWNER):
             if self.runtime.stop.is_set():
                 return
             jobs = store.jobs_dir(self.home, _OWNER, name)

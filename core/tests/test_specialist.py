@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import io
+import json
 import shutil
 import sys
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 CORE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(CORE / "bin"))
@@ -68,11 +70,9 @@ class SpecialistCliTests(unittest.TestCase):
         shutil.copytree(
             store.class_interface_sample(self.home, "stamp"), store.interface_dir(self.home, self.ref, "stamp")
         )
-        code, text, err = self.cli("check", "stamp", "owner")
-        self.assertEqual((code, err), (0, ""))
-        item = self.item("stamp-owner", text.splitlines()[-1])
-        self.assertEqual(self.cli("approve", "stamp", "owner", "--attention", item)[0], 0)
+        self.assertEqual(self.cli("check", "stamp", "owner"), (0, "Check exited with status 0.\n", ""))
         self.assertEqual(self.cli("status", "stamp", "owner")[0], 0)
+        self.assertEqual(self.cli("approve", "stamp", "owner", "--attention", item)[0], 2)
         self.assertEqual(self.cli("suspend", "stamp", "owner")[0], 0)
         self.assertEqual(self.cli("status", "stamp", "owner")[0], 1)
         self.assertEqual(self.cli("check", "stamp", "owner")[0], 0)
@@ -86,3 +86,36 @@ class SpecialistCliTests(unittest.TestCase):
             specialist.main(["approve", "stamp"])
         self.assertEqual(failed.exception.code, 2)
         self.assertIn("--attention", error.getvalue())
+
+
+class SpecialistOpenTests(unittest.TestCase):
+    """The window's Run: the hub's open_agent as the manager, with the answer as JSON."""
+
+    def setUp(self) -> None:
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name)
+        (self.home / "manager.toml").touch()
+
+    def run_open(self, *args):
+        out = io.StringIO()
+        with redirect_stdout(out), redirect_stderr(io.StringIO()):
+            code = specialist.main(["--home", str(self.home), "open", *args, "--json"])
+        return code, json.loads(out.getvalue())
+
+    def test_open_passes_the_class_and_home_to_open_agent(self) -> None:
+        import hubtools
+
+        with mock.patch.object(hubtools, "Hub") as hub_class:
+            hub_class.return_value.open_agent.return_value = "opened\njob: 2030-03-12-card"
+            opened = {"ok": True, "message": "opened\njob: 2030-03-12-card"}
+            self.assertEqual(self.run_open("shop", "card"), (0, opened))
+            hub_class.return_value.open_agent.assert_called_with("shop", tab=None, task=None, specialist="card")
+            self.assertEqual(hub_class.call_args.kwargs["role"], "manager")
+            self.run_open("owner", "card", "--job", "2030-03-12-card", "--tab", "cards")
+            hub_class.return_value.open_agent.assert_called_with(
+                "", tab="cards", task=None, specialist="card", job="2030-03-12-card"
+            )
+            hub_class.return_value.open_agent.side_effect = hubtools.Refused("card is unavailable for shop")
+            refused = {"ok": False, "message": "card is unavailable for shop"}
+            self.assertEqual(self.run_open("shop", "card"), (1, refused))
