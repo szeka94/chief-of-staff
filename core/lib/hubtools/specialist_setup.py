@@ -2,17 +2,17 @@
 
 from __future__ import annotations
 
-import json
 import shlex
-import shutil
+from collections.abc import Mapping
 from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from skillstore import provider
+from skillstore import assembly, provider
 from specialists import manifest, registry, setup_gate, store
 
-from .specialist_launch import _PLAIN, Session, _refused, _source
+from .specialist_launch import _PLAIN, HUB_SEND, Session, _refused, _source, home_env, workdir
+from .specialist_role import ROLE
 
 if TYPE_CHECKING:
     from initiative import Part
@@ -38,7 +38,7 @@ OUTWARD = ("curl", "wget", "ssh", "scp", "sftp", "rsync", "nc", "ncat", "socat",
 
 
 def permissions(interface: Path, check: str) -> dict[str, list[str]]:
-    """The setup policy: read the home, write only its interface, run its check; nothing outward.
+    """The setup policy: read the home, write only its interface, run its check, ask its manager; nothing outward.
 
     Deny rules come before allow rules in Claude Code, so a write outside the interface is denied by
     the setup's hook (settings), not here. The session has no MCP server but cos
@@ -48,7 +48,7 @@ def permissions(interface: Path, check: str) -> dict[str, list[str]]:
     inside = f"/{interface}/**"
     outward = [f"Bash({command} *)" for command in OUTWARD]
     return {
-        "allow": ["Read", "Glob", "Grep", f"Edit({inside})", f"Write({inside})", f"Bash({check})"],
+        "allow": ["Read", "Glob", "Grep", f"Edit({inside})", f"Write({inside})", f"Bash({check})", HUB_SEND],
         "deny": ["mcp__claude_ai_*", "WebFetch", "WebSearch", "Bash(git push *)", *outward],
     }
 
@@ -64,33 +64,38 @@ def settings(home: Path, interface: Path, check: str) -> dict[str, object]:
     }
 
 
-def _first_message(cls: manifest.SpecialistClass, ref: store.HomeRef, interface: Path, check: str) -> str:
+def first_message(
+    cls: manifest.SpecialistClass, ref: store.HomeRef, project: Path, interface: Path, check: str
+) -> str:
+    """Set up's first message: that it is a Set up, whose interface it writes, and how."""
     where = "the owner" if ref.is_owner else f"the {ref.initiative} initiative"
     return (
-        f"Use your {cls.interface.setup} skill to set up the {cls.name} specialist for {where}: learn what it "
-        f"needs from this home and ask the owner the rest, then write it to {interface} and nowhere else. "
-        f"When it is written, run `{check}` and say what it printed."
+        f"Set up: write {ref.label}'s {cls.name} interface, nothing else. Use your {cls.interface.setup} skill to "
+        f"learn what the {cls.name} specialist needs from {where} (its folder: {project}) and ask the owner the "
+        f"rest, then write it to {interface} and nowhere else. When it is written, run `{check}` and say what "
+        "it printed."
     )
 
 
-def _assemble(hub_dir: Path, key: str, home: Path, cls: manifest.SpecialistClass, config: dict[str, object]) -> Path:
-    folder = hub_dir / "assembly" / key
-    if folder.parent.is_symlink() or folder.is_symlink():
-        raise ValueError("an assembly folder must not be a link")
-    skills = folder / ".claude" / "skills"
-    if folder.exists():
-        shutil.rmtree(folder)
-    skills.mkdir(parents=True)
-    skill = provider.setup_skill(home, cls)
-    (skills / skill.name).symlink_to(skill.path.resolve())
-    (folder / "settings.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
-    return folder
+def _flags(session: Session, ref: store.HomeRef, package: assembly.Assembly, interface: Path) -> list[str]:
+    """Plain claude with the hub, the class's assembly and the interface, asking the owner for the rest."""
+    hub = import_module("hub")
+    return [
+        *shlex.split(_PLAIN),
+        *hub.claude_args(cast(Path, session.manager_home), session.me, ref.initiative, at=session.place),
+        *package.flags,
+        f"--add-dir={interface}",
+        "--permission-mode",
+        "default",
+    ]
 
 
-def open_setup(session: Session, initiative: str, name: str) -> str:
-    """Start the class's setup as a tab in the home's space, with plain claude and the home's env.
+def open_setup(session: Session, initiative: str, name: str, *, env: Mapping[str, str]) -> str:
+    """Start the class's setup as a tab in the home's space: the real specialist, writing only the interface.
 
-    The home's launcher may bring permissions of its own; the setup policy must hold, so it isn't used.
+    It starts where the class's jobs start (its tool's folder, when it has one), with the class's mission
+    and skills and the home's env, as plain claude: the home's launcher may bring permissions of its own
+    and the setup policy must hold, so it isn't used.
     """
     if not session.manages or (not initiative and session.role != "manager"):
         raise _refused("only the manager or that initiative's manager opens a specialist's setup")
@@ -107,25 +112,27 @@ def open_setup(session: Session, initiative: str, name: str) -> str:
             raise _refused(f"{room.name} has its {name} setup running already (tab {tab})")
         interface = store.interface_dir(home, ref, name)
         interface.mkdir(parents=True, exist_ok=True)
-        script = Path(cast(Path, import_module("hubtools.base").CODE)) / "core" / "bin" / "specialist.py"
-        check = f"python3 {script} --home {home} check {name} {ref.label}"
-        folder = _assemble(session.spool.root, f"{ref.label}--{tab}", home, cls, settings(home, interface, check))
-        hub = import_module("hub")
+        root = Path(cast(Path, import_module("hubtools.base").CODE))
+        check = f"python3 {root / 'core' / 'bin' / 'specialist.py'} --home {home} check {name} {ref.label}"
+        part = cast("Part", import_module("initiative").Part(tab))
+        part.folder = workdir(room, cls)
+        part.task = first_message(cls, ref, room.folder, interface, check)
+        package = assembly.assemble(
+            assembly.Session(home, ROLE, ref.initiative, name),
+            root,
+            f"{ref.label}--{tab}",
+            session.spool.root,
+            files=assembly.LaunchFiles(
+                mission=store.class_mission(home, name, cls.mission) if cls.mission else None,
+                settings=settings(home, interface, check),
+            ),
+            skills=provider.setup_skills(home, ref, cls, root=root),
+        )
         argv = [
             "env",
-            *(f"{k}={v}" for k, v in {**room.env, "MANAGER_HOME": str(home)}.items()),
-            *shlex.split(_PLAIN),
-            *hub.claude_args(home, session.me, ref.initiative, at=session.place),
-            f"--add-dir={folder}",
-            f"--add-dir={interface}",
-            f"--settings={folder / 'settings.json'}",
-            "--strict-mcp-config",
-            "--permission-mode",
-            "default",
+            *(f"{k}={v}" for k, v in home_env(home, ref, cls, room, env).items()),
+            *_flags(session, ref, package, interface),
         ]
-        part = cast("Part", import_module("initiative").Part(tab))
-        part.folder = room.folder
-        part.task = _first_message(cls, ref, interface, check)
         out = session.cos(lambda c: 0 if c.start_tab(room, part, snap, argv) else 1)
     except (OSError, ValueError, TypeError, import_module("herdr").HerdrError) as exc:
         raise _refused(str(exc)) from None

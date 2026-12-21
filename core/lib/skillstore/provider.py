@@ -97,11 +97,22 @@ def _class_skills(home: Path, ref: store.HomeRef, item: manifest.SpecialistClass
     return skills
 
 
-def setup_skill(home: Path, item: manifest.SpecialistClass) -> Skill:
-    """The class's setup skill alone: it runs before a home has the interface the class's own skills need."""
+def setup_skills(
+    home: Path, ref: store.HomeRef, item: manifest.SpecialistClass, *, root: Path = paths.ROOT
+) -> list[Skill]:
+    """A Set up session's skills: the same as a job's, without the availability a job needs.
+
+    Set up runs because the home lacks what the class needs, so it is not refused for that; it is
+    otherwise the real specialist, with every skill the class ships (its setup skill among them).
+    """
     if not item.interface.setup:
         raise ValueError(f"{item.name} ships no setup skill")
-    return _named(store.class_skill(home, item.name, item.interface.setup), item.interface.setup, f"class:{item.name}")
+    skills = _role_skills("specialist", home, root)
+    skills.extend(_class_skills(home, ref, item))
+    if item.interface.setup not in item.skills:  # a class may keep its setup skill out of its jobs
+        setup = store.class_skill(home, item.name, item.interface.setup)
+        skills.append(_named(setup, item.interface.setup, f"class:{item.name}"))
+    return _unique(skills)
 
 
 def _specialist_skills(home: Path, ref: store.HomeRef, name: str, *, mode: str, user_home: Path | None) -> list[Skill]:
