@@ -100,8 +100,10 @@ ROLE_NAMES = {SPECIALIST: "specialist", MANAGER: "manager", INITIATIVE_MANAGER: 
               TICKET_AGENT: "ticket agent", OTHER: "agent outside the initiatives"}
 PI_READY_LABEL = "cos.pi-ready"
 PERMISSION_REVIEW_LABEL = "cos.permission-review"
+# The checkout a hub runs from and its code_stamp at the hub's start: `cos hub-check` compares them.
+CODE_LABEL, CODE_STAMP_LABEL = "cos.code", "cos.code.stamp"
 LABELS = ("cos", "cos.role", "cos.initiative", "cos.hub", "cos.pid", "cos.opened_by", "cos.session",
-          "cos.reload.tools", PI_READY_LABEL, PERMISSION_REVIEW_LABEL)
+          "cos.reload.tools", PI_READY_LABEL, PERMISSION_REVIEW_LABEL, CODE_LABEL, CODE_STAMP_LABEL)
 # Senders that aren't agents, so nobody answers them with send: the hub itself, and the owner's
 # answers from Attention (core/lib/attention.py).
 NO_REPLY = ("hub", "", "owner")
@@ -405,11 +407,13 @@ def _capabilities(labels: dict[str, str], role: str) -> dict[str, str]:
 
 
 def register(herdr, address: str, role: str, channel: bool, opened_by: str = "", initiative: str = "",
-             session: str = "") -> None:
+             session: str = "", code: tuple[str, str] = ("", "")) -> None:
+    """Label the terminal with its hub; `code` is the hub's checkout and code_stamp digest."""
     herdr.label(address, {"cos": "1", "cos.role": role, "cos.initiative": initiative,
                           "cos.hub": "channel" if channel else "tools", "cos.pid": str(os.getpid()),
                           "cos.opened_by": opened_by, "cos.session": session, "cos.reload.tools": "",
-                          PI_READY_LABEL: "", PERMISSION_REVIEW_LABEL: ""})
+                          PI_READY_LABEL: "", PERMISSION_REVIEW_LABEL: "",
+                          CODE_LABEL: code[0], CODE_STAMP_LABEL: code[1]})
 
 
 def unregister(herdr: Herdr, address: str, *, extra_labels: tuple[str, ...] = ()) -> None:

@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 import agent_read
 import attention
+import code_stamp
 import harness as harness_lib
 import hub
 import initiative as ini_lib
@@ -87,6 +88,7 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError) as exc:
         print(f"cos-mcp: {exc}", file=sys.stderr)
         return 1
+    code_stamp.guard(h.code, h.updated_fix())  # nothing new from a checkout updated under this hub
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # Claude Code ending us: unregister first
     return serve_session(h, me, Server)
 
