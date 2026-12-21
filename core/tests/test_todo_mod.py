@@ -80,6 +80,24 @@ class Todo(unittest.TestCase):
         self.assertTrue(race["kept"])
         self.assertIn("changed while it was being written", race["note"])
 
+    def test_a_moved_now_line_trades_places_with_its_neighbour_and_next_follows(self) -> None:
+        move = self.seen["move"]
+        self.assertFalse(move["topUp"])
+        self.assertFalse(move["lastDown"])
+        self.assertTrue(move["down"])  # only those two lines changed places
+        self.assertEqual(move["next"], 9)
+        self.assertEqual(move["nextText"], "Worker on #309 for blog #blog")
+
+    def test_in_an_initiative_s_space_a_line_moves_past_the_lines_it_does_not_show(self) -> None:
+        self.assertTrue(self.seen["move"]["mine"])
+        self.assertEqual(self.seen["move"]["mineNext"], "Second shop thing #shop")
+
+    def test_a_move_is_refused_when_the_file_changed_since_it_was_shown(self) -> None:
+        refused = self.seen["move"]["refused"]
+        self.assertEqual(refused["writes"], 0)
+        self.assertIn("Not moved", refused["note"])
+        self.assertIn("moved or changed", self.seen["move"]["pure"])
+
     def test_the_list_is_every_open_item_outside_now_and_done_today_sub_items_left_out(self) -> None:
         listed = self.seen["open"]
         self.assertEqual(listed["lines"], [17, 21, 22, 24, 27])

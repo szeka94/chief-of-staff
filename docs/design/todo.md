@@ -36,6 +36,15 @@ ticks, so no agent can tick through it. The write is as small and as careful as 
 4. The write replaces the file atomically and only if it still reads as it did at step 1
    (`writeTextFile`'s expected text). Someone else's write in between refuses it the same way.
 
+## The other write: moving a Now line
+
+Each Now line has an up and a down arrow. A click swaps the line with the Now line shown next to it
+(in an initiative's space, its own neighbour: the lines it doesn't show stay where they are). The
+two lines trade places in `TODO.md` and nothing else changes, under the same rules as a tick: read
+again first, refused if either line moved or changed, written only if nobody wrote in between. Next
+follows the new first open line. Arrows rather than dragging: Herdr's kit has no list drag, and a
+click is one exact change.
+
 `archive.py` runs on every change to `TODO.md` and moves a ticked line to `## Done today`, so a
 ticked Now line leaves the block seconds later and Next moves on to the following open line.
 Unticking isn't offered.

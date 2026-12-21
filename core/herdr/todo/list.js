@@ -72,6 +72,19 @@ export function tick(text, item) {
   return { text: text.slice(0, at) + "x" + text.slice(at + 1) };
 }
 
+// `text` with the lines of items `a` and `b` (two Now lines) swapped, or why not: {text} or
+// {refused}. Each moves whole, line ending and all; every other line stays where it was. Refused
+// when either line is no longer where it was shown or no longer reads as it did.
+export function swap(text, a, b) {
+  const all = lines(text);
+  if (a.line === b.line || all[a.line] !== a.raw || all[b.line] !== b.raw) {
+    return { refused: "the lines moved or changed since they were shown" };
+  }
+  all[a.line] = b.raw;
+  all[b.line] = a.raw;
+  return { text: all.join("\n") };
+}
+
 // Every open item outside Now and Done today, in file order: [{line, raw, done, text, tags, under}],
 // `under` the heading it sits under (the nearest `###`, else `##`), and `agents` when that `##` is
 // Agents. Sub-items (indented) belong to their item and aren't listed.
