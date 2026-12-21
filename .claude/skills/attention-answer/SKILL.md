@@ -36,8 +36,9 @@ Paths below are the manager's (`core/…`); an initiative manager reads `$MANAGE
      (file a ticket on that initiative's board, tell an agent, a note, a small action). Do what the
      answer says, within what the item asked.
    - **It needs that initiative manager**: a merge, a permission or decision it asked for, an item
-     it raised itself, work on its branch, its board or its agents' context. Start it with the
-     task: `cos run <i> manager`, or the hub's `start` <i> with words ["manager"]. Once it shows in
+     it raised itself, work on its branch, its board or its agents' context. Bring it back on its
+     last conversation: the hub's `restart` with its name (`cos restart <i>`), which works from any
+     state and starts it afresh when it has none (it says which). Once it shows in
      `list_agents`, `send` it the answer, kind `answer` (`dropped` for a drop), word for word, with
      the item's file and one line on what to do:
 

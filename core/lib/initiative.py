@@ -12,7 +12,9 @@ charter. docs/design/cos-cli.md has the schema; in short:
 
     [parts.services]                   # a command part: `run` (+ `up`, `stop`, `wait`)
     [parts.agent]                      # an agent part: no `run` (`launcher`, `prompt`|`task`, `mcp`,
-                                       # `resume = false` when its launcher refuses --resume)
+                                       # `resume = false` when its launcher refuses --resume,
+                                       # `off = true` to keep it from starting: cos run, restart
+                                       # and every fleet start leave it alone)
     [profiles]                         # name = [parts]; `default` is used when no word is given
     [mcp.<name>]                       # a server an agent part names in `mcp`, as in .mcp.json
 
@@ -50,7 +52,8 @@ NAME = re.compile(r"[A-Za-z0-9_-]+")
 TOP_KEYS = ("folder", "repos", "space", "space_by", "launcher", "env", "parts", "profiles", "mcp",
             "harness", "model", "view", "loops")
 COMMAND_KEYS = ("run", "up", "stop", "wait", "tab", "folder", "env", "needs", "health", "logs")
-AGENT_KEYS = ("launcher", "prompt", "task", "mcp", "tab", "folder", "env", "needs", "resume", "harness", "model")
+AGENT_KEYS = ("launcher", "prompt", "task", "mcp", "tab", "folder", "env", "needs", "resume", "off", "harness",
+              "model")
 
 
 def _path(value: str, base: Path) -> Path:
@@ -75,6 +78,7 @@ class Part:
         self.env: Dict[str, str] = {}
         self.needs: List[str] = []
         self.resume = True                  # its launcher takes --resume (cos restart)
+        self.off = False                    # the owner keeps it from starting (cos run, restart, fleets)
 
     @property
     def in_tab(self) -> bool:
@@ -261,13 +265,20 @@ def _part(name: str, raw, ini: Initiative) -> Part:
             ini.problem(f"{what}.prompt: no file {part.prompt}")
     part.task = _string(raw, "task", what, ini)
     part.mcp = _strings(raw.get("mcp", []), f"{what}.mcp", ini)
-    resume = raw.get("resume", True)
-    if not isinstance(resume, bool):
-        ini.problem(f"{what}.resume must be true or false (false: its launcher refuses --resume, so "
-                    "cos restart starts it afresh)")
-    else:
-        part.resume = resume
+    part.resume = _flag(raw, "resume", what, ini, "false: its launcher refuses --resume, so cos restart "
+                        "starts it afresh", default=True)
+    part.off = _flag(raw, "off", what, ini, "true: cos run, cos restart and fleet starts leave it off",
+                     default=False)
     return part
+
+
+def _flag(raw: dict, key: str, what: str, ini: Initiative, meaning: str, *, default: bool) -> bool:
+    """A true/false key of a part; a problem, and the default, for anything else."""
+    value = raw.get(key, default)
+    if isinstance(value, bool):
+        return value
+    ini.problem(f"{what}.{key} must be true or false ({meaning})")
+    return default
 
 
 def _stand_in(launcher: str, ini: Initiative, part: Part) -> bool:

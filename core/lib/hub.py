@@ -66,9 +66,10 @@ from functools import partial
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
+import harness
 import hub_spool
 from action_grants import hook_settings
-from herdr import AT_REST
+from herdr import AT_REST, holds_shell
 from message_import import configure_messages, legacy_envelope
 from message_log import ShadowLog, listener
 from message_queue import addresses
@@ -334,6 +335,17 @@ def space_owners(herdr: Herdr, home: Path, git: Callable[[Path], GitInfo] = git_
     return out
 
 
+def stale(labels: dict[str, str], live: dict[str, object], app: object = None) -> bool:
+    """A registration its agent left behind: the terminal holds a shell, and the hub it names is gone.
+
+    A labeled shell whose hub runs is an agent stand-in (a test, a demo): still listed. So is a
+    terminal the layout names a coding agent's (`app`).
+    """
+    pid = labels.get("cos.pid", "")
+    left = holds_shell(live) and not harness.is_agent(app)
+    return left and pid.isdigit() and not hub_spool.pid_alive(int(pid))
+
+
 def discover(herdr, home: Path, git: Callable[[Path], GitInfo] = git_info) -> Directory:
     """The live agents: the registry's labels where an agent has the hub, its place where not. An
     agent Discuss moved below an Attention item is placed by the home on its labels (its space's and
@@ -354,8 +366,8 @@ def discover(herdr, home: Path, git: Callable[[Path], GitInfo] = git_info) -> Di
             for term in snap.live_terminals(tab):
                 tid = term.get("terminal") or ""
                 labels = registered.get(tid, {})
-                if not term.get("app") and not labels:
-                    continue                    # a shell or a server: not an agent
+                if not (term.get("app") or labels) or stale(labels, snap.live.get(tid, {}), term.get("app")):
+                    continue                    # a shell or a server, or the labels of an agent that ended
                 hname, htab = sname, tname      # its own place: where it is, or where Discuss took it from
                 if labels.get("attention.space_name") and labels.get("attention.name"):
                     hname, htab = labels["attention.space_name"], labels["attention.name"]

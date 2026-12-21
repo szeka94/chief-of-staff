@@ -53,6 +53,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
+import claude_home
 import flat_toml  # noqa: E402
 import hub  # noqa: E402
 import instance  # noqa: E402
@@ -216,6 +217,23 @@ def make(initiative: str, repo: Path, owner: str):
     return home, [prefix + p for p in added], [prefix + p for p in kept]
 
 
+def trust_home(home: Path) -> list[str]:
+    """Record Claude Code's trust in the home (it starts with --add-dir there); its line."""
+    try:
+        added = claude_home.trust([home], os.environ)
+    except OSError as exc:
+        return [f"note: Claude Code's trust in {home} not recorded ({exc}): `cos trust` does it later"]
+    return [f"trusted {home} in Claude Code (it starts with --add-dir there, and asks nobody)"] if added else []
+
+
+def linked(repo: Path, home: Path) -> list[str]:
+    """link_repo's lines, or the note to make the link by hand."""
+    try:
+        return list(link_repo(repo, home))
+    except OSError as exc:
+        return [f"note: {repo}/.manager: {exc} (the install skill's section 3 makes it by hand)"]
+
+
 def link_repo(repo: Path, home: Path) -> list:
     """The repo's `.manager` link to the home, and its line in .git/info/exclude, when absent;
     what was done (or found in the way), one line each."""
@@ -273,11 +291,8 @@ def main(argv=None) -> int:
     print(f"  added: {', '.join(added) or 'nothing (all there already)'}")
     if kept:
         print(f"  kept as they were: {', '.join(kept)}")
-    try:
-        for line in link_repo(repo, home):
-            print(f"  {line}")
-    except OSError as exc:
-        print(f"  note: {repo}/.manager: {exc} (the install skill's section 3 makes it by hand)")
+    for line in [*trust_home(home), *linked(repo, home)]:
+        print(f"  {line}")
     print("Left for the manager:")
     step = 1
     if added:

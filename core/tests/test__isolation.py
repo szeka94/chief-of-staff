@@ -29,6 +29,7 @@ class SuiteIsolated(unittest.TestCase):
             os.environ["HERDR_APP_HOME"],
             os.environ["XDG_STATE_HOME"],
             os.environ["XDG_RUNTIME_DIR"],
+            os.environ["CLAUDE_CONFIG_DIR"],
             attention.herdr_home(),
             place.ambient_hub(),
         ):
@@ -39,7 +40,8 @@ class SuiteIsolated(unittest.TestCase):
             self.assertTrue(at.hub_dir.resolve().is_relative_to(SANDBOX))
 
     def test_no_session_variable_leaks_in(self) -> None:
-        leaked = [k for k in os.environ if conftest._SESSION.match(k) and k != "HERDR_APP_HOME"]
+        ours = ("HERDR_APP_HOME", "CLAUDE_CONFIG_DIR")
+        leaked = [k for k in os.environ if conftest._SESSION.match(k) and k not in ours]
         self.assertEqual(leaked, [])
 
     def test_the_goldens_can_still_be_rewritten(self) -> None:

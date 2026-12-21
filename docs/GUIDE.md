@@ -516,7 +516,9 @@ comes from the home (checked with Claude Code 2.1): `--add-dir <home>` loads the
 home (so `python3 "$MANAGER_HOME/core/bin/signals.py"` and the other core scripts work on it) and
 holds the compaction hook. `cos run <i> manager` (section 13) runs this command: to the `manager`
 part's launcher it adds `--add-dir` and `--settings` when the launcher doesn't give them already
-and the home has its settings, then the hub's arguments.
+and the home has its settings, then the hub's arguments. Claude Code asks before it adds a folder
+nobody trusted, so cos records its trust in the home first (`cos trust` does every home;
+design/cos-cli.md).
 
 **Mission and skills.** The mission (`core/templates/initiative-mission.md`) is its system prompt
 and stays short: who it is, the scope, what it owns, how it reports, the hard limits. Every
@@ -609,7 +611,7 @@ cos run shop                   # the default profile; only what isn't running, n
 cos run shop agent             # one part (and what it needs)
 cos run shop full              # a profile: a named list of parts
 cos stop shop apps             # the same words in reverse
-cos restart shop manager       # shop's initiative manager, back on the same conversation
+cos restart shop manager       # shop's initiative manager, back on its conversation, from any state
 cos restart --manager          # the manager's own tab (with owner authorization)
 cos restart --manager --status # the managed reload receipt for that target
 cos start --manager            # a fresh manager, when none runs (the chip's Start manager)
@@ -659,8 +661,12 @@ running hub may need the newly synced CLI from the trusted host or the owner's n
 
 ### Installations with legacy launchers
 
-The legacy restart path still uses `--resume` through the configured launcher. A legacy part can
-set `resume = false` to come back on a new conversation with its first message. A launcher that
+The legacy restart path still uses `--resume` through the configured launcher. It brings an
+initiative manager back from any state: running, gone, or a tab that holds only a shell; when no
+running session names its conversation, it resumes the newest one in Claude Code's transcripts of
+the initiative's folder that began with the manager's first message. A legacy part can set
+`resume = false` to come back on a new conversation with its first message, and `off = true` to
+stay off. A launcher that
 rejects resume can also come back fresh under the legacy path. Use `cos start --manager` when the
 portfolio manager is absent and you intend to start a fresh session. See
 [design/cos-cli.md](design/cos-cli.md) and [design/manager-start.md](design/manager-start.md).

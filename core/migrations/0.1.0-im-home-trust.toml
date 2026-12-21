@@ -1,0 +1,5 @@
+id = "im-home-trust"
+version = "0.1.0"
+kind = "auto"
+apply = "python3 core/bin/cos.py trust --home ."
+done_when = "python3 core/bin/cos.py trust --check --home . >/dev/null"

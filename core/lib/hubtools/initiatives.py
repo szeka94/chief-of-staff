@@ -131,8 +131,11 @@ class Initiatives(HubBase):
     def restart_text(self) -> str:
         text = ("Close a tab and open it again on the same conversation (cos restart), so the session "
                 "comes back with the hub's new tools and the skills as they are now, and its context: "
-                "when a news note says a change needs a restart. Use status to read the managed reload "
-                "receipt. Managed reload requires owner policy and an idle target. Force is for legacy launchers. ")
+                "when a news note says a change needs a restart. It also brings back a manager that is "
+                "down, from any state (no tab, a tab holding only a shell, never registered), on its "
+                "last conversation, or afresh when it has none (it says which): one call, no stop/start. "
+                "Use status to read the managed reload receipt. Managed reload requires owner policy and "
+                "an idle target. Force is for legacy launchers. ")
         if self.role == MANAGER:
             return text + ("With an initiative: its initiative manager (not while it is working, unless "
                            "force; ask it to restart itself instead when it can choose the moment). "

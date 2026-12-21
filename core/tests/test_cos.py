@@ -3,6 +3,7 @@ for Herdr (the real one is never touched). Run: python3 -m unittest discover -s 
 
 from __future__ import annotations
 
+import importlib
 import importlib.util
 import io
 import json
@@ -148,7 +149,8 @@ class FakeHerdr:
     def get(self, address):
         running = self.running.get(address, "")
         return {"labels": self.labels_of(address), "pid": 1, "status_ms": self.since.get(address),
-                "foreground": {"pid": 2 if running else 1, "name": running}}
+                "foreground": {"pid": 2 if running else 1, "name": running or "zsh",
+                               "argv": [running or "zsh"]}}
 
     def panes(self, tab_id):
         tab = next((t for s in self.spaces for t in s["tabs"] if t["id"] == tab_id), None)
@@ -1083,6 +1085,11 @@ class Restart(StackBase):
         snap = self.herdr.snapshot()
         return snap.live_terminals(snap.tab(space, tab))[0]["terminal"]
 
+    def manager_running(self) -> None:
+        """The manager's own space, its tab running Claude Code (a tab with no argv holds a shell)."""
+        self.herdr.add_space(cos.hub.MANAGER_SPACE, "manager")
+        self.herdr.spaces[-1]["tabs"][0]["argv"] = ["claude"]
+
     def opened(self) -> dict:
         return [a for c, a in self.herdr.calls if c in ("tab.new", "space.new")][-1]
 
@@ -1271,11 +1278,14 @@ class Restart(StackBase):
         self.assertIn("AFRESH", self.output())
         self.assertIn("Journal what the next session needs", self.output())
 
-    def test_no_registered_session_is_refused(self) -> None:
+    def test_no_registered_session_and_no_transcript_starts_it_afresh_and_says_so(self) -> None:
         self.herdr.labels[self.im] = {"cos": "1"}
-        self.assertEqual(self.cos.restart("shop", []), 1)
+        self.assertEqual(self.cos.restart("shop", []), 0)
         self.assertIn("registered no session id", self.output())
-        self.assertEqual(self.herdr.calls, [])
+        self.assertIn("no earlier conversation of it", self.output())
+        self.assertIn("not running; starting it afresh", self.output())
+        self.assertFalse(any(a.startswith("--resume") for a in self.herdr.tab_argv("shop", "manager")))
+        self.assertEqual(self.opened()["task"], "Start.")
 
     def test_a_resume_that_fails_starts_it_afresh(self) -> None:
         real = self.herdr.do
@@ -1306,17 +1316,36 @@ class Restart(StackBase):
 
     def test_a_launcher_that_refuses_resume_is_seen_and_it_starts_afresh(self) -> None:
         self.refuse_resume()
+        opened_at = []
+        real = self.herdr.do
+        self.herdr.do = lambda c, a: (opened_at.append(self.clock.t) if c == "tab.new" else None) or real(c, a)
         self.assertEqual(self.cos.restart("shop", []), 0)
-        self.assertGreaterEqual(self.clock.t, cos.CLAUDE_WAIT)                   # it waited for Claude Code
+        self.assertLess(opened_at[1] - opened_at[0], 10)      # its launcher exited: no minute's wait for it
         self.assertEqual(self.herdr.tabs("shop"), ["manager", "term"])            # the shell's tab replaced
         self.assertFalse(any(a.startswith("--resume") for a in self.herdr.tab_argv("shop", "manager")))
         self.assertEqual(self.opened()["task"], "Start.")
         out = self.output()
-        self.assertIn("its terminal runs zsh, not Claude Code", out)
+        self.assertIn("its launcher exited: its terminal runs zsh, not Claude Code", out)
         self.assertIn("--resume refused", out)                                    # what the tab said
         self.assertIn("set resume = false on parts.manager", out)
         self.assertIn("came back fresh, not resumed", out)
         self.assertEqual(self.signals(), [])
+
+    def test_a_launcher_still_running_in_front_of_its_shell_is_waited_for(self) -> None:
+        real = self.herdr.do
+
+        def do(command, args):                    # the resumed tab's launcher runs on, no Claude Code yet
+            out = real(command, args)
+            if command == "tab.new" and any(a.startswith("--resume") for a in args["argv"]):
+                tab = self.herdr.spaces[0]["tabs"][-1]
+                self.herdr.shell.add(tab["id"])
+                self.herdr.running[tab["terminals"][0]["terminal"]] = "bash"
+            return out
+
+        self.herdr.do = do
+        self.assertEqual(self.cos.restart("shop", []), 0)
+        self.assertGreaterEqual(self.clock.t, cos.CLAUDE_WAIT)          # it waited the whole minute
+        self.assertIn("its terminal runs zsh, not Claude Code", self.output())
 
     def test_a_restart_that_leaves_no_claude_is_loud(self) -> None:
         self.refuse_resume()
@@ -1334,12 +1363,12 @@ class Restart(StackBase):
         self.assertEqual((line["kind"], line["level"], line["tag"], line["action"]),
                          ("restart_failed", "important", "shop", "cos run shop manager"))
         self.assertIn("without a Claude session", line["text"])
-        self.assertIn("its terminal runs zsh", line["text"])
+        self.assertIn("its launcher exited: its terminal runs zsh", line["text"])
         self.assertIn("the restart failed, it is down", self.output())
         self.assertIn("told the manager's signal watch", self.output())
 
     def test_the_managers_own_failed_restart_says_how_to_start_it(self) -> None:
-        self.herdr.add_space(cos.hub.MANAGER_SPACE, "manager")
+        self.manager_running()
         self.herdr.labels[self.live(cos.hub.MANAGER_SPACE, "manager")] = {"cos": "1", "cos.session": "s-m"}
         real = self.herdr.do
 
@@ -1356,7 +1385,7 @@ class Restart(StackBase):
 
     def test_the_managers_fresh_start_after_a_refused_resume_gets_a_space_again(self) -> None:
         # its tab is its space's only one: closing it takes the space, so the fresh start makes it anew
-        self.herdr.add_space(cos.hub.MANAGER_SPACE, "manager")
+        self.manager_running()
         self.herdr.labels[self.live(cos.hub.MANAGER_SPACE, "manager")] = {"cos": "1", "cos.session": "s-m"}
         real = self.herdr.do
 
@@ -1390,16 +1419,17 @@ class Restart(StackBase):
         hub = ["python3", "/x/core/bin/cos-mcp.py"]
         self.process(101, hub, {"HC_TERMINAL_ID": self.im, "CLAUDE_CODE_SESSION_ID": "s-a"})
         self.process(102, hub, {"HC_TERMINAL_ID": self.im, "CLAUDE_CODE_SESSION_ID": "s-b"})
-        self.assertEqual(self.cos.restart("shop", []), 1)
-        self.assertIn("2 sessions (s-a, s-b)", self.output())
-        self.assertEqual(self.herdr.calls, [])
+        self.assertEqual(self.cos.restart("shop", []), 0)                  # not guessed: its transcripts,
+        self.assertIn("2 sessions (s-a, s-b)", self.output())             # or (none here) afresh
+        self.assertIn("no earlier conversation of it", self.output())
+        self.assertFalse(any(a.startswith("--resume") for a in self.herdr.tab_argv("shop", "manager")))
 
     def test_without_proc_the_lookup_says_so(self) -> None:
         self.herdr.labels[self.im] = {"cos": "1"}
         self.cos.proc = Path(self.tmp.name) / "no-proc"
-        self.assertEqual(self.cos.restart("shop", []), 1)
+        self.assertEqual(self.cos.restart("shop", []), 0)
         self.assertIn("has no", self.output())
-        self.assertIn("--session <id>", self.output())
+        self.assertIn("starting it afresh", self.output())
 
     def test_not_running_with_a_session_resumes_it(self) -> None:
         self.cos.stop("shop", ["manager"])
@@ -1407,7 +1437,7 @@ class Restart(StackBase):
         self.assertEqual(self.herdr.tab_argv("shop", "manager")[-1], "--resume=s-9")
 
     def test_the_manager_itself(self) -> None:
-        self.herdr.add_space(cos.hub.MANAGER_SPACE, "manager")
+        self.manager_running()
         self.herdr.labels[self.live(cos.hub.MANAGER_SPACE, "manager")] = {"cos": "1", "cos.session": "s-m"}
         self.assertEqual(self.cos.restart(None, []), 0)
         opened = self.opened()
@@ -1431,6 +1461,248 @@ class Restart(StackBase):
     def test_from_an_initiative_managers_shell_cos_finds_the_managers_home(self) -> None:
         self.assertEqual(cos.manager_home(self.home / "initiatives" / "shop"), self.home)
         self.assertEqual(cos.manager_home(self.home), self.home)
+
+
+class ImLifecycle(StackBase):
+    """One restart brings shop's initiative manager back from any state, on its last conversation."""
+
+    TASK = "Load the initiative-manager skill."
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.manager_toml()
+        notes = self.home / "initiatives" / "shop"
+        (notes / ".claude").mkdir()
+        (notes / ".claude" / "settings.json").write_text("{}")
+        self.notes = notes
+        self.write(f'folder = "FOLDER"\nlauncher = "sh"\n[parts]\nmanager = {{ task = "{self.TASK}" }}\n')
+        self.claude = Path(self.tmp.name) / "claude"            # Claude Code's own folder, for this test
+        env = mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.claude)})
+        env.start()
+        self.addCleanup(env.stop)
+        self.hub_dir = Path(self.tmp.name) / "hub"
+        self.cos.place = self.cos.place._replace(hub_dir=self.hub_dir)
+        self.cos.proc = Path(self.tmp.name) / "proc"
+        self.cos.proc.mkdir()
+        self.signals_dir = self.home / ".signals" / "inbox"
+
+    def transcript(self, session: str, first: str, age: float = 0) -> None:
+        """A conversation Claude Code kept for the shop folder, starting with `first`."""
+        import claude_home
+        where = claude_home.transcripts(self.folder, os.environ)
+        where.mkdir(parents=True, exist_ok=True)
+        path = where / f"{session}.jsonl"
+        path.write_text(json.dumps({"type": "summary", "summary": "x"}) + "\n"
+                        + json.dumps({"type": "user", "message": {"role": "user", "content": first}}) + "\n")
+        stamp = 1_800_000_000 - age
+        os.utime(path, (stamp, stamp))
+
+    def started(self) -> str:
+        self.assertEqual(self.cos.run("shop", ["manager"]), 0)
+        snap = self.herdr.snapshot()
+        return snap.live_terminals(snap.tab("shop", "manager"))[0]["terminal"]
+
+    def argv(self) -> list:
+        return self.herdr.tab_argv("shop", "manager")
+
+    def trust_records(self) -> dict:
+        path = self.claude / ".claude.json"
+        return json.loads(path.read_text()).get("projects", {}) if path.is_file() else {}
+
+    # Case 1. Never registered, or no tab at all; its last conversation, from its transcripts.
+
+    OLD, LAST, WORKER = ("11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222",
+                         "33333333-3333-3333-3333-333333333333")
+
+    def test_a_manager_that_never_registered_comes_back_on_its_last_conversation(self) -> None:
+        self.started()                                   # its tab runs, but its hub registered nothing
+        self.transcript(self.OLD, self.TASK, age=300)
+        self.transcript(self.LAST, self.TASK, age=100)
+        self.transcript(self.WORKER, "Read .manager/briefs/x.md and follow it.", age=0)   # newer, a worker's
+        self.out.truncate(0)
+        self.assertEqual(self.cos.restart("shop", []), 0)
+        self.assertEqual(self.argv()[-1], f"--resume={self.LAST}")
+        self.assertIn(f"its last conversation, from its transcripts in {self.folder}: {self.LAST}", self.output())
+
+    def test_with_no_tab_at_all_it_comes_back_on_its_last_conversation(self) -> None:
+        self.transcript(self.LAST, self.TASK)
+        self.assertEqual(self.cos.restart("shop", []), 0)
+        self.assertEqual(self.herdr.tabs("shop"), ["manager"])
+        self.assertEqual(self.argv()[-1], f"--resume={self.LAST}")
+
+    def test_a_tab_holding_a_shell_reads_stopped_and_restart_reopens_it(self) -> None:
+        # Cases 5 and 1. Its agent ended (or stopped at a prompt), and the tab's shell is left.
+        term = self.started()
+        self.herdr.labels[term] = {"cos": "1", "cos.role": "initiative-manager", "cos.initiative": "shop"}
+        self.herdr.shell.add(self.herdr.snapshot().tab("shop", "manager")["id"])
+        ini = self.load()
+        state, why = self.cos.state(ini, ini.parts["manager"], self.herdr.snapshot())
+        self.assertEqual(state, cos.STOPPED)
+        self.assertIn("holds a shell (zsh), not its agent", why)
+        cos.hub.save_session(self.hub_dir, term, self.OLD)             # what last ran in that terminal
+        self.transcript(self.OLD, self.TASK, age=50)
+        self.transcript(self.LAST, self.TASK, age=0)
+        self.out.truncate(0)
+        self.assertEqual(self.cos.restart("shop", []), 0)
+        self.assertIn("holds a shell, not its agent", self.output())
+        self.assertEqual(self.argv()[-1], f"--resume={self.OLD}")    # the terminal's own, over the newest
+        self.assertNotEqual(self.herdr.snapshot().live_terminals(self.herdr.snapshot().tab("shop", "manager"))[0]
+                            ["terminal"], term)
+
+    def test_cos_run_on_a_tab_holding_a_shell_starts_it_again(self) -> None:
+        self.started()
+        self.herdr.shell.add(self.herdr.snapshot().tab("shop", "manager")["id"])
+        self.herdr.calls.clear()
+        self.assertEqual(self.cos.run("shop", ["manager"]), 0)
+        self.assertEqual([c for c, _ in self.herdr.calls][:2], ["tab.close", "space.new"])   # its only tab
+        self.assertIn("running", self.output())
+
+    def test_the_hub_does_not_count_the_labels_an_ended_agent_left_on_its_shell(self) -> None:
+        import subprocess
+        term = self.started()
+        ended = subprocess.Popen(["true"])
+        ended.wait()                                              # its hub's process: gone
+        self.herdr.labels[term] = {"cos": "1", "cos.role": "initiative-manager", "cos.initiative": "shop",
+                                   "cos.pid": str(ended.pid)}
+        self.assertIsNotNone(cos.hub.discover(self.herdr, self.home).initiative_manager("shop"))
+        self.herdr.shell.add(self.herdr.snapshot().tab("shop", "manager")["id"])
+        self.assertIsNone(cos.hub.discover(self.herdr, self.home).initiative_manager("shop"))
+        self.herdr.labels[term]["cos.pid"] = str(os.getpid())   # a stand-in whose hub runs: kept
+        self.assertIsNotNone(cos.hub.discover(self.herdr, self.home).initiative_manager("shop"))
+
+    # Case 3. Folder trust.
+
+    def test_a_start_records_claude_codes_trust_in_its_home_and_keeps_the_rest(self) -> None:
+        self.claude.mkdir()
+        (self.claude / ".claude.json").write_text(json.dumps({"theme": "dark", "projects": {"/x": {"a": 1}}}))
+        self.started()
+        records = self.trust_records()
+        self.assertTrue(records[str(self.notes)]["hasTrustDialogAccepted"])
+        self.assertEqual(records["/x"], {"a": 1})
+        self.assertEqual(json.loads((self.claude / ".claude.json").read_text())["theme"], "dark")
+        self.assertIn("recorded Claude Code's trust in its home", self.output())
+        self.assertFalse(str(self.folder) in records)                     # the initiative's folder: the owner's
+        self.out.truncate(0)
+        self.cos.restart("shop", [])
+        self.assertNotIn("recorded Claude Code's trust", self.output())   # once
+
+    def test_cos_trust_records_every_home_and_check_says_which_lack_it(self) -> None:
+        trust = importlib.import_module("commands.trust")
+        args = mock.Mock(check=True, home=self.home)
+        out = io.StringIO()
+        self.assertEqual(trust.run(args, ROOT, self.home, out, err=io.StringIO()), 1)
+        self.assertIn(f"untrusted: {self.notes}", out.getvalue())
+        args.check = False
+        self.assertEqual(trust.run(args, ROOT, self.home, io.StringIO(), err=io.StringIO()), 0)
+        args.check = True
+        self.assertEqual(trust.run(args, ROOT, self.home, io.StringIO(), err=io.StringIO()), 0)
+
+    def test_the_add_dir_question_is_reported_not_answered(self) -> None:
+        import herdr as herdr_lib
+        self.herdr.screens["t9"] = "Adding a new directory:\n/x\n> No, start without it\n  Yes, add it"
+        self.assertEqual(herdr_lib.pass_channels_warning(self.herdr, "t9", 5, self.clock.sleep, self.clock), "trust")
+        self.assertEqual(self.herdr.keyed, [])
+
+    # Case 4. Two spaces answer to the initiative's space.
+
+    def test_two_spaces_and_only_the_first_runs_the_manager_go_on_naming_the_extra(self) -> None:
+        self.started()
+        self.herdr.spaces.append({"id": "shop", "name": "shop-2", "folder": None,
+                                  "tabs": [self.herdr._tab("manager")]})        # a stack CLI's, by its id
+        self.herdr.calls.clear()
+        self.assertEqual(self.cos.run("shop", ["manager"]), 0)
+        self.assertIn("2 spaces answer to 'shop'; using sp-shop", self.output())
+        self.assertIn('space.close \'{"id": "shop"}\'', self.output())
+        self.assertEqual(self.herdr.calls, [])
+
+    def test_two_spaces_neither_clearly_the_initiatives_is_refused_saying_what_to_close(self) -> None:
+        self.herdr.add_space("shop", "manager")                                # shells only
+        self.herdr.spaces.append({"id": "shop", "name": "other", "folder": None,
+                                  "tabs": [self.herdr._tab("manager")]})
+        self.assertEqual(self.cos.run("shop", ["manager"]), 1)
+        self.assertEqual(self.cos.restart("shop", []), 1)
+        out = self.output()
+        self.assertIn("2 spaces answer to 'shop'", out)
+        self.assertIn("sp-shop (named 'shop'; tabs: manager; no manager agent in it)", out)
+        self.assertIn("nothing done", out)
+        self.assertNotIn("tab.new", [c for c, _ in self.herdr.calls])
+
+    # Case 6. The window goes away under a restart.
+
+    def test_a_window_that_goes_away_mid_restart_is_said_and_signalled(self) -> None:
+        self.started()
+        real = self.herdr.snapshot
+        closed = []
+
+        def snapshot():
+            if closed:
+                raise HerdrError("herdr-app ls: connection refused")
+            return real()
+
+        real_do = self.herdr.do
+
+        def do(command, args):
+            out = real_do(command, args)
+            if command == "tab.close":
+                closed.append(args)
+            return out
+
+        self.herdr.snapshot, self.herdr.do = snapshot, do
+        self.out.truncate(0)
+        self.assertEqual(self.cos.restart("shop", []), 1)
+        self.assertIn("Herdr stopped answering mid-restart", self.output())
+        [signal] = [json.loads(f.read_text()) for f in self.signals_dir.glob("*.json")]
+        self.assertEqual(signal["kind"], "restart_failed")
+
+    def test_a_window_hiccup_while_placing_the_tab_does_not_fail_the_restart(self) -> None:
+        self.started()
+        self.herdr.add_space("x")
+        self.cos.keep_first = mock.Mock(side_effect=HerdrError("herdr-app ls: window hung up"))
+        self.out.truncate(0)
+        self.assertEqual(self.cos.restart("shop", []), 0)
+        self.assertIn("could not be put back in place", self.output())
+
+    # Case 7, and one start at a time.
+
+    def test_an_off_manager_is_never_started_or_restarted(self) -> None:
+        self.write('folder = "FOLDER"\nlauncher = "sh"\n[parts]\nmanager = { task = "x", off = true }\n'
+                   '[profiles]\ndefault = ["manager"]\n')
+        self.assertEqual(self.cos.run("shop", []), 0, self.output())
+        self.assertEqual(self.cos.run("shop", ["manager"]), 0)
+        self.assertEqual(self.herdr.calls, [])
+        self.assertIn("off in initiative.toml", self.output())
+        self.assertEqual(self.cos.restart("shop", []), 1)
+        self.write('folder = "FOLDER"\nlauncher = "sh"\n[parts]\nmanager = { task = "x", off = "yes" }\n')
+        self.assertTrue(any("off must be true or false" in p for p in self.load().problems))
+
+    def test_a_running_manager_is_not_started_twice_and_restart_is_offered(self) -> None:
+        self.started()
+        self.herdr.calls.clear()
+        self.out.truncate(0)
+        self.assertEqual(self.cos.run("shop", ["manager"]), 0)
+        self.assertEqual(self.herdr.calls, [])
+        self.assertIn("already running", self.output())
+        self.assertIn("cos restart shop", self.output())
+
+    def test_a_second_start_waits_for_the_first_and_then_leaves_it(self) -> None:
+        import fcntl
+        lock = self.cos.starts.path("shop.manager", ".lock")
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        with open(lock, "a+") as other:                       # another process is starting it
+            fcntl.flock(other, fcntl.LOCK_EX)
+            self.assertEqual(self.cos.run("shop", ["manager"]), 1)
+        self.assertIn("another start of it is running; waiting for it", self.output())
+        self.assertIn("still running after", self.output())
+        self.assertEqual(self.herdr.calls, [])
+
+    def test_while_its_launcher_runs_status_says_starting(self) -> None:
+        ini = self.load()
+        part = ini.parts["manager"]
+        self.herdr.add_space("shop", "manager")                 # its launcher's shell, before the agent
+        other = cos.lifecycle.Starts(self.cos.starts.folder, self.cos.starts.now)   # another process's
+        with other.one(self.cos, "shop.manager", "shop manager"):
+            self.assertEqual(self.cos.state(ini, part, self.herdr.snapshot()), (cos.RUNNING, "tab manager, starting"))
+        self.assertEqual(self.cos.state(ini, part, self.herdr.snapshot())[0], cos.STOPPED)
 
 
 class Cli(unittest.TestCase):
