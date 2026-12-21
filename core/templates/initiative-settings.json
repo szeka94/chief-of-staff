@@ -66,6 +66,16 @@
     ],
     "PreToolUse": [
       {
+        "matcher": "^mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"{{home}}/core/bin/board-gate.py\" hook --home \"{{home}}\"",
+            "timeout": 10
+          }
+        ]
+      },
+      {
         "hooks": [
           {
             "type": "command",

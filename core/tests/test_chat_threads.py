@@ -109,6 +109,28 @@ class Threads(Home):
         (self.spool / "sessions" / "t2").write_text(WORKER + "\n", encoding="utf-8")  # the pi bridge disagrees
         self.assertEqual(self.read("shop")["state"], "no-transcript")
 
+    def test_a_claude_session_whose_hub_ended_is_read_from_its_hooks_record(self) -> None:
+        manager = self.windows["default"].agents["t1"]
+        manager["labels"] = {}  # its hub server ended: the labels went with it, the session runs on
+        self.assertEqual(self.read("manager")["state"], "no-transcript")
+        records = self.spool / "claude-sessions"
+        records.mkdir()
+        (records / "t1").write_text(MGR + "\n", encoding="utf-8")  # its SessionStart hook's record
+        out = self.read("manager")
+        self.assertEqual((out["state"], out["session"]), ("running", MGR))
+        self.assertTrue(out["events"])
+        code, rows = self.chat("threads")
+        self.assertEqual(code, 0, rows)
+        self.assertEqual({t["id"]: t["session"] for t in rows["threads"]}["manager"], MGR)
+        (records / "t1").write_text(WORKER + "\n", encoding="utf-8")  # a record of another folder's session
+        self.assertEqual(self.read("manager")["state"], "no-transcript")
+        manager["labels"] = {"cos": "1", "cos.role": "manager", "cos.session": MGR}
+        self.assertEqual(self.read("manager")["session"], MGR)  # a live hub's label comes first
+        manager["labels"] = {}
+        manager["app"] = "pi"  # the record is Claude Code's only
+        (records / "t1").write_text(MGR + "\n", encoding="utf-8")
+        self.assertEqual(self.read("manager")["state"], "no-transcript")
+
     def test_another_places_agents_are_never_read(self) -> None:
         other = self.home.parent / "other-home"
         self.make_home(other, '[machine]\nkey = "other"\n')

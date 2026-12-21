@@ -119,6 +119,12 @@ stop = "shop stop"
 default = ["services", "agent"]
 full    = ["apps", "agent"]      # the full stack also answers `services`' up, so agent's need holds
 
+[board]                          # its ticket board: what its agents may write with no prompt
+tools   = ["mcp__claude_ai_Plane_MCP__*"]   # the board connector's tools (Claude Code tool names, * patterns)
+project = "<the board's project id>"         # calls on this project are its own board
+# project_arg = "project_id"                 # the argument that names the project (default)
+# action_arg  = "action"                     # the argument that names the action (default)
+
 [mcp.plane]                      # servers an agent part names in `mcp`, as in .mcp.json
 command = "plane-mcp"
 args    = ["--workspace", "x"]

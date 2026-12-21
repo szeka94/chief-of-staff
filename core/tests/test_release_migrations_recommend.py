@@ -55,7 +55,7 @@ class MigrationRecommendationsTests(unittest.TestCase):
         # then the ask steps of later releases, from core/migrations
         self.assertEqual(
             [ask["id"] for ask in actual[len(expected) :]],
-            ["chat-voice", "managed-reload", "manager-chip", "sidebar-initiatives", "space-views",
+            ["board-workers", "chat-voice", "managed-reload", "manager-chip", "sidebar-initiatives", "space-views",
              "todo-pane"],
         )
 
