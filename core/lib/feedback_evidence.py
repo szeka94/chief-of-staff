@@ -56,7 +56,13 @@ def packet(row: Record, user_home: Path, trace_dir: Path | None = None) -> Recor
         "reported_at": row["created"],
         "original_account": row.get("text") or {key: row[key] for key in ("title", "actual", "impact") if key in row},
         "provenance": {
-            key: reporter[key] for key in ("harness", "initiative", "session", "role", "verified") if key in reporter
+            **{
+                key: reporter[key]
+                for key in ("harness", "initiative", "session", "role", "verified")
+                if key in reporter
+            },
+            # Filed by a manager for this agent: the relayer's role.
+            **({"relayed_by": row["relayed_by"].get("role", "")} if isinstance(row.get("relayed_by"), dict) else {}),
         },
         "transcript": transcript,
         "trace_events": traces,

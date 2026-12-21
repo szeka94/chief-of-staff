@@ -18,6 +18,15 @@ Call cos `feedback` with `text` containing the original account. Give the harnes
 and current conversation ID if known. An ad hoc session can omit the initiative. Include
 `references` to permitted private evidence if useful. Omit secrets and customer data.
 
+If the hub's tools fail (the hub ended, or it can't load the code), file from your shell:
+`python3 "$MANAGER_HOME/core/bin/cos-mcp.py" feedback "<text>" --initiative <i>` (your session
+and harness come from the shell; `--session`, `--harness`, `--related` and `--reference` as
+above). It writes the same record with the same checks.
+
+The manager, and an initiative manager for its own agents, can file for another agent: add
+`on_behalf_of` with its id (`--on-behalf-of` from the shell), and give that agent's harness,
+initiative and session, not yours. The record names you as the relayer.
+
 For example, file `text` “The review tab was idle. I expected my message to wake it, but the
 hub only queued it. Review moved to the next turn. I put the notes in the next launch prompt”
 and `harness` “pi”. Keep the returned feedback ID. For another observation or new evidence,

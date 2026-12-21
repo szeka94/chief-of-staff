@@ -108,5 +108,8 @@ the model's reasoning), open the session's transcript at the `t` you found.
   says whose hub is gone and why (nothing registered, or its pid ended). In that tab: `/mcp`, cos,
   Reconnect. Its MCP log (`~/.cache/claude-cli-nodejs/<project>/mcp-logs-cos/`) shows its last call;
   the Herdr trace's `hc.labels` for the terminal shows when its labels were cleared.
+- **A session can't file feedback (its hub tools fail):** `python3 <home>/core/bin/cos-mcp.py
+  feedback "<text>"` from its shell writes the same record; the manager, or the agent's initiative
+  manager, can file it for that agent with `--on-behalf-of <id>` (GUIDE section 19).
 - **The trace is empty:** `cos logs --path` (on?), `cos-trace.py wire --check` (wired?),
   `trace-errors.log`.

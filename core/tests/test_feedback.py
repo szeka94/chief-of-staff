@@ -18,6 +18,8 @@ from uuid import UUID
 
 from test_cos_mcp import ROOT, Base, cos_mcp, hub
 
+shell = import_module("hubtools.shell")
+
 feedback = import_module("feedback")
 feedback_evidence = import_module("feedback_evidence")
 feedback_tools = import_module("hubtools.feedback_tools")
@@ -306,6 +308,110 @@ class Feedback(FeedbackBase):
         self.assertEqual(result["follow_ups"], [follow])
         self.assertEqual({row["action"] for row in result["triage"]}, {"task", "outcome"})
         self.assertEqual(len(list((self.home / ".signals/feedback/reports").glob("*.json"))), 2)
+
+
+class HubGone(FeedbackBase):
+    """Feedback from a shell when a session's hub is gone, and filed by a manager for an agent."""
+
+    def gone_worker(self):
+        """t3 ran with the hub, which then ended; its SessionStart hook's record stays."""
+        self.worker().unregister()
+        hub.save_session(self.spool.root, "t3", SESSION, hub.CLAUDE_SESSIONS)
+
+    def from_shell(self, me, *args, session=SESSION):
+        env = {"HC_TERMINAL_ID": me, **({"CLAUDE_CODE_SESSION_ID": session} if session else {})}
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, env), mock.patch("sys.stdout", out), mock.patch("sys.stderr", err):
+            code = shell.cli(
+                ["feedback", *args], str(self.home / "core" / "bin" / "cos-mcp.py"), lambda home, me: self.shell(me)
+            )
+        return code, out.getvalue() + err.getvalue()
+
+    def row(self, said):
+        return feedback.History(self.home, lambda: self.t[0]).report(re.search(r"fb-[0-9a-f]{32}", said).group())
+
+    def relay(self, peer, **args):
+        server = cos_mcp.Server(peer, out=io.StringIO())
+        return self.rpc(server, "tools/call", name="feedback", arguments={"text": OBSERVATION, **args})
+
+    def test_shell_files_with_the_same_record_and_checks_when_the_hub_is_gone(self):
+        self.gone_worker()
+        code, said = self.from_shell("t3", "The hub died.", "--initiative", "shop")
+        self.assertEqual(code, 0, said)
+        row = self.row(said)
+        self.assertEqual(row["text"], "The hub died.")
+        self.assertNotIn("relayed_by", row)
+        reporter = row["reporter"]
+        self.assertEqual((reporter["role"], reporter["initiative"]), ("ticket-agent", "shop"))
+        self.assertEqual(reporter["terminal"], "t3")
+        self.assertEqual((reporter["harness"], reporter["session"]), ("claude-code", SESSION))
+        self.assertTrue(reporter["verified"])
+        self.assertEqual(feedback_tools.history(self.shell("t3")).pending()[0]["id"], row["id"])
+        code, said = self.from_shell("t3", "Again.", "--initiative", "blog")
+        self.assertEqual(code, 1)
+        self.assertIn("initiative does not match the submitting session", said)
+
+    def test_shell_session_unlike_the_terminals_record_is_kept_unverified(self):
+        self.gone_worker()
+        other = "b0000000-0000-4000-8000-000000000009"
+        code, said = self.from_shell("t3", "The hub died.", session=other)
+        self.assertEqual(code, 0, said)
+        reporter = self.row(said)["reporter"]
+        self.assertEqual(reporter["session"], other)
+        self.assertFalse(reporter["verified"])
+
+    def test_manager_files_for_an_agent_whose_hub_is_gone(self):
+        self.gone_worker()
+        manager = self.hub(self.home, "t1")
+        reply = self.relay(manager, on_behalf_of="t3", session=SESSION, initiative="shop")
+        self.assertFalse(reply["isError"], reply)
+        row = self.row(reply["content"][0]["text"])
+        self.assertIn("relayed by t1", reply["content"][0]["text"])
+        reporter = row["reporter"]
+        self.assertEqual((reporter["terminal"], reporter["initiative"], reporter["session"]), ("t3", "shop", SESSION))
+        self.assertTrue(reporter["verified"])
+        self.assertEqual((row["relayed_by"]["terminal"], row["relayed_by"]["role"]), ("t1", hub.MANAGER))
+        with (
+            mock.patch.object(feedback_evidence, "_transcript", return_value="worker transcript"),
+            mock.patch.object(feedback_evidence, "_traces", return_value=[]),
+        ):
+            packet = feedback_evidence.packet(row, self.folder)
+        self.assertEqual(packet["provenance"]["relayed_by"], hub.MANAGER)
+        self.assertEqual(packet["transcript"], "worker transcript")
+        unlike = self.row(self.relay(manager, on_behalf_of="t3", session="other")["content"][0]["text"])
+        self.assertFalse(unlike["reporter"]["verified"])
+        code, said = self.from_shell("t1", "From the manager's shell.", "--on-behalf-of", "t3", session="")
+        self.assertEqual(code, 0, said)
+        row = self.row(said)
+        self.assertEqual((row["reporter"]["session"], row["relayed_by"]["role"]), (SESSION, hub.MANAGER))
+        self.assertTrue(row["reporter"]["verified"])
+
+    def test_initiative_manager_files_only_for_its_own_agents(self):
+        self.gone_worker()
+        im = self.hub(self.shop, "t2")
+        row = self.row(self.relay(im, on_behalf_of="t3")["content"][0]["text"])
+        self.assertEqual((row["reporter"]["initiative"], row["relayed_by"]["initiative"]), ("shop", "shop"))
+        ended = self.row(self.relay(im, on_behalf_of="t99")["content"][0]["text"])
+        self.assertEqual((ended["reporter"]["initiative"], ended["reporter"]["verified"]), ("shop", False))
+        for target, args in (("t5", {}), ("t1", {}), ("t6", {}), ("t99", {"initiative": "blog"})):
+            with self.subTest(target=target):
+                reply = self.relay(im, on_behalf_of=target, **args)
+                self.assertTrue(reply["isError"])
+                self.assertIn("its own initiative's agents", str(reply))
+
+    def test_an_agent_cannot_file_as_another(self):
+        worker = self.worker()
+        for target in ("t5", "t2"):
+            reply = self.relay(worker, on_behalf_of=target)
+            self.assertTrue(reply["isError"])
+            self.assertIn("only the manager", str(reply))
+        code, said = self.from_shell("t3", "As the manager.", "--on-behalf-of", "t1")
+        self.assertEqual(code, 1)
+        self.assertIn("only the manager", said)
+        reply = self.relay(self.hub(self.home, "t1"), on_behalf_of="t1")
+        self.assertIn("leave on_behalf_of out", str(reply))
+        reply = self.relay(self.hub(self.home, "t1"), on_behalf_of="t3", initiative="blog")
+        self.assertIn("does not match agent t3", str(reply))
 
 
 class DoctorTests(FeedbackBase):
