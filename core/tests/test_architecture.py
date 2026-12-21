@@ -127,7 +127,7 @@ _FROZEN_CYCLE = frozenset({"core.lib.attention", "core.lib.policy"})
 _FILE_LOADERS = {
     ("core.lib.attention", "run_light", "COS"): "core.bin.cos",
     ("core.lib.hubtools.base", "load_cos_cli", "path"): None,
-    ("core.lib.watch", "load_sources", "path"): None,
+    ("core.lib.watch", "load_file", "path"): None,
     ("core.lib.dispatch", "load_file", "path"): None,
     ("core.lib.hubtools.catalog", "_load", "path"): None,
     ("core.lib.bus.tree_loader", "load", "path"): None,
@@ -381,7 +381,7 @@ class ArchitectureFixtureTests(unittest.TestCase):
                 "lib/watch.py": """
 from importlib.util import spec_from_file_location as load
 
-def load_sources(path):
+def load_file(path):
     load('shop', path)
     load('blog', location=path)
     load('acme', 'core/demo/acme.py')

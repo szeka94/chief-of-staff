@@ -130,5 +130,11 @@ the model's reasoning), open the session's transcript at the `t` you found.
   for a record already passed on), and `.signals/state.json` under
   `sources.feedback_new.memory.seen` lists the ids it passed on in the last hour. A record its own receiver filed raises no line there. A hub started before the source
   shipped doesn't run it until `cos restart` (GUIDE section 19).
+- **A fixed source still sends the old lines:** the hub's watch reloads a home's `sources/<name>.py`
+  within a minute of a change; its stderr (the MCP log) says `[signals] reloaded <name>`, or why the
+  change won't load (then a `source_reload_failed` line went out, and the old copy keeps running).
+  `python3 core/bin/signals.py --try <name>` shows the error. A changed core default
+  (`core/sources/`) waits for the hub's restart, and so does any home source on a hub started
+  before this reload shipped.
 - **The trace is empty:** `cos logs --path` (on?), `cos-trace.py wire --check` (wired?),
   `trace-errors.log`.

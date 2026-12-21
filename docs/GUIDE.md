@@ -323,6 +323,11 @@ others are mapped to their CLIs and less tested.
   `sources/PLAYBOOK.md` has a section per kind; the `signals` skill reads it on every wake.
 - **Failures are signals too:** a source that fails three polls in a row sends `source_down`, and
   `source_up` when it recovers. Installed homes reject standalone `--wait` calls.
+- **A home's sources reload in place:** the hub's watch checks the files in the home's `sources/`
+  each round (about a minute) and loads a changed, new or removed one without a restart, keeping
+  its memory. A change that won't load keeps the old copy running and sends `source_reload_failed`
+  (`source_reloaded` once a later change loads). Core's defaults change only at the hub's restart
+  (core/lib/source_reload.py).
   `--try <name>` tests a source without saving anything.
 - **The inbox:** a local tool can drop a line in `.signals/inbox/` without being a source, and
   the watch takes it within a minute. The owner's command pane (`core/bin/for-owner.py`) reports

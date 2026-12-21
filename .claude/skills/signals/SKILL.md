@@ -99,7 +99,10 @@ shop's orders"), that's a source:
    second shows only what's new). Nothing is saved.
 3. Add a section per kind to `sources/PLAYBOOK.md`.
 4. Commit both by explicit path, journal `[global] signals: added <name>`, and tell the owner in one
-   line what will now reach them and how fast. New sources load on the next hub start.
+   line what will now reach them and how fast. The hub's watch loads a new or changed file in
+   `sources/` (and its `.toml`, and the `_helper.py` files there) within a minute, with its memory;
+   a change that won't load keeps the old copy running and sends `source_reload_failed`. Core's
+   defaults (`core/sources/`) change only at the next hub start.
 
 **Changing a default source:** `core/sources/<name>.py` is upstream's. Write
 `sources/<name>.py` and it replaces the default (an empty file of that name turns it off). Two
