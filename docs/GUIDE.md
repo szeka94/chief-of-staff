@@ -1209,8 +1209,11 @@ knows. Set up opens a tab `<class>-setup` in that initiative's space (`open_agen
 specialist=<class>, setup=true)`, or `specialist.py open <i|owner> <class> --setup`; the initiative
 manager can start it too). The setup learns the home from its folder, asks you the rest, writes
 the class's interface (plain markdown, and any toml the class needs), and runs the check. Its
-policy is fixed: it reads the home; it writes only `specialists/<class>/interface/`; it has no MCP
-server but cos; it may run the check; anything else it wants to run asks you in its tab. It starts
+policy is fixed: it reads the home; it writes only `specialists/<class>/interface/` (a hook,
+`core/bin/setup-gate.py`, denies an edit or a write anywhere else, links followed); it has no MCP
+server but cos, and no web or network command (`curl`, `wget`, `ssh`, `scp`, `nc` and the like,
+`gh`, `git push` are denied); it may run the check; it starts in default mode, so anything else it
+wants to run asks you in its tab, never the auto mode classifier. It starts
 plain `claude` with the home's env, not the home's launcher, whose own settings could widen that
 policy. An interface of files alone is ready once the check passes; one that binds an MCP slot
 waits for your click in Attention, as above. While it runs, the row says Setting up…, with Show.

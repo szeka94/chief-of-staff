@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from skillstore import provider
-from specialists import manifest, registry, store
+from specialists import manifest, registry, setup_gate, store
 
 from .specialist_launch import _PLAIN, Session, _refused, _source
 
@@ -34,16 +34,33 @@ def _class(home: Path, name: str) -> manifest.SpecialistClass:
     return cls
 
 
+OUTWARD = ("curl", "wget", "ssh", "scp", "sftp", "rsync", "nc", "ncat", "socat", "telnet", "ftp", "gh")
+
+
 def permissions(interface: Path, check: str) -> dict[str, list[str]]:
     """The setup policy: read the home, write only its interface, run its check; nothing outward.
 
-    The session has no MCP server but cos (--strict-mcp-config). Anything else it wants to run asks
-    the owner, in the tab.
+    Deny rules come before allow rules in Claude Code, so a write outside the interface is denied by
+    the setup's hook (settings), not here. The session has no MCP server but cos
+    (--strict-mcp-config) and starts in default mode: anything not listed asks the owner in the tab,
+    and the auto mode classifier never decides for it.
     """
     inside = f"/{interface}/**"
+    outward = [f"Bash({command} *)" for command in OUTWARD]
     return {
         "allow": ["Read", "Glob", "Grep", f"Edit({inside})", f"Write({inside})", f"Bash({check})"],
-        "deny": ["mcp__claude_ai_*", "Bash(git push *)", "Bash(gh *)"],
+        "deny": ["mcp__claude_ai_*", "WebFetch", "WebSearch", "Bash(git push *)", *outward],
+    }
+
+
+def settings(home: Path, interface: Path, check: str) -> dict[str, object]:
+    """The setup tab's settings: its env, its policy and the hook that keeps its writes in the interface."""
+    gate = Path(cast(Path, import_module("hubtools.base").CODE)) / "core" / "bin" / "setup-gate.py"
+    hook = {"type": "command", "command": f"python3 {shlex.quote(str(gate))} {shlex.quote(str(interface))}"}
+    return {
+        "env": {"MANAGER_HOME": str(home)},
+        "permissions": {**permissions(interface, check), "defaultMode": "default"},
+        "hooks": {"PreToolUse": [{"matcher": setup_gate.MATCHER, "hooks": [{**hook, "timeout": 10}]}]},
     }
 
 
@@ -56,7 +73,7 @@ def _first_message(cls: manifest.SpecialistClass, ref: store.HomeRef, interface:
     )
 
 
-def _assemble(hub_dir: Path, key: str, home: Path, cls: manifest.SpecialistClass, settings: dict[str, object]) -> Path:
+def _assemble(hub_dir: Path, key: str, home: Path, cls: manifest.SpecialistClass, config: dict[str, object]) -> Path:
     folder = hub_dir / "assembly" / key
     if folder.parent.is_symlink() or folder.is_symlink():
         raise ValueError("an assembly folder must not be a link")
@@ -66,7 +83,7 @@ def _assemble(hub_dir: Path, key: str, home: Path, cls: manifest.SpecialistClass
     skills.mkdir(parents=True)
     skill = provider.setup_skill(home, cls)
     (skills / skill.name).symlink_to(skill.path.resolve())
-    (folder / "settings.json").write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+    (folder / "settings.json").write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
     return folder
 
 
@@ -92,8 +109,7 @@ def open_setup(session: Session, initiative: str, name: str) -> str:
         interface.mkdir(parents=True, exist_ok=True)
         script = Path(cast(Path, import_module("hubtools.base").CODE)) / "core" / "bin" / "specialist.py"
         check = f"python3 {script} --home {home} check {name} {ref.label}"
-        settings = {"env": {"MANAGER_HOME": str(home)}, "permissions": permissions(interface, check)}
-        folder = _assemble(session.spool.root, f"{ref.label}--{tab}", home, cls, settings)
+        folder = _assemble(session.spool.root, f"{ref.label}--{tab}", home, cls, settings(home, interface, check))
         hub = import_module("hub")
         argv = [
             "env",
@@ -104,6 +120,8 @@ def open_setup(session: Session, initiative: str, name: str) -> str:
             f"--add-dir={interface}",
             f"--settings={folder / 'settings.json'}",
             "--strict-mcp-config",
+            "--permission-mode",
+            "default",
         ]
         part = cast("Part", import_module("initiative").Part(tab))
         part.folder = room.folder
