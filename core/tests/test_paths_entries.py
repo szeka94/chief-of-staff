@@ -190,10 +190,12 @@ class EntryPaths(unittest.TestCase):
                 self.subTest(home=home),
                 mock.patch.dict(os.environ, COS_HUB_SIGNALS="1"),
                 mock.patch.object(cli.Server, "wants_signal_watch", return_value=True),
-                mock.patch.object(cli.watch, "load_sources", return_value=[]) as sources,
+                mock.patch("source_reload.HomeSources") as sources,
                 mock.patch.object(cli.watch, "Watch") as watch,
             ):
                 cli.Server(session).watch_signals(mock.Mock())
-                self.assertEqual(sources.call_args.args, (*shipped, home / "sources"))
+                self.assertEqual(sources.call_args.args, shipped)
+                self.assertEqual(sources.call_args.kwargs["folder"], home / "sources")
                 self.assertEqual(sources.call_args.kwargs["home"], home)
                 self.assertEqual(watch.call_args.args[1], home / ".signals")
+                self.assertEqual(watch.call_args.kwargs["reload"], sources.return_value.check)
