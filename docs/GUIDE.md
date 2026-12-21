@@ -1130,6 +1130,14 @@ passes again (`specialist_back`).
 Editing a class file changes `class_sha` and requires your approval again; editing a home's
 interface only re-runs `check`.
 
+**A loop's ticket workers.** `core/examples/specialists/ticket-worker/` is a `mode = "skills"`
+class for an initiative whose own ticket loop already launches workers. The loop keeps admission,
+isolation and release, and calls `core/bin/ticket_worker.py <initiative> prepare <ticket> <base>
+<invocation>` before a launch: once the class and the initiative's `worker.json` are approved, it
+returns the shared run-ticket prompt; until then, the loop's own invocation unchanged. It keeps a
+journal of each ticket's text, handoff and `result` in `$XDG_STATE_HOME/cos-ticket-workers/`, which
+`list` prints for a desk. The interface README says what each command is for.
+
 **Policy narrowing and MCP scoping.** A session class defines `policy.json` (`allow`, `ask`,
 `deny`, `may_grant`) and `[mcp.<slot>]` declarations (read access lists exact tool names, never
 guessed). A home's `interface/interface.toml` binds `[mcp]` slots to servers from its
