@@ -12,6 +12,12 @@ no copy of its own.
 - **Which items.** Props `{initiative}`: in an initiative's space, the lines tagged with its name
   (`#shop`). Without it (the manager's space), every line, tags shown. A tag is a `#word` with a
   letter in it, as Obsidian has it: `#309` is a ticket number, not a tag.
+- **The list**, below Now: every open item outside Now and Done today, read-only (sub-items stay
+  with their item). In an initiative's space, the ones tagged with it, wherever they are filed. In
+  the manager's space, all of them grouped by initiative: by an item's first tag, else by the
+  heading it is under, groups in the order they first appear. A click on a group's name opens or
+  folds it; groups start folded and the pane remembers which the owner opened. An item from the
+  Agents section says so.
 - **Live.** It reads the file again when its folder changes (`watchFolder`), and every 15 s in case
   a watch can't be had.
 
@@ -42,6 +48,5 @@ and links it; it opens no pane by itself.
 
 ## Status
 
-Now block built, tested under Node stand-ins for Herdr (`core/tests/test_todo_mod.py`). Next: the
-rest of the list, grouped by initiative in the manager's space, each group folded or opened by its
-name and remembered.
+Built: the Now block and the list, tested under Node stand-ins for Herdr
+(`core/tests/test_todo_mod.py`). Ticking a list item isn't offered yet.

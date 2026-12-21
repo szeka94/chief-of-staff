@@ -71,3 +71,35 @@ export function tick(text, item) {
   at += item.raw.indexOf("- [ ] ") + 3;
   return { text: text.slice(0, at) + "x" + text.slice(at + 1) };
 }
+
+// Every open item outside Now and Done today, in file order: [{line, raw, done, text, tags, under}],
+// `under` the heading it sits under (the nearest `###`, else `##`), and `agents` when that `##` is
+// Agents. Sub-items (indented) belong to their item and aren't listed.
+export function open(text) {
+  const out = [];
+  let top = "", sub = "";
+  lines(text).forEach((raw, i) => {
+    const l = raw.replace(/\r$/, "");
+    if (/^## /.test(l)) { top = l.slice(3).trim(); sub = ""; return; }
+    if (/^### /.test(l)) { sub = l.slice(4).trim(); return; }
+    if (/^# /.test(l)) { top = sub = ""; return; }
+    const skip = ["now", "done today"].includes(top.toLowerCase());
+    const m = ITEM.exec(l);
+    if (skip || !m || m[1] || m[2] !== " ") return;
+    out.push({ line: i, raw, done: false, text: m[3], tags: tags(m[3]), under: sub || top,
+      agents: top.toLowerCase() === "agents" });
+  });
+  return out;
+}
+
+// The manager's groups: one an initiative, by an item's first tag (an item without one goes under
+// its heading's name), in the order each first appears: [{name, items}].
+export function groups(items) {
+  const by = new Map();
+  for (const it of items) {
+    const name = it.tags[0] || it.under || "other";
+    if (!by.has(name)) by.set(name, []);
+    by.get(name).push(it);
+  }
+  return [...by].map(([name, items]) => ({ name, items }));
+}
