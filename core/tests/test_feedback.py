@@ -490,7 +490,11 @@ class DoctorTests(FeedbackBase):
         home.mkdir(exist_ok=True)
         path = transcript_fixture(home, self.folder, SESSION, "claude-code")
         self.assertTrue(path.is_file())
-        with mock.patch.dict(os.environ, {"HOME": str(home)}):
+        # Pacing the subscription has its own tests (test_doctor_pace.py): here every run may start.
+        with (
+            mock.patch.dict(os.environ, {"HOME": str(home)}),
+            mock.patch.object(feedback_worker.doctor_pace, "next_start", return_value=0.0),
+        ):
             worker = feedback_worker.Doctor(
                 history, self.home, background.Runtime(self.clock, os.environ, threading.Event())
             )

@@ -1,8 +1,16 @@
-"""Run approved, tool-free specialist jobs away from the interactive tab launcher."""
+"""Run approved, tool-free specialist jobs away from the interactive tab launcher.
+
+The run uses the owner's own Claude Code login, as their sessions do (12-21: "on my subscription,
+not API key"). So it never receives ANTHROPIC_API_KEY, which would switch Claude Code to API
+billing, and it runs in --safe-mode rather than --bare: --bare reads only an API key. Safe mode
+keeps the login and drops every customization (CLAUDE.md, skills, plugins, hooks, MCP servers),
+and the flags below drop the tools, the settings files and the saved session.
+"""
 
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import threading
 from collections.abc import Callable, Mapping
@@ -17,8 +25,22 @@ from . import job, manifest, registry, store
 
 INPUT_LIMIT = 256_000
 RUN_SECONDS = 180
-_ENV = ("PATH", "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "SSL_CERT_FILE", "SSL_CERT_DIR", "HTTPS_PROXY")
+# What the run inherits: enough to find Claude Code and the owner's login (HOME, CLAUDE_CONFIG_DIR, or
+# a CLAUDE_CODE_OAUTH_TOKEN from `claude setup-token`), never an ANTHROPIC_* variable.
+_ENV = ("PATH", "HOME", "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "SSL_CERT_FILE", "SSL_CERT_DIR", "HTTPS_PROXY")
+_QUIET = {"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"}
+_LIMIT = re.compile(r"usage limit|hit your (?:usage )?limit|rate.?limit|out of (?:extra )?usage", re.IGNORECASE)
+TOO_MANY_REQUESTS = 429
+_RESETS = re.compile(r"\|(\d{10})\b")
 _SCHEMA_TYPES = {"object": dict, "array": list, "string": str}
+
+
+class UsageLimitError(ValueError):
+    """The owner's subscription refused the run for its usage limit: wait, and count no attempt."""
+
+    def __init__(self, resets_at: float | None) -> None:
+        super().__init__("the Claude subscription's usage limit was reached")
+        self.resets_at = resets_at
 
 
 class Worker(NamedTuple):
@@ -71,7 +93,7 @@ def _argv(worker: Worker, schema: dict[str, object]) -> list[str]:
     skills = [(worker.folder / "skills" / name / "SKILL.md").read_text(encoding="utf-8") for name in cls.skills]
     return [
         worker.executable,
-        "--bare",
+        "--safe-mode",
         "--print",
         "--no-session-persistence",
         "--tools",
@@ -93,23 +115,45 @@ def _argv(worker: Worker, schema: dict[str, object]) -> list[str]:
     ]
 
 
-def _response(proc: subprocess.Popen[str], packet: str, runtime: Runtime) -> str:
+def _response(proc: subprocess.Popen[str], packet: str, runtime: Runtime) -> tuple[int, str]:
     end = runtime.clock() + RUN_SECONDS
     data: str | None = packet
     while not runtime.stop.is_set() and runtime.clock() < end:
         with suppress(subprocess.TimeoutExpired):
             stdout, _ = proc.communicate(input=data, timeout=1)
-            if proc.returncode:
-                raise ValueError("the background specialist exited without a report")
-            return stdout
+            return proc.returncode, stdout
         data = None
     raise ValueError("the background specialist was stopped or reached its time limit")
 
 
-def _run(worker: Worker, schema: dict[str, object], packet: str, runtime: Runtime) -> str:
+def _outcome(code: int, stdout: str) -> dict[str, object]:
+    """Return Claude Code's JSON result, or raise why there is none.
+
+    A usage limit is told apart from a failure, so it holds the queue instead of using up an
+    attempt. The provider's text is never kept.
+    """
+    try:
+        parsed = json.loads(stdout)
+    except ValueError:
+        parsed = None
+    response: dict[str, object] = parsed if isinstance(parsed, dict) else {"is_error": True}
+    if code or response.get("is_error"):
+        text = str(response.get("result", ""))
+        if response.get("api_error_status") == TOO_MANY_REQUESTS or _LIMIT.search(text):
+            reset = _RESETS.search(text)
+            raise UsageLimitError(float(reset.group(1)) if reset else None)
+        raise ValueError("the background specialist exited without a report")
+    return response
+
+
+def environment(env: Mapping[str, str]) -> dict[str, str]:
+    """The run's environment: the login it needs, and nothing that would bill an API key."""
+    return {**{key: env[key] for key in _ENV if key in env}, **_QUIET}
+
+
+def _run(worker: Worker, schema: dict[str, object], packet: str, runtime: Runtime) -> dict[str, object]:
     with TemporaryDirectory(prefix="cos-specialist-") as cwd:
-        env = {key: runtime.env[key] for key in _ENV if key in runtime.env}
-        env.update(HOME=cwd, CLAUDE_CONFIG_DIR=cwd, CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1")
+        env = environment(runtime.env)
         with subprocess.Popen(
             _argv(worker, schema),
             cwd=cwd,
@@ -120,7 +164,7 @@ def _run(worker: Worker, schema: dict[str, object], packet: str, runtime: Runtim
             text=True,
         ) as process:
             try:
-                return _response(process, packet, runtime)
+                return _outcome(*_response(process, packet, runtime))
             finally:
                 if process.poll() is None:
                     process.kill()
@@ -154,8 +198,7 @@ def run(worker: Worker, prepared: job.Job, *, at: str, runtime: Runtime) -> dict
     )
     brief, evidence = job.background_input(prepared, INPUT_LIMIT)
     packet = json.dumps({"brief": brief, "evidence_packet": evidence}, ensure_ascii=False)
-    response = json.loads(_run(worker, schema, packet, runtime))
-    result = response.get("structured_output") if isinstance(response, dict) else None
+    result = _run(worker, schema, packet, runtime).get("structured_output")
     _validate(result, schema)
     report = cast(dict[str, object], result)
     job.record_background(prepared, report, at=at, class_sha=worker.specialist.class_sha)

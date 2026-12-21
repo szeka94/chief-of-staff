@@ -11,6 +11,7 @@ import os
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -19,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "core" / "lib"))
 
 import callbacks
+import feedback
 import initiative  # noqa: E402
 import toml_lite  # noqa: E402
 import winddown
@@ -879,6 +881,15 @@ class StatusCheckNew(StackBase):
         self.assertEqual(self.cos.status(None), 0)
         self.assertIn("broken  1 problem(s)", self.output())
         self.assertIn("shop    2/3 running (services, worker) · space open (2 tabs)", self.output())
+
+    def test_status_says_when_feedback_waits_and_doctor_is_silent(self) -> None:
+        self.stack()
+        history = feedback.History(self.home, time.time)
+        history.capture({"id": "w1"}, "The review tab was idle.", related=[], references=[])
+        self.out.truncate(0)
+        self.out.seek(0)
+        self.assertEqual(self.cos.status(None), 0)
+        self.assertIn("doctor: 1 feedback report(s) wait and Doctor is silent: ", self.output())
 
     def test_status_shows_a_stacks_own_tab_as_its_part(self) -> None:
         self.manager_toml()

@@ -19,6 +19,7 @@ Record = dict[str, Any]
 STARTUP = "At session start, load the shared feedback skill with the cos feedback_guide tool."
 MAX_TEXT = 64_000
 MAX_ITEMS = 20
+MAX_ATTEMPTS = 3  # a failed investigation is retried this many times in all, then waits for a person
 MAX_PAGE = 50
 ID = re.compile(r"fb-[0-9a-f]{32}")
 
@@ -137,6 +138,11 @@ class History:
     def pending(self) -> list[Record]:
         """Keep submissions pending across restarts until their investigation is published."""
         return [row for row in self._records("reports") if not self.investigation_path(row["id"]).is_file()]
+
+    def latest_investigation(self) -> str:
+        """When the last investigation was published (ISO, UTC), or "" when none has been."""
+        rows = self._records("investigations")
+        return rows[-1]["created"] if rows else ""
 
     def investigation(self, report_id: str) -> Record | None:
         """Return the matching investigation, or None while it is pending."""
