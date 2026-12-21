@@ -452,8 +452,10 @@ class Window(unittest.TestCase):
             "Merge it now, or wait for the call?",
             "Recommended: Merge it",
             "When does the post go out?",
-            "It asks 1 question: answer it in the Attention panel.",
+            "Which day?",
         )
+        # blog-3 asks a question: a pill per option, and Submit, as the Attention panel offers it
+        self.assertTrue({"card-blog-3-q0-0", "card-blog-3-q0-1", "card-blog-3-submit"} <= set(out["ids"]))
         self.assertNotIn("card-blog-3-o-0", out["ids"])
 
     def test_without_the_read_token_the_window_says_the_conversation_is_hidden(self) -> None:
@@ -467,21 +469,51 @@ class Window(unittest.TestCase):
         self.assertEqual(out["piped"], [])  # no token file: the CLI is asked plainly, and gives the state only
         self.assertFalse([c for c in out["setup"] if "--read-token-stdin" in c])
 
-    def test_a_permission_prompt_is_never_answered_here(self) -> None:
+    def test_a_permission_prompt_card_shows_the_exact_call_and_allow_and_deny(self) -> None:
         out = self.scenario("relay")
-        self.assertFalse([i for i in out["ids"] if re.search(r"-o-\d+$", i)])  # no Allow, Deny, Allow once
-        self.assertEqual(
-            out["texts"].count("It is a permission prompt: answer it in the Attention panel, where the call is shown."),
-            1,  # placed in the reply with `show`: drawn there only, not again as the thread's open item
+        # each card's call is read with `show` and drawn as the panel shows it, fenced
+        self.assertIn(["attention.py", "show", "manager.permission-abcde", "--json"], out["setup"])
+        self.assertIn(["attention.py", "show", "shop.policy-r1", "--json"], out["setup"])
+        self.assert_drawn(
+            out,
+            "**Bash**: Tidy the build folder\n\n```\nrm -rf build\n```",
+            '## Details\n\n```\n{"tool": "bash", "input": {"command": "git push origin main"}}\n```',
+            "Allow", "Deny", "Allow once", "Not yet",
         )
-        self.assert_drawn(out, "It approves a call: answer it in the Attention panel, where the call is shown.")  # pi
+        self.assertNotIn("It is a permission prompt: answer it in the Attention panel, where the call is shown.",
+                         out["texts"])
+        # placed in the reply with `show`: drawn there only, not again as the thread's open item
+        self.assertEqual(out["texts"].count("**Bash**: Tidy the build folder\n\n```\nrm -rf build\n```"), 1)
         self.assertEqual(out["calls"], [])
-        for scenario in ("answer-relay", "answer-policy"):  # a card drawn before it became one: checked again
+
+    def test_allow_and_deny_answer_the_prompt_as_the_panel_does(self) -> None:
+        out = self.scenario("relay-allow")
+        self.assertEqual(
+            out["calls"][:2],
+            [
+                ["attention.py", "show", "manager.permission-abcde", "--json"],
+                ["attention.py", "answer", "manager.permission-abcde", "--data", '{"choice":"Allow"}',
+                 "--panel-token=tok"],
+            ],
+        )
+        self.assert_drawn(out, "You answered “Allow”.")
+        out = self.scenario("relay-deny")
+        answered = [c for c in out["calls"] if c[1] == "answer"]
+        self.assertEqual(answered, [["attention.py", "answer", "shop.policy-r1", "--data", '{"choice":"Not yet"}',
+                                     "--panel-token=tok"]])
+
+    def test_a_call_that_changed_since_it_was_drawn_is_drawn_not_answered(self) -> None:
+        out = self.scenario("relay-changed")
+        self.assertEqual(out["calls"], [["attention.py", "show", "manager.permission-abcde", "--json"]])
+        self.assert_drawn(out, "Not sent: the call changed since it was drawn. Read it below, then answer.",
+                          "**Bash**: Tidy the build folder\n\n```\nrm -rf /\n```")
+        for scenario in ("answer-relay", "answer-policy"):  # a card drawn before it became one: its call drawn first
             out = self.scenario(scenario)
             self.assertEqual(out["calls"], [["attention.py", "show", "shop-12", "--json"]], scenario)
-            self.assert_drawn(
-                out, "It is a permission prompt: answer it in the Attention panel, where the call is shown."
-            )
+            self.assert_drawn(out, "Not sent: the call changed since it was drawn. Read it below, then answer.")
+        out = self.scenario("answer-relay-twice")  # …and the next click answers the call now drawn
+        self.assert_drawn(out, "**Bash**: Merge it\n\n```\ngh pr merge 12\n```", "You answered “Merge it”.")
+        self.assertEqual([c[1] for c in out["calls"]].count("answer"), 1)
 
     def test_cards_stand_at_their_raise_time_with_their_date_and_time(self) -> None:
         out = self.scenario("card-order")
@@ -654,14 +686,33 @@ class Window(unittest.TestCase):
         )
         self.assert_drawn(out, "You answered “Merge it”.", "Sent to shop.")
 
-    def test_an_item_that_runs_a_command_or_has_no_token_is_not_answered_here(self) -> None:
+    def test_an_item_that_runs_a_command_shows_it_and_answers_with_its_revision(self) -> None:
         out = self.scenario("answer-action")
-        self.assertEqual(out["calls"], [["attention.py", "show", "shop-12", "--json"]])
-        self.assert_drawn(
-            out, "It runs a command when approved: answer it in the Attention panel, where the command is shown."
+        self.assert_drawn(out, "Exact Bash command", "gh pr merge 7", "gh pr view 7",
+                          "“Merge it” allows this command once for 30 minutes.", "You answered “Merge it”.")
+        self.assertEqual(
+            [c for c in out["calls"] if c[1] == "answer"],
+            [["attention.py", "answer", "shop-12", "--data", '{"choice":"Merge it"}', "--panel-token=tok",
+              "--action-revision=rev-1"]],
         )
+
+    def test_without_the_token_nothing_is_answered(self) -> None:
         out = self.scenario("answer-no-token")
         self.assertNotIn("answer", [c[1] for c in out["calls"]])
+
+    def test_questions_and_written_answers_are_answered_in_the_card(self) -> None:
+        out = self.scenario("answer-questions")
+        self.assertEqual(
+            [c for c in out["calls"] if c[1] == "answer"],
+            [["attention.py", "answer", "blog-3", "--data", '{"answers":{"q1":"Tuesday"}}', "--panel-token=tok"]],
+        )
+        self.assert_drawn(out, "You answered “Tuesday”.")
+        out = self.scenario("answer-words")
+        self.assertEqual(
+            [c for c in out["calls"] if c[1] == "answer"],
+            [["attention.py", "answer", "shop.words", "--data", '{"note":"Friday, after the review"}',
+              "--panel-token=tok"]],
+        )
 
     def test_no_microphone_unless_the_cli_says_voice_is_on(self) -> None:
         out = self.scenario("live")
