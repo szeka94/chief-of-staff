@@ -52,6 +52,12 @@ cos spaces [--json]     which initiative each Herdr space belongs to (the window
   has no tab: it opens the tab again with the same arguments plus `--resume=<session id>`, and a
   first message that says it was restarted. It takes only the `manager` part, or `--manager`;
   other parts restart with `stop` and `run`. Below.
+- **A reopened tab keeps the labels other programs gave it** (`core/lib/tab_labels.py`). A stack CLI
+  may find its space by a label on one of the space's terminals, and stop its stack when no live
+  terminal has it. `restart`, and `run` on a tab whose program ended, carry every label that isn't
+  Herdr's or cos's over to the new terminal. When no other tab has them, a stand-in tab
+  (`restarting`) holds them until the new one runs; if it never does, the stand-in stays and cos says
+  so. The managed reload (`[reload] enabled`) doesn't do this yet.
 - **One start of a part at a time.** `run` and `restart` take the part's start lock
   (`<hub dir>/starting/<i>.<part>.lock`) before they look and open a tab: a second start waits for
   the first, then finds it running ("already running; to restart it: cos restart <i>") instead of

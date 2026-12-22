@@ -62,6 +62,7 @@ import space_merge
 import space_names
 import space_status
 import stack_space
+import tab_labels
 import views
 import views.chats as views_chats
 import watch  # noqa: E402
@@ -341,7 +342,16 @@ class Cos:
         """Dispatch the part to its registered launcher."""
         if part.kind == "specialist":
             return standing.start(self, ini, part, self.standing_context())
-        return self.start_tab(ini, part, snap) if part.in_tab else self.start_services(ini, part)
+        if not part.in_tab:
+            return self.start_services(ini, part)
+        with self.labels_kept(ini, part):     # its tab may still be there, its program ended
+            return self.start_tab(ini, part, snap)
+
+    def labels_kept(self, ini: Initiative, part: Part) -> contextlib.AbstractContextManager[None]:
+        """Around closing the part's tab and opening it again: a stack CLI may find the space by its labels."""
+        label = f"{ini.name} {part.name}"
+        return tab_labels.kept(self.herdr, (ini.space, part.tab), str(part.folder),
+                               lambda text: self.say(f"{label}: {text}"))
 
     def start_services(self, ini: Initiative, part: Part) -> bool:
         """Run a command part and keep the initiative in its one space.
@@ -631,7 +641,12 @@ class Cos:
                      f"--force restarts it now)")
             return 1
         with self.starts.one(self, f"{ini.name}.{part.name}", label) as mine:
-            return self._legacy_reopen(ini, part, argv, home, session) if mine else 1
+            return self._reopen(ini, part, argv, home, session) if mine else 1
+
+    def _reopen(self, ini: Initiative, part: Part, argv: list[str], home: Path, session: str) -> int:
+        """Close the tab and open it again, its labels never missing from the space (tab_labels.py)."""
+        with self.labels_kept(ini, part):
+            return self._legacy_reopen(ini, part, argv, home, session)
 
     def conversation(self, target: tuple, terms: list[dict], term: str) -> str:
         """The conversation to resume when none was asked for ("" for none): see lifecycle."""
