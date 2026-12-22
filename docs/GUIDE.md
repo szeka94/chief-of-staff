@@ -409,8 +409,8 @@ Add a hook only for a failure you've seen, and journal why.
 | Brand your PDFs | A brand pack *(step 4)* |
 
 Each manager home owns its own procedures. Put recurring checks and corrections in
-`playbook.md` from day one. The hub's `context` tool supplies the mission, charter, playbook,
-startup skill, local procedures and current state: the startup skills call it first, and again
+`playbook.md` from day one. The hub's `context` tool supplies the charter, playbook, local
+procedures and current state, and the mission and startup skill unless the session has them: the startup skills call it first, and again
 after a compaction. The hub's instructions only carry a short card (what the project is, which
 file is the playbook, where the state is), because Claude Code shows only the first 4096
 characters of them. `sources/PLAYBOOK.md` is the signal playbook, a different file: what each
@@ -752,8 +752,8 @@ review waiting on a reviewer does not hold up routine messages to the same agent
 | `raise` | every agent with the hub | An item in the owner's Attention list (section 15); the same key updates it. The answer comes to the item's initiative manager (or the manager), which relays it. |
 | `answer` | every agent with the hub | Records an answer the owner gave in chat to an Attention item: the manager any item, an initiative manager its initiative's, an agent the ones it raised. It goes on like a panel answer, to the item's manager, but not back to the one that recorded it. |
 | `attention` | every agent with the hub | Lists the Attention items it may see, with the same scope as `answer`: open (default), answered (the history: the answer and who decided) or all; one item in full by id. |
-| `context` | the managers, in their own home | The full startup context: mission, charter, playbook, startup procedure and local procedures, and the state, in parts when long. The hub's instructions only carry a short card that points here (Claude Code shows the first 4096 characters of a server's instructions). |
-| `read_messages` | the managers, and workers with a durable listener | Takes waiting messages in `both` or `log`, including quiet reports. Shows newest mailbox entries to managers unless in `log`. |
+| `context` | the managers, in their own home | The startup context: charter, playbook, local procedures and the state, in parts when long, with the mission and startup skill when the session doesn't have them already (`full: true`: always). A `state.md` over 8,000 characters is named as too long. The hub's instructions only carry a short card that points here (Claude Code shows the first 4096 characters of a server's instructions). |
+| `read_messages` | the managers, and workers with a durable listener | Takes waiting messages in `both` or `log`, including quiet reports. Shows managers the newest mailbox entries unless in `log`: a recent one not delivered yet whole, any other as a line with its file (`whole: true`: in full). |
 | `journal` | the managers | Appends `HH:MM [tag] text` under today's heading in its own `journal.md`, the time from the clock, and commits it with the files named in `files` (its own home only, by explicit path; what others staged stays staged). Never pushes. |
 | `status`, `start`, `stop`, `check` | the managers | `cos status`, `cos run`, `cos stop`, `cos check` (section 13). In log mode, `check` is only available from the shell. `status` with `health` and one initiative also runs each command part's own `health` and `logs` checks from `initiative.toml` (or shows the end of its tab) and counts error lines: the stack's health in one call. With one initiative it ends with what runs where in its spaces (its own, and a ticket run's or worktree's): each agent's role, status and session id, each shell's folder and what runs in front, each viewer's file (design/cos-cli.md). Look at it before a stop, a restart or a cleanup. |
 | `restart` | the managers | Request an authorized reload or read its receipt with `status=true`. See section 13 for managed and legacy launcher behavior. |

@@ -39,7 +39,7 @@
   },
   {
    "name": "read_messages",
-   "description": "Take messages after your bookmark, including quiet reports. Also show the newest mailbox entries (limit applies to those alone).",
+   "description": "Take messages after your bookmark, including quiet reports. Also show the newest mailbox entries: new work whole, the rest a line each (limit applies to those alone).",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -48,6 +48,10 @@
       "minimum": 1,
       "maximum": 50,
       "default": 5
+     },
+     "whole": {
+      "type": "boolean",
+      "description": "show the newest `limit` mailbox entries in full"
      }
     },
     "required": [],
@@ -121,7 +125,7 @@
   },
   {
    "name": "read_messages",
-   "description": "Take messages after your bookmark, including quiet reports. Also show the newest mailbox entries (limit applies to those alone).",
+   "description": "Take messages after your bookmark, including quiet reports. Also show the newest mailbox entries: new work whole, the rest a line each (limit applies to those alone).",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -130,6 +134,10 @@
       "minimum": 1,
       "maximum": 50,
       "default": 5
+     },
+     "whole": {
+      "type": "boolean",
+      "description": "show the newest `limit` mailbox entries in full"
      }
     },
     "required": [],

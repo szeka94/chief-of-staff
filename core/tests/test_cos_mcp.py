@@ -257,7 +257,8 @@ class Delivery(Base):
         im.send("manager", "Recommend A.", "decision", "Pricing: A or B?")
         manager.dispatch.run_once()
         self.assertEqual(self.pushed["t1"][-1][1]["kind"], "decision")
-        self.assertIn("Recommend A.", manager.read_messages())
+        self.assertIn("- decision: Pricing: A or B? → ", manager.read_messages())
+        self.assertIn("Recommend A.", manager.read_messages(whole=True))
 
     def test_a_delivered_entry_does_not_wake_its_receiver_again(self) -> None:
         manager, im = self.hub(self.home, "t1"), self.hub(self.shop, "t2")

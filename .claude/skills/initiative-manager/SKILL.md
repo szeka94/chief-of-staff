@@ -35,12 +35,15 @@ For the bus engine, follow `BUS.md` beside this file.
 
 Load the shared feedback skill with cos `feedback_guide` when the tool is available.
 1. `python3 "$MANAGER_HOME/core/bin/archive.py"` (moves earlier days out of the journal).
-2. Call the hub's `context` tool: your mission, charter, playbook, these procedures with your
-   local ones, and the state (the hub's instructions only carry a short card). Without the hub,
-   run `cos context` from your home. Use the repo's instructions (`AGENTS.md` on Codex,
-   `CLAUDE.md` on Claude). Read today's `journal.md` and the end of the newest `archive/journal/`
-   file. In mailbox mode, read unhandled inbox files.
-3. Take waiting messages with `read_messages`. The hub owns signal delivery.
+2. Call the hub's `context` tool, every part of it: your charter, playbook, local procedures and
+   state, and your mission and this skill when your session doesn't have them (when it includes this
+   skill, follow that copy). Don't read those files again by hand: what you load now, every later
+   message carries. Without the hub, run `cos context` from your home. Use the repo's instructions
+   (`AGENTS.md` on Codex, `CLAUDE.md` on Claude). Read today's `journal.md`, and the last few entries
+   of the newest `archive/journal/` file (`tail -c 4000`; more only to follow something up).
+3. Take waiting messages with `read_messages`. New mailbox entries come whole. An earlier one is a
+   line with its file: when the journal doesn't say what became of it, read the file and handle it.
+   The hub owns signal delivery.
 4. Carry on with what is open in the state's `## Now`. You brief no one.
 
 You run all day as the first tab of the initiative's space (starting the initiative starts you).

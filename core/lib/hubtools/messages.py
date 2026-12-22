@@ -15,6 +15,7 @@ from hub import AGENT, INITIATIVE_MANAGER, MANAGER, TICKET_AGENT, Agent, Directo
 from message_log import document_fields, listener, message_entry, reply_line, sender_fields
 from message_queue import MessageQueue, addresses
 
+from . import mailbox_view
 from .base import HubBase, Refused, S, _schema, _specs
 from .bus_tools import BusTools, bus_listener
 from .catalog import ToolSpec
@@ -264,14 +265,12 @@ class Messages(BusTools, HubBase):
             return [self.inst.home / "inbox"]
         return [folder / "outbox" for folder in instance.initiative_managers(self.manager_home).values()]
 
-    def read_messages(self, limit: int = 5) -> str:
+    def read_messages(self, limit: int = 5, *, whole: bool = False) -> str:
         """Take waiting work and still show the newest mailbox entries."""
         queue = self.dispatch.queue
         address = self.message_listener()
         boxes = self.boxes() if self.manages or (queue is None and bus_listener(self) is None) else []
-        files = sorted((p for box in boxes if box.is_dir() for p in box.iterdir()
-                        if p.suffix == ".md" and not p.name.startswith(".")), key=lambda p: p.name, reverse=True)
-        mailbox = [f"## {p}\n{p.read_text(encoding='utf-8').strip()}" for p in files[:limit]]
+        mailbox = mailbox_view.render(boxes, limit=limit, now=self.now(), whole=whole)
         messages = queue.take(address, self.spool) if queue is not None and address is not None else []
         signals = self.bus_read_messages()
         return "\n\n".join(messages + signals + mailbox) or "no messages"
@@ -378,9 +377,13 @@ def _read_spec(session: Messages, *, durable: bool) -> tuple[str, str, dict[str,
     bus = bus_listener(session) is not None
     if not (session.manages or bus or durable):
         return None
-    mailbox = "The newest mailbox entries sent to you, whole, newest first (the record of what send delivered)."
+    mailbox = ("The mailbox entries sent to you, newest first: new work whole, earlier entries and quiet reports as "
+               "a line with the file to read.")
     description = mailbox
-    props = {"limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 5}} if session.manages else {}
+    props: dict[str, dict] = {}
+    if session.manages:
+        props = {"limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 5},
+                 "whole": {"type": "boolean", "description": "show the newest `limit` mailbox entries in full"}}
     if durable:
         description = "Take messages after your bookmark, including quiet reports."
         if bus:
@@ -391,5 +394,6 @@ def _read_spec(session: Messages, *, durable: bool) -> tuple[str, str, dict[str,
     if session.dispatch.message_mode == "log":
         props = {}
     elif (bus or durable) and session.manages:
-        description += " Also show the newest mailbox entries (limit applies to those alone)."
+        description += (" Also show the newest mailbox entries: new work whole, the rest a line each "
+                        "(limit applies to those alone).")
     return "read_messages", description, _schema(props, []), session.read_messages

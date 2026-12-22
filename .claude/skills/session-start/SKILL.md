@@ -25,13 +25,18 @@ For the bus engine, follow `BUS.md` beside this file.
 
 Load the shared feedback skill with cos `feedback_guide` when the tool is available.
 
-1. **Read the records:** the hub's `context` tool first (your mission, playbook, procedures and
-   `state.md`: the hub's instructions only carry a short card), then today's `journal.md`, and the end of the newest file in
-   `archive/journal/` (`ls archive/journal/ | tail -1`). Then `TODO.md`.
+1. **Read the records:** the hub's `context` tool first, every part of it (your playbook, local
+   procedures and `state.md`, and your mission and this skill when your session doesn't have them:
+   the hub's instructions only carry a short card). Don't read those files again by hand: what you
+   load now, every later message carries. Then today's `journal.md`, and the last few entries of the
+   newest file in `archive/journal/` (`ls archive/journal/ | tail -1`, then `tail -c 4000`). Then
+   `TODO.md`.
 2. **See what's running:** `hc ls --json` (the agents and their state) and `herdr-app ls` (the
    spaces). Only look: **never start, restart or stop an initiative's stack or agents at session
    start.** What isn't running stays off until the owner starts it, or a signal says it should run.
-3. Take waiting messages with `read_messages`. The hub owns signal delivery.
+3. Take waiting messages with `read_messages`. New mailbox entries come whole. An earlier one is a
+   line with its file: read it when the journal doesn't say what became of it. The hub owns signal
+   delivery.
 4. **The daily note:** after 06:00, if `briefings/<today>.md` doesn't exist, write it (the
    `records` skill). Don't interrupt the owner with it.
 5. **Brief the owner**, unless they opened with something else (then answer that first, and offer

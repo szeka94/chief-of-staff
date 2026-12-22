@@ -124,6 +124,7 @@ class BusToolsTests(Base):
         file = self.shop / "inbox" / "order.md"
         file.parent.mkdir()
         file.write_text("Order task", encoding="utf-8")
+        os.utime(file, (self.im.now(), self.im.now()))
         output = self.im.call("read_messages", {"limit": 1})
         self.assertIn(f"URGENT [{ident} · owner] order: Check order → Review order", output)
         self.assertIn("report from manager: Shop\n\nOrder report\n\n(record: notes.md)", output)

@@ -38,7 +38,7 @@
   "tools": [
    {
     "name": "read_messages",
-    "description": "Take unread bus messages and signals, including quiet reports and briefing signals. Also show your open events without resolving them. Also show the newest mailbox entries (limit applies to those alone).",
+    "description": "Take unread bus messages and signals, including quiet reports and briefing signals. Also show your open events without resolving them. Also show the newest mailbox entries: new work whole, the rest a line each (limit applies to those alone).",
     "inputSchema": {
      "type": "object",
      "properties": {
@@ -47,6 +47,10 @@
        "minimum": 1,
        "maximum": 50,
        "default": 5
+      },
+      "whole": {
+       "type": "boolean",
+       "description": "show the newest `limit` mailbox entries in full"
       }
      },
      "required": [],
@@ -151,7 +155,7 @@
   "tools": [
    {
     "name": "read_messages",
-    "description": "Take unread bus messages and signals, including quiet reports and briefing signals. Also show your open events without resolving them. Also show the newest mailbox entries (limit applies to those alone).",
+    "description": "Take unread bus messages and signals, including quiet reports and briefing signals. Also show your open events without resolving them. Also show the newest mailbox entries: new work whole, the rest a line each (limit applies to those alone).",
     "inputSchema": {
      "type": "object",
      "properties": {
@@ -160,6 +164,10 @@
        "minimum": 1,
        "maximum": 50,
        "default": 5
+      },
+      "whole": {
+       "type": "boolean",
+       "description": "show the newest `limit` mailbox entries in full"
       }
      },
      "required": [],
@@ -260,7 +268,7 @@
   "tools": [
    {
     "name": "read_messages",
-    "description": "Take unread bus messages and signals, including quiet reports and briefing signals. Also show your open events without resolving them. Also show the newest mailbox entries (limit applies to those alone).",
+    "description": "Take unread bus messages and signals, including quiet reports and briefing signals. Also show your open events without resolving them. Also show the newest mailbox entries: new work whole, the rest a line each (limit applies to those alone).",
     "inputSchema": {
      "type": "object",
      "properties": {
@@ -269,6 +277,10 @@
        "minimum": 1,
        "maximum": 50,
        "default": 5
+      },
+      "whole": {
+       "type": "boolean",
+       "description": "show the newest `limit` mailbox entries in full"
       }
      },
      "required": [],

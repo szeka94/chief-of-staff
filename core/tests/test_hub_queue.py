@@ -48,7 +48,7 @@ class QueueHub(Base):
         self.assertIn("First", self.pushed["t2"][0][0])
         self.assertIn("Second", self.pushed["t2"][1][0])
         self.assertNotIn("First", self.im.read_messages())
-        self.assertIn("Second", self.im.read_messages())  # The mailbox record remains.
+        self.assertIn("- task: Stock check → ", self.im.read_messages())  # The mailbox record remains.
         file = next((self.shop / "inbox").glob("*.md"))
         self.assertTrue(instance.delivered(file))
         self.assertIn("0 messages waiting", self.manager.status("shop"))
@@ -62,7 +62,7 @@ class QueueHub(Base):
         self.assertEqual(len(self.queue.unread("manager")), 1)
         result = self.manager.call("read_messages", {})
         self.assertIn("report from t2", result)
-        self.assertIn("kind: report", result)
+        self.assertIn("- report: Shop → ", result)
         self.assertEqual(self.queue.unread("manager"), [])
 
     def test_worker_copy_waits_without_waking_its_initiative_manager(self):
