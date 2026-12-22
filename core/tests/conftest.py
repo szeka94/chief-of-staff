@@ -126,6 +126,7 @@ def isolate() -> Path:
                      ("CLAUDE_CONFIG_DIR", "claude")):
         (sandbox / sub).mkdir()
         os.environ[key] = str(sandbox / sub)
+    os.environ["SHELL"] = "/bin/false"  # login_path.py asks it for a PATH: never run the owner's shell files
     sys.addaudithook(_guard)
     atexit.register(shutil.rmtree, sandbox, ignore_errors=True)
     return sandbox

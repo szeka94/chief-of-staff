@@ -136,6 +136,14 @@ worktree of a repository there (section "Which initiative a space is", below). I
 when the initiative's runs branch from a repository outside `folder`. Each must be a folder;
 relative paths are from this notes folder, as for `folder`. `cos check` says when one isn't.
 
+**PATH.** Herdr and the hub may be started at boot by a service manager that never reads the
+owner's shell files, so a tool those files put on `PATH` (one from nvm, say) would be missing. cos
+asks the owner's login shell (`$SHELL -ilc`) for its `PATH` and runs every command part's `run`,
+`up`, `stop`, `health` and `logs` with it, keeping this process's own extra folders in front
+(`core/lib/login_path.py`). The answer is reused for 10 minutes. Only `PATH` is taken: another
+variable a stack CLI needs goes in `env`. A shell that gives no answer within 10 s leaves the
+`PATH` as it was, and a start that then fails says so. Agent parts are not changed.
+
 **Parts.** A part is either a command part (`run`) or an agent part (no `run`). Keys:
 
 | Key | Command part | Agent part |
@@ -152,7 +160,7 @@ relative paths are from this notes folder, as for `folder`. `cos check` says whe
 | `mcp` | — | MCP server names, each defined in `[mcp.<name>]` here or in the folder's `.mcp.json`; the `[mcp]` ones are passed as `--mcp-config` |
 | `tab` | tab name (without `up`) | tab name (default: the part's name) |
 | `folder` | where it runs (default: the top-level `folder`) | where the agent starts |
-| `env` | extra environment (merged over the top-level `env`) | same, set with `env K=V` before the launcher |
+| `env` | extra environment (merged over the top-level `env`). `PATH` is the owner's login shell's (below); one set here replaces it whole | same, set with `env K=V` before the launcher |
 | `needs` | parts to have running first | same |
 | `resume` | — | `false` when its launcher refuses `--resume` (it always starts a new session): `cos restart` then starts it afresh, with its first message, instead of trying. Default `true` |
 | `off` | — | `true` keeps the part from starting: `cos run` skips it (it says so), `cos restart` refuses, and a fleet launcher that reads `initiative.toml` leaves it. For an initiative whose owner wants no running manager. Default `false` |
