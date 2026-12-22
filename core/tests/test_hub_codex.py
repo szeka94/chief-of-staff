@@ -47,6 +47,12 @@ class CodexWorker(test_cos_mcp.Base):
         path.mkdir(parents=True)
         self.path = path / f"rollout-test-{self.sid}.jsonl"
 
+    def check_access(self, argv, config):
+        self.assertIn('"send"={approval_mode="approve"}', config)
+        self.assertNotIn('"answer"', config)
+        opened = [argv[i + 1] for i, a in enumerate(argv) if a == "--add-dir"]
+        self.assertEqual(opened, [str((self.shop / "reports").resolve())])
+
     def fake_worker(self, model=None, effort=None):
         ui = self.herdr
         previous = ui.do
@@ -87,6 +93,7 @@ class CodexWorker(test_cos_mcp.Base):
                     "cos.pid": str(os.getpid()),
                 },
             )
+            self.check_access(argv, config)
             if "resume" in argv:
                 self.assertEqual(argv[-2:], ["resume", self.sid])
                 self.assertNotIn("task", args)
