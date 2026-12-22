@@ -1119,6 +1119,60 @@ class Restart(StackBase):
         self.assertNotEqual(self.live("shop", "manager"), self.im)
         self.assertIn("resuming conversation s-1", self.output())
 
+    def watched(self, label: str = "stack.space") -> list[bool]:
+        """What a stack CLI's watcher reads after each Herdr call: does a live terminal have its label?"""
+        seen, real = [], self.herdr.do
+
+        def do(command, args):
+            out = real(command, args)
+            seen.append(any(label in self.herdr.labels_of(t) for t in self.herdr.snapshot().live))
+            return out
+
+        self.herdr.do = do
+        return seen
+
+    def test_a_stack_clis_label_never_leaves_the_space(self) -> None:
+        # A stack CLI finds its space by a label on a terminal, and stops its stack when no live one
+        # has it. After a reboot only the manager's may: a restart then took a running stack down.
+        self.herdr.label(self.im, {"stack.space": "shop", "stack.tab": "manager", "herdr.tab": "old"})
+        seen = self.watched()
+        self.assertEqual(self.cos.restart("shop", ["manager"]), 0, self.output())
+        self.assertTrue(seen and all(seen), seen)
+        self.assertEqual(self.herdr.tabs("shop"), ["manager", "term"])          # the stand-in tab is gone
+        new = self.herdr.labels_of(self.live("shop", "manager"))
+        self.assertEqual((new.get("stack.space"), new.get("stack.tab")), ("shop", "manager"))
+        self.assertFalse({"cos.session", "herdr.tab"} & set(new))               # its own are never copied
+
+    def test_no_stand_in_when_another_tab_has_the_label(self) -> None:
+        self.herdr.label(self.im, {"stack.space": "shop", "stack.tab": "manager"})
+        self.herdr.label(self.live("shop", "term"), {"stack.space": "shop", "stack.tab": "term"})
+        seen = self.watched()
+        self.assertEqual(self.cos.restart("shop", ["manager"]), 0, self.output())
+        self.assertTrue(all(seen))
+        self.assertEqual([a["name"] for c, a in self.herdr.calls if c == "tab.new"], ["manager"])
+        self.assertEqual(self.herdr.labels_of(self.live("shop", "manager")).get("stack.tab"), "manager")
+
+    def test_a_restart_that_fails_leaves_the_label_in_the_space(self) -> None:
+        self.herdr.label(self.im, {"stack.space": "shop"})
+        seen, real = self.watched(), self.herdr.do
+
+        def do(command, args):
+            if command == "tab.close":
+                self.herdr.never.add("manager")        # what opens in its place never runs
+            return real(command, args)
+
+        self.herdr.do = do
+        self.assertEqual(self.cos.restart("shop", ["manager"]), 1)
+        self.assertTrue(all(seen), seen)
+        self.assertIn("tab manager did not come back: tab restarting keeps the space's labels", self.output())
+
+    def test_a_herdr_that_cannot_label_does_not_stop_the_restart(self) -> None:
+        self.herdr.label(self.im, {"stack.space": "shop"})
+        with mock.patch.object(self.herdr, "label", side_effect=HerdrError("hc label: no")):
+            self.assertEqual(self.cos.restart("shop", ["manager"]), 0, self.output())
+        self.assertIn("could not hold the labels", self.output())
+        self.assertEqual(self.herdr.tabs("shop"), ["manager", "term"])          # no stand-in left behind
+
     def test_its_open_waits_go_to_its_next_session(self) -> None:
         # notify_when keeps waits per terminal; the reopened tab is a new terminal, so the restart
         # hands the closed one's waits to the manager's next hub (callbacks.hand_over)
