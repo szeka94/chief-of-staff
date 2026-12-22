@@ -798,16 +798,20 @@ own Herdr tab. For example, to ask for a Codex review, call `open_agent` with
 ```
 
 Omit `harness` for the initiative default. The other choices are `claude` and `pi`.
-For Codex, sign in to a CLI that supports `--no-daemon` and make `codex` available on PATH.
+For Codex, sign in to a CLI that supports `--no-daemon` and make `codex` available on PATH, or
+name another one in `manager.toml` with `[codex] command = "/full/path/to/codex"`. An older CLI, a
+model it doesn't offer or an effort that model doesn't have is refused before a tab opens, and in
+`preview`.
 The tab runs in the project folder with the initiative's environment and a worker connection
 to the hub. Its default model and approvals come from Codex. The project’s Claude launcher, Claude
 hooks and pi policy do not run. Answer folder trust questions in the terminal.
 
 For a new ordinary worker, add `"preview":true` to the same call to see the harness, model
 or launcher default, transport, permission system and session binding without opening a tab.
-Optionally pass a single model identifier in `model`. Preview validates the selection only.
+Optionally pass a single model identifier in `model` and, for Codex, a reasoning `effort` such as
+`"medium"`; without them Codex uses its own settings. Preview validates the selection only.
 The launcher still needs a working executable, provider access and any required approvals.
-Omit both fields on resume and for specialist jobs. A model choice never changes the harness.
+Omit these fields on resume and for specialist jobs. A model choice never changes the harness.
 
 The hub checks the worker's registration and matches its first message to a local record under
 `~/.codex/sessions`. Use the returned terminal id to follow the worker. After `close_agent`,

@@ -34,7 +34,8 @@ the project folder, its environment and the signed-in CLI. Check the charter for
 needs the project launcher. Keep the requested harness when you pass the work on. If it fails,
 report why and wait for direction before switching.
 For a fresh ordinary worker, `preview: true` shows how it will run without starting it.
-Use `model` for one explicit model choice. Omit both options on resume and for specialists.
+Use `model` for one explicit model choice, and `effort` (e.g. `"medium"`) for a Codex worker's
+reasoning effort. Omit these options on resume and for specialists.
 Use the returned id with `list_agents`, `send`, `read_agent` and `close_agent`. To resume a
 closed worker, pass its session id in `resume` and the same harness. Omit task and folder.
 Use `start` for the initiative itself, including its manager.

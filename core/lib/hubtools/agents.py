@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Optional, cast
 import agent_read
 import agent_record
 import attention
+import codex_cli
 import codex_worker
 import harness as harness_lib
 import hub
@@ -27,16 +28,17 @@ if TYPE_CHECKING:
     from .initiatives import Initiatives
 
 
-def _options(specialist_fields: dict[str, object], resume: str | None) -> tuple[str, bool]:
+def _options(specialist_fields: dict[str, object], resume: str | None) -> tuple[str, str, bool]:
     model = specialist_fields.pop("model", "")
+    effort = specialist_fields.pop("effort", "")
     preview = specialist_fields.pop("preview", False)
     if extra := specialist_fields.keys() - {"specialist", "job", "setup"}:
         raise TypeError(f"unexpected open_agent argument: {min(extra)!r}")
-    if not isinstance(preview, bool) or not isinstance(model, str):
-        raise Refused("preview must be boolean and model must be text")
-    if (specialist_fields or resume is not None) and (model or preview):
-        raise Refused("model and preview apply only to new ordinary workers")
-    return model, preview
+    if not isinstance(preview, bool) or not isinstance(model, str) or not isinstance(effort, str):
+        raise Refused("preview must be boolean, and model and effort must be text")
+    if (specialist_fields or resume is not None) and (model or effort or preview):
+        raise Refused("model, effort and preview apply only to new ordinary workers")
+    return model, effort, preview
 
 
 def _first_message(task: str | None) -> str:
@@ -62,7 +64,7 @@ class Agents(HubBase):
                    harness: str | None = None, resume: str | None = None,
                    **specialist_fields: object) -> str:
         """Start an initiative worker with a brief or reopen its saved conversation."""
-        model, preview = _options(specialist_fields, resume)
+        model, effort, preview = _options(specialist_fields, resume)
         if specialist_fields:
             if folder or harness is not None:
                 raise Refused("a specialist job does not take folder or harness")
@@ -82,9 +84,9 @@ class Agents(HubBase):
                 raise Refused("resume uses the recorded folder; omit folder")
             return self._resume(ini, tab, resume, harness=harness, user_home=self.resume_user_home or Path.home())
         task = _first_message(task)
-        plan = self._plan(ini, harness, model)
+        plan = self._plan(ini, harness, model, effort)
         if preview:
-            return plan.describe()
+            return self._preview(plan)
         return self._open(ini, tab, task, folder=folder, plan=plan)
 
     def _specialist(self, initiative: str, tab: str | None, task: str | None, resume: str | None,
@@ -99,11 +101,21 @@ class Agents(HubBase):
         request = specialist_launch.Request(initiative, tab or "", name, str(fields.get("job") or ""), task, resume)
         return specialist_launch.open_job(session, request, user_home=paths.user_home(os.environ), env=os.environ)
 
-    def _plan(self, ini: ini_lib.Initiative, harness: str | None, model: str) -> harness_lib.WorkerPlan:
+    def _plan(self, ini: ini_lib.Initiative, harness: str | None, model: str,
+              effort: str) -> harness_lib.WorkerPlan:
         try:
-            return harness_lib.worker_plan(instance.load(self.manager_home), ini, harness, model)
+            return harness_lib.worker_plan(instance.load(self.manager_home), ini, harness, model, effort=effort)
         except (OSError, ValueError) as exc:
             raise Refused(str(exc)) from None
+
+    def _preview(self, plan: harness_lib.WorkerPlan) -> str:
+        if plan.choice.name != "codex":
+            return plan.describe()
+        try:
+            cli = codex_cli.check(self._record_home(), codex_cli.Wanted(plan.choice.model, plan.effort))
+        except (OSError, ValueError) as exc:
+            raise Refused(str(exc)) from None
+        return f"{plan.describe()} Runs {cli.binary} ({cli.version})."
 
     def _open(self, ini: ini_lib.Initiative, tab: str, task: str, *, folder: str,
               plan: harness_lib.WorkerPlan) -> str:
@@ -123,7 +135,8 @@ class Agents(HubBase):
         if choice.name == "codex":
             try:
                 argv, prompt = codex_worker.worker_command(
-                    self._record_home(), ini, part, self.me, model=choice.model)
+                    self._record_home(), ini, part, self.me,
+                    wanted=codex_cli.Wanted(choice.model, plan.effort))
                 cast("Initiatives", self).cos(
                     lambda c: 0 if c.start_tab(ini, part, snap, argv, task=prompt) else 1)
                 address = codex_worker.registered_worker(self, ini, part, prompt, opener=self.me)
@@ -437,6 +450,8 @@ def specs(session: Agents) -> dict[str, ToolSpec]:
                          "resume": {**S, "description": "session id returned by close_agent (omit task and folder)"},
                          "folder": {**S, "description": "where it starts; default: the initiative's folder"},
                          "model": {**S, "description": "one model identifier for a new worker only"},
+                         "effort": {**S, "description": "reasoning effort of a new Codex worker, e.g. medium; "
+                                                        "default: Codex's own setting"},
                          "preview": {"type": "boolean", "description": "show the worker plan without starting it"},
                          "harness": {**S, "enum": list(harness_lib.WORKER_NAMES),
                                      "description": "override the initiative's setting for this agent"}},

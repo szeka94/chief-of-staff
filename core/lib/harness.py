@@ -131,26 +131,30 @@ class WorkerPlan(NamedTuple):
     permissions: str
     binding: str
     model_source: str
+    effort: str = ""
 
     def describe(self) -> str:
         """Preview the selected adapter without launching a process."""
         model = f"{self.choice.model} ({self.model_source})" if self.choice.model else "launcher default"
+        effort = f"effort: {self.effort}, " if self.effort else ""
         tools = "worker hub and request_permission" if self.choice.name == "pi" else "worker hub"
         return (
-            f"{self.choice.name} worker, model: {model}, delivery: {self.transport}, "
+            f"{self.choice.name} worker, model: {model}, {effort}delivery: {self.transport}, "
             f"permissions: {self.permissions}, session: {self.binding}, tools: {tools}. "
             "Resume with the same harness and saved session id."
         )
 
 
 def worker_plan(
-    instance: _HarnessHome, initiative: _Scope, override: str | None, model: str = "",
+    instance: _HarnessHome, initiative: _Scope, override: str | None, model: str = "", *, effort: str = "",
 ) -> WorkerPlan:
     """Resolve a fresh worker before building any launcher-specific arguments."""
     if not isinstance(model, str) or (model and not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._+/:@-]{0,199}", model)):
         raise ValueError("model must be one model identifier")
     if override == "codex":
-        return WorkerPlan(Choice("codex", "agent", model), "terminal", "Codex", "rollout marker", "override")
+        return WorkerPlan(Choice("codex", "agent", model), "terminal", "Codex", "rollout marker", "override", effort)
+    if effort:
+        raise ValueError('effort is for Codex workers (harness "codex")')
     choice = resolve(instance, initiative, "agent", override=override, model_override=model)
     if choice.name == "pi":
         source = "override" if model else ("initiative.toml" if (initiative.model or "").strip() else "manager.toml")

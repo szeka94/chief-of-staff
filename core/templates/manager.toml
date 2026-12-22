@@ -35,6 +35,11 @@ user_skills = true
 # Minutes before a permission request moves up when its reviewer has not answered.
 escalate_after = 10
 
+[codex]
+# The codex that workers run on. "" uses the one on PATH; otherwise give its full path, for example
+# when a newer one came with the desktop app.
+command = ""
+
 [attention]
 # The decision dispatcher every Attention item passes before it reaches you (core/lib/dispatch.py):
 # passthrough (every item to you), or the name of a file of your own, dispatchers/<name>.py.
