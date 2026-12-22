@@ -445,7 +445,7 @@
   },
   {
    "name": "read_messages",
-   "description": "The newest mailbox entries sent to you, whole, newest first (the record of what send delivered).",
+   "description": "The mailbox entries sent to you, newest first: new work whole, earlier entries and quiet reports as a line with the file to read.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -454,6 +454,10 @@
       "minimum": 1,
       "maximum": 50,
       "default": 5
+     },
+     "whole": {
+      "type": "boolean",
+      "description": "show the newest `limit` mailbox entries in full"
      }
     },
     "required": [],
@@ -1353,7 +1357,7 @@
   },
   {
    "name": "read_messages",
-   "description": "The newest mailbox entries sent to you, whole, newest first (the record of what send delivered).",
+   "description": "The mailbox entries sent to you, newest first: new work whole, earlier entries and quiet reports as a line with the file to read.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -1362,6 +1366,10 @@
       "minimum": 1,
       "maximum": 50,
       "default": 5
+     },
+     "whole": {
+      "type": "boolean",
+      "description": "show the newest `limit` mailbox entries in full"
      }
     },
     "required": [],
@@ -2200,7 +2208,7 @@
   },
   {
    "name": "read_messages",
-   "description": "The newest mailbox entries sent to you, whole, newest first (the record of what send delivered).",
+   "description": "The mailbox entries sent to you, newest first: new work whole, earlier entries and quiet reports as a line with the file to read.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -2209,6 +2217,10 @@
       "minimum": 1,
       "maximum": 50,
       "default": 5
+     },
+     "whole": {
+      "type": "boolean",
+      "description": "show the newest `limit` mailbox entries in full"
      }
     },
     "required": [],
@@ -3946,7 +3958,7 @@
   },
   {
    "name": "read_messages",
-   "description": "The newest mailbox entries sent to you, whole, newest first (the record of what send delivered).",
+   "description": "The mailbox entries sent to you, newest first: new work whole, earlier entries and quiet reports as a line with the file to read.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -3955,6 +3967,10 @@
       "minimum": 1,
       "maximum": 50,
       "default": 5
+     },
+     "whole": {
+      "type": "boolean",
+      "description": "show the newest `limit` mailbox entries in full"
      }
     },
     "required": [],
@@ -4797,7 +4813,7 @@
   },
   {
    "name": "read_messages",
-   "description": "The newest mailbox entries sent to you, whole, newest first (the record of what send delivered).",
+   "description": "The mailbox entries sent to you, newest first: new work whole, earlier entries and quiet reports as a line with the file to read.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -4806,6 +4822,10 @@
       "minimum": 1,
       "maximum": 50,
       "default": 5
+     },
+     "whole": {
+      "type": "boolean",
+      "description": "show the newest `limit` mailbox entries in full"
      }
     },
     "required": [],
@@ -5619,7 +5639,7 @@
   },
   {
    "name": "read_messages",
-   "description": "The newest mailbox entries sent to you, whole, newest first (the record of what send delivered).",
+   "description": "The mailbox entries sent to you, newest first: new work whole, earlier entries and quiet reports as a line with the file to read.",
    "inputSchema": {
     "type": "object",
     "properties": {
@@ -5628,6 +5648,10 @@
       "minimum": 1,
       "maximum": 50,
       "default": 5
+     },
+     "whole": {
+      "type": "boolean",
+      "description": "show the newest `limit` mailbox entries in full"
      }
     },
     "required": [],

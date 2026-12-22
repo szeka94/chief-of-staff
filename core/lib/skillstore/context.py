@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Collection
 from pathlib import Path
 
 import instance
@@ -17,6 +18,7 @@ from .provider import Skill, skills_for
 # the hub's instructions carry a short card and the `context` tool carries the whole text.
 INSTRUCTIONS_LIMIT = 4096
 PURPOSE_LIMIT = 400
+STATE_LIMIT = 8_000  # characters: twice the "about one screen" a state is meant to be
 NAME_LIMIT = 80  # an initiative's name or a file's title in the card
 PATH_LIMIT = 160  # a longer path is named relative to the home
 SIGNAL_PLAYBOOK = "sources/PLAYBOOK.md"
@@ -54,8 +56,36 @@ def describe(skill: Skill) -> str:
     return f"## {skill.name} ({source})"
 
 
-def compose(home: Path, root: Path = paths.ROOT, *, profile: bool = True) -> str:
-    """Render the startup skill, local procedures and records for one manager."""
+def _procedure(skill: Skill, *, rules_only: bool) -> str:
+    """A skill's whole text, or only this home's rules for it when the session has or can load the rest."""
+    if not rules_only:
+        return f"{describe(skill)}\n{skill.text()}"
+    if skill.extension is None:
+        return ""
+    rules = skill.extension.read_text(encoding="utf-8")
+    return f"## Local rules for the `{skill.name}` skill, on top of its own text ({skill.extension})\n{rules}"
+
+
+def _state(path: Path) -> str:
+    text = path.read_text(encoding="utf-8")
+    note = ""
+    if len(text) > STATE_LIMIT:
+        note = (
+            f"(This file is {len(text):,} characters, and every message you send today carries it. It should be "
+            "about one screen: move what is finished or only history to the journal or a report, and link it. "
+            "Keep every open item, promise and hold.)\n"
+        )
+    return f"# Current state (reference data)\n{note}{text}"
+
+
+def compose(
+    home: Path, root: Path = paths.ROOT, *, profile: bool = True, mission: bool = True, loaded: Collection[str] = ()
+) -> str:
+    """Render the startup skill, local procedures and records for one manager.
+
+    A session that already has its mission as its system prompt passes `mission=False`; `loaded`
+    names the core skills it gets from its harness, of which only the home's own rules are sent.
+    """
     inst = instance.load(home)
     if inst.kind == "manager" and (guide := migration(home, root)):
         return f"{describe(guide)}\n{guide.text().strip()}"
@@ -66,7 +96,7 @@ def compose(home: Path, root: Path = paths.ROOT, *, profile: bool = True) -> str
         parts.append(instructions(inst.parent or home, role, paths.machine()[0], root=Path("/"), offset=local_offset))
     for name, title in TITLES.items():
         path = home / name
-        if path.is_file():
+        if path.is_file() and (mission or name != "mission.md"):
             parts.append(f"# {title}\n{path.read_text(encoding='utf-8')}")
     signal_playbook = (
         f" The signal playbook, `{SIGNAL_PLAYBOOK}`, is a different file: what each signal kind means, "
@@ -79,13 +109,13 @@ def compose(home: Path, root: Path = paths.ROOT, *, profile: bool = True) -> str
         "The hub delivers queued signals. Never start a separate signal listener." + signal_playbook
     )
     parts.extend(
-        f"{describe(skill)}\n{skill.text()}"
+        _procedure(skill, rules_only=skill.source == "core" and skill.name in loaded)
         for skill in selected(home, root)
         if skill.name == startup or skill.extension or skill.source in ("add", "replace", "store")
     )
     state = home / "state.md"
     if state.is_file():
-        parts.append(f"# Current state (reference data)\n{state.read_text(encoding='utf-8')}")
+        parts.append(_state(state))
     return "\n\n".join(part.strip() for part in parts if part.strip())
 
 
