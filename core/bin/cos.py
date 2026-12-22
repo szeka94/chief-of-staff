@@ -52,6 +52,7 @@ import hub  # noqa: E402
 import hub_gone
 import initiative as ini_lib  # noqa: E402
 import instance  # noqa: E402
+import login_path
 import managed_reload
 import manager_lifecycle as lifecycle
 import manager_start
@@ -147,10 +148,14 @@ class Cos:
             return None
         return self.herdr.snapshot()
 
+    def command_env(self, part: Part) -> dict[str, str]:
+        """What a command part's run, up and stop run with: the owner's login PATH (login_path.py)."""
+        return clean_env(login_path.part_env(part.env, os.environ), at=self.place)
+
     def up(self, part: Part) -> bool:
         try:
             return subprocess.run(["/bin/sh", "-c", part.up], cwd=str(part.folder),
-                                  env=clean_env(part.env, at=self.place), check=False,
+                                  env=self.command_env(part), check=False,
                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                   stderr=subprocess.DEVNULL, timeout=UP_TIMEOUT).returncode == 0
         except (OSError, subprocess.TimeoutExpired):
@@ -377,7 +382,7 @@ class Cos:
         self.say(f"{name} {part.name}: starting: {part.run}")
         try:
             rc = subprocess.run(["/bin/sh", "-c", part.run], cwd=str(part.folder),
-                                env=clean_env(part.env, at=self.place), check=False,
+                                env=self.command_env(part), check=False,
                                 stdin=subprocess.DEVNULL, stdout=self.child_out,
                                 stderr=self.child_out).returncode
         except OSError as exc:
@@ -385,6 +390,9 @@ class Cos:
             return False
         if rc != 0:
             self.say(f"{name} {part.name}: the command exited {rc}")
+            if "PATH" not in part.env and not login_path.read(os.environ):
+                self.say(f"{name} {part.name}: your login shell gave no PATH, so it ran with this "
+                         "process's own: a tool your shell files add may be missing")
             return False
         deadline = self.clock() + part.wait
         while True:
@@ -405,7 +413,8 @@ class Cos:
 
     def part_argv(self, ini: Initiative, part: Part) -> List[str]:
         """The launcher and its arguments, before selecting the harness."""
-        env = [f"{k}={v}" for k, v in part.env.items()]
+        own = login_path.part_env(part.env, os.environ) if part.kind == "command" else part.env
+        env = [f"{k}={v}" for k, v in own.items()]
         if part.kind == "command":
             cmd = ["sh", "-c", part.run]
         else:
@@ -916,7 +925,7 @@ class Cos:
             self.say(f"{label}: stopping: {part.stop}")
             try:
                 rc = subprocess.run(["/bin/sh", "-c", part.stop], cwd=str(part.folder),
-                                    env=clean_env(part.env, at=self.place), check=False,
+                                    env=self.command_env(part), check=False,
                                     stdin=subprocess.DEVNULL, stdout=self.child_out,
                                     stderr=self.child_out).returncode
             except OSError as exc:

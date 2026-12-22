@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Callable, List, Optional
 
 import initiative as ini_lib
+import login_path
 import managed_reload
 import paths
 import space_status
@@ -191,7 +192,8 @@ def _read_tab(herdr: Herdr, terminal: str, lines: int) -> str:
 def _run_check(place: Place, command: str, folder: Path, env: dict[str, str]) -> tuple[int | None, str]:
     """Run one of the initiative's read-only checks; its output, stdout and stderr together."""
     try:
-        done = subprocess.run(["/bin/sh", "-c", command], cwd=str(folder), env=clean_env(env, at=place),
+        done = subprocess.run(["/bin/sh", "-c", command], cwd=str(folder),
+                              env=clean_env(login_path.part_env(env, os.environ), at=place),
                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               timeout=CHECK_TIMEOUT, check=False)
     except subprocess.TimeoutExpired:
