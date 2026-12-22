@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import contextlib
 import json
-import shutil
 import uuid
 from pathlib import Path
 from typing import Protocol
 
+import codex_cli
 import codex_record
 import paths
 from herdr import Herdr
@@ -30,12 +30,8 @@ class Session(Protocol):
         ...
 
 
-def _command(home: Path, part: Part, initiative: str, opener: str) -> list[str]:
+def _command(home: Path, part: Part, initiative: str, opener: str, binary: str) -> list[str]:
     """Use the installed CLI's normal login, model and approvals. Never inherit a manager role."""
-    env, _, _, _ = paths.machine()
-    binary = shutil.which("codex", path=env.get("PATH", ""))
-    if not binary:
-        raise ValueError("codex is not on PATH")
     args = [str(paths.ROOT / "core/bin/cos-mcp.py"), "--home", str(home)]
     args.extend(["--agent", "--initiative", initiative])
     if opener:
@@ -57,18 +53,26 @@ def _command(home: Path, part: Part, initiative: str, opener: str) -> list[str]:
 
 
 def worker_command(
-    root: Path, ini: Initiative, part: Part, opener: str, *, resume: str = "", model: str = "",
+    root: Path,
+    ini: Initiative,
+    part: Part,
+    opener: str,
+    *,
+    resume: str = "",
+    wanted: codex_cli.Wanted = codex_cli.DEFAULTS,
 ) -> tuple[list[str], str]:
     """Give each new tab an independent marker, even for simultaneous starts in one folder."""
     if part.folder.resolve() == root.resolve() or (
         part.folder.resolve() == ini.notes.resolve() and (ini.notes / "manager.toml").is_file()
     ):
         raise ValueError("choose a project folder outside the manager home")
-    argv = _command(root, part, ini.name, opener)
+    argv = _command(root, part, ini.name, opener, codex_cli.check(root, wanted).binary)
     if resume:
         return [*argv, "resume", resume], ""
-    if model:
-        argv.extend(["--model", model])
+    if wanted.model:
+        argv.extend(["--model", wanted.model])
+    if wanted.effort:
+        argv.extend(["-c", f"model_reasoning_effort={json.dumps(wanted.effort)}"])
     task = (
         f"You are a worker for {ini.name} in Herdr. Use the cos MCP tools to report back. "
         f"{part.task}\nHerdr launch ID: {uuid.uuid4().hex}"

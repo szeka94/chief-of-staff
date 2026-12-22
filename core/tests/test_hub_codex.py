@@ -13,8 +13,22 @@ from uuid import UUID
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 import agent_read
+import codex_cli
 import codex_worker
 import test_cos_mcp
+
+CATALOG = {"models": [{"slug": "acme/model", "supported_reasoning_levels": [{"effort": "low"}, {"effort": "medium"}]}]}
+
+
+def fake_cli(path: Path, *, options: str = "--no-daemon", catalog: str = json.dumps(CATALOG)) -> str:
+    """A stand-in codex that answers what a check asks, and nothing else."""
+    path.write_text(
+        "#!/bin/sh\n"
+        f"case \"$*\" in --version) echo codex-cli 9.9;; --help) echo '{options}';;\n"
+        f"'debug models') echo '{catalog}';; *) exit 2;; esac\n"
+    )
+    path.chmod(0o755)
+    return str(path)
 
 
 class CodexWorker(test_cos_mcp.Base):
@@ -23,7 +37,8 @@ class CodexWorker(test_cos_mcp.Base):
         env = patch.dict(os.environ, HOME=str(self.home))
         env.start()
         self.addCleanup(env.stop)
-        binary = patch.object(codex_worker.shutil, "which", return_value=sys.executable)
+        self.cli = fake_cli(self.home / "codex")
+        binary = patch.object(codex_cli.shutil, "which", return_value=self.cli)
         binary.start()
         self.addCleanup(binary.stop)
         self.sid = "01912345-1234-7123-8123-123456789abc"
@@ -32,7 +47,7 @@ class CodexWorker(test_cos_mcp.Base):
         path.mkdir(parents=True)
         self.path = path / f"rollout-test-{self.sid}.jsonl"
 
-    def fake_worker(self, model=None):
+    def fake_worker(self, model=None, effort=None):
         ui = self.herdr
         previous = ui.do
         snapshot = ui.snapshot
@@ -43,11 +58,13 @@ class CodexWorker(test_cos_mcp.Base):
             if name != "tab.new":
                 return
             argv = args["argv"]
-            self.assertIn(sys.executable, argv)
+            self.assertIn(self.cli, argv)
             if model:
                 self.assertEqual(argv[argv.index("--model") + 1], model)
             else:
                 self.assertNotIn("--model", argv)
+            efforts = [a for a in argv if a.startswith("model_reasoning_effort=")]
+            self.assertEqual(efforts, [f'model_reasoning_effort="{effort}"'] if effort else [])
             self.assertNotIn("--approve-for-me", argv)
             self.assertNotIn("--channel", " ".join(argv))
             self.assertNotIn("sh", argv)
@@ -113,6 +130,49 @@ class CodexWorker(test_cos_mcp.Base):
         result = im.open_agent("shop", "docs", "Check the docs", harness="codex", model="acme/model")
         self.assertIn("its id:", result)
 
+    def test_effort_reaches_native_cli(self):
+        self.opener = "t1"
+        self.fake_worker(model="acme/model", effort="medium")
+        manager = self.hub(self.home, self.opener)
+        asked = {"harness": "codex", "model": "acme/model", "effort": "medium"}
+        plan = manager.open_agent("shop", "docs", "Check the docs", preview=True, **asked)
+        self.assertIn("effort: medium", plan)
+        self.assertIn(f"{self.cli} (codex-cli 9.9)", plan)
+        self.assertIn("its id:", manager.open_agent("shop", "docs", "Check the docs", **asked))
+
+    def test_unsuitable_choices_are_refused_in_preview_and_before_a_tab(self):
+        manager = self.hub(self.home, "t1")
+        old = fake_cli(self.home / "old", options="--help")
+        cases = [
+            ("no --no-daemon", old, {}),
+            ("doesn't offer acme/new; it has acme/model", self.cli, {"model": "acme/new"}),
+            ("no effort high; it has low, medium", self.cli, {"model": "acme/model", "effort": "high"}),
+            ("one word", self.cli, {"effort": 'a" b'}),
+        ]
+        for reason, cli, fields in cases:
+            for preview in (True, False):
+                with (
+                    self.subTest(reason, preview=preview),
+                    patch.object(codex_cli.shutil, "which", return_value=cli),
+                    self.assertRaisesRegex(test_cos_mcp.cos_mcp.Refused, reason),
+                ):
+                    manager.open_agent("shop", "docs", "Check", harness="codex", preview=preview, **fields)
+        with self.assertRaisesRegex(test_cos_mcp.cos_mcp.Refused, "for Codex workers"):
+            manager.open_agent("shop", "docs", "Check", harness="claude", effort="medium")
+        self.assertIsNone(self.herdr.snapshot().tab("shop", "docs"))
+
+    def test_the_manager_can_name_the_cli(self):
+        settings = self.home / "manager.toml"
+        before = settings.read_text() if settings.exists() else ""
+        named = fake_cli(self.home / "named", catalog="not json")
+        settings.write_text(f'{before}\n[codex]\ncommand = "{named}"\n')
+        # A CLI that can't list its models is trusted with any.
+        self.assertEqual(codex_cli.check(self.home, codex_cli.Wanted("acme/new", "high")).binary, named)
+        for wrong in ("codex", str(self.home), str(self.home / "gone")):
+            settings.write_text(f'{before}\n[codex]\ncommand = "{wrong}"\n')
+            with self.subTest(wrong), self.assertRaisesRegex(ValueError, "executable"):
+                codex_cli.check(self.home)
+
     def test_plans_are_side_effect_free_and_reject_flags(self):
         manager = self.hub(self.home, "t1")
         for name, via in (("pi", "Pi gate"), ("codex", "terminal"), ("claude", "Claude settings")):
@@ -142,7 +202,7 @@ class CodexWorker(test_cos_mcp.Base):
     def test_missing_cli_leaves_the_space_unchanged(self):
         manager = self.hub(self.home, "t1")
         with (
-            patch.object(codex_worker.shutil, "which", return_value=None),
+            patch.object(codex_cli.shutil, "which", return_value=None),
             self.assertRaisesRegex(test_cos_mcp.cos_mcp.Refused, "PATH"),
         ):
             manager.open_agent("shop", "docs", "Check the docs", harness="codex")

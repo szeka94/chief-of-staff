@@ -54,6 +54,10 @@
      "type": "string",
      "description": "one model identifier for a new worker only"
     },
+    "effort": {
+     "type": "string",
+     "description": "reasoning effort of a new Codex worker, e.g. medium; default: Codex's own setting"
+    },
     "preview": {
      "type": "boolean",
      "description": "show the worker plan without starting it"
