@@ -579,7 +579,9 @@ The home's settings run `core/bin/board-gate.py` as a PreToolUse hook on MCP cal
 `core/lib/board.py` decides. A call to one of those tools on this project is allowed with no
 prompt and no auto-mode review: work items, comments, states, cycles, modules, labels, links.
 A delete (an action or tool that says delete, remove, destroy, purge or trash) asks the owner on any board. So does a
-write on another project, or one with no project (workspace-wide). Everything else gets no decision
+write on another project, or one with no project (workspace-wide). A call that names neither an action
+nor a project (an empty one, made to load the tool) can't do anything: it is refused with what to name,
+and nobody is asked. Everything else gets no decision
 from the hook, and the session's own rules and mode decide as before; so does every call when the
 hook fails. A connector whose tools take the project or the action under other names sets
 `project_arg` and `action_arg`. `cos check <i>` checks the table.
@@ -648,6 +650,8 @@ What happened, the evidence, the recommendation, links.
 **The watchdog.** `initiative_watchdog` sends `initiative_silent` when an initiative manager has
 written nothing (no outbox entry, no journal line) for `[instance] initiative_silent_after`
 seconds (default 2 h) and its session isn't working, and `initiative_back` when it writes again.
+One that waits at a prompt gets nothing done until somebody answers there: after 15 minutes that is
+`initiative_blocked`, once per prompt.
 The session comes from Herdr: the live Claude Code terminal that names the home among its program's
 arguments (`--add-dir <home>`; `hc ls --json`, then `hc get <t> --json`), and its status. Its
 folder can't tell it from its workers, which run in the initiative's folder too. Without Herdr,
