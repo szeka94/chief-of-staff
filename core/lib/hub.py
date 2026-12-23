@@ -69,6 +69,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 import harness
 import hub_spool
+import kept_messages
 from action_grants import hook_settings
 from herdr import AT_REST, holds_shell
 from message_import import configure_messages, legacy_envelope
@@ -124,6 +125,8 @@ def claude_args(
     if opened_by is not None:
         args += ["--agent"] + (["--opened-by", opened_by] if opened_by else []) + \
             (["--initiative", initiative] if initiative else [])
+        if opened_by and at:
+            args += ["--hub-dir", str(at.hub_dir)]
     config: dict[str, dict[str, dict[str, object]]] = {"mcpServers": {SERVER: {"command": "python3", "args": args}}}
     exported = (at or instance.place_for(home)).env().get("COS_HUB_DIR")
     env = {"COS_HUB_DIR": exported} if exported else {}
@@ -623,7 +626,9 @@ class Dispatcher:
             try:
                 msg = json.loads(claimed.read_text(encoding="utf-8"))
                 sent: bool | None
-                if self.message_mode == "log" and legacy_envelope(self.home, msg):
+                if kept_messages.taken(self.home, msg) or (
+                    self.message_mode == "log" and legacy_envelope(self.home, msg)
+                ):
                     sent = False
                 else:
                     sent = self._send_claim(to, msg, directory, agent, claimed, typed=typed)
@@ -733,6 +738,7 @@ class Dispatcher:
         """A mailbox entry is in its receiver's session: its signal source passes it over."""
         if msg.get("file"):
             self.spool.mark(f"delivered:{Path(msg['file']).resolve()}")
+        kept_messages.delivered(self.home, msg)
 
     def bounce(self, msg: dict[str, str], why: str, *, recipient: Agent | None = None) -> None:
         """Queue and shadow-log the non-recursive notice of failed delivery."""

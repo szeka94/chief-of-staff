@@ -1,0 +1,76 @@
+"""Messages to a manager that have no other record, kept in the home until they reach its session.
+
+The spool is one folder per machine, found from the environment: a message put in another folder looks
+queued and is read by nobody. So the hub also writes it here, in the manager's home, which both sides
+are given by name, and delivery takes it away again. What stays becomes a signal line for the receiver
+(core/sources/undelivered.py), and `read_messages` shows it.
+
+    <home>/.signals/undelivered/<manager | im.shop>/<time>-<pid>.json
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from collections.abc import Callable, Mapping
+from contextlib import suppress
+from pathlib import Path
+
+RECEIPT = "receipt"  # the message's key that names its file here
+
+
+def _root(home: Path) -> Path:
+    return home / ".signals" / "undelivered"
+
+
+def keep(home: Path, address: str, msg: Mapping[str, str], clock: Callable[[], int]) -> dict[str, str]:
+    """Write the message down for this receiver and return it with the name of its file."""
+    name = f"{address}/{clock()}-{os.getpid()}.json"
+    path = _root(home) / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}")
+    tmp.write_text(json.dumps(msg, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)
+    return {**msg, RECEIPT: name}
+
+
+def files(home: Path, address: str) -> list[Path]:
+    """What this receiver has not had yet, oldest first."""
+    return sorted(path for path in (_root(home) / address).glob("*.json") if not path.name.startswith("."))
+
+
+def late(home: Path, address: str, before: float) -> dict[str, dict[str, str]]:
+    """The messages written before this time, by the name of their file; one delivered meanwhile is skipped."""
+    found = {}
+    for path in files(home, address):
+        with suppress(FileNotFoundError):
+            if path.stat().st_mtime < before:
+                found[path.name] = json.loads(path.read_text(encoding="utf-8"))
+    return found
+
+
+def _path(home: Path, msg: Mapping[str, str]) -> Path | None:
+    address, _, name = msg.get(RECEIPT, "").rpartition("/")
+    return _root(home) / Path(address).name / Path(name).name if name else None
+
+
+def taken(home: Path, msg: Mapping[str, str]) -> bool:
+    """Whether its receiver has read it already, so that delivering it would repeat it."""
+    path = _path(home, msg)
+    return path is not None and not path.exists()
+
+
+def delivered(home: Path, msg: Mapping[str, str]) -> None:
+    """It is in its receiver's session."""
+    if path := _path(home, msg):
+        path.unlink(missing_ok=True)
+
+
+def take(home: Path, address: str) -> list[dict[str, str]]:
+    """Every message this receiver has not had, now read."""
+    found = []
+    for path in files(home, address):
+        with suppress(FileNotFoundError):
+            found.append(json.loads(path.read_text(encoding="utf-8")))
+            path.unlink()
+    return found

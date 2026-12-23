@@ -983,6 +983,11 @@ request. Zero gives only the state for a record, or the screen without scrollbac
   gets it on a later try, in order. Every running hub delivers, each message exactly once, and a
   receiver that has ended is reported back to the sender.
 
+A message to the manager or an initiative manager that isn't in a mailbox is also written in the
+manager's home (`.signals/undelivered/`) until it is delivered. After three minutes it becomes an
+`undelivered` signal for that manager, and `read_messages` shows it. An agent's hub is told its opener's
+queue folder (`--hub-dir`) and doesn't start when its own is another one.
+
 A mailbox entry written by hand (by a session without the hub) is delivered the same way, once.
 Channels are a Claude Code research preview: they need a claude.ai login, a Team or Enterprise
 organisation must turn them on (`channelsEnabled`), and `claude -p` ignores them. Claude Code

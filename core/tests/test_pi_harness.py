@@ -290,7 +290,8 @@ class HubArgv(test_cos_mcp.Base):
         pi_argv = self.herdr.tab_argv("shop", "draft")
         im.open_agent("shop", "browser", "Read it.", harness="claude")
         claude_argv = self.herdr.tab_argv("shop", "browser")
-        self.assertEqual(claude_argv, ["sh", "-l", *hub.claude_args(self.home, opened_by="t2")])
+        want = hub.claude_args(self.home, opened_by="t2", at=im.place)
+        self.assertEqual(claude_argv, ["sh", "-l", *want])
         self.assertTrue(harness.wrapped(pi_argv))
         self.assertEqual(pi_argv[pi_argv.index("--") + 1:], claude_argv)
 
