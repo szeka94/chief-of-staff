@@ -70,6 +70,9 @@ def _own_paths(session: _Session, files: Sequence[object]) -> list[Path]:
         resolved = path.resolve()
         if not resolved.is_relative_to(home) or ".git" in resolved.relative_to(home).parts:
             raise _refused(f"{raw}: not in your home ({home}): you commit only your own records")
+        inside = [p for p in resolved.parents if p != home and p.is_relative_to(home)]
+        if any((p / ".git").exists() for p in inside):
+            raise _refused(f"{raw}: in a repository inside your home, whose settings can run code: remove its .git")
         if resolved.is_dir():
             raise _refused(f"{raw}: a folder: name the files")
         owner = next((o for o in others if resolved.is_relative_to(o)), None)

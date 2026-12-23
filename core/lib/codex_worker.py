@@ -14,6 +14,7 @@ import codex_cli
 import codex_home
 import codex_record
 import paths
+import worker_git
 from herdr import Herdr
 from initiative import Initiative, Part
 
@@ -39,11 +40,15 @@ def _command(home: Path, part: Part, initiative: str, opener: str, binary: str) 
     args.extend(["--agent", "--initiative", initiative])
     if opener:
         args.extend(["--opened-by", opener])
+    # Only a checkout that is there before the worker: git data it made itself could name programs to run.
+    folder = part.folder.resolve()
+    mine = worker_git.git_dirs(folder, paths.machine()[0]) is not None
+    checkout = f"COS_WORKER_FOLDER={json.dumps(str(folder), ensure_ascii=False)}" if mine else ""
     config = (
         'mcp_servers.cos={command="python3",args='
         + json.dumps(args, ensure_ascii=False)
         + ',env_vars=["HC_TERMINAL_ID","MANAGER_HOME","COS_HUB_DIR","HC_SESSION","HERDR_APP_HOME"],required=true,env='
-        + f"{{COS_WORKER_FOLDER={json.dumps(str(part.folder.resolve()), ensure_ascii=False)}}}"
+        + f"{{{checkout}}}"
         + ",tools="
         + codex_access.hub_tools()
         + "}"
@@ -77,7 +82,11 @@ def worker_command(
     binary = codex_cli.check(root, wanted).binary
     argv = _command(root, part, ini.name, opener, binary)
     proxy = codex_cli.has_feature(binary, codex_access.PROXY)
-    argv.extend(codex_access.settings(ini.notes, part.folder, paths.machine()[1], part.env, proxy=proxy))
+    argv.extend(
+        codex_access.settings(
+            ini.notes, part.folder, paths.machine()[1], part.env, machine=paths.machine()[0], proxy=proxy
+        )
+    )
     if resume:
         kept = codex_record.locate(paths.machine()[1], str(part.folder), resume)
         if kept and not kept.is_relative_to(codex_home.stores(paths.machine()[1])[0]):

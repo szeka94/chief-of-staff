@@ -57,6 +57,7 @@ ORDER = (
     "commit",
     "push",
     "open_pr",
+    "push_worker",
     "github",
     "usage",
 )

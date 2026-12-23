@@ -55,6 +55,8 @@ class WorkerRepo(test_cos_mcp.Base):
         self.assertEqual(sorted(worker_repo.specs(self.worker())), ["commit", "github", "open_pr", "push"])
         h = self.worker()
         h.role = hub.INITIATIVE_MANAGER
+        self.assertEqual(list(worker_repo.specs(h)), ["push_worker"])
+        h.role = hub.MANAGER
         self.assertEqual(worker_repo.specs(h), {})
         with patch.dict(os.environ):
             del os.environ[worker_repo.FOLDER]
@@ -87,6 +89,47 @@ class WorkerRepo(test_cos_mcp.Base):
             with self.subTest(args), self.assertRaises(Refused):
                 self.call("github", **args)
         self.assertEqual(len(self.said.read_text().splitlines()), 1)
+
+    def test_a_search_stays_in_its_repo(self):
+        for search in ("repo:other/x", "x REPO : other/x", "org:other", "user:ann", "a OR b", "(a", "-repo:acme/shop"):
+            with self.subTest(search), self.assertRaisesRegex(Refused, "covers one repo"):
+                self.call("github", what="issues", search=search)
+        rows = [{"url": f"https://github.com/{name}/pull/1"} for name in ("Acme/Shop", "other/x", "acme/shopper")]
+        with patch.object(worker_repo, "_gh", return_value=json.dumps(rows)):
+            self.assertEqual(json.loads(self.call("github", what="prs", search="cart order")), rows[:1])
+
+    def test_a_worker_raises_only_its_own_files(self):
+        (self.tree / "a.md").write_text("a")
+        (self.home / "secret").write_text("s")
+        (self.tree / "link").symlink_to(self.home / "secret")
+        h = self.worker()
+        h._only_its_own_file(str(self.tree / "a.md"))
+        for name in ("link", "../secret"):
+            with self.subTest(name), self.assertRaisesRegex(Refused, "only one in your folder"):
+                h._only_its_own_file(str(self.tree / name))
+
+    def test_its_manager_pushes_ci_files_by_the_commit_it_saw(self):
+        h = self.worker()
+        h.role = hub.INITIATIVE_MANAGER
+        run = worker_repo.specs(h)["push_worker"]["handler"]
+        sha, other = "a" * 40, "b" * 40
+        pushed = []
+        with (
+            patch.object(worker_repo.Tree, "held", return_value=(sha, "+evil")),
+            patch.object(
+                worker_repo.Tree,
+                "push",
+                side_effect=lambda **k: pushed.append(k) or ("feat/cart", own_repos.Repo("acme/shop", "dev"), sha),
+            ),
+        ):
+            self.assertIn(
+                f"+evil\n\nThis runs in CI or deploys. To push it: approve = {sha}", run(folder=str(self.tree))
+            )
+            with self.assertRaisesRegex(Refused, "look again"):
+                run(folder=str(self.tree), approve=other)
+            self.assertEqual(pushed, [])
+            self.assertIn("pushed aaaaaaaaa", run(folder=str(self.tree), approve=sha))
+        self.assertEqual(pushed, [{"approved": sha}])
 
     def test_a_refusal_is_logged_and_reaches_the_initiative_manager(self):
         with self.assertRaisesRegex(Refused, "has been told"):

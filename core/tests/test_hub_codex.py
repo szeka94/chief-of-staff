@@ -80,7 +80,7 @@ class CodexWorker(test_cos_mcp.Base):
         self.assertNotIn('"answer"', config)
         self.assertIn('approval_policy="never"', argv)
         self.assertIn("CODEX_HOME=" + str(self.home / ".local/state/cos/codex-worker"), argv)
-        self.assertIn(f'env={{COS_WORKER_FOLDER="{self.folder.resolve()}"}}', config)
+        self.assertIn("env={}", config)  # not a checkout: no repo tools
         self.assertNotIn("--add-dir", argv)
 
     def fake_worker(self, model=None, effort=None):

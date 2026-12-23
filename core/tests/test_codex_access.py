@@ -29,7 +29,9 @@ class Base(unittest.TestCase):
 
 class Access(Base):
     def settings(self, *, proxy: bool = True) -> list[str]:
-        return codex_access.settings(self.notes, self.folder, self.home, {"SHOP_DIR": "/x"}, proxy=proxy)
+        env = {"SHOP_DIR": "/x"}
+        machine = {"PATH": str(self.home / "tools/uv-1") + ":/usr/bin", "HOME": str(self.home)}
+        return codex_access.settings(self.notes, self.folder, self.home, env, machine=machine, proxy=proxy)
 
     def profile(self, **kw) -> str:
         return next(a for a in self.settings(**kw) if a.startswith("permissions."))
@@ -46,13 +48,47 @@ class Access(Base):
         self.assertIn('"pypi.org"="allow"', self.profile())
         self.assertNotIn("github", self.profile())
 
-    def test_it_writes_its_reports_and_its_own_cache_and_reads_no_sign_in(self):
-        written = [e for e in self.profile().split(",") if e.endswith('="write"')]
-        self.assertEqual(len(written), 2, written)
-        self.assertIn(f'"{self.home}/.ssh"="deny"', self.profile())
-        self.assertIn(f'"{self.home}/.codex/auth.json"="deny"', self.profile())
-        self.assertTrue((self.notes / "reports").is_dir())
-        self.assertIn(f'"UV_CACHE_DIR"="{self.home}/.cache/cos/codex-worker/shop/tree/uv"', " ".join(self.settings()))
+    def test_it_writes_three_folders_and_reads_what_is_listed(self):
+        (self.notes / "briefs").mkdir()
+        (self.folder / ".git").mkdir()
+        uv = self.home / "tools/uv-1/uv"
+        uv.parent.mkdir(parents=True)
+        uv.write_text("")
+        uv.chmod(0o755)
+        table = self.profile().split("filesystem={", 1)[1].split("}", 1)[0]
+        rules = dict(e.replace('"', "").rsplit("=", 1) for e in table.split(","))
+        self.assertNotIn("extends", self.profile())
+        mine = {k.removeprefix(f"{self.home}/"): v for k, v in rules.items() if k.startswith(str(self.home))}
+        cache = ".cache/cos/codex-worker/shop/tree"
+        self.assertEqual(
+            mine,
+            {
+                "tree": "write",
+                "notes/shop/reports": "write",
+                cache: "write",
+                "notes/shop/briefs": "read",
+                "tools/uv-1": "read",
+                "tree/.git": "read",
+            },
+        )
+        self.assertNotIn("/tmp", rules)
+        self.assertNotIn(":root", rules)
+        said = " ".join(self.settings())
+        self.assertIn(f'"UV_CACHE_DIR"="{self.home}/{cache}/uv"', said)
+        self.assertIn(f'"TMPDIR"="{self.home}/{cache}/tmp"', said)
+        self.assertTrue((self.home / cache / "tmp").is_dir())
+
+    def test_a_program_directly_in_the_home_folder_opens_nothing(self):
+        for place in ("uv", "bin/uv"):
+            path = self.home / place
+            path.parent.mkdir(exist_ok=True)
+            path.write_text("")
+            path.chmod(0o755)
+            with self.subTest(place):
+                self.assertEqual(codex_access._programs(self.home, str(path.parent)), set())
+
+    def test_it_only_downloads(self):
+        self.assertIn('mode="limited"', self.profile())
 
     def test_the_projects_own_codex_settings_are_not_trusted(self):
         self.assertIn(f'projects={{"{self.folder}"={{trust_level="untrusted"}}}}', self.settings())

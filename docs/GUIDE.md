@@ -806,11 +806,12 @@ The tab runs in the project folder with the initiative's environment and a worke
 to the hub. A Codex worker runs unattended: nothing asks you, and what it may not do fails with an
 error it reads. What it can reach decides, not a reviewer (`core/lib/codex_access.py`):
 
-- It writes its folder, the initiative's `reports/` and a package cache of its own.
-- It reaches package sites (PyPI, npm) and nothing else, not even servers on this machine. That needs
-  Codex's `network_proxy` feature; a CLI without it gives the worker no network at all. For tests that
-  need Postgres it can run a throwaway one from npm inside its sandbox.
-- It can't read your sign-ins (SSH, GitHub, Codex, cloud), or write git data.
+- It writes its folder, the initiative's `reports/` and a package cache of its own, with its `TMPDIR`.
+- It reads those, the initiative's `briefs/`, the system's programs and the language tools in your home
+  folder. Nothing else exists for it: no other project, no sign-in, no `/tmp`. Its git data is read-only.
+- It downloads from package sites (PyPI, npm), sends nothing there, and reaches nothing else, not even
+  servers on this machine. That needs Codex's `network_proxy` feature; a CLI without it gives the
+  worker no network at all. For tests that need Postgres it can run a throwaway one from npm.
 - It has a Codex home of its own (`~/.local/state/cos/codex-worker`) that shares only your sign-in and
   your default model. Workers' conversations are kept there, apart from yours, and one from before
   this can be read but not resumed. Your "always allow" commands, plugins, account apps and MCP
@@ -819,11 +820,12 @@ error it reads. What it can reach decides, not a reviewer (`core/lib/codex_acces
 Four hub tools do what a ticket needs beyond that, on the initiative's own repos only:
 
 - `commit`: everything changed in its folder, on a `feat/…` or `fix/…` branch. Git hooks and filters
-  don't run; a repository with submodules or filters is refused.
+  don't run; a repository with submodules or filters is refused. It needs `bwrap` (bubblewrap): git
+  runs where only the worker's folder and its git data exist, so a file can't become a link to a secret.
 - `push`: that branch, never forced, no tags. A change to CI files, to scripts CI runs or to anything
   named "deploy" is refused.
 - `open_pr`: into the base branch. An `@name` in the text notifies nobody.
-- `github`: read pull requests, checks, issues and CI runs.
+- `github`: read pull requests, checks, issues and CI runs. A search can't leave the repo.
 
 There is no merge tool. The repos and their base branches come from `bin/projects.toml` in the
 manager's home:
@@ -832,6 +834,11 @@ manager's home:
 [projects.shop]
 repos = [{ name = "acme/shop", bases = ["dev"], release = ["main"] }]
 ```
+
+A held CI or deploy change is its initiative manager's: `push_worker` shows it, then pushes exactly the
+commit approved. Never run git by hand in a worker's folder or on a repository inside `reports/`: files
+there could run as you. What a pushed branch may do in CI is up to the repo: its tests run there, with
+the secrets and runners its workflows give a pull request.
 
 Every refusal by these tools is kept in the initiative's `.signals/worker-refused.jsonl` and sent to
 its initiative manager, and whoever opened the worker gets a message when it stops working. The

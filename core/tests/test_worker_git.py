@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
@@ -99,6 +100,50 @@ class WorkerGit(unittest.TestCase):
         (self.tree / "a").symlink_to(self.root / "secret")
         self.worker().commit("a")
         self.assertEqual(self.git(self.tree, "show", "HEAD:a"), str(self.root / "secret"))
+
+    def test_a_file_that_turns_into_a_link_while_git_reads_gives_nothing_away(self):
+        """The add runs where a link to the owner's file leads nowhere, so there is no moment to win."""
+        (self.root / "secret").write_text("SECRET")
+        (self.tree / "a").write_text("a")
+        add, seen = Tree._git, []
+
+        def swapped(tree, before, config, args, *rest):
+            if args[0] == "add":
+                seen.append(before)
+            return add(tree, before, config, args, *rest)
+
+        with patch.object(Tree, "_git", swapped):
+            self.worker().commit("a")
+        cat = ["/usr/bin/cat", str(self.root / "secret")]
+        shown = subprocess.run([*seen[0], *cat], capture_output=True, text=True, check=False)
+        self.assertNotEqual(shown.returncode, 0)
+        self.assertEqual(shown.stdout, "")
+        self.assertEqual(subprocess.run([*seen[0], "/usr/bin/cat", "a"], capture_output=True, check=True).stdout, b"a")
+
+    def test_without_bubblewrap_nothing_is_committed(self):
+        (self.tree / "a").write_text("a")
+        with patch("worker_git.shutil.which", return_value=None):
+            self.refused("bubblewrap", self.worker().commit, "a")
+
+    def test_the_owners_global_ignores_still_hold(self):
+        (self.root / ".config/git").mkdir(parents=True)
+        (self.root / ".config/git/ignore").write_text("private.*\n")
+        (self.tree / "private.txt").write_text("a")
+        self.refused("nothing to commit", self.worker().commit, "a")
+
+    def test_git_data_that_belongs_to_another_folder_is_refused(self):
+        other = self.root / "other"
+        other.mkdir()
+        (other / ".git").write_text((self.tree / ".git").read_text())
+        self.refused("not the top", Tree, other, self.env, SHOP)
+
+    def test_ci_changes_go_only_as_the_approved_commit(self):
+        (self.tree / "scripts/check.sh").write_text("changed\n")
+        self.worker().commit("ci")
+        sha, changes = self.worker().held()
+        self.assertIn("+changed", changes)
+        self.refused("scripts/check.sh", self.worker().push, "0" * 40)
+        self.assertEqual(self.worker().push(sha)[2], sha)
 
     def test_other_branches_are_refused(self):
         for name in ("main", "staging", "release/1", "feature"):

@@ -1,4 +1,4 @@
-"""Register `commit`, `push`, `open_pr` and `github`: what an unattended worker may do with its repo.
+"""Register what an unattended worker may do with its repo, and `push_worker` for its manager.
 
 The worker's sandbox has no git data and no GitHub. These four do the narrow things a ticket needs,
 outside it. There is no merge, comment, tag or force here, so a worker has no way to do them.
@@ -42,6 +42,8 @@ READS: dict[str, tuple[str, ...]] = {
     "run": ("run", "view", "--json", "name,status,conclusion,headBranch,url,jobs"),
     "run_log": ("run", "view", "--log-failed"),
 }
+# What makes a search leave the repo it was asked for.
+ELSEWHERE = re.compile(r"\b(?:repo|org|user|owner|enterprise)\s*:|\b(?:OR|AND|NOT)\b|[()]", re.IGNORECASE)
 LISTS: dict[str, tuple[str, ...]] = {
     "prs": ("pr", "list", "--limit", "30", "--state", "all", "--json", "number,title,state,headRefName,url"),
     "issues": ("issue", "list", "--limit", "30", "--state", "all", "--json", "number,title,state,url"),
@@ -88,7 +90,7 @@ def open_pr(h: HubBase, title: str, body: str) -> str:
     tree = _tree(h)
     branch, repo = tree.branch(), tree.repo()
     if not repo.base:
-        raise NotAllowedError(f"no base branch is set for {repo.name}: ask your initiative manager to open it")
+        raise NotAllowedError(f"no base branch is set for {repo.name} in bin/projects.toml")
     rows = _gh(["pr", "list", "--repo", repo.name, "--head", branch, "--state", "open", "--json", "url"])
     if found := json.loads(rows):
         return f"already open: {found[0]['url']}"
@@ -110,6 +112,10 @@ def github(h: HubBase, what: str, number: int = 0, search: str = "", repo: str =
     if name is None:
         raise NotAllowedError(f"{repo} is not one of this initiative's repos: {', '.join(names.values()) or 'none'}")
     if what in LISTS:
+        if ELSEWHERE.search(search):
+            raise NotAllowedError(
+                "a search covers one repo of this initiative: no repo:, org:, user:, OR, AND, NOT or ()"
+            )
         args = [*LISTS[what], f"--search={search}"] if search else [*LISTS[what]]
     elif what in READS and isinstance(number, int) and number > 0:
         head, verb, *rest = READS[what]
@@ -117,6 +123,9 @@ def github(h: HubBase, what: str, number: int = 0, search: str = "", repo: str =
     else:
         raise NotAllowedError(f"{what} needs a number" if what in READS else f"unknown read {what!r}")
     said = _gh([*args, f"--repo=github.com/{name}"], ok=(0, 1, 8) if what == "pr_checks" else (0,))
+    if what in LISTS:
+        own = f"https://github.com/{name}/".lower()
+        said = json.dumps([row for row in json.loads(said) if row["url"].lower().startswith(own)], ensure_ascii=False)
     return said if len(said) <= LIMIT else said[:LIMIT] + "\n[cut: the rest is longer than this tool returns]"
 
 
@@ -129,7 +138,11 @@ def _refused(h: HubBase, tool: str, why: str) -> None:
     path.parent.mkdir(exist_ok=True)
     with path.open("a", encoding="utf-8") as log:
         log.write(json.dumps(row | {"tool": tool, "why": why}, ensure_ascii=False) + "\n")
-    text = f"The hub refused {h.me}'s `{tool}`: {why}\nIt was told why. Do this step yourself if it is right."
+    folder = paths.machine()[0][FOLDER]
+    text = (
+        f"The hub refused {h.me}'s `{tool}`: {why}\nIts folder: {folder}\nIt was told why. {worker_git.BY_HAND}. "
+        "To push CI or deploy files for it, use push_worker."
+    )
     # Not h.call: this runs inside a tool call, which holds the hub's lock.
     cast("Messages", h).send(h.initiative, text, "refused", f"{tool} refused")
 
@@ -147,8 +160,42 @@ def _guard(h: HubBase, tool: str, run: Callable[..., str], **args: object) -> st
     raise Refused(f"{why}. {told} Go on with what doesn't need it")
 
 
+def push_worker(h: HubBase, folder: str, approve: str = "") -> str:
+    """Show an initiative manager what a worker's push was held for, then push the commit it approves."""
+    env = paths.machine()[0]
+    tree = Tree(Path(folder), env, _repos(h))
+    sha, changes = tree.held()
+    if not approve:
+        if not changes:
+            return f"{sha}: no CI or deploy files changed, so the worker's own push works"
+        cut = "\n[cut: too long to approve here]" if len(changes) > LIMIT else ""
+        return f"{changes[:LIMIT]}{cut}\n\nThis runs in CI or deploys. To push it: approve = {sha}"
+    if approve != sha:
+        raise NotAllowedError(f"the worker's commit is now {sha}, not the one approved: look again")
+    branch, repo, sha = tree.push(approved=approve)
+    return f"pushed {sha[:9]} to {branch} in {repo.name}"
+
+
+def _manager_specs(session: HubBase) -> dict[str, ToolSpec]:
+    def run(folder: str, approve: str = "") -> str:
+        try:
+            return push_worker(session, folder, approve)
+        except (NotAllowedError, OSError, ValueError, KeyError) as exc:
+            raise Refused(str(exc)) from None
+
+    says = (
+        "Push a Codex worker's branch when its own push was refused for CI or deploy files. Without approve it "
+        "shows those changes and the commit; with approve set to that commit it pushes exactly it. Never run git "
+        "by hand in a worker's folder."
+    )
+    fields: dict[str, dict[str, object]] = {"folder": {"type": "string"}, "approve": {"type": "string"}}
+    return _specs([("push_worker", says, _schema(dict(fields), ["folder"]), run)])
+
+
 def specs(session: HubBase) -> dict[str, ToolSpec]:
-    """Offer them only to a worker the hub started with a folder of its own."""
+    """Offer them to a worker the hub started in a checkout, and `push_worker` to an initiative manager."""
+    if session.role == hub.INITIATIVE_MANAGER and session.initiative:
+        return _manager_specs(session)
     if session.role != hub.AGENT or not session.initiative or not paths.machine()[0].get(FOLDER):
         return {}
     text: dict[str, object] = {"type": "string"}
