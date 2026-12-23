@@ -26,7 +26,7 @@ import watched_files
 
 BRANCH = re.compile(r"(?:feat|fix)/[A-Za-z0-9][\w.-]*(?:/[\w.-]+)*")
 WORD = re.compile(r"[\w.-]+(?:/[\w.-]+)*")
-SCRIPT = re.compile(r".*\.(?:sh|bash|py|js|cjs|mjs|ts|rb|pl)\b")  # the longest part of a word that ends as one
+SCRIPT = re.compile(r".+\.(?:sh|bash|py|js|cjs|mjs|ts|rb|pl)\b")  # the longest part of a word that ends as one
 SHELL = (".sh", ".bash")
 KEEP = (
     "PATH",
