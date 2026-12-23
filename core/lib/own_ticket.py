@@ -172,7 +172,7 @@ class Ticket:
     def may_move(self) -> None:
         """Refuse to open again what somebody closed, or what isn't known to be open."""
         if self.item["state"].get("group") not in OPEN:
-            raise ValueError(f"{self.item['identifier']} is not open ({_word(self.item['state']['name'])}): it stays there")
+            raise ValueError(f"{self.item['identifier']} is not open: it stays {_word(self.item['state']['name'])}")
 
 
 @contextmanager
