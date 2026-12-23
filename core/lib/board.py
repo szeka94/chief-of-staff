@@ -157,14 +157,19 @@ def _verb(board: Board, tool: str, args: Mapping[str, object]) -> str:
     return action if isinstance(action, str) and action.strip() else tool.rsplit("__", 1)[-1]
 
 
-def reads(board: Board, tool: str, args: Mapping[str, object]) -> bool:
+def reads(board: Board, tool: str, args: object) -> bool:
     """Whether a call only reads."""
-    return READS.match(_verb(board, tool, args).lower()) is not None
+    return READS.match(_verb(board, tool, args if isinstance(args, Mapping) else {}).lower()) is not None
+
+
+def covers(board: Board, tool: str) -> bool:
+    """Whether a tool is one of the board's."""
+    return tool.startswith("mcp__") and any(fnmatch.fnmatchcase(tool, pattern) for pattern in board.tools)
 
 
 def decide(board: Board, initiative: str, tool: str, args: Mapping[str, object]) -> Decision | None:
     """What the hook answers for one call; None when it has no opinion."""
-    if not tool.startswith("mcp__") or not any(fnmatch.fnmatchcase(tool, p) for p in board.tools):
+    if not covers(board, tool):
         return None
     action = args.get(board.action_arg)
     named = isinstance(action, str) and bool(action.strip())

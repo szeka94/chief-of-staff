@@ -146,14 +146,65 @@ class ApprovedTests(test_board.HomeCase):
                 self.assertEqual(self.answer(self.ini, self.repo, action, project), "ask")
             self.assertIsNone(self.answer(self.ini, self.repo, "list"))
 
-    def test_the_folder_a_file_names_now_goes_before_what_was_noted(self) -> None:
+    def bare(self, name: str, *places: Path | str) -> None:
+        """Another initiative's file, with these folders and no board."""
+        folder = self.home / "initiatives" / name
+        folder.mkdir(exist_ok=True)
+        found = json.dumps([str(place) for place in places[1:]])
+        text = f'folder = {json.dumps(str(places[0]))}\nrepos = {found}\n[parts.agent]\nlauncher = "sh"\n'
+        (folder / "initiative.toml").write_text(text)
+
+    def test_an_approved_folder_stays_its_initiatives(self) -> None:
         self.names("SHOP")
         boards.approve(self.home)
-        path = self.ini / "initiative.toml"
-        path.write_text(path.read_text().replace(str(self.repo), str(self.home)))
-        self.assertEqual(test_board.cli.owner(self.home, self.repo), "shop")
-        self.names("BLOG", initiative="blog", project="p-blog")  # it has the folder now
-        self.assertEqual(test_board.cli.owner(self.home, self.repo), "blog")
+        root = self.home.parent
+        git = ["git", "-c", "user.name=Ann", "-c", "user.email=ann@example.invalid", "-C", str(self.repo)]
+        for args in (["init", "-q"], ["commit", "-q", "--allow-empty", "-m", "x"]):
+            test_board.subprocess.run([*git, *args], check=True)
+        test_board.subprocess.run([*git, "worktree", "add", "-q", str(root / "trees" / "fix")], check=True)
+        (root / "link").symlink_to(self.repo)
+        (self.repo / "api").mkdir()
+        for place in (self.repo, root / "link", self.repo / "api", root / "trees", root):
+            self.bare("blog", self.home, place)
+            for cwd in (self.repo, self.repo / "api", root / "trees" / "fix"):
+                with self.subTest(place=place.name, cwd=cwd.name):
+                    self.assertEqual(self.answer(self.home, cwd, "delete"), "ask")
+                    self.assertEqual(self.answer(self.home, cwd, "update"), "allow")
+            told = " ".join(boards.problems(self.home).get("blog", []))
+            self.assertEqual("overlaps shop's approved folder" in told, place != root / "trees", told)
+        (root / "loop").symlink_to(root / "loop")
+        self.bare("blog", root / "loop", "a\0b")
+        self.assertEqual(self.answer(self.home, self.repo, "update"), "allow")
+
+    def hook(self, home: Path, tool: str = test_board.TOOL, **args: object) -> str:
+        call = {"tool_name": tool, "tool_input": args, "cwd": str(self.repo)}
+        out = io.StringIO()
+        with patch.object(sys, "stdin", io.StringIO(json.dumps(call))), patch.object(sys, "stdout", out):
+            self.assertEqual(test_board.cli.hook(home), 0)
+        return json.loads(out.getvalue())["hookSpecificOutput"]["permissionDecision"] if out.getvalue() else ""
+
+    def test_when_the_gate_fails_a_write_asks(self) -> None:
+        self.names("SHOP")
+        with patch.object(test_board.cli, "answer", side_effect=RuntimeError("x")):
+            self.assertEqual(self.hook(self.ini, action="update"), "")  # nothing approved: as before
+            boards.approve(self.home)
+            for home in (self.ini, self.home):
+                self.assertEqual((self.hook(home, action="update"), self.hook(home, action="delete")), ("ask", "ask"))
+                self.assertEqual(self.hook(home, action="list"), "")
+                self.assertEqual(self.hook(home, tool="mcp__cos__send", to="manager"), "")
+
+    def test_the_record_and_a_board_gone_together_are_both_told(self) -> None:
+        self.names("SHOP")
+        boards.approve(self.home)
+        (self.home / boards.FILE).unlink()
+        self.bare("shop", self.repo)
+        for home in (self.ini, self.home):
+            self.assertEqual(self.answer(home, self.repo, "update"), "ask")
+        source = next(one for one in load_sources(CORE / "sources") if one.name == "board_claims")
+        source.home = self.home
+        lines = source.poll({"record": "the approved one"})
+        self.assertEqual([one.tag for one in lines], ["", "shop"])
+        self.assertIn("[board] is gone", lines[1].text)
 
     def test_what_two_claim_is_named_for_both(self) -> None:
         self.names("SHOP")

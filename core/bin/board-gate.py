@@ -6,8 +6,8 @@
                         ask, deny or nothing (core/lib/board.py decides). H is an initiative manager's
                         home (that initiative's board), or the manager's home (the initiative whose
                         folder or repos hold the call's cwd, a worktree counting as its checkout).
-                        Never fails a call: on any error it answers nothing, and the session's own
-                        rules and mode decide as before.
+                        Never fails a call: on an error of its own it asks for a write with a tool of
+                        a board the owner approved, and answers nothing for any other call.
     board-gate.py wire [--check] [--home H] [--user]
                         add the hook to every initiative manager's .claude/settings.json (from the
                         manager's home; from an initiative manager's, to its own), a .bak-board copy
@@ -38,6 +38,11 @@ import paths
 MARK = "board-gate.py"
 MATCHER = "^mcp__.*"
 TIMEOUT = 10
+# Whatever goes wrong here, a write must not pass for it.
+FAILURES = (
+    *(ArithmeticError, AssertionError, AttributeError, ImportError, LookupError, MemoryError, NameError),
+    *(OSError, RuntimeError, TypeError, ValueError, subprocess.SubprocessError),
+)
 
 
 def command(home: Path) -> str:
@@ -63,14 +68,14 @@ def _checkout(cwd: Path) -> Path | None:
 
 
 def owner(manager: Path, cwd: Path) -> str | None:
-    """The initiative whose folder or repos hold cwd; the deepest one when they nest."""
+    """The initiative whose folder or repos hold cwd, or its checkout: an approved folder first, then the deepest."""
     roots = boards.roots(manager)
-    for place in (cwd, _checkout(cwd)):
-        if place is None:
-            continue
-        found = [(len(root.parts), now, name) for now, name, root in roots if _inside(place, root.resolve())]
+    checkout = _checkout(cwd)
+    places = [cwd] if checkout is None else [cwd, checkout]
+    for approved, place in ((yes, place) for yes in (True, False) for place in places):
+        found = [(len(root.parts), name) for noted, name, root in roots if noted == approved and _inside(place, root)]
         if found:
-            return max(found)[2]
+            return max(found)[1]
     return None
 
 
@@ -102,6 +107,11 @@ def answer(home: Path, call: dict) -> dict | None:
     decision = judge(*found, tool, args) if found else None
     if decision is None:
         return None
+    return said(decision)
+
+
+def said(decision: board.Decision) -> dict:
+    """The decision in Claude Code's form."""
     return {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
@@ -111,12 +121,23 @@ def answer(home: Path, call: dict) -> dict | None:
     }
 
 
+def unsure(home: Path, call: object, exc: Exception) -> dict | None:
+    """The answer when the gate itself fails: an approved board's tool asks, unless the call only reads."""
+    tool, args = (call.get("tool_name"), call.get("tool_input")) if isinstance(call, dict) else (None, None)
+    known = [own for place in (home, home.parent.parent) for own in boards.last_approved(place)]
+    if not isinstance(tool, str) or all(board.reads(own, tool, args) for own in known if board.covers(own, tool)):
+        return None
+    return said(board.Decision(board.ASK, f"it couldn't check this call ({type(exc).__name__}: {exc})"))
+
+
 def hook(home: Path) -> int:
     """Read the call on stdin, print the decision; always exit 0."""
+    call = None
     try:
-        out = answer(home, json.load(sys.stdin))
-    except (ValueError, OSError, subprocess.SubprocessError, TypeError, KeyError):
-        out = None  # no decision: the session's rules and mode decide; anything else exits 1, the same
+        call = json.load(sys.stdin)
+        out = answer(home, call)
+    except FAILURES as exc:
+        out = unsure(home, call, exc)
     if out is not None:
         print(json.dumps(out))
     return 0

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -56,10 +57,11 @@ def ever_approved(home: Path) -> bool:
 
 
 def mark(home: Path) -> None:
-    """Note that there is an approval to look for."""
+    """Copy the record beside the hub's state, unless there is a copy: the last one the owner approved."""
     path = home / MARK
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.touch()
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text((home / FILE).read_text(encoding="utf-8"), encoding="utf-8")
 
 
 def approved(home: Path) -> dict[str, Any] | None:
@@ -73,28 +75,34 @@ def approved(home: Path) -> dict[str, Any] | None:
     return kept
 
 
-def _kept(home: Path) -> dict[str, dict[str, Any]]:
-    """What the record holds for each initiative; nothing when there is none, or it can't be read."""
+def _rows(path: Path) -> dict[str, dict[str, Any]] | None:
     try:
-        return {name: row for name, row in (approved(home) or {}).items() if isinstance(row, dict)}
+        kept = json.loads(path.read_text(encoding="utf-8"))
+        return {name: row for name, row in kept.items() if isinstance(row, dict)}
     except UNREADABLE:
-        return {}
+        return None
+
+
+def _kept(home: Path) -> dict[str, dict[str, Any]]:
+    """What the owner approved for each initiative: from the record, or its copy when that is gone or can't be read."""
+    kept = _rows(home / FILE)
+    return (kept if kept is not None else _rows(home / MARK)) or {}
 
 
 def unapproved(home: Path, name: str, found: board.Board | None) -> str:
     """Why this board (None: its file has none) isn't the approved one; empty when it is, or when none was approved."""
+    if found is None and name in _kept(home):
+        return f"{name}'s approved [board] is gone from {initiative.FILE}, or can't be read there"
     try:
         kept = approved(home)
     except FileNotFoundError:
         return f"{FILE}, with the approved boards, is gone"
     except UNREADABLE:
         return f"{FILE} can't be read"
-    if kept is None or (found is None and name not in kept):
+    if kept is None or found is None:
         return ""
     if name not in kept:
         return f"{name}'s [board] was never approved"
-    if found is None:
-        return f"{name}'s approved [board] is gone from {initiative.FILE}, or can't be read there"
     was, now = kept[name], terms(found)
     changed = [f"{key} {now[key]!r}" for key in now if not isinstance(was, dict) or was.get(key) != now[key]]
     return f"{name}'s [board] changed since it was approved: now {', '.join(changed)}" if changed else ""
@@ -108,25 +116,48 @@ def standing(home: Path, name: str) -> tuple[board.Board | None, str]:
     ini, _ = _load(home, name)
     now = ini.board if ini is not None else None
     why = unapproved(home, name, now)
-    kept = _kept(home).get(name, {}) if why else {}
-    was, _ = board.parse({key: value for key, value in kept.items() if key in board.Board._fields})
-    return was or now, why
+    return (_board(_kept(home).get(name, {})) if why else None) or now, why
+
+
+def _board(row: dict[str, Any]) -> board.Board | None:
+    return board.parse({key: value for key, value in row.items() if key in board.Board._fields})[0]
+
+
+def last_approved(home: Path) -> list[board.Board]:
+    """Every board the owner approved, whatever the initiatives' files say."""
+    return [found for row in _kept(home).values() if (found := _board(row)) is not None]
 
 
 def _places(ini: initiative.Initiative) -> list[Path]:
     return [ini.folder, *ini.repos]
 
 
-def roots(home: Path) -> list[tuple[bool, str, Path]]:
-    """The folders of each initiative: whether its file names them now, its name, the folder.
+def _real(place: str | Path) -> Path | None:
+    """The folder behind a path; None for one that can't be one, such as a loop of links."""
+    try:
+        return Path(place).resolve()
+    except (OSError, ValueError, RuntimeError):
+        return None
 
-    Those noted at the approval count too, so that a broken file, or another `folder`, doesn't take its agents out.
-    """
-    found = [(False, name, Path(str(place))) for name, row in _kept(home).items() for place in row.get("places", [])]
+
+def roots(home: Path) -> list[tuple[bool, str, Path]]:
+    """The folders of each initiative: whether the owner's approval noted it, the initiative's name, the folder."""
+    found = [(True, name, _real(str(place))) for name, row in _kept(home).items() for place in row.get("places", [])]
     for name in initiative.names(home):
         ini, _ = _load(home, name)
-        found += [(True, name, place) for place in (_places(ini) if ini is not None else [])]
-    return found
+        found += [(False, name, _real(place)) for place in (_places(ini) if ini is not None else [])]
+    return [(noted, name, place) for noted, name, place in found if place is not None]
+
+
+def _overlaps(home: Path) -> Iterator[tuple[str, str]]:
+    """Each initiative whose file names a folder that shares files with one approved for another, and what to say."""
+    every = roots(home)
+    noted = {(name, place) for was, name, place in every if was}
+    for was, name, place in every:
+        for other, its in sorted(noted):
+            shared = place == its or place in its.parents or its in place.parents
+            if not was and shared and other != name and (name, place) not in noted:
+                yield name, f"{place} overlaps {other}'s approved folder {its}, where {other}'s board counts"
 
 
 def twice(found: dict[str, board.Board]) -> dict[str, list[str]]:
@@ -150,6 +181,8 @@ def problems(home: Path) -> dict[str, list[str]]:
     for name in {*found, *_kept(home)} - set(broken):
         if why := unapproved(home, name, found.get(name)):
             wrong[name].append(why)
+    for name, why in _overlaps(home):
+        wrong[name].append(why)
     return dict(wrong)
 
 
@@ -164,4 +197,5 @@ def approve(home: Path) -> None:
     }
     tmp.write_text(json.dumps(kept, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     tmp.replace(path)
+    (home / MARK).unlink(missing_ok=True)
     mark(home)
