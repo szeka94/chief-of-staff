@@ -6,8 +6,8 @@
                         ask, deny or nothing (core/lib/board.py decides). H is an initiative manager's
                         home (that initiative's board), or the manager's home (the initiative whose
                         folder or repos hold the call's cwd, a worktree counting as its checkout).
-                        Never fails a call: on any error it answers nothing, and the session's own
-                        rules and mode decide as before.
+                        Never fails a call: on an error of its own it asks for a write with a tool of
+                        a board the owner approved, and answers nothing for any other call.
     board-gate.py wire [--check] [--home H] [--user]
                         add the hook to every initiative manager's .claude/settings.json (from the
                         manager's home; from an initiative manager's, to its own), a .bak-board copy
@@ -31,13 +31,18 @@ ROOT = Path(__file__).resolve().parents[1].parent
 sys.path.insert(0, str(ROOT / "core" / "lib"))
 
 import board
-import initiative
+import boards
 import instance
 import paths
 
 MARK = "board-gate.py"
 MATCHER = "^mcp__.*"
 TIMEOUT = 10
+# Whatever goes wrong here, a write must not pass for it.
+FAILURES = (
+    *(ArithmeticError, AssertionError, AttributeError, ImportError, LookupError, MemoryError, NameError),
+    *(OSError, RuntimeError, TypeError, ValueError, subprocess.SubprocessError),
+)
 
 
 def command(home: Path) -> str:
@@ -62,29 +67,35 @@ def _checkout(cwd: Path) -> Path | None:
     return common.parent if common is not None and common.name == ".git" else None
 
 
-def owner(manager: Path, cwd: Path) -> initiative.Initiative | None:
-    """The initiative whose folder or repos hold cwd; the deepest one when they nest."""
-    inis = [initiative.load(manager, name) for name in initiative.names(manager)]
-    for place in (cwd, _checkout(cwd)):
-        if place is None:
-            continue
-        found = [
-            (len(root.parts), ini)
-            for ini in inis
-            for root in (ini.folder, *ini.repos)
-            if _inside(place, root.resolve())
-        ]
+def owner(manager: Path, cwd: Path) -> str | None:
+    """The initiative whose folder or repos hold cwd, or its checkout: an approved folder first, then the deepest."""
+    roots = boards.roots(manager)
+    checkout = _checkout(cwd)
+    places = [cwd] if checkout is None else [cwd, checkout]
+    for approved, place in ((yes, place) for yes in (True, False) for place in places):
+        found = [(len(root.parts), name) for noted, name, root in roots if noted == approved and _inside(place, root)]
         if found:
-            return max(found, key=lambda f: f[0])[1]
+            return max(found)[1]
     return None
 
 
-def target(home: Path, cwd: Path) -> initiative.Initiative | None:
-    """An initiative manager's home: its initiative; the manager's: the one cwd belongs to."""
+def target(home: Path, cwd: Path) -> tuple[Path, str] | None:
+    """The manager's home, and an initiative: that of its own home, or in the manager's the one cwd belongs to."""
     inst = instance.load(home)
     if inst.kind == "initiative" and inst.parent is not None:
-        return initiative.load(inst.parent, inst.initiative)
-    return owner(home, cwd)
+        return inst.parent, inst.initiative
+    name = owner(home, cwd)
+    return (home, name) if name else None
+
+
+def judge(manager: Path, name: str, tool: str, args: dict) -> board.Decision | None:
+    """The decision for one call by an initiative's agent; only the approved board allows a write."""
+    own, why = boards.standing(manager, name)
+    decision = board.decide(own, name, tool, args) if own is not None else None
+    if own is None or decision is None or not why or decision.decision != board.ALLOW:
+        return decision
+    # A read is as free as one anywhere else: the session's own rules decide.
+    return None if board.reads(own, tool, args) else board.Decision(board.ASK, why)
 
 
 def answer(home: Path, call: dict) -> dict | None:
@@ -92,12 +103,15 @@ def answer(home: Path, call: dict) -> dict | None:
     tool, args = call.get("tool_name"), call.get("tool_input")
     if not isinstance(tool, str) or not tool.startswith("mcp__") or not isinstance(args, dict):
         return None
-    ini = target(home, Path(call.get("cwd") or ".").resolve())
-    if ini is None or ini.board is None:
-        return None
-    decision = board.decide(ini.board, ini.name, tool, args)
+    found = target(home, Path(call.get("cwd") or ".").resolve())
+    decision = judge(*found, tool, args) if found else None
     if decision is None:
         return None
+    return said(decision)
+
+
+def said(decision: board.Decision) -> dict:
+    """The decision in Claude Code's form."""
     return {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
@@ -107,12 +121,23 @@ def answer(home: Path, call: dict) -> dict | None:
     }
 
 
+def unsure(home: Path, call: object, exc: Exception) -> dict | None:
+    """The answer when the gate itself fails: an approved board's tool asks, unless the call only reads."""
+    tool, args = (call.get("tool_name"), call.get("tool_input")) if isinstance(call, dict) else (None, None)
+    known = [own for place in (home, home.parent.parent) for own in boards.last_approved(place)]
+    if not isinstance(tool, str) or all(board.reads(own, tool, args) for own in known if board.covers(own, tool)):
+        return None
+    return said(board.Decision(board.ASK, f"it couldn't check this call ({type(exc).__name__}: {exc})"))
+
+
 def hook(home: Path) -> int:
     """Read the call on stdin, print the decision; always exit 0."""
+    call = None
     try:
-        out = answer(home, json.load(sys.stdin))
-    except (ValueError, OSError, subprocess.SubprocessError, TypeError, KeyError):
-        out = None  # no decision: the session's rules and mode decide; anything else exits 1, the same
+        call = json.load(sys.stdin)
+        out = answer(home, call)
+    except FAILURES as exc:
+        out = unsure(home, call, exc)
     if out is not None:
         print(json.dumps(out))
     return 0

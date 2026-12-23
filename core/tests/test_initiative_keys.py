@@ -72,7 +72,14 @@ class SkippedTests(TestCase):
 
     def test_code_on_disk_that_cannot_be_read_skips_nothing(self) -> None:
         odd = self.home / "keys.py"
-        for text in (None, "KEYS = {", "KEYS = {}", 'KEYS = {"board": ("team",)}'):
+        for text in (
+            None,
+            "KEYS = {",
+            "KEYS = {}",
+            "KEYS = None\nPROTECTS = ()",
+            'KEYS = {"board": ("team",)}\nPROTECTS = None',
+            'KEYS = {"board": ("team",)}',
+        ):
             with self.subTest(text):
                 if text is not None:
                     odd.write_text(text)

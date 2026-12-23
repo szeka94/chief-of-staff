@@ -60,7 +60,7 @@ from watch import IMPORTANT, INFO, Signal, Source
 HC_TIMEOUT = 10
 BLOCKED_AFTER = 900.0  # seconds at a prompt
 DEAD, UNKNOWN, WAITING = "dead", "unknown", "waiting"  # with BLOCKED, what `told` says was reported
-UNREADABLE = (OSError, ValueError, TypeError, LookupError, AttributeError)
+UNREADABLE = (OSError, ValueError, TypeError, LookupError, AttributeError, RecursionError)
 RESTING = ("idle", "done")  # a session that finished its turn
 _STANDING = "specialist.parts"
 ENTRY = re.compile(r"(?m)^\s*(?:[-*]\s*)?\d{1,2}:\d{2}\s")   # a journal line: `HH:MM [tag] …`

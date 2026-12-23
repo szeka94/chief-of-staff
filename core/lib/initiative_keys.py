@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 LOOPS = "loops"
-# Both lists are read as data by an older process: plain values only.
+# An older process reads both lists as data: one plain value each. It doesn't see what is added in a later line (`+=`).
 KEYS = {
     "top": (
         "folder", "repos", "space", "space_by", "launcher", "env", "parts", "profiles", "mcp", "harness", "model",
@@ -46,5 +46,5 @@ def skipped(table: str, keys: Iterable[str], source: Path = Path(__file__)) -> l
     try:
         now = _lists(source)
         return [key for key in unknown if key in now["KEYS"][table] and key not in now["PROTECTS"]]
-    except (OSError, SyntaxError, ValueError, LookupError):  # an update under way, or keys kept elsewhere
+    except (OSError, SyntaxError, ValueError, LookupError, TypeError):  # an update under way, or keys kept elsewhere
         return []

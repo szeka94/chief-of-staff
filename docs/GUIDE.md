@@ -594,9 +594,24 @@ the same hook in `~/.claude/settings.json`: it finds the initiative from the fol
 template (`cos migrate` runs it). `--check` only lists the files that still need it.
 
 What the hook can't catch: what a call does inside this project's board. A bulk update that
-cancels every item, an archive, or a relation to another project's item is allowed, and so is
-any comment text. A call made some other way, such as the board's API through `curl`, never reaches
-it. Whoever can edit `initiative.toml` can change which project counts as the board.
+cancels every item or an archive is allowed, and so is any comment text. A call made some other way, such as the board's API through `curl`, never reaches
+it.
+
+**The approved boards.** An agent can edit its `initiative.toml`, so a changed `[board]` gives it nothing by itself.
+`cos board approve`, in a terminal, lists every board and keeps them in `boards.json` in the manager's home when the
+owner presses Enter. From then on a write is allowed only while the table is the approved one, and asks otherwise. That
+includes a table that was removed or can't be read, and a gate that fails: the approved one says which calls to look at.
+Reads stay free. A folder noted at the approval stays that initiative's, whatever another file says about it.
+`cos check` and a `board_claims` line (within minutes, then daily) name a changed board, an id or name that two
+initiatives claim, an approved board that is gone, a folder that overlaps another's approved one, and a change of `boards.json` itself, whoever made it. Until the
+first approval nothing is compared; after it, a missing `boards.json` asks too. `cos board` shows where things stand.
+This stops a slip, not a determined program: one that fakes a terminal can approve, deleting `boards.json` together with
+its copy, `.signals/boards-approved`, takes the approval away (the line says so), and a `boards.json` that is changed
+and put back between two looks goes unseen. Its history in the manager's repository shows what was committed.
+
+On its own project a write still asks when it names another project's work item (`BLOG-12`) or project, and creating a
+project always asks. Its own numbers can only be told from others when `names` has the short name. An item or page
+given by its id says nothing about its project; Plane itself refuses one that isn't in the project of the call.
 
 **The scope.** `manager.toml [instance]` says what a home runs: `kind` (manager | initiative), and
 for an initiative manager its `initiative`, the manager's home (`parent`) and the initiative's

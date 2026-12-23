@@ -69,7 +69,7 @@ def _pending(path: Path) -> list[float]:
         return []
     try:
         return [float(row["due"]) for row in json.loads(path.read_text(encoding="utf-8"))["pending"]]
-    except (ValueError, TypeError, LookupError, AttributeError) as exc:
+    except (ValueError, TypeError, LookupError, AttributeError, RecursionError) as exc:
         raise ValueError(f"{path}: {exc!r}") from None
 
 
@@ -86,7 +86,7 @@ def _bus(home: Path, name: str, before: float) -> bool:
         return False
     try:
         view = waiting.waiting(Log(folder / "log", lambda: before), folder / "bookmarks", im(name), now=before)
-    except (ValueError, TypeError, LookupError, AttributeError) as exc:
+    except (ValueError, TypeError, LookupError, AttributeError, RecursionError) as exc:
         raise ValueError(f"{folder}, for {im(name)}: {exc!r}") from None
     return view.due or any(float(str(row["ts"])) < before for row in view.pushable_messages)
 
