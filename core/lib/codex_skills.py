@@ -24,12 +24,17 @@ TIMEOUT = 60.0
 FOLDERS_MAX = 2000
 TOP = re.compile(r"\ufeff?---[ \t]*\n(.*?)^(?:---|\.\.\.)[ \t]*$", re.DOTALL | re.MULTILINE)
 KEY = re.compile(r"""^[ \t]*["']?name["']?[ \t]*:(.*)$""", re.MULTILINE | re.IGNORECASE)
+OWNERS = re.compile(
+    r"""^["']?disable-model-invocation["']?[ \t]*:[ \t]*["']?(?:true|yes|on)\b""", re.MULTILINE | re.IGNORECASE
+)
+ABOUT = re.compile(r"^description:[ \t]*(\S.*)$", re.MULTILINE)
+COMMANDS = ".claude/commands"
 PLAIN = re.compile(r"""[ \t]+(["']?)([\w][\w .:-]*?)\1[ \t]*(?:[ \t]#.*)?""")
 SYSTEM = ("/usr", "/bin", "/lib", "/lib64")
 
 
-def _packed(folder: Path) -> bytes:
-    """The project's skills as a tar, links followed.
+def _packed(folder: Path, what: str) -> bytes:
+    """A folder of the project's as a tar, links followed.
 
     Read where only the folder exists: a worker that had it before may have left a link to a file it
     can't read itself. A link out of the folder leads nowhere there, and is skipped.
@@ -46,7 +51,7 @@ def _packed(folder: Path) -> bytes:
         str(folder),
         str(folder),
     ]
-    pack = ["tar", "-C", str(folder / CLAUDE), "--dereference", "--ignore-failed-read", "-cf", "-", "."]
+    pack = ["tar", "-C", str(folder / what), "--dereference", "--ignore-failed-read", "-cf", "-", "."]
     limit = ["head", "-c", str(SIZE_MAX + 1)]
     shell = f"{shlex.join(pack)} 2>/dev/null | {shlex.join(limit)}"
     try:
@@ -81,16 +86,46 @@ def called(skill: Path) -> str:
     return plain.group(2) if plain else ""
 
 
-def unpack(folder: Path, to: Path) -> None:
+def unpack(folder: Path, to: Path, what: str = CLAUDE) -> None:
     """Copy a project's skills into the new folder `to`: plain files only, whatever the project's are."""
     to.mkdir(parents=True)
-    if not (folder / CLAUDE).is_dir():
+    if not (folder / what).is_dir():
         return
     try:
-        with tarfile.open(fileobj=io.BytesIO(_packed(folder))) as packed:
+        with tarfile.open(fileobj=io.BytesIO(_packed(folder, what))) as packed:
             packed.extractall(to, filter="data")
     except tarfile.TarError as exc:
         raise ValueError(f"the project's skills could not be read: {exc}") from None
+
+
+def _top(text: str) -> str:
+    """The settings at the top of a skill or a command."""
+    found = TOP.match(text.replace("\r", "\n"))
+    return found.group(1) if found else ""
+
+
+def for_owner(path: Path) -> bool:
+    """Whether only the owner starts this skill or command: Claude never sees it by itself."""
+    return OWNERS.search(_top(path.read_text(encoding="utf-8", errors="replace"))) is not None
+
+
+def commands(folder: Path, to: Path) -> None:
+    """Write the project's commands, which only Claude Code knows, as skills into the new folder `to`."""
+    raw = to.with_name(f"{to.name}.raw")
+    unpack(folder, raw, COMMANDS)
+    to.mkdir()
+    for path in sorted(raw.rglob("*.md")):
+        if for_owner(path):
+            continue
+        name = ":".join(path.relative_to(raw).with_suffix("").parts)
+        text = path.read_text(encoding="utf-8", errors="replace")
+        said = ABOUT.search(_top(text))
+        about = said.group(1).strip().strip("\"'") if said else f"The project's command /{name}"
+        top = f"---\nname: {json.dumps(name)}\ndescription: {json.dumps(about, ensure_ascii=False)}\n---\n"
+        note = "\nWhere this says $ARGUMENTS, $1 and so on, it means what you were asked to use it with.\n\n"
+        (to / name).mkdir()
+        (to / name / "SKILL.md").write_text(top + note + TOP.sub("", text, count=1), encoding="utf-8")
+    shutil.rmtree(raw)
 
 
 def skills_in(root: Path) -> list[Path]:
@@ -105,16 +140,23 @@ def fill(home: Path, folder: Path, user_home: Path) -> None:
         skills.unlink()
     shutil.rmtree(skills, ignore_errors=True)
     unpack(folder, skills / "project")
-    own = personal(user_home)
-    if own is None:
-        return
-    (skills / "personal").symlink_to(own)
-    # Claude Code takes the user's own skill over a project's of the same name.
-    taken = {name for skill in skills_in(own) for name in (skill.name, called(skill))}
-    for skill in skills_in(skills / "project"):
-        # One whose name can't be read could be posing as one of the user's.
-        if not called(skill) or taken.intersection((skill.name, called(skill))):
-            shutil.rmtree(skill)
+    commands(folder, skills / "commands")
+    taken: set[str] = set()
+    if own := personal(user_home):
+        (skills / "personal").symlink_to(own)
+        taken = _names(own)
+    # Claude Code takes the user's own skill over a project's of the same name, and that over a command.
+    for root in (skills / "project", skills / "commands"):
+        here = _names(root)
+        for skill in skills_in(root):
+            # One whose name can't be read could be posing as one of the user's.
+            if not called(skill) or taken.intersection((skill.name, called(skill))) or for_owner(skill / "SKILL.md"):
+                shutil.rmtree(skill)
+        taken |= here
+
+
+def _names(root: Path) -> set[str]:
+    return {name for skill in skills_in(root) for name in (skill.name, called(skill))}
 
 
 def _own_skills(root: Path) -> list[str]:
@@ -132,6 +174,9 @@ def _own_skills(root: Path) -> list[str]:
 def settings(folder: Path, user_home: Path) -> list[str]:
     """The Codex arguments that leave only the skills of `fill`, each with its description."""
     found = _own_skills(folder / AGENTS) + _own_skills((user_home / AGENTS).resolve())
+    if own := personal(user_home):
+        mine = [skill / "SKILL.md" for root in (own, *own.glob("synced/*")) for skill in skills_in(root)]
+        found += [str(path.resolve()) for path in mine if for_owner(path)]
     off = ",".join(f"{{path={json.dumps(path, ensure_ascii=False)},enabled=false}}" for path in sorted(found))
     lines = ("skills.bundled.enabled=false", f"skills.config=[{off}]")
     return ["--disable", "omit_skill_descriptions", *(arg for line in lines for arg in ("-c", line))]

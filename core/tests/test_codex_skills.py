@@ -65,6 +65,39 @@ class Skills(unittest.TestCase):
         path.write_text('---\ndescription: "a name: b"\nname: "ship"  # ours\n---\nx')
         self.assertIn("project/ship/SKILL.md", self.fill())
 
+    def test_the_projects_commands_come_as_skills(self):
+        folder = self.folder / ".claude/commands"
+        folder.mkdir(parents=True)
+        (folder / "demo.md").write_text("---\ndescription: Make a demo: fast\n---\nOpen $ARGUMENTS\n")
+        (folder / "web").mkdir()
+        (folder / "web/seo.md").write_text("Check it\n")
+        (folder / "ship.md").write_text("the command\n")
+        (folder / "cut.md").write_text("---\ndisable-model-invocation: true\n---\nx")
+        (self.user / "secret").write_text("KEY")
+        (folder / "bad.md").symlink_to(self.user / "secret")
+        self.skill(self.folder / ".claude/skills", "ship", "the skill")
+        found = self.fill()
+        self.assertEqual(
+            sorted(found), ["commands/demo/SKILL.md", "commands/web:seo/SKILL.md", "project/ship/SKILL.md"]
+        )
+        self.assertTrue(
+            found["commands/demo/SKILL.md"].startswith('---\nname: "demo"\ndescription: "Make a demo: fast"\n---\n')
+        )
+        self.assertTrue(found["commands/demo/SKILL.md"].endswith("\nOpen $ARGUMENTS\n"))
+
+    def test_what_only_the_owner_starts_is_left_out(self):
+        top = "---\nname: cut\ndisable-model-invocation: true\n---\nx"
+        self.skill(self.folder / ".claude/skills", "cut", top)
+        self.skill(self.folder / ".claude/skills", "talk", "x\ndisable-model-invocation: true\n")
+        mine = self.skill(self.user / ".claude/skills", "commit", top.replace("cut", "commit"))
+        self.skill(self.user / ".claude/skills", "pm")
+        found = self.fill()
+        self.assertIn("project/talk/SKILL.md", found)
+        self.assertNotIn("project/cut/SKILL.md", found)
+        said = " ".join(codex_skills.settings(self.folder, self.user))
+        self.assertIn(f'{{path="{mine}",enabled=false}}', said)
+        self.assertNotIn("/pm/", said)
+
     def test_a_link_gives_away_nothing_outside_the_folder(self):
         secret = self.user / "secret"
         secret.write_text("key")

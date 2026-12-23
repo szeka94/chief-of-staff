@@ -36,7 +36,10 @@ import mcp_ask
 import paths
 
 RESULTS = ".local/state/cos/codex-check"  # one file per initiative, below the user's home
-ONLY_CLAUDE = "Only Claude has, on purpose: claude.ai connectors, Claude in Chrome, Claude Code plugins."
+ONLY_CLAUDE = (
+    "Only Claude has, on purpose: Claude Code's own skills (like code-review) and plugins, the project's workflows, "
+    "claude.ai connectors, Claude in Chrome."
+)
 SHOWN = 12  # names in one line
 PLAIN = re.compile(r"[\w .:()-]+")
 
@@ -75,17 +78,27 @@ def claude_skills(folder: Path, user_home: Path, scratch: Path) -> dict[str, Pat
 
     The project's are copied to `scratch` first: a worker can leave a link there, and none is followed.
     """
-    codex_skills.unpack(folder, scratch)
+    codex_skills.unpack(folder, scratch / "skills")
+    codex_skills.commands(folder, scratch / "commands")
     own = user_home / codex_skills.CLAUDE
     # `synced` holds the claude.ai account's skills, a folder per account (Claude shows them as anthropic-skills:…).
-    roots = (*sorted(own.glob("synced/*")), scratch, own)
-    return {skill.name: skill for root in roots for skill in codex_skills.skills_in(root)}
+    roots = (*sorted(own.glob("synced/*")), scratch / "commands", scratch / "skills", own)
+    found = {skill.name: skill for root in roots for skill in codex_skills.skills_in(root)}
+    return {name: skill for name, skill in found.items() if not codex_skills.for_owner(skill / "SKILL.md")}
+
+
+def _offers(path: Path) -> bool:
+    """Whether Codex shows this skill to the model: its own setting can keep it for the user."""
+    setting = path.parent / "agents/openai.yaml"
+    text = setting.read_text(encoding="utf-8", errors="replace") if setting.is_file() else ""
+    return re.search(r"allow_implicit_invocation[\"']?\s*:\s*false", text, re.IGNORECASE) is None
 
 
 def skills(claude: dict[str, Path], codex: codex_ask.Loaded) -> tuple[list[str], list[str]]:
     """What is fine and what is wrong about the skills."""
-    count = Counter(path.parent.name for path in codex.skills)
-    folders = {path.parent.name: path.parent for path in codex.skills}
+    offered = [path for path in codex.skills if _offers(path)]
+    count = Counter(path.parent.name for path in offered)
+    folders = {path.parent.name: path.parent for path in offered}
     errors = {Path(path).parent.name: why for path, why in codex.errors.items()}
     missing = [name + (f" ({errors[name]})" if name in errors else "") for name in claude if name not in folders]
     both = sorted(claude.keys() & folders.keys())
