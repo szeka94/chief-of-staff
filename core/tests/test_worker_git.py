@@ -13,6 +13,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 import own_repos
+import worker_git
 from worker_git import NotAllowedError, Tree
 
 SHOP = [own_repos.Repo("acme/shop", "dev")]
@@ -79,12 +80,54 @@ class WorkerGit(unittest.TestCase):
         self.worker().push()
         self.assertFalse(ran.exists())
 
-    def test_filters_never_run(self):
-        (self.tree / ".gitattributes").write_text("* filter=evil\n")
+    def attributes(self, text: str, *names: str) -> None:
+        """Commit a .gitattributes and some files on the base, as the owner did before the worker came."""
+        (self.clone / ".gitattributes").write_text(text)
+        for name in names:
+            (self.clone / name).write_text(f"{name}\n")
+        self.git(self.clone, "add", ".")
+        self.git(self.clone, "commit", "-q", "-m", "attributes")
+        self.git(self.clone, "push", "-q", "origin", "dev")
+        self.git(self.tree, "merge", "-q", "dev")
+        (self.root / "RAN").unlink(missing_ok=True)
+
+    def test_a_changed_file_with_a_filter_is_refused_and_the_filter_never_runs(self):
+        self.attributes("*.sql filter=evil\n", "seed.sql")
+        (self.tree / "seed.sql").write_text("new")
+        (self.tree / "a").write_text("a")
+        self.refused(
+            "go through a git filter (like LFS), which a Codex worker can't push: seed.sql", self.worker().commit, "a"
+        )
+        self.assertEqual(self.git(self.tree, "diff", "--cached", "--name-only"), "")
+        self.git(self.tree, "-c", "filter.evil.clean=cat", "checkout", "--", "seed.sql")
+        (self.root / "RAN").unlink(missing_ok=True)
+        self.worker().commit("a")
+        self.assertEqual(self.git(self.tree, "show", "--name-only", "--format="), "a\n")
+        self.assertFalse((self.root / "RAN").exists())
+
+    def test_what_has_a_filter_is_not_the_workers_to_change(self):
+        for name in (".gitattributes", "sub/.gitattributes", "sub/.GitAttributes"):
+            (self.tree / name).parent.mkdir(exist_ok=True)
+            (self.tree / name).write_text("* filter=evil\n")
+            with self.subTest(name):
+                self.refused(f"{name} decides which programs", self.worker().commit, "a")
+            (self.tree / name).unlink()
+        self.assertFalse((self.root / "RAN").exists())
+
+    @unittest.skipUnless(worker_git.LFS.is_file(), "needs git-lfs")
+    def test_an_unchanged_large_file_stays_as_it_is(self):
+        lfs = "git-lfs clean -- %f"
+        with (self.root / ".gitconfig").open("a") as config:
+            config.write(f'[filter "lfs"]\nclean = {lfs}\nsmudge = git-lfs smudge -- %f\nrequired = true\n')
+        self.attributes("*.bin filter=lfs -text\n", "big.bin")
+        self.assertIn("git-lfs", self.git(self.tree, "show", "HEAD:big.bin"))
+        self.assertEqual((self.tree / "big.bin").read_text(), "big.bin\n")
+        os.utime(self.tree / "big.bin", (1, 1))
         (self.tree / "a").write_text("a")
         self.worker().commit("a")
-        self.assertFalse((self.root / "RAN").exists())
-        self.refused("git filters", self.worker().commit, "again")
+        self.assertEqual(self.git(self.tree, "show", "--name-only", "--format="), "a\n")
+        (self.tree / "big.bin").write_text("new\n")
+        self.refused("can't push: big.bin", self.worker().commit, "b")
 
     def test_a_nested_repository_is_refused_and_its_settings_never_run(self):
         inner = self.tree / "inner"
