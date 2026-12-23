@@ -71,7 +71,7 @@ class CodexWorker(test_cos_mcp.Base):
         (self.home / ".codex/auth.json").write_text("{}")
         self.sid = "01912345-1234-7123-8123-123456789abc"
         day = datetime.fromtimestamp((UUID(self.sid).int >> 80) / 1000, timezone.utc)
-        path = codex_home.stores(self.home)[0] / day.strftime("%Y/%m/%d")
+        path = codex_home.store(self.home, "shop") / day.strftime("%Y/%m/%d")
         path.mkdir(parents=True)
         self.path = path / f"rollout-test-{self.sid}.jsonl"
 
@@ -79,7 +79,7 @@ class CodexWorker(test_cos_mcp.Base):
         self.assertIn('"send"={approval_mode="approve"}', config)
         self.assertNotIn('"answer"', config)
         self.assertIn('approval_policy="never"', argv)
-        self.assertIn("CODEX_HOME=" + str(self.home / ".local/state/cos/codex-worker"), argv)
+        self.assertIn("CODEX_HOME=" + str(self.home / ".local/state/cos/codex-worker/shop"), argv)
         self.assertIn("env={}", config)  # not a checkout: no repo tools
         self.assertNotIn("--add-dir", argv)
 
@@ -162,16 +162,19 @@ class CodexWorker(test_cos_mcp.Base):
         self.assertIn(self.sid, manager.close_agent(tid))
         self.assertIn("Resumed session", manager.open_agent("shop", "docs", resume=self.sid, harness="codex"))
 
-    def test_a_worker_from_the_owners_home_is_read_but_not_resumed(self):
-        old = codex_home.stores(self.home)[1] / self.path.relative_to(codex_home.stores(self.home)[0])
-        old.parent.mkdir(parents=True)
-        head = {"type": "session_meta", "payload": {"id": self.sid, "cwd": str(self.folder)}}
-        old.write_text(json.dumps(head) + "\n")
-        self.assertEqual(agent_read.record_path(self.home, "codex", str(self.folder), self.sid), old)
+    def test_a_worker_from_an_older_folder_is_read_but_not_resumed(self):
         ini, part = initiative.load(self.home, "shop"), initiative.Part("docs")
         part.folder = self.folder
-        with self.assertRaisesRegex(ValueError, "can't be resumed"):
-            codex_worker.worker_command(self.home, ini, part, "", resume=self.sid)
+        head = {"type": "session_meta", "payload": {"id": self.sid, "cwd": str(self.folder)}}
+        for store in (self.home / ".codex/sessions", self.home / codex_home.HOME / "sessions"):
+            old = store / self.path.relative_to(codex_home.store(self.home, "shop"))
+            old.parent.mkdir(parents=True)
+            old.write_text(json.dumps(head) + "\n")
+            with self.subTest(store):
+                self.assertEqual(agent_read.record_path(self.home, "codex", str(self.folder), self.sid), old)
+                with self.assertRaisesRegex(ValueError, "can't be resumed"):
+                    codex_worker.worker_command(self.home, ini, part, "", resume=self.sid)
+            old.unlink()
 
     def test_model_reaches_native_cli_without_changing_approvals(self):
         self.opener = "t2"
@@ -268,11 +271,11 @@ class CodexWorker(test_cos_mcp.Base):
             self.path.write_text(json.dumps(head) + "\n" + json.dumps(message) + "\n")
 
         write()
-        self.assertEqual(codex_worker.find_session(self.home, self.folder, task + "c"), "")
-        self.assertEqual(codex_worker.find_session(self.home, self.folder, task), self.sid)
+        self.assertEqual(codex_worker.find_session(self.home, "shop", self.folder, task + "c"), "")
+        self.assertEqual(codex_worker.find_session(self.home, "shop", self.folder, task), self.sid)
         head["payload"]["parent_thread_id"] = self.sid
         write()
-        self.assertEqual(codex_worker.find_session(self.home, self.folder, task), "")
+        self.assertEqual(codex_worker.find_session(self.home, "shop", self.folder, task), "")
         self.assertIsNone(agent_read.record_path(self.home, "codex", str(self.folder), self.sid))
 
     def test_manager_home_cannot_be_a_worker_folder(self):

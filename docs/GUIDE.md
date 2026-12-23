@@ -812,7 +812,7 @@ error it reads. What it can reach decides, not a reviewer (`core/lib/codex_acces
 - It downloads from package sites (PyPI, npm), sends nothing there, and reaches nothing else, not even
   servers on this machine. That needs Codex's `network_proxy` feature; a CLI without it gives the
   worker no network at all. For tests that need Postgres it can run a throwaway one from npm.
-- It has a Codex home of its own (`~/.local/state/cos/codex-worker`) that shares only your sign-in and
+- It has a Codex home of its own, one per initiative (in `~/.local/state/cos/codex-worker`) that shares only your sign-in and
   your default model. Workers' conversations are kept there, apart from yours, and one from before
   this can be read but not resumed. Your "always allow" commands, plugins, account apps and MCP
   servers don't reach it, and neither do the project's own `.codex` settings.
@@ -843,6 +843,10 @@ the secrets and runners its workflows give a pull request.
 
 What any worker sends arrives with every line quoted (`> `), and it can't use the hub's own message
 kinds, like `answer`: a worker's text never reads as yours.
+
+In Attention a worker updates only an item it raised itself (its initiative manager may update any of
+the initiative's). A file an unattended worker raises is copied when it raises it: you see what it
+raised then, and a new version needs a new `raise`.
 
 Every refusal by these tools is kept in the initiative's `.signals/worker-refused.jsonl` and sent to
 its initiative manager, and whoever opened the worker gets a message when it stops working. The

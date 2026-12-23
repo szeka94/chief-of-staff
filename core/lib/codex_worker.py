@@ -57,7 +57,7 @@ def _command(home: Path, part: Part, initiative: str, opener: str, binary: str) 
         "env",
         *(f"{key}={value}" for key, value in part.env.items()),
         f"MANAGER_HOME={home}",
-        f"CODEX_HOME={codex_home.prepare(paths.machine()[1])}",
+        f"CODEX_HOME={codex_home.prepare(paths.machine()[1], initiative)}",
         binary,
         "--no-daemon",
         "-c",
@@ -89,8 +89,8 @@ def worker_command(
     )
     if resume:
         kept = codex_record.locate(paths.machine()[1], str(part.folder), resume)
-        if kept and not kept.is_relative_to(codex_home.stores(paths.machine()[1])[0]):
-            raise ValueError("this worker is from before workers ran unattended and can't be resumed: open a new one")
+        if kept and not kept.is_relative_to(codex_home.store(paths.machine()[1], ini.name)):
+            raise ValueError("this worker is from an older Codex folder and can't be resumed: open a new one")
         return [*argv, "resume", resume], ""
     if wanted.model:
         argv.extend(["--model", wanted.model])
@@ -122,9 +122,9 @@ def _match(path: Path, folder: Path, marker: str) -> str:
     return ""
 
 
-def find_session(home: Path, folder: Path, task: str) -> str:
+def find_session(home: Path, initiative: str, folder: Path, task: str) -> str:
     """Search recent rollouts by launch marker, never by folder alone."""
-    store = codex_home.stores(home)[0]
+    store = codex_home.store(home, initiative)
     marker = task.splitlines()[-1]
     for path in sorted(store.glob("*/*/*/rollout-*.jsonl"), reverse=True)[:50]:
         with contextlib.suppress(OSError, ValueError, TypeError, KeyError, AttributeError):
@@ -175,7 +175,7 @@ def registered_worker(
     while True:
         opened = opened or _open_restricted(session.herdr, ini, part)
         tid = _worker(session.herdr, ini, part, opener)
-        if tid and (sid := resume or find_session(home, part.folder, task)):
+        if tid and (sid := resume or find_session(home, ini.name, part.folder, task)):
             session.herdr.label(tid, {"cos.session": sid})
             return tid
         if session.clock() >= deadline:
