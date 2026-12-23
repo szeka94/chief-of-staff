@@ -6493,6 +6493,10 @@
    "every": 120
   },
   {
+   "name": "board_claims",
+   "every": 300
+  },
+  {
    "name": "codex_parity",
    "every": 600
   },
