@@ -26,6 +26,7 @@ import datetime
 import fcntl
 import os
 import pty
+import re
 import select
 import signal
 import sys
@@ -54,12 +55,22 @@ if __name__ == "__main__" and split_home(sys.argv)[1][1:] in (["--help"], ["-h"]
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 import paths
-from shown_text import last_lines, redact
 from watch import IMPORTANT, Signal, drop  # noqa: E402
 
 TAIL_LINES = 20
 KEEP_BYTES = 64 * 1024   # output kept in memory for the tail
 SHOW_COMMAND = 80        # characters of the command quoted in the signal line
+
+ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
+SECRETS = [
+    (re.compile(r"(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]+"), r"\1 <redacted>"),
+    # key=value or key: value, for the usual secret-bearing names: keep the key, drop the value
+    (re.compile(r"(?i)\b([\w.-]*(?:passw(?:or)?d|passphrase|secret|token|api[_-]?key|credential"
+                r"|authorization)[\w.-]*\s*[:=]\s*)(\S+)"), r"\1<redacted>"),
+    (re.compile(r"(://)[^/\s:@]+:[^/\s@]+@"), r"\1<redacted>@"),                    # user:pass@host
+    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*", re.S), "<redacted private key>"),
+    (re.compile(r"\b(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[\w-]{32,}"), "<redacted>"),       # long opaque strings
+]
 
 
 class Closed(Exception):
@@ -70,9 +81,18 @@ def _closed(signum, _frame):
     raise Closed(signal.Signals(signum).name)
 
 
+def redact(text: str) -> str:
+    for pattern, replacement in SECRETS:
+        text = pattern.sub(replacement, text)
+    return text
+
+
 def tail(raw: bytes, lines: int = TAIL_LINES) -> List[str]:
-    """The last lines as the owner saw them, redacted."""
-    return last_lines(raw.decode("utf-8", "replace"), lines)
+    """The last lines as the owner saw them: escapes stripped, progress (\\r) overwritten, redacted."""
+    text = ANSI.sub("", raw.decode("utf-8", "replace"))
+    shown = [line.rsplit("\r", 1)[-1].rstrip() for line in text.replace("\r\n", "\n").split("\n")]
+    shown = [line for line in shown if line.strip()]
+    return redact("\n".join(shown[-lines:])).split("\n") if shown else []
 
 
 def ask(tty_fd: int) -> Optional[str]:

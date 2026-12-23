@@ -51,7 +51,6 @@ HUB_TOOLS = (
     "feedback_guide",
     "feedback",
     "ticket",
-    "app_logs",
     "review_guide",
     "changes",
     "commit",
@@ -84,7 +83,7 @@ BRIEF = (
     "You run unattended: nothing you do can ask for approval, and what you may not do fails. Git writes and "
     "GitHub are closed in your shell: use the cos tools changes (what a commit "
     "would take), commit, push, open_pr and github. Before open_pr, load review_guide and do what it says. "
-    "app_logs reads the local app's logs. Only package sites "
+    "Only package sites "
     "are reachable, for downloads. Of the home folder you see your own folder, your initiative's briefs and "
     "reports, and the language tools; /tmp and /dev/shm are closed, so use $TMPDIR. For tests that need Postgres, "
     "install the npm package @embedded-postgres/linux-x64 and run it on 127.0.0.1 in the same command as the tests, "

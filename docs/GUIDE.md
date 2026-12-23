@@ -868,7 +868,7 @@ address and keys stay in a file the worker can't read. Comments appear under the
 with, for everyone on the board, and start with a line of the hub's that names the worker. What the board holds
 reaches the worker quoted. A closed ticket stays closed. The ticket is looked up before a tab opens.
 
-Seven hub tools do the rest, on the initiative's own repos only:
+Six hub tools do the rest, on the initiative's own repos only:
 
 - `changes`: what a commit would take. `git status` in its shell can stop at a large file.
 - `commit`: everything changed in its folder, on a `feat/…` or `fix/…` branch. Git hooks and filters
@@ -884,9 +884,6 @@ Seven hub tools do the rest, on the initiative's own repos only:
   message failed. A new dependency on a path, an address or a git repository counts too.
 - `review_guide`: how to review its own change before the pull request (`.claude/skills/review-change`). Every
   worker has it, Claude's too.
-- `app_logs`: the last lines of the local app's logs, by the `logs` command a part has in `initiative.toml`.
-  What looks like a secret is taken out. The worker can't change the command, and it is the main checkout's
-  app, not one with the worker's change.
 - `open_pr`: into the base branch. An `@name` in the text notifies nobody.
 - `github`: read pull requests, checks, issues and CI runs. A search can't leave the repo.
 
