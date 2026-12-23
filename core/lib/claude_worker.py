@@ -23,7 +23,18 @@ SPLIT = re.compile(r"[\s=:,;\"'()|&<>]+")
 MODULE = re.compile(r"(?<!\S)[\"']?-[bBdEiIOPqsSuvx]{0,5}m\s*[\"']?(\w+)")
 ENDINGS = (".py", ".js", ".mjs", ".cjs", ".ts", ".sh")  # what `node ./server` finds without it
 STARTS = ("__main__.py", "package.json", "index.js", "index.mjs", "index.cjs", "index.ts")
-SEARCHED = ("PATH", "PYTHONPATH", "PYTHONHOME", "NODE_PATH", "LD_LIBRARY_PATH", "LD_PRELOAD")
+FOLDER = re.compile(r"\$PWD\b|\$\{PWD\b[^}]{0,100}\}|\$\(pwd\)|`pwd`")
+SEARCHED = (
+    "RUBYLIB",
+    "PERL5LIB",
+    "CLASSPATH",
+    "PATH",
+    "PYTHONPATH",
+    "PYTHONHOME",
+    "NODE_PATH",
+    "LD_LIBRARY_PATH",
+    "LD_PRELOAD",
+)
 
 
 def _at(path: Path) -> Path:
@@ -72,9 +83,7 @@ def _runs_here(server: launcher_servers.Server, here: Path, root: Path) -> bool:
     It starts in the worker's folder, so a file or a module named without its whole path is one there. What a
     program looks up in that folder by itself, as `npx` does, can't be seen from here.
     """
-    texts = [
-        text.replace("${PWD}", "$PWD").replace("$PWD", str(here)) for _, text in _leaves(server) if text[:1] != "\0"
-    ]
+    texts = [FOLDER.sub(lambda _: str(here), text) for _, text in _leaves(server) if text[:1] != "\0"]
     if any(_supplies(word, here, root) for text in texts for word in filter(None, (text, *SPLIT.split(text)))):
         return True
     line = " ".join(str(text) for text in (server.get("command", ""), *server.get("args", ())))
@@ -119,6 +128,31 @@ def _differ(ini: Initiative, said: Leaves, env: Mapping[str, str]) -> bool:
     return again.keys() != first.keys() or not all(_fits(said[at], first[at], again[at]) for at in left)
 
 
+def _refused(ini: Initiative, here: Path, env: Mapping[str, str]) -> str:
+    """Why a branch may decide what the launcher starts in `here`; empty when it can't."""
+    home = ini.folder.resolve()
+    named, servers = launcher_servers.loaded(ini.launcher, here, env)
+    root = _top(here) if _top(here) != _top(home) else here
+    # A link in the worktree can be replaced, and one elsewhere can lead there.
+    inside = [path for path in named if any(p.is_relative_to(root) for p in (_at(path), path.resolve()))]
+    if inside:
+        return (
+            f"takes its tool servers from the worker's own checkout ({inside[0]}), where a branch can change them: "
+            "let it name a file outside, or take the line out"
+        )
+    if runs := [name for name, server in servers.items() if _runs_here(server, here, root)]:
+        return (
+            f"starts {runs[0]} from the worker's own checkout, where a branch can change what it runs: let it name "
+            "the main checkout's file, or take the line out"
+        )
+    if _differ(ini, dict(_leaves(servers)), env):
+        return (
+            f"loads other tool servers in {here} than in {home}, so a branch may decide which: let it take them "
+            "from one place, or take the line out"
+        )
+    return ""
+
+
 def args(ini: Initiative, folder: Path, machine: Mapping[str, str]) -> list[str]:
     """The arguments that keep it to its own tool servers; none unless `worker_servers` is set.
 
@@ -126,30 +160,13 @@ def args(ini: Initiative, folder: Path, machine: Mapping[str, str]) -> list[str]
     what that file says, so then the worker doesn't start. The launcher is asked, since most are scripts: once
     there, and once in the initiative's own folder, since it may pass on what the file says without its name.
     """
-    own, here, home = ini.worker_args(), folder.resolve(), ini.folder.resolve()
-    if not own or here == home:
+    own, here = ini.worker_args(), folder.resolve()
+    if not own or here == ini.folder.resolve():
         return own
     env = {**machine, **ini.env}
-    named, servers = launcher_servers.loaded(ini.launcher, here, env)
-    root = _top(here) if _top(here) != _top(home) else here
-    # A link in the worktree can be replaced, and one elsewhere can lead there.
-    inside = [path for path in named if any(p.is_relative_to(root) for p in (_at(path), path.resolve()))]
-    if inside:
-        raise ValueError(
-            f"worker_servers is set, but {ini.launcher} takes its tool servers from the worker's own checkout "
-            f"({inside[0]}), where a branch can change them: let it name a file outside, or take the line out"
-        )
-    said = dict(_leaves(servers))
-    if runs := [name for name, server in servers.items() if _runs_here(server, here, root)]:
-        raise ValueError(
-            f"worker_servers is set, but {ini.launcher} starts {runs[0]} from the worker's own checkout, where a "
-            "branch can change what it runs: let it name the main checkout's file, or take the line out"
-        )
-    if _differ(ini, said, env):
-        raise ValueError(
-            f"worker_servers is set, but {ini.launcher} loads other tool servers in {here} than in {home}, so a "
-            "branch may decide which: let it take them from one place, or take the line out"
-        )
+    # Asked again before it is refused: a token new at each start can happen to look like an option.
+    if _refused(ini, here, env) and (why := _refused(ini, here, env)):
+        raise ValueError(f"worker_servers is set, but {ini.launcher} {why}")
     return own
 
 

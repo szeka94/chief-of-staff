@@ -20,8 +20,9 @@ KEY = r"[A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----"
 WHOLE_KEY = re.compile(rf"-----BEGIN {KEY}[\s\S]*?(?:-----END {KEY}|\Z)")
 KEY_END = re.compile(rf"-----END {KEY}")
 KEY_GONE = "<redacted private key>"
-KEY_LINE = re.compile(r"(?:.*[\s|\"'])?[A-Za-z0-9+/=]{16,}\s*")  # also behind a name or a time, as compose prints
+KEY_RUN = re.compile(r"[A-Za-z0-9+/]{40}")
 IN_KEY = string.ascii_letters + string.digits + "+/=\\"
+KEY_SHORT = 16  # letters of a key that end a line and make it look like one of a key's
 SECRETS = [
     # A header with a sign-in: all of it, whatever the scheme and however many cookies.
     (re.compile(r"(?i)((?:authorization|cookie)[\"'\\]{0,8}\s{0,20}[:=]\s{0,20})[^\n]+"), r"\1<redacted>"),
@@ -64,12 +65,18 @@ def _opaque(found: re.Match[str]) -> str:
     return "<redacted>" if re.search(r"\d", word) and re.search(r"[A-Za-z]", word) else word
 
 
+def _like_a_key(line: str) -> bool:
+    """Whether a line could be one of a key's, whatever stands before it, and behind it as in JSON."""
+    text = line.replace("\\n", " ").replace("\\r", " ").rstrip(" \t\"',;)}]")
+    return len(text) - len(text.rstrip(IN_KEY)) >= KEY_SHORT or KEY_RUN.search(line) is not None
+
+
 def _above(lines: list[str], end: int) -> range:
     """The lines before a key's last one that look like the key's own."""
     first = end - 1
-    if first > 0 and KEY_LINE.fullmatch(lines[first - 1]):  # the one right before it may be short
+    if first > 0 and _like_a_key(lines[first - 1]):  # the one right before it may be short
         first -= 1
-    while first >= 0 and KEY_LINE.fullmatch(lines[first]):
+    while first >= 0 and _like_a_key(lines[first]):
         first -= 1
     return range(first + 1, end)
 

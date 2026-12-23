@@ -149,6 +149,12 @@ class WorkerServers(test_cos_mcp.Base):
             with self.subTest(command + more):
                 self.assertEqual(self.started(self.server(command, more)), ["--strict"])
 
+    def test_a_token_that_looks_like_an_option_once_is_asked_for_again(self) -> None:
+        count = self.home / "count"
+        before = f"echo >> {count}; test $(wc -l < {count}) = 1 && TOKEN=-abc || TOKEN=$RANDOM$RANDOM"
+        servers = self.server("s", ', "env": {"TOKEN": "$TOKEN"}')
+        self.assertEqual(self.started(servers, before), ["--strict"])
+
     def test_what_the_worktree_decides_is_not(self) -> None:
         there = "$(test $PWD = <tree> && echo"
         for command, more in (
@@ -188,6 +194,9 @@ class WorkerServers(test_cos_mcp.Base):
             ("sh", ', "args": ["-c", "python -m src.server"]'),
             ("sh", ', "args": ["-c", "exec \\$PWD/s.sh"]'),
             ("sh", ', "args": ["\\${PWD}/s.sh"]'),
+            ("sh", ', "args": ["\\$(pwd)/s.sh"]'),
+            ("sh", ', "args": ["\\${PWD:-.}/s.sh"]'),
+            ("ruby", ', "env": {"RUBYLIB": "lib"}'),
             ("node", ', "args": ["./server"]'),
             ("node", ', "args": ["web"]'),
             ("s", ', "env": {"PYTHONPATH": "src"}'),
