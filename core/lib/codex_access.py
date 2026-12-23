@@ -137,7 +137,7 @@ def _files(at: Place, folder: Path, cache: Path, env: Mapping[str, str]) -> dict
     """All a worker can reach. Its folder's git data is read-only, wherever it is."""
     read = {Path(name) for name in SYSTEM} | {at.user_home / name for name in TOOLS}
     read |= _programs(at.user_home, env.get("PATH")) | {at.notes.resolve() / "briefs", at.home / "skills"}
-    read |= {own} if (own := codex_skills.personal(at.user_home)) else set()
+    read |= codex_skills.readable(at.user_home)
     read |= {folder / ".git", *(worker_git.git_dirs(folder, env) or ())}
     read |= {own_reports(at).parent}
     write = (folder, own_reports(at), cache)
