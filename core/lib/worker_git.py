@@ -45,13 +45,16 @@ SAFE = {
     "gc.auto": "0",
     "maintenance.auto": "false",
     "submodule.recurse": "false",
+    "diff.ignoreSubmodules": "all",  # else git runs in a submodule, by the settings the submodule has
     "push.followTags": "false",
     "protocol.ext.allow": "never",
 }
 TIMEOUT = 120.0
 SYSTEM = ("/usr", "/bin", "/lib", "/lib64")
+WRITES = ("add", "reset", "commit")  # the only commands on the worker's folder that may write git data
 LFS = Path("/usr/bin/git-lfs")
 RULES = (".gitattributes", ".lfsconfig")  # what git runs on files, and where large files are uploaded
+SCRATCH = "/scratch"  # a folder in memory, inside
 IGNORES = "/ignores"  # where the owner's global ignore file is, inside
 BY_HAND = "Don't run git by hand in the folder: files there could run as you"
 
@@ -106,6 +109,7 @@ class Outgoing(NamedTuple):
     sha: str
     held: list[str]
     shown: list[str]
+    named: list[str]  # those of `shown` a message always names
 
 
 class Tree:
@@ -156,7 +160,8 @@ class Tree:
         jail = [bwrap, "--unshare-all", "--die-with-parent", "--new-session", "--clearenv"]
         jail += [arg for path in SYSTEM for arg in ("--ro-bind-try", path, path)]
         jail += ["--dev", "/dev", "--ro-bind", str(self.folder), str(self.folder)]
-        jail += ["--bind", str(self.common), str(self.common)]
+        # git-lfs keeps a copy of what it reads: where nothing may be written, in memory.
+        jail += [*(["--bind"] if args[0] in WRITES else ["--tmpfs", SCRATCH, "--ro-bind"]), *[str(self.common)] * 2]
         said = self._run("config", "--type=path", "--get", "core.excludesFile", ok=(0, 1)).strip()
         ignores = Path(said or Path(self.env.get("HOME", "/")) / ".config/git/ignore")
         if ignores.is_file():
@@ -167,7 +172,7 @@ class Tree:
                 "filter.lfs.clean": "git-lfs clean -- %f",
                 "filter.lfs.process": "git-lfs filter-process",
                 "filter.lfs.required": "true",
-            }
+            } | ({} if args[0] in WRITES else {"lfs.storage": SCRATCH})
         shown = {"PATH": "/usr/bin:/bin", "HOME": "/", "GIT_DIR": str(self.own), "GIT_WORK_TREE": str(self.folder)}
         shown["GIT_ATTR_SOURCE"] = "HEAD"  # not a .gitattributes in the folder: an ignored one is never staged
         jail += [arg for key, value in shown.items() for arg in ("--setenv", key, value)]
@@ -236,7 +241,9 @@ class Tree:
 
     def changes(self) -> str:
         """Every changed and new file, one a line, with a name that could be read as two quoted."""
-        return self._inside("status", "--short", "--untracked-files=all", "--no-renames") or "nothing changed"
+        self._no_nested()
+        only = ("--untracked-files=all", "--no-renames", "--ignore-submodules=all")
+        return self._inside("status", "--short", *only) or "nothing changed"
 
     def commit(self, message: str) -> str:
         """Commit everything changed in the folder, without hooks."""
@@ -302,14 +309,22 @@ class Tree:
         fetch = ("fetch", "-q", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", url)
         return self.outgoing(self._online(known, *fetch, f"+refs/heads/{self.branch()}:refs/got"))
 
+    def _texts(self, base: str, sha: str, name: str) -> tuple[str, str]:
+        """A changed file before and after; empty where it isn't there or isn't text."""
+
+        def text(at: str) -> str:
+            try:
+                return self._run("show", f"{at}:{name}", ok=(0, 128))
+            except UnicodeDecodeError:
+                return ""
+
+        return text(base), text(sha)
+
+    def _is_infra(self, base: str, sha: str, name: str) -> bool:
+        return watched_files.may_be_infra(name) and any(map(watched_files.INFRA.search, self._texts(base, sha, name)))
+
     def _is_shown(self, base: str, sha: str, name: str) -> bool:
-        if not watched_files.is_shown(name):
-            return False
-        try:
-            texts = [self._run("show", f"{at}:{name}", ok=(0, 128)) for at in (base, sha)]
-        except UnicodeDecodeError:
-            return True
-        return not watched_files.only_dependencies(name, *texts)
+        return watched_files.is_shown(name) and not watched_files.only_dependencies(name, *self._texts(base, sha, name))
 
     def outgoing(self, sha: str = "") -> Outgoing:
         """Read what a push of `sha`, or of what is committed, sends, against the base on GitHub now."""
@@ -335,19 +350,20 @@ class Tree:
                 f"{watched_files.listed(shut)}"
             )
         started, named = self._ci_files(base)
-        held = {f for f in changed if f in started or watched_files.is_held(f)}
         fork = self._run("merge-base", base, sha).strip()
+        held = {f for f in changed if f in started or watched_files.is_held(f) or self._is_infra(fork, sha, f)}
         shown = sorted(f for f in changed - held if f in named or self._is_shown(fork, sha, f))
-        if watched_files.too_many(shown):
-            held, shown = held.union(shown), []
-        return Outgoing(branch, repo, base, sha, sorted(held), shown)
+        always = [f for f in shown if f in named or watched_files.steers(f)]
+        if watched_files.too_many(shown, always):
+            held, shown, always = held.union(shown), [], []
+        return Outgoing(branch, repo, base, sha, sorted(held), shown, always)
 
     def push(self, approved: str = "") -> tuple[str, own_repos.Repo, str]:
         """Push the branch as it is committed: never forced, no tags.
 
         A change to CI or deploy files goes only as the commit its initiative manager `approved`.
         """
-        branch, repo, _, sha, held, _ = self.outgoing()
+        branch, repo, _, sha, held, *_ = self.outgoing()
         if held and approved != sha:
             raise NotAllowedError(
                 "these files run in CI or deploy, so your initiative manager pushes them (push_worker): "
@@ -359,7 +375,7 @@ class Tree:
 
     def held(self) -> tuple[str, str]:
         """The commit a push would send, and its changes to CI and deploy files."""
-        _, _, base, sha, held, _ = self.outgoing()
+        _, _, base, sha, held, *_ = self.outgoing()
         diff = (
             "diff",
             "--text",
