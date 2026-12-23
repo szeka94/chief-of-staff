@@ -126,7 +126,7 @@ def _blocked(name: str, mem: dict, terminal: dict | None, last: float) -> list[S
 
     It then counts as silent, so it is not told again as that, and is back when it writes.
     """
-    if terminal is None:                                 # gone, or Herdr doesn't answer
+    if terminal is None:                                 # Herdr doesn't answer
         return []
     if terminal.get("status") != BLOCKED:
         mem.pop("blocked", None)
@@ -178,7 +178,8 @@ class InitiativeWatchdog(Source):
                 if not (terminal or wrote(folder, log_times=log_times)):
                     continue                             # made, never started: not a silent agent
                 mem["started"] = True
-            signals += _blocked(name, mem, terminal, last)
+            ended = {} if sessions is not None else None   # no session, which ends a wait; or not known
+            signals += _blocked(name, mem, terminal or ended, last)
             if mem.get("silent"):
                 if last > mem.get("last", 0):
                     mem["silent"] = False
