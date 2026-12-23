@@ -70,7 +70,8 @@ class Access(Base):
             mine,
             {
                 "tree": "write",
-                "notes/shop/reports": "write",
+                "notes/shop/reports": "read",
+                "notes/shop/reports/tree": "write",
                 cache: "write",
                 "notes/shop/briefs": "read",
                 "codex/skills": "read",
@@ -84,7 +85,14 @@ class Access(Base):
         said = " ".join(self.settings())
         self.assertIn(f'"UV_CACHE_DIR"="{self.home}/{cache}/uv"', said)
         self.assertIn(f'"TMPDIR"="{self.home}/{cache}/tmp"', said)
+        self.assertIn(f'"TMPPREFIX"="{self.home}/{cache}/tmp/zsh"', said)
         self.assertTrue((self.home / cache / "tmp").is_dir())
+
+    def test_a_link_in_reports_opens_nothing(self):
+        (self.notes / "reports").mkdir()
+        (self.notes / "reports/tree").symlink_to(self.home / ".ssh")
+        with self.assertRaisesRegex(ValueError, "is a link"):
+            self.settings()
 
     def test_a_program_directly_in_the_home_folder_opens_nothing(self):
         for place in ("uv", "bin/uv"):
