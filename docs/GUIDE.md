@@ -794,7 +794,7 @@ Closing the tab ends them.
 own Herdr tab. For example, to ask for a Codex review, call `open_agent` with
 
 ```json
-{"initiative":"shop","tab":"review","harness":"codex","task":"Read .manager/briefs/review.md and follow it."}
+{"initiative":"shop","tab":"review","harness":"codex","folder":"~/code/shop-review","task":"Read .manager/briefs/review.md and follow it."}
 ```
 
 Omit `harness` for the initiative default. The other choices are `claude` and `pi`.
@@ -802,7 +802,9 @@ For Codex, sign in to a CLI that supports `--no-daemon` and make `codex` availab
 name another one in `manager.toml` with `[codex] command = "/full/path/to/codex"`. An older CLI, a
 model it doesn't offer or an effort that model doesn't have is refused before a tab opens, and in
 `preview`.
-The tab runs in the project folder with the initiative's environment and a worker connection
+A Codex worker needs a git worktree of its own as `folder` (`git worktree add <folder> -b feat/<name> <base>`).
+The initiative's own folder is refused: it holds what runs outside the sandbox, like the Claude launcher.
+The tab runs with the initiative's environment and a worker connection
 to the hub. A Codex worker runs unattended: nothing asks you, and what it may not do fails with an
 error it reads. What it can reach decides, not a reviewer (`core/lib/codex_access.py`):
 

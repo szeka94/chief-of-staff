@@ -12,6 +12,7 @@ from typing import Protocol
 import codex_access
 import codex_cli
 import codex_home
+import codex_place
 import codex_record
 import own_repos
 import paths
@@ -85,10 +86,7 @@ def worker_command(
     wanted: codex_cli.Wanted = codex_cli.DEFAULTS,
 ) -> tuple[list[str], str]:
     """Give each new tab an independent marker, even for simultaneous starts in one folder."""
-    if part.folder.resolve() == root.resolve() or (
-        part.folder.resolve() == ini.notes.resolve() and (ini.notes / "manager.toml").is_file()
-    ):
-        raise ValueError("choose a project folder outside the manager home")
+    codex_place.check(root, ini, part.folder, paths.machine()[0])
     repo = worker_git.repo_name(part.folder.resolve(), paths.machine()[0], own_repos.load(root, ini.name))
     closed = own_repos.closed_to_codex(root, ini.name, repo)
     binary = codex_cli.check(root, wanted).binary

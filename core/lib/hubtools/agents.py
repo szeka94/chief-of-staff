@@ -12,6 +12,7 @@ import agent_record
 import attention
 import callbacks
 import codex_cli
+import codex_place
 import codex_worker
 import harness as harness_lib
 import hub
@@ -88,7 +89,7 @@ class Agents(HubBase):
         task = _first_message(task)
         plan = self._plan(ini, harness, model, effort)
         if preview:
-            return self._preview(ini, plan)
+            return self._preview(ini, plan, folder)
         return self._open(ini, tab, task, folder=folder, plan=plan)
 
     def _specialist(self, initiative: str, tab: str | None, task: str | None, resume: str | None,
@@ -110,11 +111,13 @@ class Agents(HubBase):
         except (OSError, ValueError) as exc:
             raise Refused(str(exc)) from None
 
-    def _preview(self, ini: ini_lib.Initiative, plan: harness_lib.WorkerPlan) -> str:
+    def _preview(self, ini: ini_lib.Initiative, plan: harness_lib.WorkerPlan, folder: str) -> str:
         if plan.choice.name != "codex":
             return plan.describe()
         try:
             own_repos.closed_to_codex(self._record_home(), ini.name)
+            at = Path(folder).expanduser() if folder else ini.folder
+            codex_place.check(self._record_home(), ini, at, paths.machine()[0])
             cli = codex_cli.check(self._record_home(), codex_cli.Wanted(plan.choice.model, plan.effort))
         except (OSError, ValueError) as exc:
             raise Refused(str(exc)) from None
