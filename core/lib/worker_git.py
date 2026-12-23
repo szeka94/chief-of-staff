@@ -49,6 +49,7 @@ SAFE = {
 TIMEOUT = 120.0
 SYSTEM = ("/usr", "/bin", "/lib", "/lib64")
 LFS = Path("/usr/bin/git-lfs")
+RULES = (".gitattributes", ".lfsconfig")  # what git runs on files, and where large files are uploaded
 IGNORES = "/ignores"  # where the owner's global ignore file is, inside
 BY_HAND = "Don't run git by hand in the folder: files there could run as you"
 
@@ -146,6 +147,7 @@ class Tree:
                 "filter.lfs.required": "true",
             }
         shown = {"PATH": "/usr/bin:/bin", "HOME": "/", "GIT_DIR": str(self.own), "GIT_WORK_TREE": str(self.folder)}
+        shown["GIT_ATTR_SOURCE"] = "HEAD"  # not a .gitattributes in the folder: an ignored one is never staged
         jail += [arg for key, value in shown.items() for arg in ("--setenv", key, value)]
         return self._git([*jail, "--chdir", str(self.folder), "--"], config, args, text, (0,), self.env)
 
@@ -195,8 +197,10 @@ class Tree:
     def _no_filtered(self) -> None:
         """Refuse what is staged when it needs a filter's program, or changes which files have one."""
         names = [n for n in self._inside("diff", "--cached", "--name-only", "--no-renames", "-z").split("\0") if n]
-        if rules := [n for n in names if n.rsplit("/", 1)[-1].casefold() == ".gitattributes"]:
-            raise NotAllowedError(f"{rules[0]} decides which programs git runs on files: undo your change to it")
+        if rules := [n for n in names if n.rsplit("/", 1)[-1].casefold() in RULES]:
+            raise NotAllowedError(
+                f"{rules[0]} decides what git runs on files or where it sends them: undo your change to it"
+            )
         kept = self._inside("diff", "--cached", "--name-only", "--no-renames", "--diff-filter=d", "-z")
         if not kept:
             return
@@ -214,11 +218,14 @@ class Tree:
         if not message.strip():
             raise NotAllowedError("give a commit message")
         self._no_nested()
-        self._inside("add", "-A", "--", ".")
         try:
+            self._inside("add", "-A", "--", ".")
             self._no_nested()
             self._no_filtered()
-        except NotAllowedError:
+        except UnicodeDecodeError:
+            self._inside("reset", "-q")
+            raise NotAllowedError("a file name is not UTF-8: rename the file") from None
+        except BaseException:
             self._inside("reset", "-q")
             raise
         if not self._inside("diff", "--cached", "--name-only", "--no-ext-diff"):

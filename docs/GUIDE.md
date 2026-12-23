@@ -821,7 +821,7 @@ Four hub tools do what a ticket needs beyond that, on the initiative's own repos
 
 - `commit`: everything changed in its folder, on a `feat/…` or `fix/…` branch. Git hooks and filters
   don't run. Refused: a repository with submodules, a changed file that goes through a filter (a large
-  file in LFS), and a change to `.gitattributes`. It needs `bwrap` (bubblewrap): git
+  file in LFS), and a change to `.gitattributes` or `.lfsconfig`. It needs `bwrap` (bubblewrap): git
   runs where only the worker's folder and its git data exist, so a file can't become a link to a secret.
 - `push`: that branch, never forced, no tags. A change to CI files, to scripts CI runs or to anything
   named "deploy" is refused.

@@ -29,11 +29,23 @@ def _defaults(config: Path) -> str:
 
 
 def _link(link: Path, target: Path) -> None:
+    """Point the worker's file at the owner's, also when Codex left a file in the link's place.
+
+    A newer sign-in in its place may have used up the owner's: only the owner can sign in again, and
+    that makes his the newer one, so the next start puts the link back.
+    """
     if link.is_symlink() and link.readlink() == target:
         return
-    if link.is_symlink() or link.exists():
-        raise ValueError(f"{link} should be a link to {target}: move it away")
-    link.symlink_to(target)
+    if (
+        link.is_file()
+        and not link.is_symlink()
+        and link.stat().st_mtime > target.stat().st_mtime
+        and link.stat().st_size
+    ):
+        raise ValueError(f"Codex kept a newer sign-in in {link}, apart from the owner's: he runs `codex login` once")
+    fresh = link.with_name(f"{link.name}.{os.getpid()}")
+    fresh.symlink_to(target)
+    fresh.replace(link)
 
 
 def store(user_home: Path, initiative: str) -> Path:

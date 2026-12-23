@@ -106,13 +106,29 @@ class WorkerGit(unittest.TestCase):
         self.assertFalse((self.root / "RAN").exists())
 
     def test_what_has_a_filter_is_not_the_workers_to_change(self):
-        for name in (".gitattributes", "sub/.gitattributes", "sub/.GitAttributes"):
+        for name in (".gitattributes", "sub/.gitattributes", "sub/.GitAttributes", ".lfsconfig"):
             (self.tree / name).parent.mkdir(exist_ok=True)
             (self.tree / name).write_text("* filter=evil\n")
             with self.subTest(name):
-                self.refused(f"{name} decides which programs", self.worker().commit, "a")
+                self.refused(f"{name} decides what git runs", self.worker().commit, "a")
             (self.tree / name).unlink()
         self.assertFalse((self.root / "RAN").exists())
+
+    def test_an_ignored_attributes_file_changes_nothing(self):
+        (self.tree / ".gitignore").write_text(".gitattributes\n")
+        (self.tree / ".gitattributes").write_text("* filter=lfs -text\n")
+        (self.tree / "a").write_text("a\n")
+        self.worker().commit("a")
+        self.assertEqual(self.git(self.tree, "show", "HEAD:a"), "a\n")
+
+    def test_a_name_that_is_not_text_leaves_nothing_staged(self):
+        bad = os.fsencode(self.tree) + b"/\xff.txt"
+        Path(os.fsdecode(bad)).write_text("a")
+        (self.tree / "a").write_text("a")
+        self.refused("not UTF-8: rename the file", self.worker().commit, "a")
+        self.assertEqual(self.git(self.tree, "diff", "--cached", "--name-only"), "")
+        Path(os.fsdecode(bad)).unlink()
+        self.worker().commit("a")
 
     @unittest.skipUnless(worker_git.LFS.is_file(), "needs git-lfs")
     def test_an_unchanged_large_file_stays_as_it_is(self):

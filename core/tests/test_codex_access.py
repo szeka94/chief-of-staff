@@ -151,12 +151,22 @@ class WorkersHome(Base):
             [blog / "sessions", shop / "sessions", shop.parent / "sessions", self.home / ".codex/sessions"],
         )
 
-    def test_a_copied_sign_in_or_none_stops_the_start(self):
-        home = codex_home.prepare(self.home, "shop")
-        (home / "auth.json").unlink()
-        (home / "auth.json").write_text("{}")
-        with self.assertRaisesRegex(ValueError, "should be a link"):
+    def test_a_file_in_the_links_place_is_repaired_unless_it_is_newer(self):
+        own = self.home / ".codex/auth.json"
+        kept = codex_home.prepare(self.home, "shop") / "auth.json"
+        kept.unlink()
+        kept.write_text("newer")
+        os.utime(own, (1, 1))
+        with self.assertRaisesRegex(ValueError, "newer sign-in .* he runs `codex login` once"):
             codex_home.prepare(self.home, "shop")
+        self.assertEqual((kept.read_text(), own.read_text()), ("newer", "{}"))
+        os.utime(kept, (2, 2))
+        os.utime(own, (3, 3))
+        codex_home.prepare(self.home, "shop")
+        self.assertEqual((kept.readlink(), own.read_text()), (own, "{}"))
+        self.assertEqual(len(list(kept.parent.iterdir())), 3)
+
+    def test_no_sign_in_stops_the_start(self):
         os.unlink(self.home / ".codex/auth.json")
         with self.assertRaisesRegex(ValueError, "codex login"):
             codex_home.prepare(self.home, "shop")
