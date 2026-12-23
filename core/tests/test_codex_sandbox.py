@@ -5,7 +5,9 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 
 from test_codex_access import Base, codex_access
 
@@ -47,6 +49,24 @@ class Sandbox(Base):
         self.assertIn(".git", mine.split())
         self.assertEqual([p.name for p in reports.iterdir()], ["tree"])
         self.assertEqual([p.name for p in own.iterdir()], ["a.md"])
+
+    def test_the_hubs_message_folders_are_closed(self):
+        runtime = Path(f"/run/user/{os.getuid()}")
+        if not os.access(runtime, os.W_OK):
+            self.skipTest("this machine has no runtime folder for the user")
+        inside = Path(tempfile.mkdtemp(dir=runtime, prefix="cos-test-"))
+        self.addCleanup(shutil.rmtree, inside)
+        manager = self.notes.parents[1]
+        for place in (inside / "cos-hub", self.home / ".local/state/cos-hub", manager / ".signals/undelivered"):
+            box = place / "mail/t1"
+            box.mkdir(parents=True)
+            (box / "1.json").write_text("private")
+            with self.subTest(place):
+                self.run_in(
+                    "sh", f"cat {box}/1.json > seen; ls {place} >> seen; echo forged > {box}/2.json; rm {box}/1.json"
+                )
+                self.assertEqual((self.folder / "seen").read_text(), "")
+                self.assertEqual([(p.name, p.read_text()) for p in box.iterdir()], [("1.json", "private")])
 
 
 if __name__ == "__main__":
