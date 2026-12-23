@@ -194,7 +194,7 @@ def _log(h: HubBase, tool: str, why: str) -> None:
     if h.manager_home is None:
         return
     row = {"at": datetime.fromtimestamp(h.now(), timezone.utc).isoformat(timespec="seconds"), "agent": h.me}
-    row["folder"] = paths.machine()[0][FOLDER]  # what push_worker goes by
+    row["folder"] = paths.machine()[0].get(FOLDER, "")  # what push_worker goes by
     path = ini_lib.load(h.manager_home, _initiative(h)).notes / LOG
     path.parent.mkdir(exist_ok=True)
     with path.open("a", encoding="utf-8") as log:
@@ -206,7 +206,7 @@ def _refused(h: HubBase, tool: str, why: str) -> None:
     if h.manager_home is None:
         return
     _log(h, tool, why)
-    folder = paths.machine()[0][FOLDER]
+    folder = paths.machine()[0].get(FOLDER, "no checkout")
     text = (
         f"The hub refused {h.me}'s `{tool}`: {why}\nIts folder: {folder}\nIt was told why. {worker_git.BY_HAND}. "
         f"To push CI or deploy files for it, use push_worker with worker = {h.me}."
@@ -215,7 +215,8 @@ def _refused(h: HubBase, tool: str, why: str) -> None:
     cast("Messages", h).send(_initiative(h), text, "refused", f"{tool} refused")
 
 
-def _guard(h: HubBase, tool: str, run: Callable[..., str], **args: object) -> str:
+def guard(h: HubBase, tool: str, run: Callable[..., str], **args: object) -> str:
+    """Run a worker's tool; what it refuses is written down and its initiative manager told."""
     try:
         return run(h, **args)
     except (NotAllowedError, OSError, ValueError, KeyError) as exc:
@@ -335,5 +336,5 @@ def specs(session: HubBase) -> dict[str, ToolSpec]:
         ),
     )
     return _specs(
-        (n, says, _schema(dict(p), need), partial(_guard, session, n, run)) for n, run, p, need, says in entries
+        (n, says, _schema(dict(p), need), partial(guard, session, n, run)) for n, run, p, need, says in entries
     )

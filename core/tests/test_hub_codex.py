@@ -178,6 +178,32 @@ class CodexWorker(test_cos_mcp.Base):
                     codex_worker.worker_command(self.home, ini, part, "", resume=self.sid)
             old.unlink()
 
+    def test_a_ticket_goes_with_the_worker_and_comes_back_with_a_resume(self):
+        ini = test_cos_mcp.cos_mcp.ini_lib.load(self.home, "shop")
+        part = test_cos_mcp.cos_mcp.ini_lib.Part("docs")
+        part.folder, part.ticket = self.home / "project", "SHOP-12"
+        part.folder.mkdir()
+        with patch.object(codex_worker.own_ticket, "way", return_value={"server": {}}):
+            argv, task = codex_worker.worker_command(self.home, ini, part, "")
+            self.assertIn("Your ticket is SHOP-12: the cos tool ticket reads it", task)
+            home = next(a.removeprefix("CODEX_HOME=") for a in argv if a.startswith("CODEX_HOME="))
+            self.assertIn(f'env={{COS_WORKER_HOME="{home}"}}', " ".join(argv))
+            part.ticket = ""
+            codex_worker.own_ticket.keep(self.kept, "SHOP-7", {"server": {}})
+            self.path.write_text(json.dumps({"payload": {"id": self.sid, "cwd": str(part.folder)}}) + "\n")
+            with patch.object(codex_worker.codex_record, "locate", return_value=self.path):
+                argv, _ = codex_worker.worker_command(self.home, ini, part, "", resume=self.sid)
+        self.assertIn(f'env={{COS_WORKER_HOME="{self.kept}"}}', " ".join(argv))
+        self.assertEqual(codex_worker.own_ticket.kept(self.kept), "SHOP-7")
+
+    def test_a_ticket_is_checked_before_a_tab_and_is_for_codex_only(self):
+        manager = self.hub(self.home, "t1")
+        for harness, says in (("codex", r"SHOP-12: shop has no \[board\]"), ("claude", "is for a Codex worker")):
+            with self.subTest(harness), self.assertRaisesRegex(test_cos_mcp.cos_mcp.Refused, says):
+                manager.open_agent("shop", "docs", "Do it", harness=harness, ticket="SHOP-12")
+        with self.assertRaisesRegex(test_cos_mcp.cos_mcp.Refused, "only to new ordinary workers"):
+            manager.open_agent("shop", "docs", resume=self.sid, harness="codex", ticket="SHOP-12")
+
     def test_a_resumed_worker_is_in_its_own_home_again(self):
         ini, part = initiative.load(self.home, "shop"), initiative.Part("docs")
         part.folder = self.folder

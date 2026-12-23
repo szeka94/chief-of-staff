@@ -19,6 +19,7 @@ import hub
 import initiative as ini_lib
 import instance
 import own_repos
+import own_ticket
 import paths
 from herdr import AT_REST, HerdrError, Snapshot
 from hub import AGENT, INITIATIVE_MANAGER, MANAGER, Agent
@@ -31,17 +32,20 @@ if TYPE_CHECKING:
     from .initiatives import Initiatives
 
 
-def _options(specialist_fields: dict[str, object], resume: str | None) -> tuple[str, str, bool]:
+def _options(specialist_fields: dict[str, object], resume: str | None) -> tuple[str, str, bool, str]:
     model = specialist_fields.pop("model", "")
     effort = specialist_fields.pop("effort", "")
     preview = specialist_fields.pop("preview", False)
+    ticket = specialist_fields.pop("ticket", "")
     if extra := specialist_fields.keys() - {"specialist", "job", "setup"}:
         raise TypeError(f"unexpected open_agent argument: {min(extra)!r}")
-    if not isinstance(preview, bool) or not isinstance(model, str) or not isinstance(effort, str):
-        raise Refused("preview must be boolean, and model and effort must be text")
-    if (specialist_fields or resume is not None) and (model or effort or preview):
-        raise Refused("model, effort and preview apply only to new ordinary workers")
-    return model, effort, preview
+    if not isinstance(preview, bool):
+        raise Refused("preview must be boolean")
+    if not isinstance(model, str) or not isinstance(effort, str) or not isinstance(ticket, str):
+        raise Refused("model, effort and ticket must be text")
+    if (specialist_fields or resume is not None) and (model or effort or preview or ticket):
+        raise Refused("model, effort, preview and ticket apply only to new ordinary workers")
+    return model, effort, preview, ticket
 
 
 def _first_message(task: str | None) -> str:
@@ -67,7 +71,7 @@ class Agents(HubBase):
                    harness: str | None = None, resume: str | None = None,
                    **specialist_fields: object) -> str:
         """Start an initiative worker with a brief or reopen its saved conversation."""
-        model, effort, preview = _options(specialist_fields, resume)
+        model, effort, preview, ticket = _options(specialist_fields, resume)
         if specialist_fields:
             if folder or harness is not None:
                 raise Refused("a specialist job does not take folder or harness")
@@ -88,9 +92,23 @@ class Agents(HubBase):
             return self._resume(ini, tab, resume, harness=harness, user_home=self.resume_user_home or Path.home())
         task = _first_message(task)
         plan = self._plan(ini, harness, model, effort)
+        self._ticket(ini, plan, ticket)
         if preview:
             return self._preview(ini, plan, folder)
-        return self._open(ini, tab, task, folder=folder, plan=plan)
+        return self._open(ini, tab, task, folder=folder, plan=plan, ticket=ticket)
+
+    def _ticket(self, ini: ini_lib.Initiative, plan: harness_lib.WorkerPlan, name: str) -> None:
+        """Refuse, before a tab opens, a ticket the worker could not read."""
+        if not name:
+            return
+        if plan.choice.name != "codex":
+            raise Refused("ticket is for a Codex worker: the others reach the board themselves")
+        machine = paths.machine()[0]
+        try:
+            with own_ticket.ticket(own_ticket.way(ini, machine), name, machine, self.clock):
+                pass
+        except (OSError, ValueError) as exc:
+            raise Refused(f"{name}: {exc}") from None
 
     def _specialist(self, initiative: str, tab: str | None, task: str | None, resume: str | None,
                     fields: dict[str, object]) -> str:
@@ -124,7 +142,7 @@ class Agents(HubBase):
         return f"{plan.describe()} Runs {cli.binary} ({cli.version}).\nCompared with a Claude worker there:\n{same}"
 
     def _open(self, ini: ini_lib.Initiative, tab: str, task: str, *, folder: str,
-              plan: harness_lib.WorkerPlan) -> str:
+              plan: harness_lib.WorkerPlan, ticket: str = "") -> str:
         try:
             snap = self.herdr.snapshot()
         except HerdrError as exc:
@@ -132,7 +150,7 @@ class Agents(HubBase):
         if snap.is_live(snap.tab(ini.space, tab)):
             raise Refused(f"{ini.name} has a tab {tab!r} running already (list_agents); pick another name")
         part = ini_lib.Part(tab)
-        part.task, part.tab = task, tab
+        part.task, part.tab, part.ticket = task, tab, ticket
         part.folder = Path(os.path.expanduser(folder)).resolve() if folder else ini.folder
         part.env = dict(ini.env)
         if not part.folder.is_dir():
@@ -469,8 +487,8 @@ def specs(session: Agents) -> dict[str, ToolSpec]:
                          "resume": {**S, "description": "session id returned by close_agent (omit task and folder)"},
                          "folder": {**S, "description": "where it starts; default: the initiative's folder"},
                          "model": {**S, "description": "one model identifier for a new worker only"},
-                         "effort": {**S, "description": "reasoning effort of a new Codex worker, e.g. medium; "
-                                                        "default: Codex's own setting"},
+                         "effort": {**S, "description": "of a new Codex worker, e.g. medium; default: Codex's own"},
+                         "ticket": {**S, "description": "a new Codex worker's ticket, e.g. SHOP-12: all it reaches"},
                          "preview": {"type": "boolean", "description": "show the worker plan without starting it"},
                          "harness": {**S, "enum": list(harness_lib.WORKER_NAMES),
                                      "description": "override the initiative's setting for this agent"}},

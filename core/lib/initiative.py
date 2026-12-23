@@ -74,6 +74,7 @@ class Part:
         self.harness = self.model = None
         self.prompt: Optional[Path] = None
         self.task = ""
+        self.ticket = ""                    # a Codex worker's own, e.g. SHOP-12 (own_ticket.py)
         self.mcp: List[str] = []
         self.tab = name
         self.folder: Path = Path()

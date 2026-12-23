@@ -16,6 +16,8 @@ import time
 import uuid
 from pathlib import Path
 
+import own_ticket
+
 SHARED = ("auth.json", "auth.lock")
 HOME = ".local/state/cos/codex-worker"  # in it a folder per initiative, in that one per worker
 UNUSED = 14 * 86400.0  # seconds
@@ -79,6 +81,7 @@ def _tidy(homes: Path) -> None:
     for config in homes.glob("*/config.toml"):
         if time.time() - config.stat().st_mtime > UNUSED:
             shutil.rmtree(config.parent / "skills", ignore_errors=True)
+            (config.parent / own_ticket.WAY).unlink(missing_ok=True)
             config.unlink(missing_ok=True)
 
 
