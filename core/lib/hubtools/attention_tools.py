@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import stat
+import uuid
 from pathlib import Path
 from typing import Optional, cast
 
@@ -19,6 +22,11 @@ from hub import INITIATIVE_MANAGER, MANAGER, Agent, Directory
 from .base import S, HubBase, Refused, _ToolEntry, _schema, _specs
 from .catalog import ToolSpec
 from .relay import verified_raiser
+
+GRANT_FIELDS = ("action", "approves", "grant_minutes")
+FILE_MAX = 20 * 1024 * 1024  # bytes of a file a sandboxed worker may raise
+WORKER_MAX = 60 * 1024 * 1024  # bytes of such files kept for one worker's open items
+FILES_MAX = 200 * 1024 * 1024  # bytes of such files kept for one initiative's open items
 
 
 class AttentionTools(HubBase):
@@ -41,7 +49,7 @@ class AttentionTools(HubBase):
                 and any(rule == "Bash" or rule.startswith("Bash(") for rule in self.relay))
 
     def _exact_action(self, fields: dict, raiser: dict) -> dict:
-        given = {k: fields.pop(k) for k in ("action", "approves", "grant_minutes") if k in fields}
+        given = {k: fields.pop(k) for k in GRANT_FIELDS if k in fields}
         if not given:
             return {}
         if not self.offers_action_grants():
@@ -56,15 +64,40 @@ class AttentionTools(HubBase):
         raiser.update(raised_by=who.terminal, session=who.session, role=who.role, initiative=who.initiative)
         return action
 
-    def _only_its_own_file(self, file: object) -> None:
-        """A sandboxed worker shows its own files, not one it can't read itself (a link to a sign-in)."""
+    def _own_copy(self, file: object, replaces: str = "") -> object:
+        """A copy of a sandboxed worker's file, for its item: the owner sees what was raised.
+
+        Never a file it can't read itself (a link to a sign-in). The path is checked after opening, on
+        the open file: the worker can swap it for a link at any moment before or after. The copy it
+        `replaces` goes afterwards, so it doesn't count against the limits.
+        """
         folder = paths.machine()[0].get("COS_WORKER_FOLDER")
         if not folder or not file or self.manager_home is None:
-            return
+            return file
         reports = ini_lib.load(self.manager_home, self.initiative).notes.resolve() / "reports"
-        real = Path(str(file)).resolve()
-        if not any(real.is_relative_to(own) for own in (Path(folder).resolve(), reports)):
-            raise Refused("file: only one in your folder or your initiative's reports")
+        try:
+            with os.fdopen(os.open(str(file), os.O_RDONLY | os.O_NONBLOCK), "rb") as opened:
+                real = Path(f"/proc/self/fd/{opened.fileno()}").readlink()
+                if not any(real.is_relative_to(own) for own in (Path(folder).resolve(), reports)):
+                    raise Refused("file: only one in your folder or your initiative's reports")
+                if not stat.S_ISREG(os.fstat(opened.fileno()).st_mode):
+                    raise Refused("file: not a regular file")
+                data = opened.read(FILE_MAX + 1)
+        except OSError as exc:
+            raise Refused(f"file: {exc.strerror}") from None
+        if len(data) > FILE_MAX:
+            raise Refused(f"file: larger than {FILE_MAX // 1024 // 1024} MB")
+        kept = attention.queue_dir(self.manager_home) / attention.FILES / self.initiative
+        kept.mkdir(parents=True, exist_ok=True)
+        mine = f"{self.me or 'no-id'}-"
+        sizes = {f.name: f.stat().st_size for f in kept.iterdir() if str(f) != replaces}
+        if sum(size for name, size in sizes.items() if name.startswith(mine)) + len(data) > WORKER_MAX:
+            raise Refused("file: your open items hold too many files: raise it without one")
+        if sum(sizes.values()) + len(data) > FILES_MAX:
+            raise Refused("file: your initiative's open items hold too many files: raise it without one")
+        copy = kept / f"{mine}{uuid.uuid4().hex[:12]}-{re.sub(r'[^A-Za-z0-9._-]', '_', real.name)[-80:]}"
+        copy.write_bytes(data)
+        return str(copy)
 
     def raise_item(self, **fields: object) -> str:
         """Raise a regular item or an opt-in request for one exact Bash command."""
@@ -75,12 +108,19 @@ class AttentionTools(HubBase):
                   "opened_by": me.opened_by}
         home = self.manager_home or self.inst.home
         queue = attention.queue_dir(home)
-        self._only_its_own_file(fields.get("file"))
+        given = fields.get("file")
         try:
+            clean = attention.check({k: v for k, v in fields.items() if k not in GRANT_FIELDS})
+            ident = attention.item_id(attention.scope_of(raiser), clean["key"])
+            attention.may_update(queue, ident, raiser)
+            old = attention.load(queue, ident)[0] if attention.path_of(queue, ident).is_file() else {}
+            fields["file"] = self._own_copy(given, old.get("file") or "")
             grant = self._exact_action(fields, raiser)
             folder = action_grants.folder_for(self.spool.root, home)
             item_id, new = attention.raise_item(queue, fields, raiser, grant_folder=folder, action_fields=grant)
         except ValueError as exc:
+            if fields.get("file") != given:
+                attention.drop_copy(queue, str(fields["file"]))
             raise Refused(str(exc)) from None
         if grant:
             return f"{'raised' if new else 'updated'} {item_id}: only the owner's click can grant the exact action."

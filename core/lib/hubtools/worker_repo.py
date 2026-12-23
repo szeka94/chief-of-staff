@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import unicodedata
 from collections.abc import Callable
 from datetime import datetime, timezone
 from functools import partial
@@ -31,6 +32,7 @@ if TYPE_CHECKING:
 
 FOLDER = "COS_WORKER_FOLDER"  # set by codex_worker.py for the worker's own hub
 LOG = ".signals/worker-refused.jsonl"  # in the initiative's notes
+NAMES = 30  # files named in one message
 LIMIT = 60_000  # characters of GitHub output a worker gets
 # Code is matched first and kept as it is: GitHub notifies nobody named in it.
 MENTION = re.compile(r"(```.*?```|`[^`\n]*`)|(?<![\w/.])@(?=[A-Za-z0-9])", re.DOTALL)
@@ -67,9 +69,12 @@ def _repos(h: HubBase) -> list[own_repos.Repo]:
     return own_repos.load(h.manager_home, h.initiative) if h.manager_home else []
 
 
-def _tree(h: HubBase) -> Tree:
-    env = paths.machine()[0]
-    return Tree(Path(env[FOLDER]), env, _repos(h))
+def _tree(h: HubBase, folder: Path | None = None) -> Tree:
+    env, repos = paths.machine()[0], _repos(h)
+    folder = folder or Path(env[FOLDER])
+    name = worker_git.repo_name(folder, env, repos)
+    closed = own_repos.closed_to_codex(h.manager_home, h.initiative, name) if h.manager_home else []
+    return Tree(folder, env, repos, closed)
 
 
 def commit(h: HubBase, message: str) -> str:
@@ -77,9 +82,46 @@ def commit(h: HubBase, message: str) -> str:
     return "committed " + _tree(h).commit(message)
 
 
+def _open_url(repo: str, branch: str) -> str:
+    """The branch's open pull request, or empty."""
+    rows = json.loads(_gh(["pr", "list", "--repo", repo, "--head", branch, "--state", "open", "--json", "url"]))
+    return str(rows[0]["url"]) if rows else ""
+
+
+def _named(files: list[str]) -> str:
+    more = f" and {len(files) - NAMES} more" if len(files) > NAMES else ""
+    return f"{', '.join(files[:NAMES])}{more}. They were not held, so look there before you merge."
+
+
+def _show_mentioned(h: HubBase, tree: Tree, url: str) -> str:
+    """Tell the initiative manager which files of this pull request CI's scripts name: they are not held.
+
+    What was opened or pushed stays so whatever fails here: the worker is told instead of refused.
+    """
+    try:
+        files = tree.outgoing().mentioned
+        if not files:
+            return ""
+        text = f"{url} changes files that CI scripts mention or that are about deploying: {_named(files)}"
+        cast("Messages", h).send(h.initiative, text, "review", "look at these files before you merge")
+    except (NotAllowedError, OSError, ValueError, Refused, HerdrError) as exc:
+        return (
+            f". Your initiative manager could not be told which of its files CI scripts mention ({exc}): send it "
+            "the pull request and say so"
+        )
+    return ""
+
+
 def push(h: HubBase) -> str:
     """Push the worker's own branch."""
-    branch, repo, sha = _tree(h).push()
+    tree = _tree(h)
+    branch, repo, sha = tree.push()
+    try:
+        url = _open_url(repo.name, branch)
+    except (NotAllowedError, ValueError):
+        url = f"{repo.name}, {branch}"  # not known to be without one: say it once too often
+    if url:
+        return f"pushed {sha[:9]} to {branch} in {repo.name}{_show_mentioned(h, tree, url)}"
     return f"pushed {sha[:9]} to {branch} in {repo.name}. Open its pull request with open_pr"
 
 
@@ -91,9 +133,8 @@ def open_pr(h: HubBase, title: str, body: str) -> str:
     branch, repo = tree.branch(), tree.repo()
     if not repo.base:
         raise NotAllowedError(f"no base branch is set for {repo.name} in bin/projects.toml")
-    rows = _gh(["pr", "list", "--repo", repo.name, "--head", branch, "--state", "open", "--json", "url"])
-    if found := json.loads(rows):
-        return f"already open: {found[0]['url']}"
+    if url := _open_url(repo.name, branch):
+        return f"already open: {url}"
     # Sent as data, so no text in it is a flag; a name after @ would notify that person.
     texts = {"title": title.strip(), "body": body}
     request = {k: MENTION.sub(lambda m: m.group(1) or "@\u200b", v) for k, v in texts.items()} | {
@@ -101,7 +142,8 @@ def open_pr(h: HubBase, title: str, body: str) -> str:
         "base": repo.base,
     }
     made = _gh(["api", f"repos/{repo.name}/pulls", "--method", "POST", "--input", "-"], text=json.dumps(request))
-    return f"opened {json.loads(made)['html_url']} into {repo.base}"
+    url = json.loads(made)["html_url"]
+    return f"opened {url} into {repo.base}{_show_mentioned(h, tree, url)}"
 
 
 def github(h: HubBase, what: str, number: int = 0, search: str = "", repo: str = "") -> str:
@@ -134,14 +176,15 @@ def _refused(h: HubBase, tool: str, why: str) -> None:
     if h.manager_home is None:
         return
     row = {"at": datetime.fromtimestamp(h.now(), timezone.utc).isoformat(timespec="seconds"), "agent": h.me}
+    row["folder"] = paths.machine()[0][FOLDER]  # what push_worker goes by
     path = ini_lib.load(h.manager_home, h.initiative).notes / LOG
     path.parent.mkdir(exist_ok=True)
     with path.open("a", encoding="utf-8") as log:
-        log.write(json.dumps(row | {"tool": tool, "why": why}, ensure_ascii=False) + "\n")
+        log.write(json.dumps(row | {"tool": tool, "why": why}) + "\n")
     folder = paths.machine()[0][FOLDER]
     text = (
         f"The hub refused {h.me}'s `{tool}`: {why}\nIts folder: {folder}\nIt was told why. {worker_git.BY_HAND}. "
-        "To push CI or deploy files for it, use push_worker."
+        f"To push CI or deploy files for it, use push_worker with worker = {h.me}."
     )
     # Not h.call: this runs inside a tool call, which holds the hub's lock.
     cast("Messages", h).send(h.initiative, text, "refused", f"{tool} refused")
@@ -160,36 +203,63 @@ def _guard(h: HubBase, tool: str, run: Callable[..., str], **args: object) -> st
     raise Refused(f"{why}. {told} Go on with what doesn't need it")
 
 
-def push_worker(h: HubBase, folder: str, approve: str = "") -> str:
+def _held_folder(h: HubBase, worker: str) -> Path:
+    """The folder the hub started this worker in, as its own hub wrote it down when it refused the push.
+
+    Never a path from the caller: a worker can plant a repository and name it in a message.
+    """
+    path = ini_lib.load(h.manager_home, h.initiative).notes / LOG if h.manager_home else None
+    lines = path.read_text(encoding="utf-8").split("\n") if path and path.is_file() else []
+    for row in map(json.loads, filter(None, reversed(lines))):
+        if row["agent"] == worker and row["tool"] == "push" and "folder" in row:
+            return Path(row["folder"])
+    raise NotAllowedError(f"no push of a worker {worker!r} was refused here: give the id from the hub's message")
+
+
+def _hidden(changes: str) -> str:
+    """Why this diff can't be judged by reading it; empty when it can."""
+    if len(changes) > LIMIT:
+        return f"it is longer than {LIMIT} characters"
+    found = {c for c in changes if unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp") and c not in "\n\t"}
+    return f"it holds characters that don't show ({', '.join(sorted(map(ascii, found))[:5])})" if found else ""
+
+
+def push_worker(h: HubBase, worker: str, approve: str = "") -> str:
     """Show an initiative manager what a worker's push was held for, then push the commit it approves."""
-    env = paths.machine()[0]
-    tree = Tree(Path(folder), env, _repos(h))
+    tree = _tree(h, _held_folder(h, worker))
     sha, changes = tree.held()
+    if why := _hidden(changes):
+        raise NotAllowedError(
+            f"this change to CI or deploy files can't be approved here: {why}. It stays unpushed. Have the worker "
+            "take it out or make it smaller, or raise it to the owner"
+        )
     if not approve:
         if not changes:
             return f"{sha}: no CI or deploy files changed, so the worker's own push works"
-        cut = "\n[cut: too long to approve here]" if len(changes) > LIMIT else ""
-        return f"{changes[:LIMIT]}{cut}\n\nThis runs in CI or deploys. To push it: approve = {sha}"
+        return f"{changes}\n\nThis runs in CI or deploys. To push it: approve = {sha}"
     if approve != sha:
         raise NotAllowedError(f"the worker's commit is now {sha}, not the one approved: look again")
+    files = tree.outgoing().mentioned
     branch, repo, sha = tree.push(approved=approve)
-    return f"pushed {sha[:9]} to {branch} in {repo.name}"
+    also = f". It also changes files that CI scripts mention: {_named(files)}" if files else ""
+    return f"pushed {sha[:9]} to {branch} in {repo.name}{also}"
 
 
 def _manager_specs(session: HubBase) -> dict[str, ToolSpec]:
-    def run(folder: str, approve: str = "") -> str:
+    def run(worker: str, approve: str = "") -> str:
         try:
-            return push_worker(session, folder, approve)
+            return push_worker(session, worker, approve)
         except (NotAllowedError, OSError, ValueError, KeyError) as exc:
             raise Refused(str(exc)) from None
 
     says = (
-        "Push a Codex worker's branch when its own push was refused for CI or deploy files. Without approve it "
-        "shows those changes and the commit; with approve set to that commit it pushes exactly it. Never run git "
-        "by hand in a worker's folder."
+        "Push a Codex worker's branch when its own push was refused for CI or deploy files. worker is its id, from "
+        "the hub's message. Without approve it shows those changes and the commit; with approve set to that commit "
+        "it pushes exactly it. A change that can't be shown whole can't be approved. Never run git by hand in a "
+        "worker's folder."
     )
-    fields: dict[str, dict[str, object]] = {"folder": {"type": "string"}, "approve": {"type": "string"}}
-    return _specs([("push_worker", says, _schema(dict(fields), ["folder"]), run)])
+    fields: dict[str, dict[str, object]] = {"worker": {"type": "string"}, "approve": {"type": "string"}}
+    return _specs([("push_worker", says, _schema(dict(fields), ["worker"]), run)])
 
 
 def specs(session: HubBase) -> dict[str, ToolSpec]:

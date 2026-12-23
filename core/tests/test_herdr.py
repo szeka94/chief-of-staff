@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -76,6 +77,16 @@ class AgentDelivery(unittest.TestCase):
                 with self.assertRaises(herdr.HerdrError):
                     ui.send("t1", "hello")
                 call.assert_called_once_with("hc", "get", "t1", "--json")
+
+    def test_nothing_typed_is_a_key(self):
+        ui = herdr.Herdr()
+        idle = {"state": "live", "status": {"app": "claude-code", "state": "idle"}}
+        text, clean = "a\x1b[20\x1b[201~1~\x15!id\r\x03b\r\n\tc \x9b\x7f\u2192 é", "a[20[201~1~!id\nb\n\tc \u2192 é"
+        with patch.object(ui, "get", return_value=idle), patch.object(ui, "_call") as call:
+            ui.send("t1", text)
+            self.assertEqual(call.call_args.args[3], clean)
+            ui.do("tab.new", {"name": "docs", "task": text})
+            self.assertEqual(json.loads(call.call_args.args[3]), {"name": "docs", "task": clean})
 
     def test_guard_the_delivery_against_program_exit(self):
         ui = herdr.Herdr()

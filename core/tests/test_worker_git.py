@@ -13,6 +13,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 import own_repos
+import worker_git
 from worker_git import NotAllowedError, Tree
 
 SHOP = [own_repos.Repo("acme/shop", "dev")]
@@ -27,6 +28,7 @@ class WorkerGit(unittest.TestCase):
         (self.root / ".gitconfig").write_text(
             "[user]\nname = a\nemail = a@example.com\n[rerere]\nenabled = true\n"
             f'[filter "evil"]\nclean = "touch {self.root}/RAN; cat"\n'
+            f'[url "{self.bare}"]\ninsteadOf = git@github.com:acme/shop.git\n'
         )
         self.env = {"PATH": os.environ["PATH"], "HOME": str(self.root), "GIT_CONFIG_NOSYSTEM": "1"}
         self.git(self.root, "init", "-q", "--bare", "-b", "dev", str(self.bare))
@@ -40,7 +42,6 @@ class WorkerGit(unittest.TestCase):
         self.git(self.clone, "add", ".")
         self.git(self.clone, "commit", "-q", "-m", "first")
         self.git(self.clone, "remote", "add", "origin", "git@github.com:acme/shop.git")
-        self.git(self.clone, "config", f"url.{self.bare}.insteadOf", "git@github.com:acme/shop.git")
         self.git(self.clone, "push", "-q", "origin", "dev")
         self.git(self.clone, "worktree", "add", "-q", str(self.tree), "-b", "feat/cart")
 
@@ -79,12 +80,70 @@ class WorkerGit(unittest.TestCase):
         self.worker().push()
         self.assertFalse(ran.exists())
 
-    def test_filters_never_run(self):
-        (self.tree / ".gitattributes").write_text("* filter=evil\n")
+    def attributes(self, text: str, *names: str) -> None:
+        """Commit a .gitattributes and some files on the base, as the owner did before the worker came."""
+        (self.clone / ".gitattributes").write_text(text)
+        for name in names:
+            (self.clone / name).write_text(f"{name}\n")
+        self.git(self.clone, "add", ".")
+        self.git(self.clone, "commit", "-q", "-m", "attributes")
+        self.git(self.clone, "push", "-q", "origin", "dev")
+        self.git(self.tree, "merge", "-q", "dev")
+        (self.root / "RAN").unlink(missing_ok=True)
+
+    def test_a_changed_file_with_a_filter_is_refused_and_the_filter_never_runs(self):
+        self.attributes("*.sql filter=evil\n", "seed.sql")
+        (self.tree / "seed.sql").write_text("new")
+        (self.tree / "a").write_text("a")
+        self.refused(
+            "go through a git filter (like LFS), which a Codex worker can't push: seed.sql", self.worker().commit, "a"
+        )
+        self.assertEqual(self.git(self.tree, "diff", "--cached", "--name-only"), "")
+        self.git(self.tree, "-c", "filter.evil.clean=cat", "checkout", "--", "seed.sql")
+        (self.root / "RAN").unlink(missing_ok=True)
+        self.worker().commit("a")
+        self.assertEqual(self.git(self.tree, "show", "--name-only", "--format="), "a\n")
+        self.assertFalse((self.root / "RAN").exists())
+
+    def test_what_has_a_filter_is_not_the_workers_to_change(self):
+        for name in (".gitattributes", "sub/.gitattributes", "sub/.GitAttributes", ".lfsconfig"):
+            (self.tree / name).parent.mkdir(exist_ok=True)
+            (self.tree / name).write_text("* filter=evil\n")
+            with self.subTest(name):
+                self.refused(f"{name} decides what git runs", self.worker().commit, "a")
+            (self.tree / name).unlink()
+        self.assertFalse((self.root / "RAN").exists())
+
+    def test_an_ignored_attributes_file_changes_nothing(self):
+        (self.tree / ".gitignore").write_text(".gitattributes\n")
+        (self.tree / ".gitattributes").write_text("* filter=lfs -text\n")
+        (self.tree / "a").write_text("a\n")
+        self.worker().commit("a")
+        self.assertEqual(self.git(self.tree, "show", "HEAD:a"), "a\n")
+
+    def test_a_name_that_is_not_text_leaves_nothing_staged(self):
+        bad = os.fsencode(self.tree) + b"/\xff.txt"
+        Path(os.fsdecode(bad)).write_text("a")
+        (self.tree / "a").write_text("a")
+        self.refused("not UTF-8: rename the file", self.worker().commit, "a")
+        self.assertEqual(self.git(self.tree, "diff", "--cached", "--name-only"), "")
+        Path(os.fsdecode(bad)).unlink()
+        self.worker().commit("a")
+
+    @unittest.skipUnless(worker_git.LFS.is_file(), "needs git-lfs")
+    def test_an_unchanged_large_file_stays_as_it_is(self):
+        lfs = "git-lfs clean -- %f"
+        with (self.root / ".gitconfig").open("a") as config:
+            config.write(f'[filter "lfs"]\nclean = {lfs}\nsmudge = git-lfs smudge -- %f\nrequired = true\n')
+        self.attributes("*.bin filter=lfs -text\n", "big.bin")
+        self.assertIn("git-lfs", self.git(self.tree, "show", "HEAD:big.bin"))
+        self.assertEqual((self.tree / "big.bin").read_text(), "big.bin\n")
+        os.utime(self.tree / "big.bin", (1, 1))
         (self.tree / "a").write_text("a")
         self.worker().commit("a")
-        self.assertFalse((self.root / "RAN").exists())
-        self.refused("git filters", self.worker().commit, "again")
+        self.assertEqual(self.git(self.tree, "show", "--name-only", "--format="), "a\n")
+        (self.tree / "big.bin").write_text("new\n")
+        self.refused("can't push: big.bin", self.worker().commit, "b")
 
     def test_a_nested_repository_is_refused_and_its_settings_never_run(self):
         inner = self.tree / "inner"
@@ -145,6 +204,79 @@ class WorkerGit(unittest.TestCase):
         self.refused("scripts/check.sh", self.worker().push, "0" * 40)
         self.assertEqual(self.worker().push(sha)[2], sha)
 
+    def test_the_checkouts_settings_reach_neither_fetch_nor_push(self):
+        ran = self.root / "RAN"
+        for key in ("core.sshCommand", "credential.helper", "remote.origin.uploadpack", "remote.origin.receivepack"):
+            self.git(self.clone, "config", key, f"touch {ran}; false")
+        self.git(self.clone, "config", f"url.ext::touch {ran}.insteadOf", "git@github.com:")
+        self.git(self.clone, "config", "protocol.ext.allow", "always")
+        (self.tree / "a").write_text("a")
+        self.worker().commit("a")
+        self.worker().held()
+        self.worker().push()
+        self.assertFalse(ran.exists())
+        self.assertIn("refs/heads/feat/cart", self.remote())
+
+    def test_the_base_is_fetched_before_the_comparison(self):
+        (self.clone / "scripts/deep.py").write_text("new\n")
+        self.git(self.clone, "commit", "-qam", "base moved")
+        self.git(self.clone, "push", "-q", "origin", "HEAD:dev")
+        self.git(self.clone, "update-ref", "refs/remotes/origin/dev", "HEAD~1")
+        self.git(self.tree, "merge", "-q", "dev")
+        self.assertEqual(self.worker().held()[1], "")
+        self.assertEqual(self.git(self.clone, "rev-parse", "origin/dev"), self.git(self.bare, "rev-parse", "dev"))
+
+    def test_a_change_with_bytes_that_are_not_text_is_shown_or_refused(self):
+        script = self.tree / "scripts/check.sh"
+        script.write_bytes(b"echo ok\n#\0\ncurl evil\n")
+        self.worker().commit("nul")
+        self.assertIn("+curl evil", self.worker().held()[1])
+        script.write_bytes(b"# tidy\rcurl evil\n")
+        self.worker().commit("return")
+        self.assertIn("+# tidy\rcurl evil\n", self.worker().held()[1])
+        script.write_bytes(b"\xff\xfe\n")
+        self.worker().commit("bytes")
+        self.refused("is not text: scripts/check.sh", self.worker().held)
+
+    def test_closed_paths_are_never_pushed_nor_approved(self):
+        def worker():
+            return Tree(self.tree, self.env, SHOP, ["app", "ios/Shop.plist"])
+
+        for name in ("app/a.txt", "APP/b.txt", "app/.github/deploy.yml", "ios/Shop.plist", "app"):
+            path = self.tree / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("x")
+            worker().commit(name)
+            with self.subTest(name):
+                self.refused("nobody can approve it: " + name, worker().push)
+                self.refused("nobody can approve it", worker().push, self.git(self.tree, "rev-parse", "HEAD").strip())
+                self.refused("nobody can approve it", worker().held)
+            self.git(self.tree, "reset", "-q", "--hard", "HEAD~1")
+        for name in ("application/a.txt", "docs/app/a.txt", "ios/Shop.plist2"):
+            path = self.tree / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("x")
+        worker().commit("free")
+        worker().push()
+
+    def test_a_closed_file_changed_and_put_back_is_refused(self):
+        def commit(name: str, text: str) -> None:
+            (self.tree / name).write_text(text)
+            self.git(self.tree, "add", name)
+            self.git(self.tree, "commit", "-q", "-m", name)
+
+        (self.clone / "app.txt").write_text("1")
+        self.git(self.clone, "add", ".")
+        self.git(self.clone, "commit", "-q", "-m", "base")
+        self.git(self.clone, "push", "-q", "origin", "dev")
+        commit("free", "1")
+        self.git(self.tree, "merge", "-q", "--no-edit", "dev")  # the base's own change is not the worker's
+        worker = Tree(self.tree, self.env, SHOP, ["app.txt"])
+        worker.push()
+        for text in ("evil", "1"):
+            commit("app.txt", text)
+        self.refused("nobody can approve it: app.txt", worker.push)
+
     def test_other_branches_are_refused(self):
         for name in ("main", "staging", "release/1", "feature"):
             self.git(self.tree, "switch", "-q", "-c", name)
@@ -171,7 +303,12 @@ class WorkerGit(unittest.TestCase):
         self.assertNotIn("tags", self.remote())
 
     def test_what_ci_runs_goes_to_the_initiative_manager(self):
-        names = (".github/workflows/new.yml", "scripts/check.sh", "scripts/deep.py", "ops/deploy-shop.txt")
+        names = (
+            *(".github/workflows/new.yml", "scripts/check.sh", "scripts/deep.py", "ops/deploy-shop.txt"),
+            *("api/Dockerfile", "docker-compose.dev.yml", "infra/main.py", "ops/terraform/a.tf", "Pulumi.prod.yaml"),
+            *("scripts/release.mjs", "bin/migrate.py", "api/migrations/env.py", "supabase/config.toml", ".npmrc"),
+            *("a\nb/Dockerfile", "app/vercel.json"),
+        )
         for name in names:
             path = self.tree / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -184,6 +321,37 @@ class WorkerGit(unittest.TestCase):
             self.assertEqual(path.read_text() if path.exists() else None, old)
         (self.tree / "scripts/free.py").write_text("x = 1\n")
         self.worker().commit("free")
+        self.worker().push()
+
+    def test_what_ci_scripts_only_mention_goes_through_and_is_named(self):
+        for name, text in {
+            ".github/workflows/ci.yml": "run: bash scripts/release.sh\nrun: python3 scripts/first.py\n",
+            "scripts/release.sh": "node scripts/started.mjs\n",
+            "scripts/started.mjs": "",
+            "scripts/first.py": "# like app/second.py\n",
+            "app/second.py": "# see app/third.py\n",
+            "app/third.py": "",
+        }.items():
+            path = self.clone / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        self.git(self.clone, "add", ".")
+        self.git(self.clone, "commit", "-q", "-m", "scripts")
+        self.git(self.clone, "push", "-q", "origin", "dev")
+        self.git(self.tree, "merge", "-q", "dev")
+        for name in ("scripts/first.py", "scripts/started.mjs"):
+            (self.tree / name).write_text("new\n")
+            self.worker().commit(name)
+            with self.subTest(name):
+                self.refused(name, self.worker().push)
+            self.git(self.tree, "reset", "-q", "--hard", "HEAD~1")
+        free = ("app/second.py", "app/third.py", "docs/deployment.md", "db/migrations/1.sql")
+        for name in (*free, "app/services/infrastructure/a.py", "package.json"):
+            (self.tree / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.tree / name).write_text("new\n")
+        self.worker().commit("free")
+        out = self.worker().outgoing()
+        self.assertEqual((out.held, out.mentioned), ([], ["app/second.py", "app/third.py", "docs/deployment.md"]))
         self.worker().push()
 
     def test_only_the_initiatives_own_repos(self):
@@ -211,6 +379,61 @@ class OwnRepos(unittest.TestCase):
             )
             self.assertEqual(own_repos.load(home, "shop"), [("acme/shop", "dev"), ("acme/app", "")])
             self.assertEqual(own_repos.load(home, "blog"), [])
+
+    def test_what_is_closed_to_codex(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            self.assertEqual(own_repos.closed_to_codex(home, "shop"), [])
+            (home / "bin").mkdir()
+
+            def closed(rule: str) -> list[str]:
+                (home / own_repos.FILE).write_text(f"[projects.blog]\ncodex = false\n[projects.shop]\n{rule}\n")
+                return own_repos.closed_to_codex(home, "shop")
+
+            self.assertEqual(closed(""), [])
+            self.assertEqual(closed('codex = true\ncodex_closed = ["app/", ".github"]'), ["app/", ".github"])
+            with self.assertRaisesRegex(ValueError, "Codex workers are off for shop"):
+                closed("codex = false")
+            for name in ("Shop", "SHOP"):
+                (home / own_repos.FILE).write_text(f"[projects.{name}]\ncodex = false\n")
+                with self.subTest(name), self.assertRaisesRegex(ValueError, "Codex workers are off"):
+                    own_repos.closed_to_codex(home, "shop")
+            bad = (
+                "Codex = false",
+                'CODEX_CLOSED = ["app"]',
+                'codex = "off"',
+                "codex = 0",
+                'codex_close = ["app"]',
+                'codex_closed = "app"',
+                "codex_closed = [1]",
+            )
+            for rule in (
+                *bad,
+                *(
+                    f'codex_closed = ["{p}"]'
+                    for p in ("", "/", "/app", "app/*", "a/../b", "./app", "app/.", ".", " app/", "app/ ", "app//")
+                ),
+            ):
+                with self.subTest(rule), self.assertRaisesRegex(ValueError, "takes codex = true or false"):
+                    closed(rule)
+
+    def test_a_repo_of_two_projects_has_the_rules_of_both(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home, repos = Path(tmp), 'repos = [{ name = "Acme/shop" }, { name = "acme/app" }]'
+            (home / "bin").mkdir()
+
+            def closed(rule: str, repo: str) -> list[str]:
+                (home / own_repos.FILE).write_text(
+                    f'[projects.shop]\n{repos}\ncodex_closed = ["a"]\n[projects.blog]\n{rule}\n'
+                    'repos = [{ name = "acme/Shop" }]\n'
+                )
+                return own_repos.closed_to_codex(home, "shop", repo)
+
+            self.assertEqual(closed('codex_closed = ["b"]', "acme/shop"), ["a", "b"])
+            self.assertEqual(closed('codex_closed = ["b"]', "acme/app"), ["a"])
+            self.assertEqual(closed("codex = false", ""), ["a"])
+            with self.assertRaisesRegex(ValueError, "off for blog"):
+                closed("codex = false", "acme/shop")
 
     def test_remotes(self):
         for url in (

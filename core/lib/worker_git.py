@@ -4,8 +4,11 @@ These commands run outside the worker's sandbox, on files the worker can still c
 A check first is no protection: a file can become a link to a secret between the check and the read.
 So every command that reads the folder runs where only the folder, its git data and the system's
 programs exist, without a network (`_inside`). The rest (`_run`) reads git data alone, which is closed
-to the worker (codex_access.py). Hooks, filters and file watchers are off; nested repositories are
-refused.
+to the worker (codex_access.py). Fetch and push (`_online`) have the owner's sign-in, so they run from
+an empty repository of their own and never read the checkout's settings. Hooks and file
+watchers are off, and so are filters, but for Git's large files (LFS) inside: without that filter an
+unchanged large file could look changed. A changed file with a filter, and a change to what has one, are
+refused: a large file needs an upload that a push without hooks doesn't make.
 """
 
 from __future__ import annotations
@@ -13,14 +16,35 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
-from collections.abc import Mapping
+import tempfile
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import NamedTuple
 
 import own_repos
 
 BRANCH = re.compile(r"(?:feat|fix)/[A-Za-z0-9][\w.-]*(?:/[\w.-]+)*")
 SCRIPT = re.compile(r"[\w.-]+(?:/[\w.-]+)*\.(?:sh|bash|py|js|cjs|mjs|ts|rb|pl)\b")
-CI = re.compile(r"\.github/|\.gitlab-ci|\.circleci/|(?:.*/)?[^/]*deploy", re.IGNORECASE)
+SHELL = (".sh", ".bash")
+# Held whatever names them: CI, then deploy, infrastructure, release, migration and publish files, not documents.
+CI = re.compile(
+    r"""
+    \.github/ | \.gitlab-ci | \.circleci/ | (?:azure|bitbucket)-pipelines | jenkinsfile
+    | (?!.*\.mdx?\Z) (?:
+        (?:[^/]+/)? (?:releases?|infra|infrastructure|terraform|pulumi|docker|dokploy|k8s|kubernetes|helm|ansible
+            |fastlane)/
+        | (?:.*/)? (?:
+            [^/]*deploy | [^/]*dockerfile | \.dockerignore\Z | (?:docker-)?compose[^/]*\.ya?ml\Z
+            | pulumi[^/]*\.ya?ml\Z | [^/]*\.tf(?:vars)?\Z
+            | (?:scripts?|bin|tools|ci)/(?:.*/)?[^/]*(?:release|publish|migrat)
+            | alembic\.ini\Z | (?:alembic|migrations)/env\.py\Z | supabase/config\.toml\Z
+            | \.npmrc\Z | \.pypirc\Z | \.releaserc | release\.config\. | \.goreleaser
+            | \.changeset/config\.json\Z | eas\.json\Z
+            | (?:vercel|fly|netlify|wrangler|railway|render|codemagic)\.(?:jsonc?|toml|ya?ml)\Z | procfile\Z
+        )
+    )""",
+    re.IGNORECASE | re.VERBOSE | re.DOTALL,
+)
 KEEP = (
     "PATH",
     "HOME",
@@ -44,6 +68,8 @@ SAFE = {
 }
 TIMEOUT = 120.0
 SYSTEM = ("/usr", "/bin", "/lib", "/lib64")
+LFS = Path("/usr/bin/git-lfs")
+RULES = (".gitattributes", ".lfsconfig")  # what git runs on files, and where large files are uploaded
 IGNORES = "/ignores"  # where the owner's global ignore file is, inside
 BY_HAND = "Don't run git by hand in the folder: files there could run as you"
 
@@ -54,7 +80,13 @@ class NotAllowedError(Exception):
 
 def clean_env(env: Mapping[str, str]) -> dict[str, str]:
     """The environment outward commands get: a sign-in, never a git or gh setting."""
-    return {k: env[k] for k in KEEP if k in env} | {"GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1"}
+    return (
+        {k: env[k] for k in KEEP if k in env}
+        | {"GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1"}
+        | {
+            "GIT_NO_LAZY_FETCH": "1"  # a missing object is an error, never a download with the checkout's settings
+        }
+    )
 
 
 def git_dirs(folder: Path, env: Mapping[str, str]) -> tuple[Path, Path] | None:
@@ -74,23 +106,63 @@ def git_dirs(folder: Path, env: Mapping[str, str]) -> tuple[Path, Path] | None:
     return (own, common) if mine else None
 
 
+def repo_name(folder: Path, env: Mapping[str, str], repos: list[own_repos.Repo]) -> str:
+    """The initiative's repo this folder is a checkout of, or empty."""
+    try:
+        return Tree(folder, env, repos).repo().name
+    except NotAllowedError:
+        return ""
+
+
+class Outgoing(NamedTuple):
+    """What a push would send, and the changed files in it that CI or a deploy uses."""
+
+    branch: str
+    repo: own_repos.Repo
+    base: str
+    sha: str
+    held: list[str]
+    mentioned: list[str]
+
+
 class Tree:
     """The worker's folder: the top of a clone or of a linked worktree."""
 
-    def __init__(self, folder: Path, env: Mapping[str, str], repos: list[own_repos.Repo]) -> None:
-        """Refuse a folder whose git data is not its own."""
+    def __init__(
+        self, folder: Path, env: Mapping[str, str], repos: list[own_repos.Repo], closed: Sequence[str] = ()
+    ) -> None:
+        """Refuse a folder whose git data is not its own. A change to `closed` paths is never pushed."""
         self.folder, self.env, self.repos = folder.resolve(), clean_env(env), repos
+        self.closed = tuple(f"{path.strip('/')}/".casefold() for path in closed)
         dirs = git_dirs(self.folder, env)
         if dirs is None:
             raise NotAllowedError(f"{self.folder} is not the top of a git checkout")
         self.own, self.common = dirs
         # Filters named in .gitattributes run the owner's configured programs: name each one, empty.
-        names = self._run("config", "--name-only", "--get-regexp", r"^filter\.", ok=(0, 1)).split()
-        self.filters = {name: "false" if name.endswith(".required") else "" for name in names}
+        names = self._run("config", "-z", "--name-only", "--get-regexp", r"^filter\.", ok=(0, 1)).split("\0")
+        self.filters = {name: "false" if name.endswith(".required") else "" for name in names if name}
 
     def _run(self, *args: str, ok: tuple[int, ...] = (0,)) -> str:
         """Git on the git data alone, from a folder that holds nothing of the worker's."""
         return self._git([], {}, args, None, ok, {**self.env, "GIT_DIR": str(self.own)})
+
+    def _online(self, known: str, *args: str) -> str:
+        """Git with the owner's sign-in, from an empty repository that has only this one's objects.
+
+        `known` is a commit both sides have, so a fetch doesn't download the history again. Prints the
+        commit fetched to refs/got, if any.
+        """
+        with tempfile.TemporaryDirectory(prefix="cos-git-") as tmp:
+            env = {**self.env, "GIT_DIR": tmp, "GIT_OBJECT_DIRECTORY": str(self.common / "objects")}
+
+            def run(*args: str) -> str:
+                return self._git([], {}, args, None, (0,), env)
+
+            run("init", "-q", "--bare", "--template=")
+            if known:
+                run("update-ref", "refs/known", known)
+            run(*args)
+            return run("for-each-ref", "--format=%(objectname)", "refs/got").strip()
 
     def _inside(self, *args: str, text: str | None = None) -> str:
         """Git on the worker's folder, where no other file of the owner's exists."""
@@ -107,7 +179,14 @@ class Tree:
         if ignores.is_file():
             jail += ["--ro-bind", str(ignores.resolve()), IGNORES]
             config["core.excludesFile"] = IGNORES
+        if LFS.is_file():
+            config |= {
+                "filter.lfs.clean": "git-lfs clean -- %f",
+                "filter.lfs.process": "git-lfs filter-process",
+                "filter.lfs.required": "true",
+            }
         shown = {"PATH": "/usr/bin:/bin", "HOME": "/", "GIT_DIR": str(self.own), "GIT_WORK_TREE": str(self.folder)}
+        shown["GIT_ATTR_SOURCE"] = "HEAD"  # not a .gitattributes in the folder: an ignored one is never staged
         jail += [arg for key, value in shown.items() for arg in ("--setenv", key, value)]
         return self._git([*jail, "--chdir", str(self.folder), "--"], config, args, text, (0,), self.env)
 
@@ -125,13 +204,19 @@ class Tree:
         argv = [*before, program, *(a for k, v in settings.items() for a in ("-c", f"{k}={v}")), *args]
         try:
             done = subprocess.run(
-                argv, env=env, cwd="/", input=text, capture_output=True, text=True, timeout=TIMEOUT, check=False
+                argv,
+                env=env,
+                cwd="/",
+                input=None if text is None else text.encode(),
+                capture_output=True,
+                timeout=TIMEOUT,
+                check=False,
             )
         except subprocess.TimeoutExpired:
             raise NotAllowedError(f"git {args[0]} took too long") from None
         if done.returncode not in ok:
-            raise NotAllowedError(f"git {args[0]} failed: {done.stderr.strip()[-800:]}")
-        return done.stdout
+            raise NotAllowedError(f"git {args[0]} failed: {done.stderr.decode(errors='replace').strip()[-800:]}")
+        return done.stdout.decode()  # not `text=True`: that turns a carriage return into a line break
 
     def branch(self) -> str:
         """The worker's own branch, when it is one it may commit to."""
@@ -148,18 +233,38 @@ class Tree:
         if links:
             raise NotAllowedError(f"{links[0]} is a repository inside this one: delete it, then commit again")
 
+    def _no_filtered(self) -> None:
+        """Refuse what is staged when it needs a filter's program, or changes which files have one."""
+        names = [n for n in self._inside("diff", "--cached", "--name-only", "--no-renames", "-z").split("\0") if n]
+        if rules := [n for n in names if n.rsplit("/", 1)[-1].casefold() in RULES]:
+            raise NotAllowedError(
+                f"{rules[0]} decides what git runs on files or where it sends them: undo your change to it"
+            )
+        kept = self._inside("diff", "--cached", "--name-only", "--no-renames", "--diff-filter=d", "-z")
+        if not kept:
+            return
+        said = self._inside("check-attr", "--cached", "-z", "--stdin", "filter", text=kept).split("\0")
+        filtered = [name for name, value in zip(said[::3], said[2::3]) if value not in ("unspecified", "unset")]
+        if filtered:
+            raise NotAllowedError(
+                f"these changed files go through a git filter (like LFS), which a Codex worker can't push: "
+                f"{', '.join(filtered[:10])}. Undo the change to them, or hand it to your initiative manager"
+            )
+
     def commit(self, message: str) -> str:
         """Commit everything changed in the folder, without hooks."""
         branch = self.branch()
         if not message.strip():
             raise NotAllowedError("give a commit message")
         self._no_nested()
-        if "filter=" in self._run("show", "HEAD:.gitattributes", ok=(0, 128)):
-            raise NotAllowedError("this repository uses git filters, which a Codex worker can't commit with")
-        self._inside("add", "-A", "--", ".")
         try:
+            self._inside("add", "-A", "--", ".")
             self._no_nested()
-        except NotAllowedError:
+            self._no_filtered()
+        except UnicodeDecodeError:
+            self._inside("reset", "-q")
+            raise NotAllowedError("a file name is not UTF-8: rename the file") from None
+        except BaseException:
             self._inside("reset", "-q")
             raise
         if not self._inside("diff", "--cached", "--name-only", "--no-ext-diff"):
@@ -167,58 +272,96 @@ class Tree:
         self._inside("commit", "-q", "--no-verify", "-F", "-", text=message)
         return f"{self._run('rev-parse', '--short', 'HEAD').strip()} on {branch}"
 
-    def repo(self) -> own_repos.Repo:
-        """The initiative's repo this checkout pushes to."""
+    def _origin(self) -> tuple[str, own_repos.Repo]:
+        """The address this checkout pushes to, and the initiative's repo it is."""
         said = [self._run("config", "--get-all", f"remote.origin.{key}", ok=(0, 1)) for key in ("pushurl", "url")]
         urls = set((said[0] or said[1]).split())
-        found = own_repos.of_remote(urls.pop(), self.repos) if len(urls) == 1 else None
+        url = urls.pop() if len(urls) == 1 else ""
+        found = own_repos.of_remote(url, self.repos)
         if found is None:
             raise NotAllowedError("origin is not one of this initiative's own repos")
-        return found
+        return url, found
 
-    def _guarded(self, base: str) -> set[str]:
-        """The files CI runs, from the base branch: its workflows, and the scripts they name in turn."""
+    def repo(self) -> own_repos.Repo:
+        """The initiative's repo this checkout pushes to."""
+        return self._origin()[1]
+
+    def _ci_files(self, base: str) -> tuple[set[str], set[str]]:
+        """The base's CI and deploy files with the scripts they start, and what else is named along the way.
+
+        A name in a workflow or a shell script is mostly a command. Elsewhere it is mostly an import or
+        a comment, so what follows from it isn't held, only shown to whoever reviews the change.
+        """
         files = set(self._run("ls-tree", "-r", "--name-only", "-z", base).split("\0")) - {""}
-        found = {f for f in files if CI.match(f)}
-        queue = [f for f in found if f.startswith(".github/")]
+        held = {f for f in files if CI.match(f)}
+        started = held | self._named(base, files, SHELL)
+        return started, self._named(base, files, ("",)) - started
+
+    def _named(self, base: str, files: set[str], follow: tuple[str, ...]) -> set[str]:
+        """What the workflows name, on through the named files whose ending is in `follow`."""
+        found: set[str] = set()
+        queue = [f for f in files if f.startswith(".github/")]
         while queue:
             text = self._run("show", f"{base}:{queue.pop()}")
             named = {n.removeprefix("./") for n in SCRIPT.findall(text)}
             new = {f for f in files if f in named or any(f.endswith("/" + n) for n in named if "/" in n)} - found
             found |= new
-            queue.extend(new)
+            queue.extend(f for f in new if f.endswith(follow))
         return found
 
-    def _outgoing(self) -> tuple[str, own_repos.Repo, str, str, list[str]]:
-        """The branch, its repo, the base, the commit, and the CI or deploy files it changes."""
-        branch, repo = self.branch(), self.repo()
+    def outgoing(self) -> Outgoing:
+        """Read what a push would send, against the base as it is on GitHub now."""
+        branch, (url, repo) = self.branch(), self._origin()
         if not repo.base:
             raise NotAllowedError(f"no base branch is set for {repo.name} in bin/projects.toml")
-        base = f"refs/remotes/origin/{repo.base}"
-        fetch = ("fetch", "-q", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "origin")
-        self._run(*fetch, f"+refs/heads/{repo.base}:{base}")
+        tracked = f"refs/remotes/origin/{repo.base}"
+        known = self._run("rev-parse", "-q", "--verify", f"{tracked}^{{commit}}", ok=(0, 1)).strip()
+        fetch = ("fetch", "-q", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", url)
+        base = self._online(known, *fetch, f"+refs/heads/{repo.base}:refs/got")
+        self._run("update-ref", tracked, base)
         sha = self._run("rev-parse", "HEAD").strip()
         diff = ("diff", "--name-only", "--no-renames", "--no-ext-diff", "-z")
-        changed = set(self._run(*diff, f"{base}...{sha}").split("\0"))
-        guarded = self._guarded(base)
-        return branch, repo, base, sha, sorted(f for f in changed if f and (f in guarded or CI.match(f)))
+        changed = set(self._run(*diff, f"{base}...{sha}").split("\0")) - {""}
+        # Every commit, not only what they come to: one that is undone later is pushed all the same.
+        log = ("log", "--format=", "--name-only", "-c", "--no-renames", "--no-ext-diff", "-z", f"{base}..{sha}")
+        touched = changed | set(self._run(*log).split("\0")) - {""}
+        if shut := sorted(f for f in touched if f"{f}/".casefold().startswith(self.closed)):
+            names = ", ".join(shut[:10])
+            raise NotAllowedError(f"Codex workers may not change these files here, and nobody can approve it: {names}")
+        started, named = self._ci_files(base)
+        held = {f for f in changed if f in started or CI.match(f)}
+        mentioned = {f for f in changed - held if f in named or "deploy" in f.casefold()}
+        return Outgoing(branch, repo, base, sha, sorted(held), sorted(mentioned))
 
     def push(self, approved: str = "") -> tuple[str, own_repos.Repo, str]:
         """Push the branch as it is committed: never forced, no tags.
 
         A change to CI or deploy files goes only as the commit its initiative manager `approved`.
         """
-        branch, repo, _, sha, held = self._outgoing()
+        branch, repo, _, sha, held, _ = self.outgoing()
         if held and approved != sha:
             names = ", ".join(held[:10])
             raise NotAllowedError(
                 f"these files run in CI or deploy, so your initiative manager pushes them (push_worker): {names}"
             )
-        self._run("push", "-q", "--no-verify", "--no-recurse-submodules", "origin", f"{sha}:refs/heads/{branch}")
+        url = self._origin()[0]
+        self._online("", "push", "-q", "--no-verify", "--no-recurse-submodules", url, f"{sha}:refs/heads/{branch}")
         return branch, repo, sha
 
     def held(self) -> tuple[str, str]:
         """The commit a push would send, and its changes to CI and deploy files."""
-        _, _, base, sha, held = self._outgoing()
-        diff = ("diff", "--no-ext-diff", "--no-textconv", "--no-renames", f"{base}...{sha}", "--")
-        return sha, self._run(*diff, *(f":(literal,top){name}" for name in held)) if held else ""
+        _, _, base, sha, held, _ = self.outgoing()
+        diff = (
+            "diff",
+            "--text",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-renames",
+            f"{base}...{sha}",
+            "--",
+        )
+        try:
+            return sha, self._run(*diff, *(f":(literal,top){name}" for name in held)) if held else ""
+        except UnicodeDecodeError:
+            raise NotAllowedError(f"a change to CI or deploy files is not text: {', '.join(held)}") from None

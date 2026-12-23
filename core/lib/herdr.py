@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import subprocess
+import unicodedata
 from collections.abc import Callable
 from pathlib import Path
 from typing import Dict, List, Optional
@@ -48,6 +49,16 @@ DRAFT_HOLD = 60    # the longest hc holds a send for a person's draft, after the
 
 class HerdrError(Exception):
     pass
+
+
+def typed(text: str) -> str:
+    """Return `text` with nothing in it that a terminal takes for a key: no control character but newline and tab.
+
+    An escape code could end the paste, and what follows would be typed as keys. Every one goes, so what
+    is left can't join up into a new one.
+    """
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    return "".join(c for c in text if c in "\n\t" or unicodedata.category(c) != "Cc")
 
 
 # What hc names as a terminal's `agent` when only a shell runs there: an agent that ended (or never
@@ -143,6 +154,8 @@ class Herdr:
         return Snapshot(spaces, live)
 
     def do(self, command: str, args: dict) -> dict:
+        if isinstance(args.get("task"), str):  # typed into the new tab
+            args = {**args, "task": typed(args["task"])}
         return self._call("herdr-app", "do", command, json.dumps(args, ensure_ascii=False))
 
     def read(self, address: str, lines: int = 0) -> str:
@@ -236,7 +249,7 @@ class Herdr:
         condition = [] if state == "done" else ["--if", str(state)]
         if check is not None:
             check(terminal)
-        return self._call("hc", "send", address, text, *condition, "--json", timeout=timeout)
+        return self._call("hc", "send", address, typed(text), *condition, "--json", timeout=timeout)
 
     def keys(self, address: str, *keys: str) -> dict:
         return self._call("hc", "keys", address, *keys, "--json")

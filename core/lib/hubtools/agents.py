@@ -17,6 +17,7 @@ import harness as harness_lib
 import hub
 import initiative as ini_lib
 import instance
+import own_repos
 import paths
 from herdr import AT_REST, HerdrError, Snapshot
 from hub import AGENT, INITIATIVE_MANAGER, MANAGER, Agent
@@ -87,7 +88,7 @@ class Agents(HubBase):
         task = _first_message(task)
         plan = self._plan(ini, harness, model, effort)
         if preview:
-            return self._preview(plan)
+            return self._preview(ini, plan)
         return self._open(ini, tab, task, folder=folder, plan=plan)
 
     def _specialist(self, initiative: str, tab: str | None, task: str | None, resume: str | None,
@@ -109,10 +110,11 @@ class Agents(HubBase):
         except (OSError, ValueError) as exc:
             raise Refused(str(exc)) from None
 
-    def _preview(self, plan: harness_lib.WorkerPlan) -> str:
+    def _preview(self, ini: ini_lib.Initiative, plan: harness_lib.WorkerPlan) -> str:
         if plan.choice.name != "codex":
             return plan.describe()
         try:
+            own_repos.closed_to_codex(self._record_home(), ini.name)
             cli = codex_cli.check(self._record_home(), codex_cli.Wanted(plan.choice.model, plan.effort))
         except (OSError, ValueError) as exc:
             raise Refused(str(exc)) from None

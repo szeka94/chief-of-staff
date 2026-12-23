@@ -13,6 +13,7 @@ import codex_access
 import codex_cli
 import codex_home
 import codex_record
+import own_repos
 import paths
 import worker_git
 from herdr import Herdr
@@ -57,12 +58,21 @@ def _command(home: Path, part: Part, initiative: str, opener: str, binary: str) 
         "env",
         *(f"{key}={value}" for key, value in part.env.items()),
         f"MANAGER_HOME={home}",
-        f"CODEX_HOME={codex_home.prepare(paths.machine()[1])}",
+        f"CODEX_HOME={codex_home.prepare(paths.machine()[1], initiative)}",
         binary,
         "--no-daemon",
         "-c",
         config,
     ]
+
+
+def _closed_note(closed: list[str]) -> str:
+    if not closed:
+        return ""
+    return (
+        f"Closed to you, so a push that changes them is refused: {', '.join(closed)}. A ticket that needs them "
+        "goes back to your initiative manager. "
+    )
 
 
 def worker_command(
@@ -79,6 +89,8 @@ def worker_command(
         part.folder.resolve() == ini.notes.resolve() and (ini.notes / "manager.toml").is_file()
     ):
         raise ValueError("choose a project folder outside the manager home")
+    repo = worker_git.repo_name(part.folder.resolve(), paths.machine()[0], own_repos.load(root, ini.name))
+    closed = own_repos.closed_to_codex(root, ini.name, repo)
     binary = codex_cli.check(root, wanted).binary
     argv = _command(root, part, ini.name, opener, binary)
     proxy = codex_cli.has_feature(binary, codex_access.PROXY)
@@ -89,8 +101,8 @@ def worker_command(
     )
     if resume:
         kept = codex_record.locate(paths.machine()[1], str(part.folder), resume)
-        if kept and not kept.is_relative_to(codex_home.stores(paths.machine()[1])[0]):
-            raise ValueError("this worker is from before workers ran unattended and can't be resumed: open a new one")
+        if kept and not kept.is_relative_to(codex_home.store(paths.machine()[1], ini.name)):
+            raise ValueError("this worker is from an older Codex folder and can't be resumed: open a new one")
         return [*argv, "resume", resume], ""
     if wanted.model:
         argv.extend(["--model", wanted.model])
@@ -98,7 +110,7 @@ def worker_command(
         argv.extend(["-c", f"model_reasoning_effort={json.dumps(wanted.effort)}"])
     task = (
         f"You are a worker for {ini.name} in Herdr. Use the cos MCP tools to report back. {codex_access.BRIEF} "
-        f"{part.task}\nHerdr launch ID: {uuid.uuid4().hex}"
+        f"{_closed_note(closed)}{part.task}\nHerdr launch ID: {uuid.uuid4().hex}"
     )
     return argv, task
 
@@ -122,9 +134,9 @@ def _match(path: Path, folder: Path, marker: str) -> str:
     return ""
 
 
-def find_session(home: Path, folder: Path, task: str) -> str:
+def find_session(home: Path, initiative: str, folder: Path, task: str) -> str:
     """Search recent rollouts by launch marker, never by folder alone."""
-    store = codex_home.stores(home)[0]
+    store = codex_home.store(home, initiative)
     marker = task.splitlines()[-1]
     for path in sorted(store.glob("*/*/*/rollout-*.jsonl"), reverse=True)[:50]:
         with contextlib.suppress(OSError, ValueError, TypeError, KeyError, AttributeError):
@@ -175,7 +187,7 @@ def registered_worker(
     while True:
         opened = opened or _open_restricted(session.herdr, ini, part)
         tid = _worker(session.herdr, ini, part, opener)
-        if tid and (sid := resume or find_session(home, part.folder, task)):
+        if tid and (sid := resume or find_session(home, ini.name, part.folder, task)):
             session.herdr.label(tid, {"cos.session": sid})
             return tid
         if session.clock() >= deadline:

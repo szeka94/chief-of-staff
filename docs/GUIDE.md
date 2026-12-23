@@ -812,7 +812,7 @@ error it reads. What it can reach decides, not a reviewer (`core/lib/codex_acces
 - It downloads from package sites (PyPI, npm), sends nothing there, and reaches nothing else, not even
   servers on this machine. That needs Codex's `network_proxy` feature; a CLI without it gives the
   worker no network at all. For tests that need Postgres it can run a throwaway one from npm.
-- It has a Codex home of its own (`~/.local/state/cos/codex-worker`) that shares only your sign-in and
+- It has a Codex home of its own, one per initiative (in `~/.local/state/cos/codex-worker`) that shares only your sign-in and
   your default model. Workers' conversations are kept there, apart from yours, and one from before
   this can be read but not resumed. Your "always allow" commands, plugins, account apps and MCP
   servers don't reach it, and neither do the project's own `.codex` settings.
@@ -820,10 +820,14 @@ error it reads. What it can reach decides, not a reviewer (`core/lib/codex_acces
 Four hub tools do what a ticket needs beyond that, on the initiative's own repos only:
 
 - `commit`: everything changed in its folder, on a `feat/…` or `fix/…` branch. Git hooks and filters
-  don't run; a repository with submodules or filters is refused. It needs `bwrap` (bubblewrap): git
+  don't run. Refused: a repository with submodules, a changed file that goes through a filter (a large
+  file in LFS), and a change to `.gitattributes` or `.lfsconfig`. It needs `bwrap` (bubblewrap): git
   runs where only the worker's folder and its git data exist, so a file can't become a link to a secret.
-- `push`: that branch, never forced, no tags. A change to CI files, to scripts CI runs or to anything
-  named "deploy" is refused.
+- `push`: that branch, never forced, no tags. Refused: a change to CI files or to a script they or
+  their shell scripts name, and to deploy, infrastructure (Docker, Terraform, Pulumi), release,
+  migration-runner and publish files. Files that only other CI scripts mention, and documents about
+  deploying, go through: when the pull request opens, or gets a push later, its initiative manager
+  is told which to look at before merging. `package.json` and `pyproject.toml` are not held.
 - `open_pr`: into the base branch. An `@name` in the text notifies nobody.
 - `github`: read pull requests, checks, issues and CI runs. A search can't leave the repo.
 
@@ -835,10 +839,29 @@ manager's home:
 repos = [{ name = "acme/shop", bases = ["dev"], release = ["main"] }]
 ```
 
-A held CI or deploy change is its initiative manager's: `push_worker` shows it, then pushes exactly the
-commit approved. Never run git by hand in a worker's folder or on a repository inside `reports/`: files
+To keep Codex workers out of an initiative, or away from some of its files, add one of these there. The
+hub then refuses to open (or resume) the worker, or refuses its push, and nobody can approve it. Use it
+where a pushed branch alone does something outward, like uploading a build. A mistake in these lines
+refuses the worker too. A repo listed under several projects has the rules of all of them, and a
+closed file that is changed and put back in a later commit is still refused.
+
+```toml
+codex = false
+codex_closed = ["app/"]    # from the repo's top; no patterns
+```
+
+A held CI or deploy change is its initiative manager's: `push_worker`, given the worker's id,
+shows it, then pushes exactly the commit approved. A change it can't show whole (too long, or with
+characters that don't show) can't be approved. Never run git by hand in a worker's folder or on a repository inside `reports/`: files
 there could run as you. What a pushed branch may do in CI is up to the repo: its tests run there, with
 the secrets and runners its workflows give a pull request.
+
+What any worker sends arrives with every line quoted (`> `), and it can't use the hub's own message
+kinds, like `answer`: a worker's text never reads as yours.
+
+In Attention a worker updates only an item it raised itself (its initiative manager may update any of
+the initiative's). A file an unattended worker raises is copied when it raises it: you see what it
+raised then, and a new version needs a new `raise`. The copy goes when the item is updated or answered.
 
 Every refusal by these tools is kept in the initiative's `.signals/worker-refused.jsonl` and sent to
 its initiative manager, and whoever opened the worker gets a message when it stops working. The
