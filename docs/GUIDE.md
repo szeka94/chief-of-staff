@@ -650,8 +650,8 @@ What happened, the evidence, the recommendation, links.
 **The watchdog.** `initiative_watchdog` sends `initiative_silent` when an initiative manager has
 written nothing (no outbox entry, no journal line) for `[instance] initiative_silent_after`
 seconds (default 2 h) and its session isn't working, and `initiative_back` when it writes again.
-One whose session rests while an item of its initiative is open in Attention isn't reported: the owner has
-that already, and the time counts again from when the last item closes.
+One whose session rests while an item its initiative raised in the last day is open in Attention isn't
+reported: the owner has that already, and the time counts again from when the last item closes or gets older.
 One that waits at a prompt gets nothing done until somebody answers there: after 15 minutes that is
 `initiative_blocked`, once per prompt, and it wakes the manager at once.
 

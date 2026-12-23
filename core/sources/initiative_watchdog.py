@@ -6,9 +6,9 @@ A default source, on the manager's side, for every initiative that has an initia
     initiative_silent  (important) it has written nothing (no outbox entry, no journal line) for
                        [instance] initiative_silent_after seconds (default 2 h), and its session
                        isn't working: idle, waiting on a person, or not running at all. Never
-                       for one that has not run yet, or that rests while an item of its
-                       initiative is open in Attention: the owner has that already, and the time
-                       counts again from when the last one closes
+                       for one that has not run yet, or that rests while an item its initiative
+                       raised in the last day (ASKED_FOR) is open in Attention: the owner has that
+                       already. The time counts again from when the last one closes or gets older
     initiative_blocked (important, wakes at once) its session has waited at a prompt for BLOCKED_AFTER:
                        nothing reaches it until somebody answers there
     initiative_back    (info) it has written again since
@@ -43,6 +43,7 @@ import os
 import re
 import subprocess
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional
 
@@ -57,6 +58,7 @@ from watch import IMPORTANT, INFO, Signal, Source
 
 HC_TIMEOUT = 10
 BLOCKED_AFTER = 900.0  # seconds at a prompt
+ASKED_FOR = 86400.0  # seconds an open item explains the quiet; an older one could hide a dead manager
 RESTING = ("idle", "done")  # a session that finished its turn
 _STANDING = "specialist.parts"
 ENTRY = re.compile(r"(?m)^\s*(?:[-*]\s*)?\d{1,2}:\d{2}\s")   # a journal line: `HH:MM [tag] …`
@@ -151,12 +153,20 @@ def _blocked(name: str, mem: dict, terminal: dict | None, last: float) -> list[S
 
 
 def _asking(home: Path) -> set[str]:
-    """The initiatives with an open item in the owner's Attention list."""
+    """The initiatives with an open item in Attention that was raised, or raised again, within ASKED_FOR."""
     try:
         found = attention.items(attention.queue_dir(home))
     except OSError:                                      # unreadable: then nobody counts as waiting
         return set()
-    return {str(item["initiative"]) for item in found if item.get("initiative")}
+    return {str(item["initiative"]) for item in found if item.get("initiative") and _recent(item)}
+
+
+def _recent(item: dict) -> bool:
+    try:
+        raised = datetime.fromisoformat(item.get("updated") or item.get("created") or "")
+    except ValueError:
+        return False
+    return time.time() - raised.timestamp() < ASKED_FOR
 
 
 def _quiet_since(mem: dict, terminal: dict | None, last: float, *, asking: bool) -> float:

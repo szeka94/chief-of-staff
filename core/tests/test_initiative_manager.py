@@ -266,6 +266,14 @@ class InitiativeWatchdogTest(Base):
             with self.subTest(hours), mock.patch("time.time", return_value=now + hours * 3600):
                 self.assertEqual([s.kind for s in self.watchdog(self.terminal("idle")).poll(memory)], told)
 
+    def test_an_item_older_than_a_day_does_not_hide_it(self) -> None:
+        self.quiet_for(3 * 3600)
+        self.raised(attention.queue_dir(self.manager), "shop")
+        now, memory = time.time(), {}
+        for hours, told in ((0, []), (23, []), (24.5, ["initiative_silent"])):
+            with self.subTest(hours), mock.patch("time.time", return_value=now + hours * 3600):
+                self.assertEqual([s.kind for s in self.watchdog(self.terminal("idle")).poll(memory)], told)
+
     def test_another_initiatives_item_does_not_keep_it_quiet(self) -> None:
         self.quiet_for(3 * 3600)
         self.raised(attention.queue_dir(self.manager), "blog")
