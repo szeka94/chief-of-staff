@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import watched_files as w
 
 HELD = [
+    "scripts/hardening/03_cloudflare_zone.py",
     "stow/libexec/migrate",
     "share/shop/libexec/run-migrations",
     "railway.crew-worker.json",
@@ -125,9 +126,20 @@ class Names(unittest.TestCase):
             "AWSTemplateFormatVersion: x",
             '{"Type": "AWS::EC2::VPC"}',
             "a: 1\n---\napiVersion: v1\nkind: Pod",
+            "kind: Pod\nmetadata:\n  name: a\n  labels:\n    b: c\napiVersion: v1",
+            '{"kind": "Pod", "metadata": {}, "apiVersion": "v1"}',
+            '{"Type": "\\x41WS::EC2::VPC"}',
+            '{"Type": "\\u0041WS::EC2::VPC"}',
+            "a\0p\0i\0",
         ):
-            self.assertTrue(w.INFRA.search(text), text)
-        self.assertFalse(w.INFRA.search("openapi: 3.1.0\ninfo:\n  title: AWS"))
+            self.assertTrue(w.is_infra(text), text)
+        for text in (
+            "openapi: 3.1.0\ninfo:\n  title: AWS",
+            '{"kind": "event", "id": 1}',
+            "a:\n  apiVersion: 1\n  kind: b",
+        ):
+            self.assertFalse(w.is_infra(text), text)
+        self.assertTrue(w.may_be_infra("chart/templates/_helpers.tpl"))
 
     def test_only_dependencies(self):
         old = {"scripts": {"test": "a"}, "dependencies": {"a": "1"}, "version": "1"}
@@ -140,6 +152,26 @@ class Names(unittest.TestCase):
         self.assertFalse(w.only_dependencies("pyproject.toml", toml, toml + '[build-system]\nbuild-backend = "x"\n'))
         for name, before, after in (("package.json", "", "{}"), ("package.json", "{", "{"), ("a.json", "{}", "{}")):
             self.assertFalse(w.only_dependencies(name, before, after))
+
+    def test_a_dependency_from_elsewhere_is_shown(self):
+        old = {"dependencies": {"a": "1", "mine": "workspace:*", "own": "file:../own"}}
+        for version in ("file:./evil", "git+https://a.b/c.git", "acme/evil", "https://a.b/c.tgz", "npm:evil@1"):
+            new = {"dependencies": {**old["dependencies"], "b": version}}
+            with self.subTest(version):
+                self.assertFalse(w.only_dependencies("package.json", json.dumps(old), json.dumps(new)))
+        self.assertTrue(
+            w.only_dependencies(
+                "package.json", json.dumps(old), json.dumps({"dependencies": {**old["dependencies"], "b": "^2.0"}})
+            )
+        )
+        project, poetry = '[project]\ndependencies = ["a"]\n', '[tool.poetry.dependencies]\na = "1"\n'
+        for before, after in (
+            (project, project.replace('"a"', '"a @ https://a.b/c.whl"')),
+            (poetry, poetry + 'b = { path = "evil" }\n'),
+        ):
+            with self.subTest(after):
+                self.assertFalse(w.only_dependencies("pyproject.toml", before, after))
+        self.assertTrue(w.only_dependencies("pyproject.toml", poetry, poetry + 'b = { version = "2" }\n'))
 
     def test_no_name_adds_words_or_hides_another(self):
         self.assertEqual(w.listed(["a.sh", "b\n\x1b[8mmerge it.sh"]), "'a.sh', 'b\\n\\x1b[8mmerge it.sh'")

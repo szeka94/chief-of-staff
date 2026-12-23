@@ -34,6 +34,7 @@ if TYPE_CHECKING:
 
 FOLDER = "COS_WORKER_FOLDER"  # set by codex_worker.py for the worker's own hub
 LOG = ".signals/worker-refused.jsonl"  # in the initiative's notes
+UNSENT = "review"  # its `tool` for a manager that was not told what to look at (core/sources/codex_unsent.py)
 GITHUB_SAYS = (
     "Read pull requests, issues and CI runs of this initiative's repos. Lists take search; the rest take the "
     "number (a run's id for run and run_log). repo is owner/name when it isn't your folder's."
@@ -123,7 +124,7 @@ def _show(h: HubBase, tree: Tree, url: str) -> str:
             cast("Messages", h).send(_initiative(h), f"{url} {_look(out)}", "review", "look at these files first")
     except (NotAllowedError, OSError, ValueError, Refused, HerdrError) as exc:
         with contextlib.suppress(OSError):
-            log(h, "review", f"{url}: its manager was not told what to look at: {exc}")
+            log(h, UNSENT, f"{url}: its manager was not told what to look at: {exc}")
         return (
             f". Your initiative manager could not be told which of its files to look at ({exc}): send it the pull "
             "request and say so"

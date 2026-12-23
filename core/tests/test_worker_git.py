@@ -418,6 +418,29 @@ class WorkerGit(unittest.TestCase):
             self.assertEqual(self.worker().changes(), "nothing changed")
         self.assertNotIn("evil", config.read_text())
 
+    def test_nothing_is_added_before_nested_repositories_are_looked_for(self):
+        self.git(self.tree, "init", "-q", self.tree / "sub")
+        (self.tree / "sub/a").write_text("a\n")
+        self.git(self.tree / "sub", "add", ".")
+        self.git(self.tree / "sub", "-c", "user.name=a", "-c", "user.email=a@b.co", "commit", "-q", "-m", "sub")
+        self.git(self.tree, "add", "sub")
+        with patch.object(worker_git.Tree, "_inside", autospec=True, side_effect=worker_git.Tree._inside) as ran:
+            self.refused("'sub' is a repository inside this one", self.worker().commit, "a")
+        self.assertNotIn("add", [call.args[1] for call in ran.call_args_list])
+
+    def test_a_name_that_is_not_utf8_is_shown_whatever_the_repository_sets(self):
+        self.git(self.clone, "config", "core.quotePath", "false")
+        (self.tree / os.fsdecode(b"b\xff")).write_text("")
+        self.assertEqual(self.worker().changes().strip(), '?? "b\\377"')
+
+    def test_a_template_that_is_not_text_is_held(self):
+        (self.tree / "web").mkdir()
+        (self.tree / "web/a.json").write_bytes('{"a": "é"}'.encode("latin-1"))
+        (self.tree / "web/b.yaml").write_text("a: 1\n", encoding="utf-16")
+        (self.tree / "web/c.json").write_text('{"a": "é"}', encoding="utf-8")
+        self.worker().commit("a")
+        self.assertEqual(self.worker().outgoing().held, ["web/a.json", "web/b.yaml"])
+
     def test_only_what_commits_can_write_git_data(self):
         for args in (("status",), ("diff", "--cached"), ("ls-files",)):
             with self.subTest(args), patch.object(worker_git.Tree, "_git", return_value="") as ran:

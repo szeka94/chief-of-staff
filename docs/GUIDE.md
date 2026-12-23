@@ -874,7 +874,8 @@ Five hub tools do the rest, on the initiative's own repos only:
   migration-runner and publish files (`core/lib/watched_files.py` has the names). Whatever else runs,
   builds, configures or steers agents goes through (scripts, `package.json` beyond its dependencies,
   `Makefile`, git hooks, `CLAUDE.md`, skills): when the pull request opens, or gets a push later, its
-  initiative manager is told which files to look at before merging.
+  initiative manager is told which files to look at before merging, or gets a `codex_unsent` line when that
+  message failed. A new dependency on a path, an address or a git repository counts too.
 - `open_pr`: into the base branch. An `@name` in the text notifies nobody.
 - `github`: read pull requests, checks, issues and CI runs. A search can't leave the repo.
 
