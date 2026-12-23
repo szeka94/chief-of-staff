@@ -71,7 +71,7 @@ class WorkerRepo(test_cos_mcp.Base):
             self.assertEqual(worker_repo.specs(self.worker()), {})
 
     def outgoing(self, *shown):
-        out = Outgoing("feat/cart", own_repos.Repo("acme/shop", "dev"), "b" * 40, "a" * 40, [], list(shown))
+        out = Outgoing("feat/cart", own_repos.Repo("acme/shop", "dev"), "b" * 40, "a" * 40, [], list(shown), [])
         return patch.multiple(worker_repo.Tree, outgoing=lambda _t: out, pushed=lambda _t: out)
 
     def test_its_manager_is_told_where_to_look(self):

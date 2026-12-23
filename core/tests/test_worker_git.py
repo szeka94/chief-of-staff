@@ -335,6 +335,7 @@ class WorkerGit(unittest.TestCase):
         self.assertEqual(
             (out.held, out.shown), ([], ["app/second.py", "app/third.py", "docs/deployment.md", "package.json"])
         )
+        self.assertEqual(out.named, ["app/second.py", "app/third.py"])  # CI scripts mention these
         self.worker().push()
 
     def test_what_is_shown_is_what_was_pushed(self):
@@ -344,6 +345,26 @@ class WorkerGit(unittest.TestCase):
         (self.tree / "Makefile").unlink()
         self.worker().commit("b")
         self.assertEqual((self.worker().outgoing().shown, self.worker().pushed().shown), ([], ["Makefile"]))
+
+    def test_a_template_is_held_for_its_text_also_when_the_change_takes_that_away(self):
+        template = self.tree / "api/shop-api.yaml"
+        template.parent.mkdir()
+        template.write_text("AWSTemplateFormatVersion: 2010-09-09\n")
+        self.worker().commit("template")
+        self.assertEqual(self.worker().outgoing().held, ["api/shop-api.yaml"])
+        self.git(self.tree, "push", "-q", "origin", "HEAD:dev")
+        template.write_text("a: 1\n")
+        self.worker().commit("plain")
+        self.assertEqual(self.worker().outgoing().held, ["api/shop-api.yaml"])
+
+    def test_what_steers_agents_is_always_named(self):
+        for n in range(40):
+            (self.tree / f"scripts/x{n}.sh").write_text("")
+        (self.tree / "scripts/check.sh").unlink()
+        (self.tree / "CLAUDE.md").write_text("a")
+        (self.tree / "app").mkdir(exist_ok=True)
+        self.worker().commit("many")
+        self.assertEqual(self.worker().outgoing().named, ["CLAUDE.md"])
 
     def test_dependencies_alone_are_not_shown_and_too_many_files_are_held(self):
         (self.clone / "package.json").write_text('{"dependencies": {}}')
@@ -360,6 +381,31 @@ class WorkerGit(unittest.TestCase):
             (self.tree / str(n) / "x.sh").write_text("")
         self.worker().commit("many")
         self.refused("your initiative manager pushes them", self.worker().push)
+
+    def test_a_submodule_never_runs_its_filter_nor_writes_the_shared_settings(self):
+        sub = self.tree / "sub"
+        self.git(self.tree, "init", "-q", sub)
+        (sub / "a").write_text("a\n")
+        (sub / ".gitattributes").write_text("a filter=x\n")
+        self.git(sub, "add", ".")
+        self.git(sub, "-c", "user.name=a", "-c", "user.email=a@b.co", "commit", "-q", "-m", "sub")
+        self.git(self.tree, "add", "sub")
+        self.git(self.tree, "commit", "-q", "-m", "a submodule in HEAD")
+        config = self.clone / ".git/config"
+        self.git(sub, "config", "filter.x.clean", f"git config -f {config} core.sshCommand evil; cat")
+        (sub / "a").write_text("b\n")
+        self.refused("'sub' is a repository inside this one", self.worker().changes)
+        self.refused("'sub' is a repository inside this one", self.worker().commit, "a")
+        with patch.object(worker_git.Tree, "_no_nested"):  # the second wall, should the first one fall
+            self.assertEqual(self.worker().changes(), "nothing changed")
+        self.assertNotIn("evil", config.read_text())
+
+    def test_only_what_commits_can_write_git_data(self):
+        for args in (("status",), ("diff", "--cached"), ("ls-files",)):
+            with self.subTest(args), patch.object(worker_git.Tree, "_git", return_value="") as ran:
+                self.worker()._inside(*args)
+                jail = ran.call_args.args[0]
+                self.assertEqual(jail[jail.index(str(self.clone / ".git")) - 1], "--ro-bind")
 
     def test_a_history_with_hidden_parts_is_refused(self):
         (self.clone / ".git/info").mkdir(exist_ok=True)

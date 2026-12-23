@@ -12,6 +12,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import watched_files as w
 
 HELD = [
+    "stow/libexec/migrate",
+    "share/shop/libexec/run-migrations",
+    "railway.crew-worker.json",
+    "cloudflare/proxy/src/index.js",
+    "cloudflare/proxy/worker.js",
     ".github/README.md",
     ".gitlab-ci.yml",
     "Jenkinsfile",
@@ -56,6 +61,11 @@ HELD = [
     "releases/1.0.0.toml",
 ]
 SHOWN = [
+    "scripts/shop-agent",
+    "tools/compose/local.yaml",
+    ".yarnrc.yml",
+    "stow/.local/bin/shop",
+    "share/shop/libexec/wait-for",
     "package.json",
     "web/package.json",
     "pyproject.toml",
@@ -107,6 +117,18 @@ class Names(unittest.TestCase):
         self.assertTrue(w.is_held("a\nb/Dockerfile"))
         self.assertTrue(w.is_held("deploy.md\n/x.py"))
 
+    def test_what_steers_agents_and_what_is_a_template(self):
+        for name in ("CLAUDE.md", "docs/AGENTS.md", ".claude/settings.json", "skills/ship/run.py", ".mcp.json"):
+            self.assertTrue(w.is_shown(name) and w.steers(name), name)
+        self.assertFalse(w.steers("scripts/check.sh"))
+        for text in (
+            "AWSTemplateFormatVersion: x",
+            '{"Type": "AWS::EC2::VPC"}',
+            "a: 1\n---\napiVersion: v1\nkind: Pod",
+        ):
+            self.assertTrue(w.INFRA.search(text), text)
+        self.assertFalse(w.INFRA.search("openapi: 3.1.0\ninfo:\n  title: AWS"))
+
     def test_only_dependencies(self):
         old = {"scripts": {"test": "a"}, "dependencies": {"a": "1"}, "version": "1"}
         same = {**old, "dependencies": {"b": "2"}, "devDependencies": {"c": "1"}, "version": "2"}
@@ -125,6 +147,8 @@ class Names(unittest.TestCase):
         self.assertEqual(w.listed(many), "41 files, by folder: 40 in 'scripts', 1 in 'api'")
         deep = [f"a/{n}/x.sh" for n in range(40)] + ["b/c/d/y.sh"]
         self.assertEqual(w.listed(deep), "41 files, by folder: 40 in 'a', 1 in 'b'")
+        self.assertEqual(w.listed([*many, "CLAUDE.md"], ["CLAUDE.md"])[:36], "42 files, by folder: 'CLAUDE.md', 40")
+        self.assertTrue(w.too_many(many, many[:31]))
         self.assertFalse(w.too_many(deep))
         self.assertTrue(w.too_many([f"{n}/x.sh" for n in range(31)]))
 
