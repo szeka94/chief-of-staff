@@ -23,7 +23,8 @@ charter. docs/design/cos-cli.md has the schema; in short:
                                        # user's own or claude.ai's. [] is none more; without the line, all
 
 `load()` reads it and never raises on a mistake in it: every problem lands in
-`Initiative.problems`, which `cos check` prints and `cos run`/`cos stop` refuse on.
+`Initiative.problems`, which `cos check` prints and `cos run`/`cos stop` refuse on. A key that only
+a newer release than the running hub knows is skipped (core/lib/initiative_keys.py).
 
 Python 3.9+, standard library only.
 """
@@ -36,13 +37,14 @@ import re
 import shlex
 import shutil
 import typing
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from importlib import import_module
 from pathlib import Path
 from typing import Dict, List, Optional
 
 import board as board_lib
 import harness
+import initiative_keys
 import instance
 import toml_lite
 
@@ -55,12 +57,7 @@ DEFAULT = "default"            # the profile `run` and `stop` use with no words
 WAIT = 60                      # default seconds `up` may take after `run`
 NAME = re.compile(r"[A-Za-z0-9_-]+")
 WORKER_SERVERS = re.compile(r"workers?[_-]?servers?")
-TOP_KEYS = ("folder", "repos", "space", "space_by", "launcher", "env", "parts", "profiles", "mcp",
-            "harness", "model", "view", "board", "worker_servers", "loops")
-COMMAND_KEYS = ("run", "up", "stop", "wait", "tab", "folder", "env", "needs", "health", "logs",
-                "worker_logs")
-AGENT_KEYS = ("launcher", "prompt", "task", "mcp", "tab", "folder", "env", "needs", "resume", "off", "harness",
-              "model")
+COMMAND_KEYS, AGENT_KEYS, TOP_KEYS = (initiative_keys.KEYS[table] for table in ("command", "agent", "top"))
 
 
 def _path(value: str, base: Path) -> Path:
@@ -119,6 +116,13 @@ class Initiative:
         self.board: board_lib.Board | None = None   # its [board], when it declares one
         self.worker_servers: list[str] | None = None   # None: a worker loads whatever Claude Code finds
         self.problems: List[str] = []
+        self.skipped: list[str] = []        # keys only a newer release than this process knows
+
+    def skip(self, table: str, raw: Iterable[str], at: str = "") -> list[str]:
+        """Note the keys of a table that this process is too old for; they are not a mistake."""
+        found = initiative_keys.skipped(table, raw)
+        self.skipped += [f"{at}{key}" for key in found]
+        return found
 
     def problem(self, text: str) -> None:
         self.problems.append(text)
@@ -225,6 +229,16 @@ def _looks(part: Part, raw: object, ini: Initiative) -> Part:
     return part
 
 
+def _check_keys(part: Part, raw: dict[str, object], what: str, ini: Initiative) -> None:
+    allowed = COMMAND_KEYS if part.kind == "command" else AGENT_KEYS
+    newer = ini.skip(part.kind, raw, f"{what}.")
+    for key in raw:
+        if key not in allowed and key not in newer:
+            other = "an agent part's" if part.kind == "command" else "a command part's (it has no run)"
+            known = key in COMMAND_KEYS + AGENT_KEYS
+            ini.problem(f"{what}.{key}: " + (f"{key} is {other} key" if known else "unknown key"))
+
+
 def _part(name: str, raw, ini: Initiative) -> Part:
     part = Part(name)
     what = f"parts.{name}"
@@ -234,12 +248,7 @@ def _part(name: str, raw, ini: Initiative) -> Part:
         ini.problem(f"{what} must be a command (a string) or a table")
         return part
     part.kind = "command" if "run" in raw else "agent"
-    allowed = COMMAND_KEYS if part.kind == "command" else AGENT_KEYS
-    for key in raw:
-        if key not in allowed:
-            other = "an agent part's" if part.kind == "command" else "a command part's (it has no run)"
-            known = key in COMMAND_KEYS + AGENT_KEYS
-            ini.problem(f"{what}.{key}: " + (f"{key} is {other} key" if known else "unknown key"))
+    _check_keys(part, raw, what, ini)
     part.folder = _path(_string(raw, "folder", what, ini), ini.folder) if raw.get("folder") else ini.folder
     part.env = {**ini.env, **_env(raw.get("env", {}), f"{what}.env", ini)}
     part.needs = _strings(raw.get("needs", []), f"{what}.needs", ini)
@@ -371,6 +380,8 @@ def _read_board(raw: dict[str, object], ini: Initiative) -> None:
     if "board" in raw:
         ini.board, problems = board_lib.parse(raw["board"])
         ini.problems.extend(problems)
+        if isinstance(raw["board"], dict):
+            ini.skip("board", raw["board"], "board.")
 
 
 def _misplaced(value: object, at: str) -> list[str]:
@@ -435,9 +446,10 @@ def _load_parts(parts: dict[str, object], ini: Initiative, add_parts: Callable[[
 
 
 def _check_top(raw: dict[str, object], ini: Initiative) -> None:
+    newer = ini.skip("top", raw)
     for key in raw:
-        if key not in TOP_KEYS:
-            known = TOP_KEYS if "loops" in raw else TOP_KEYS[:-1]
+        if key not in TOP_KEYS and key not in newer:
+            known = [name for name in TOP_KEYS if name != initiative_keys.LOOPS or name in raw]
             ini.problem(f"{key}: unknown key (known: {', '.join(known)})")
     if "loops" in raw:
         ini.loops, problems = import_module("loops").parse(raw["loops"])

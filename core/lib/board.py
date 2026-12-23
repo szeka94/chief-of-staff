@@ -32,8 +32,9 @@ import re
 from collections.abc import Mapping
 from typing import NamedTuple
 
+import initiative_keys
+
 TEXTS = ("project", "project_arg", "action_arg")
-KEYS = ("tools", "names", *TEXTS)
 REMOVES = re.compile(r"delete|remove|destroy|purge|trash")
 READS = re.compile(r"(list|retrieve|search|count|read|get)(_|$)")
 ALLOW, ASK, DENY = "allow", "ask", "deny"
@@ -65,7 +66,9 @@ def parse(raw: object) -> tuple[Board | None, list[str]]:
     """The [board] table as a Board, and what is wrong with it (then no Board)."""
     if not isinstance(raw, dict):
         return None, ["board must be a table, [board]"]
-    problems = [f"board.{key}: unknown key (known: {', '.join(KEYS)})" for key in raw if key not in KEYS]
+    known = initiative_keys.KEYS["board"]
+    allowed = (*known, *initiative_keys.skipped("board", raw))
+    problems = [f"board.{key}: unknown key (known: {', '.join(known)})" for key in raw if key not in allowed]
     tools = raw.get("tools")
     names = [t.strip() for t in tools if isinstance(t, str)] if isinstance(tools, list) else []
     if not names or not isinstance(tools, list) or len(names) != len(tools) or not all(names):
