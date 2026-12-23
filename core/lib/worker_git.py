@@ -5,8 +5,10 @@ A check first is no protection: a file can become a link to a secret between the
 So every command that reads the folder runs where only the folder, its git data and the system's
 programs exist, without a network (`_inside`). The rest (`_run`) reads git data alone, which is closed
 to the worker (codex_access.py). Fetch and push (`_online`) have the owner's sign-in, so they run from
-an empty repository of their own and never read the checkout's settings. Hooks, filters and file watchers
-are off; nested repositories are refused.
+an empty repository of their own and never read the checkout's settings. Hooks and file
+watchers are off, and so are filters, but for Git's large files (LFS) inside: without that filter an
+unchanged large file could look changed. A changed file with a filter, and a change to what has one, are
+refused: a large file needs an upload that a push without hooks doesn't make.
 """
 
 from __future__ import annotations
@@ -46,6 +48,7 @@ SAFE = {
 }
 TIMEOUT = 120.0
 SYSTEM = ("/usr", "/bin", "/lib", "/lib64")
+LFS = Path("/usr/bin/git-lfs")
 IGNORES = "/ignores"  # where the owner's global ignore file is, inside
 BY_HAND = "Don't run git by hand in the folder: files there could run as you"
 
@@ -133,6 +136,12 @@ class Tree:
         if ignores.is_file():
             jail += ["--ro-bind", str(ignores.resolve()), IGNORES]
             config["core.excludesFile"] = IGNORES
+        if LFS.is_file():
+            config |= {
+                "filter.lfs.clean": "git-lfs clean -- %f",
+                "filter.lfs.process": "git-lfs filter-process",
+                "filter.lfs.required": "true",
+            }
         shown = {"PATH": "/usr/bin:/bin", "HOME": "/", "GIT_DIR": str(self.own), "GIT_WORK_TREE": str(self.folder)}
         jail += [arg for key, value in shown.items() for arg in ("--setenv", key, value)]
         return self._git([*jail, "--chdir", str(self.folder), "--"], config, args, text, (0,), self.env)
@@ -180,17 +189,32 @@ class Tree:
         if links:
             raise NotAllowedError(f"{links[0]} is a repository inside this one: delete it, then commit again")
 
+    def _no_filtered(self) -> None:
+        """Refuse what is staged when it needs a filter's program, or changes which files have one."""
+        names = [n for n in self._inside("diff", "--cached", "--name-only", "--no-renames", "-z").split("\0") if n]
+        if rules := [n for n in names if n.rsplit("/", 1)[-1].casefold() == ".gitattributes"]:
+            raise NotAllowedError(f"{rules[0]} decides which programs git runs on files: undo your change to it")
+        kept = self._inside("diff", "--cached", "--name-only", "--no-renames", "--diff-filter=d", "-z")
+        if not kept:
+            return
+        said = self._inside("check-attr", "--cached", "-z", "--stdin", "filter", text=kept).split("\0")
+        filtered = [name for name, value in zip(said[::3], said[2::3]) if value not in ("unspecified", "unset")]
+        if filtered:
+            raise NotAllowedError(
+                f"these changed files go through a git filter (like LFS), which a Codex worker can't push: "
+                f"{', '.join(filtered[:10])}. Undo the change to them, or hand it to your initiative manager"
+            )
+
     def commit(self, message: str) -> str:
         """Commit everything changed in the folder, without hooks."""
         branch = self.branch()
         if not message.strip():
             raise NotAllowedError("give a commit message")
         self._no_nested()
-        if "filter=" in self._run("show", "HEAD:.gitattributes", ok=(0, 128)):
-            raise NotAllowedError("this repository uses git filters, which a Codex worker can't commit with")
         self._inside("add", "-A", "--", ".")
         try:
             self._no_nested()
+            self._no_filtered()
         except NotAllowedError:
             self._inside("reset", "-q")
             raise
