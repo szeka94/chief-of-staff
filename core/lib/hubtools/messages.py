@@ -58,6 +58,10 @@ class Messages(BusTools, HubBase):
             raise Refused("body is empty")
         d = self.directory()
         me = self.whoami(d)
+        try:
+            body = hub.worker_words(me, kind, body)
+        except ValueError as exc:
+            raise Refused(str(exc)) from None
         target, initiative = self._recipient(d, me, to)
 
         documents = self._documents(me, target, initiative, kind, file=file, re=re) if file or re else {}

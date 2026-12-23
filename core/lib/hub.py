@@ -107,6 +107,9 @@ LABELS = ("cos", "cos.role", "cos.initiative", "cos.hub", "cos.pid", "cos.opened
 # Senders that aren't agents, so nobody answers them with send: the hub itself, and the owner's
 # answers from Attention (core/lib/attention.py).
 NO_REPLY = ("hub", "", "owner")
+# Kinds that say the hub or the owner speaks. A manager relays the owner's answers with the first two.
+RELAYED = frozenset({"answer", "dropped"})
+HUB_KINDS = RELAYED | {"callback", "feedback", "permission", "signals", "undelivered"}
 
 
 def claude_args(
@@ -497,6 +500,21 @@ def message(sender: Agent, to: str, body: str, kind: str = "", title: str = "", 
     return {"from": sender.id or sender.role, "from_desc": sender.describe(), "to": to,
             "kind": kind or "message", "title": " ".join(title.split()), "body": body.strip(),
             "file": file, "sent": datetime.datetime.now().isoformat(timespec="seconds")}
+
+
+def worker_words(sender: Agent, kind: str, body: str) -> str:
+    """What another session gets of a message: a worker's has every line quoted.
+
+    So none reads as the hub's or the owner's words. Raises ValueError for a kind it may not use.
+    """
+    if sender.role in (MANAGER, INITIATIVE_MANAGER):
+        if kind in HUB_KINDS - RELAYED:
+            raise ValueError(f"kind {kind} is the hub's own: use another, like question or fyi")
+        return body
+    if kind in HUB_KINDS or (kind and not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", kind)):
+        raise ValueError(f"kind {kind!r}: use one plain word, like report or question; not one of the hub's own "
+                         f"({', '.join(sorted(HUB_KINDS))})")
+    return "\n".join(f"> {line}" for line in body.splitlines())
 
 
 def render(msg: dict, typed: bool, receiver_has_hub: bool, can_answer: bool = True) -> str:

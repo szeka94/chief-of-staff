@@ -4,8 +4,9 @@ These commands run outside the worker's sandbox, on files the worker can still c
 A check first is no protection: a file can become a link to a secret between the check and the read.
 So every command that reads the folder runs where only the folder, its git data and the system's
 programs exist, without a network (`_inside`). The rest (`_run`) reads git data alone, which is closed
-to the worker (codex_access.py). Hooks, filters and file watchers are off; nested repositories are
-refused.
+to the worker (codex_access.py). Fetch and push (`_online`) have the owner's sign-in, so they run from
+an empty repository of their own and never read the checkout's settings. Hooks, filters and file watchers
+are off; nested repositories are refused.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from __future__ import annotations
 import re
 import shutil
 import subprocess
+import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -54,7 +56,13 @@ class NotAllowedError(Exception):
 
 def clean_env(env: Mapping[str, str]) -> dict[str, str]:
     """The environment outward commands get: a sign-in, never a git or gh setting."""
-    return {k: env[k] for k in KEEP if k in env} | {"GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1"}
+    return (
+        {k: env[k] for k in KEEP if k in env}
+        | {"GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1"}
+        | {
+            "GIT_NO_LAZY_FETCH": "1"  # a missing object is an error, never a download with the checkout's settings
+        }
+    )
 
 
 def git_dirs(folder: Path, env: Mapping[str, str]) -> tuple[Path, Path] | None:
@@ -85,12 +93,30 @@ class Tree:
             raise NotAllowedError(f"{self.folder} is not the top of a git checkout")
         self.own, self.common = dirs
         # Filters named in .gitattributes run the owner's configured programs: name each one, empty.
-        names = self._run("config", "--name-only", "--get-regexp", r"^filter\.", ok=(0, 1)).split()
-        self.filters = {name: "false" if name.endswith(".required") else "" for name in names}
+        names = self._run("config", "-z", "--name-only", "--get-regexp", r"^filter\.", ok=(0, 1)).split("\0")
+        self.filters = {name: "false" if name.endswith(".required") else "" for name in names if name}
 
     def _run(self, *args: str, ok: tuple[int, ...] = (0,)) -> str:
         """Git on the git data alone, from a folder that holds nothing of the worker's."""
         return self._git([], {}, args, None, ok, {**self.env, "GIT_DIR": str(self.own)})
+
+    def _online(self, known: str, *args: str) -> str:
+        """Git with the owner's sign-in, from an empty repository that has only this one's objects.
+
+        `known` is a commit both sides have, so a fetch doesn't download the history again. Prints the
+        commit fetched to refs/got, if any.
+        """
+        with tempfile.TemporaryDirectory(prefix="cos-git-") as tmp:
+            env = {**self.env, "GIT_DIR": tmp, "GIT_OBJECT_DIRECTORY": str(self.common / "objects")}
+
+            def run(*args: str) -> str:
+                return self._git([], {}, args, None, (0,), env)
+
+            run("init", "-q", "--bare", "--template=")
+            if known:
+                run("update-ref", "refs/known", known)
+            run(*args)
+            return run("for-each-ref", "--format=%(objectname)", "refs/got").strip()
 
     def _inside(self, *args: str, text: str | None = None) -> str:
         """Git on the worker's folder, where no other file of the owner's exists."""
@@ -167,14 +193,19 @@ class Tree:
         self._inside("commit", "-q", "--no-verify", "-F", "-", text=message)
         return f"{self._run('rev-parse', '--short', 'HEAD').strip()} on {branch}"
 
-    def repo(self) -> own_repos.Repo:
-        """The initiative's repo this checkout pushes to."""
+    def _origin(self) -> tuple[str, own_repos.Repo]:
+        """The address this checkout pushes to, and the initiative's repo it is."""
         said = [self._run("config", "--get-all", f"remote.origin.{key}", ok=(0, 1)) for key in ("pushurl", "url")]
         urls = set((said[0] or said[1]).split())
-        found = own_repos.of_remote(urls.pop(), self.repos) if len(urls) == 1 else None
+        url = urls.pop() if len(urls) == 1 else ""
+        found = own_repos.of_remote(url, self.repos)
         if found is None:
             raise NotAllowedError("origin is not one of this initiative's own repos")
-        return found
+        return url, found
+
+    def repo(self) -> own_repos.Repo:
+        """The initiative's repo this checkout pushes to."""
+        return self._origin()[1]
 
     def _guarded(self, base: str) -> set[str]:
         """The files CI runs, from the base branch: its workflows, and the scripts they name in turn."""
@@ -190,13 +221,15 @@ class Tree:
         return found
 
     def _outgoing(self) -> tuple[str, own_repos.Repo, str, str, list[str]]:
-        """The branch, its repo, the base, the commit, and the CI or deploy files it changes."""
-        branch, repo = self.branch(), self.repo()
+        """The branch, its repo, the base's commit, the branch's, and the CI or deploy files it changes."""
+        branch, (url, repo) = self.branch(), self._origin()
         if not repo.base:
             raise NotAllowedError(f"no base branch is set for {repo.name} in bin/projects.toml")
-        base = f"refs/remotes/origin/{repo.base}"
-        fetch = ("fetch", "-q", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "origin")
-        self._run(*fetch, f"+refs/heads/{repo.base}:{base}")
+        tracked = f"refs/remotes/origin/{repo.base}"
+        known = self._run("rev-parse", "-q", "--verify", f"{tracked}^{{commit}}", ok=(0, 1)).strip()
+        fetch = ("fetch", "-q", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", url)
+        base = self._online(known, *fetch, f"+refs/heads/{repo.base}:refs/got")
+        self._run("update-ref", tracked, base)
         sha = self._run("rev-parse", "HEAD").strip()
         diff = ("diff", "--name-only", "--no-renames", "--no-ext-diff", "-z")
         changed = set(self._run(*diff, f"{base}...{sha}").split("\0"))
@@ -214,11 +247,24 @@ class Tree:
             raise NotAllowedError(
                 f"these files run in CI or deploy, so your initiative manager pushes them (push_worker): {names}"
             )
-        self._run("push", "-q", "--no-verify", "--no-recurse-submodules", "origin", f"{sha}:refs/heads/{branch}")
+        url = self._origin()[0]
+        self._online("", "push", "-q", "--no-verify", "--no-recurse-submodules", url, f"{sha}:refs/heads/{branch}")
         return branch, repo, sha
 
     def held(self) -> tuple[str, str]:
         """The commit a push would send, and its changes to CI and deploy files."""
         _, _, base, sha, held = self._outgoing()
-        diff = ("diff", "--no-ext-diff", "--no-textconv", "--no-renames", f"{base}...{sha}", "--")
-        return sha, self._run(*diff, *(f":(literal,top){name}" for name in held)) if held else ""
+        diff = (
+            "diff",
+            "--text",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--no-renames",
+            f"{base}...{sha}",
+            "--",
+        )
+        try:
+            return sha, self._run(*diff, *(f":(literal,top){name}" for name in held)) if held else ""
+        except UnicodeDecodeError:
+            raise NotAllowedError(f"a change to CI or deploy files is not text: {', '.join(held)}") from None

@@ -646,7 +646,7 @@ def answer_text(item: dict, answer: dict, status: str, by: str = "") -> str:
         if answer["choice"]:
             lines.append(f"Choice: {answer['choice']}")
         for q in item.get("questions") or []:
-            lines.append(f"{q['text']} {answer['answers'][q['id']]}")
+            lines.append(f"{' '.join(q['text'].split())} {answer['answers'][q['id']]}")
     if answer["note"]:
         lines.append(f"Note: {answer['note']}")
     if item.get("action"):

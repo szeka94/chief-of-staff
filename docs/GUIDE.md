@@ -835,10 +835,14 @@ manager's home:
 repos = [{ name = "acme/shop", bases = ["dev"], release = ["main"] }]
 ```
 
-A held CI or deploy change is its initiative manager's: `push_worker` shows it, then pushes exactly the
-commit approved. Never run git by hand in a worker's folder or on a repository inside `reports/`: files
+A held CI or deploy change is its initiative manager's: `push_worker`, given the worker's id,
+shows it, then pushes exactly the commit approved. A change it can't show whole (too long, or with
+characters that don't show) can't be approved. Never run git by hand in a worker's folder or on a repository inside `reports/`: files
 there could run as you. What a pushed branch may do in CI is up to the repo: its tests run there, with
 the secrets and runners its workflows give a pull request.
+
+What any worker sends arrives with every line quoted (`> `), and it can't use the hub's own message
+kinds, like `answer`: a worker's text never reads as yours.
 
 Every refusal by these tools is kept in the initiative's `.signals/worker-refused.jsonl` and sent to
 its initiative manager, and whoever opened the worker gets a message when it stops working. The

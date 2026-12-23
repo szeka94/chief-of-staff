@@ -27,6 +27,7 @@ class WorkerGit(unittest.TestCase):
         (self.root / ".gitconfig").write_text(
             "[user]\nname = a\nemail = a@example.com\n[rerere]\nenabled = true\n"
             f'[filter "evil"]\nclean = "touch {self.root}/RAN; cat"\n'
+            f'[url "{self.bare}"]\ninsteadOf = git@github.com:acme/shop.git\n'
         )
         self.env = {"PATH": os.environ["PATH"], "HOME": str(self.root), "GIT_CONFIG_NOSYSTEM": "1"}
         self.git(self.root, "init", "-q", "--bare", "-b", "dev", str(self.bare))
@@ -40,7 +41,6 @@ class WorkerGit(unittest.TestCase):
         self.git(self.clone, "add", ".")
         self.git(self.clone, "commit", "-q", "-m", "first")
         self.git(self.clone, "remote", "add", "origin", "git@github.com:acme/shop.git")
-        self.git(self.clone, "config", f"url.{self.bare}.insteadOf", "git@github.com:acme/shop.git")
         self.git(self.clone, "push", "-q", "origin", "dev")
         self.git(self.clone, "worktree", "add", "-q", str(self.tree), "-b", "feat/cart")
 
@@ -144,6 +144,37 @@ class WorkerGit(unittest.TestCase):
         self.assertIn("+changed", changes)
         self.refused("scripts/check.sh", self.worker().push, "0" * 40)
         self.assertEqual(self.worker().push(sha)[2], sha)
+
+    def test_the_checkouts_settings_reach_neither_fetch_nor_push(self):
+        ran = self.root / "RAN"
+        for key in ("core.sshCommand", "credential.helper", "remote.origin.uploadpack", "remote.origin.receivepack"):
+            self.git(self.clone, "config", key, f"touch {ran}; false")
+        self.git(self.clone, "config", f"url.ext::touch {ran}.insteadOf", "git@github.com:")
+        self.git(self.clone, "config", "protocol.ext.allow", "always")
+        (self.tree / "a").write_text("a")
+        self.worker().commit("a")
+        self.worker().held()
+        self.worker().push()
+        self.assertFalse(ran.exists())
+        self.assertIn("refs/heads/feat/cart", self.remote())
+
+    def test_the_base_is_fetched_before_the_comparison(self):
+        (self.clone / "scripts/deep.py").write_text("new\n")
+        self.git(self.clone, "commit", "-qam", "base moved")
+        self.git(self.clone, "push", "-q", "origin", "HEAD:dev")
+        self.git(self.clone, "update-ref", "refs/remotes/origin/dev", "HEAD~1")
+        self.git(self.tree, "merge", "-q", "dev")
+        self.assertEqual(self.worker().held()[1], "")
+        self.assertEqual(self.git(self.clone, "rev-parse", "origin/dev"), self.git(self.bare, "rev-parse", "dev"))
+
+    def test_a_change_with_bytes_that_are_not_text_is_shown_or_refused(self):
+        script = self.tree / "scripts/check.sh"
+        script.write_bytes(b"echo ok\n#\0\ncurl evil\n")
+        self.worker().commit("nul")
+        self.assertIn("+curl evil", self.worker().held()[1])
+        script.write_bytes(b"\xff\xfe\n")
+        self.worker().commit("bytes")
+        self.refused("is not text: scripts/check.sh", self.worker().held)
 
     def test_other_branches_are_refused(self):
         for name in ("main", "staging", "release/1", "feature"):

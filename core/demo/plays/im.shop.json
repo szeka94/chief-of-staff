@@ -209,7 +209,7 @@
       "when": {
         "input": "push",
         "kind": "fyi",
-        "text": "(?m)^Copy of what [^\\n]+ sent the manager:\\n\\nBanner order checked\\."
+        "text": "(?m)^Copy of what [^\\n]+ sent the manager:\\n\\n> Banner order checked\\."
       },
       "do": [
         {
