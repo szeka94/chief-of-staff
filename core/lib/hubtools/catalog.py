@@ -54,6 +54,7 @@ ORDER = (
     "decide_permission",
     "new_initiative",
     "progress",
+    "ticket",
     "changes",
     "commit",
     "push",

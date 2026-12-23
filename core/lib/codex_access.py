@@ -50,6 +50,7 @@ HUB_TOOLS = (
     "progress",
     "feedback_guide",
     "feedback",
+    "ticket",
     "changes",
     "commit",
     "push",

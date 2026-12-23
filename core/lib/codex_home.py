@@ -20,6 +20,7 @@ from pathlib import Path
 
 import codex_proxy
 import launcher_servers
+import own_ticket
 
 SHARED = ("auth.json", "auth.lock")
 HOME = ".local/state/cos/codex-worker"  # in it a folder per initiative, in that one per worker
@@ -95,7 +96,7 @@ def _tidy(homes: Path) -> None:
     for config in old:
         if str(config.parent) not in running:
             shutil.rmtree(config.parent / "skills", ignore_errors=True)
-            for name in (codex_proxy.FILE, config.name):
+            for name in (codex_proxy.FILE, own_ticket.WAY, config.name):
                 (config.parent / name).unlink(missing_ok=True)
 
 

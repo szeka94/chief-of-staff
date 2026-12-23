@@ -56,7 +56,11 @@
     },
     "effort": {
      "type": "string",
-     "description": "reasoning effort of a new Codex worker, e.g. medium; default: Codex's own setting"
+     "description": "of a new Codex worker, e.g. medium; default: Codex's own"
+    },
+    "ticket": {
+     "type": "string",
+     "description": "a new Codex worker's ticket, e.g. SHOP-12: all it reaches"
     },
     "preview": {
      "type": "boolean",
