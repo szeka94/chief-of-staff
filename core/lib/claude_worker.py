@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import stat
 import string
-from collections.abc import Container, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 import launcher_servers
@@ -14,10 +16,14 @@ from initiative import Initiative
 
 HUB_PROGRAM = "cos-mcp.py"
 WORD = string.ascii_letters + string.digits + "_"
-# What a value made at each start is written with, like a token or a port. A / only where it leads nowhere.
-MADE = frozenset(WORD + "-+=.~")
-MADE_IN = {"env": MADE | {"/"}, "headers": MADE | {"/"}}
+MADE = frozenset(WORD + "-+=.~/")  # what a value made at each start is written with, like a token
 Leaves = dict[tuple[str, ...], str]
+SPLIT = re.compile(r"[\s=:,;\"'()|&<>]+")
+# python -m server.main: the first of its names
+MODULE = re.compile(r"(?<!\S)[\"']?-[bBdEiIOPqsSuvx]{0,5}m\s*[\"']?(\w+)")
+ENDINGS = (".py", ".js", ".mjs", ".cjs", ".ts", ".sh")  # what `node ./server` finds without it
+STARTS = ("__main__.py", "package.json", "index.js", "index.mjs", "index.cjs", "index.ts")
+SEARCHED = ("PATH", "PYTHONPATH", "PYTHONHOME", "NODE_PATH", "LD_LIBRARY_PATH", "LD_PRELOAD")
 
 
 def _at(path: Path) -> Path:
@@ -40,49 +46,77 @@ def _leaves(value: object, at: tuple[str, ...] = ()) -> Iterator[tuple[tuple[str
         yield at, value if isinstance(value, str) else f"\0{json.dumps(value)}"
 
 
-def _moved(text: str, here: Path, home: Path) -> set[str]:
-    """What this value would be, had the launcher been started in `home` instead of `here`."""
-    tops = str(_top(here)), str(_top(home))
-    return {text, *(text.replace(str(here), to).replace(*tops) for to in (str(home), tops[1]))}
+def _mode(path: str) -> int:
+    """What kind of file is there; 0 for none, also when a token is no possible name."""
+    try:
+        return Path(path).stat().st_mode
+    except OSError:
+        return 0
 
 
-def _fits(said: str, first: str, again: str, made: Container[str]) -> bool:
+def _supplies(word: str, here: Path, root: Path) -> bool:
+    """Whether a program that is given this word finds a file of the worker's checkout `root` by it."""
+    path = os.path.realpath(here / word)
+    if not Path(path).is_relative_to(root):
+        return False
+    if Path(word).is_absolute() or any(stat.S_ISREG(_mode(path + ending)) for ending in ("", *ENDINGS)):
+        return True
+    # A bare word is often a command that a folder shares its name with: then only a folder that can be run counts.
+    runs = re.search(r"[./]", word) or any(_mode(f"{path}/{name}") for name in STARTS)
+    return stat.S_ISDIR(_mode(path)) and bool(runs)
+
+
+def _runs_here(server: launcher_servers.Server, here: Path, root: Path) -> bool:
+    """Whether a server leads into the worker's checkout `root`, where a branch writes the files.
+
+    It starts in the worker's folder, so a file or a module named without its whole path is one there. What a
+    program looks up in that folder by itself, as `npx` does, can't be seen from here.
+    """
+    texts = [
+        text.replace("${PWD}", "$PWD").replace("$PWD", str(here)) for _, text in _leaves(server) if text[:1] != "\0"
+    ]
+    if any(_supplies(word, here, root) for text in texts for word in filter(None, (text, *SPLIT.split(text)))):
+        return True
+    line = " ".join(str(text) for text in (server.get("command", ""), *server.get("args", ())))
+    if any(_mode(str(here / name)) or _mode(str(here / f"{name}.py")) for name in MODULE.findall(line)):
+        return True
+    env = server.get("env") or {}
+    # A place to look for code that isn't a whole path, or is empty, is below the worker's folder.
+    return any(not Path(part).is_absolute() for name in SEARCHED if name in env for part in str(env[name]).split(":"))
+
+
+def _fits(said: str, first: str, again: str) -> bool:
     """Whether a value differs from two of the same launcher's only in the part that is new at each start.
 
-    That part may hold only characters in `made`.
+    That part is never an option or a file: a branch could choose it.
     """
     start = os.path.commonprefix((first, again)).rstrip(WORD)
     rest, other = first[len(start) :], again[len(start) :]
     end = os.path.commonprefix((rest[::-1], other[::-1])).rstrip(WORD)[::-1]
-    if len(said) < len(start) + len(end) or not (said.startswith(start) and said.endswith(end)):
+    if first == again or len(said) < len(start) + len(end) or not (said.startswith(start) and said.endswith(end)):
         return False
     new = said[len(start) : len(said) - len(end)]
-    return ".." not in new and all(letter in made for letter in new)
+    return MADE.issuperset(new) and not new.startswith("-") and ".." not in new and not _mode(new)
 
 
-def _differ(ini: Initiative, here: Path, servers: object, env: Mapping[str, str]) -> bool:
-    """Whether the launcher loads other servers in `here` than in the initiative's own folder.
+def _differ(ini: Initiative, said: Leaves, env: Mapping[str, str]) -> bool:
+    """Whether these servers are others than the launcher loads in the initiative's own folder.
 
-    Its own place may differ, and so may what it makes anew at each start: for that it is asked there twice.
+    Only a variable or a header may differ, in what is made anew at each start, like a token: for that the
+    launcher is asked there twice.
     """
-    home = ini.folder.resolve()
 
     def ask() -> Leaves:
-        return dict(_leaves(launcher_servers.loaded(ini.launcher, home, env)[1]))
+        return dict(_leaves(launcher_servers.loaded(ini.launcher, ini.folder.resolve(), env)[1]))
 
-    said = {at: _moved(text, here, home) for at, text in _leaves(servers)}
     first = ask()
     if said.keys() != first.keys():
         return True
-    left = [at for at in said if first[at] not in said[at]]
-    again = ask() if left else first
-    if again.keys() != first.keys():
+    left = [at for at in said if first[at] != said[at]]
+    if any(at[1:2] not in (("env",), ("headers",)) for at in left):
         return True
-    return not all(
-        first[at] != again[at]
-        and any(_fits(text, first[at], again[at], MADE_IN.get("".join(at[1:2]), MADE)) for text in said[at])
-        for at in left
-    )
+    again = ask() if left else first
+    return again.keys() != first.keys() or not all(_fits(said[at], first[at], again[at]) for at in left)
 
 
 def args(ini: Initiative, folder: Path, machine: Mapping[str, str]) -> list[str]:
@@ -105,7 +139,13 @@ def args(ini: Initiative, folder: Path, machine: Mapping[str, str]) -> list[str]
             f"worker_servers is set, but {ini.launcher} takes its tool servers from the worker's own checkout "
             f"({inside[0]}), where a branch can change them: let it name a file outside, or take the line out"
         )
-    if _differ(ini, here, servers, env):
+    said = dict(_leaves(servers))
+    if runs := [name for name, server in servers.items() if _runs_here(server, here, root)]:
+        raise ValueError(
+            f"worker_servers is set, but {ini.launcher} starts {runs[0]} from the worker's own checkout, where a "
+            "branch can change what it runs: let it name the main checkout's file, or take the line out"
+        )
+    if _differ(ini, said, env):
         raise ValueError(
             f"worker_servers is set, but {ini.launcher} loads other tool servers in {here} than in {home}, so a "
             "branch may decide which: let it take them from one place, or take the line out"

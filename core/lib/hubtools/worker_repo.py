@@ -104,7 +104,10 @@ def changes(h: HubBase) -> str:
 
 def commit(h: HubBase, message: str) -> str:
     """Commit the worker's folder."""
-    return "committed " + _tree(h).commit(message)
+    tree = _tree(h)
+    if name := worker_git.repo_name(tree.folder, tree.env, tree.repos):  # a commit needs no origin
+        _closes_only_here(message, name)
+    return "committed " + tree.commit(message)
 
 
 def _closes_only_here(text: str, repo: str) -> None:
@@ -240,6 +243,11 @@ def open_pr(h: HubBase, title: str, body: str) -> str:
     if not repo.base:
         raise NotAllowedError(f"no base branch is set for {repo.name} in bin/projects.toml")
     _closes_only_here("\n".join(texts.values()), repo.name)
+    if words := quiet_text.closes_elsewhere(tree.messages(repo.base), repo.name):
+        raise NotAllowedError(
+            f"a commit message on this branch says {words!r}, which closes something in another repository when "
+            "this is merged. You can't change it: tell your initiative manager"
+        )
     fields = "url,number,isCrossRepository"
     listed = _gh(["pr", "list", "--repo", repo.name, "--head", branch, "--state", "open", "--json", fields])
     if found := [row for row in json.loads(listed) if not row["isCrossRepository"]]:  # a fork may use the name too
