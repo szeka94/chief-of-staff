@@ -6,6 +6,7 @@ outside it. There is no merge, comment, tag or force here, so a worker has no wa
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import subprocess
@@ -20,6 +21,7 @@ import hub
 import initiative as ini_lib
 import own_repos
 import paths
+import watched_files
 import worker_git
 from herdr import HerdrError
 from worker_git import NotAllowedError, Tree
@@ -32,7 +34,6 @@ if TYPE_CHECKING:
 
 FOLDER = "COS_WORKER_FOLDER"  # set by codex_worker.py for the worker's own hub
 LOG = ".signals/worker-refused.jsonl"  # in the initiative's notes
-NAMES = 30  # files named in one message
 LIMIT = 60_000  # characters of GitHub output a worker gets
 # Code is matched first and kept as it is: GitHub notifies nobody named in it.
 MENTION = re.compile(r"(```.*?```|`[^`\n]*`)|(?<![\w/.])@(?=[A-Za-z0-9])", re.DOTALL)
@@ -88,26 +89,29 @@ def _open_url(repo: str, branch: str) -> str:
     return str(rows[0]["url"]) if rows else ""
 
 
-def _named(files: list[str]) -> str:
-    more = f" and {len(files) - NAMES} more" if len(files) > NAMES else ""
-    return f"{', '.join(files[:NAMES])}{more}. They were not held, so look there before you merge."
+def _look(files: list[str]) -> str:
+    return (
+        "changes files that run, build or configure something, that CI scripts mention, or that steer agents: "
+        f"{watched_files.listed(files)}. They were not held, so look there before you merge."
+    )
 
 
-def _show_mentioned(h: HubBase, tree: Tree, url: str) -> str:
-    """Tell the initiative manager which files of this pull request CI's scripts name: they are not held.
+def _show(h: HubBase, tree: Tree, url: str) -> str:
+    """Tell the initiative manager which files of this pull request to look at: they were not held.
 
-    What was opened or pushed stays so whatever fails here: the worker is told instead of refused.
+    What was opened or pushed stays so whatever fails here. Then it is written down with the refusals,
+    and the worker is asked to pass it on.
     """
     try:
-        files = tree.outgoing().mentioned
-        if not files:
-            return ""
-        text = f"{url} changes files that CI scripts mention or that are about deploying: {_named(files)}"
-        cast("Messages", h).send(h.initiative, text, "review", "look at these files before you merge")
+        files = tree.pushed().shown
+        if files:
+            cast("Messages", h).send(h.initiative, f"{url} {_look(files)}", "review", "look at these files first")
     except (NotAllowedError, OSError, ValueError, Refused, HerdrError) as exc:
+        with contextlib.suppress(OSError):
+            _log(h, "review", f"{url}: its manager was not told what to look at: {exc}")
         return (
-            f". Your initiative manager could not be told which of its files CI scripts mention ({exc}): send it "
-            "the pull request and say so"
+            f". Your initiative manager could not be told which of its files to look at ({exc}): send it the pull "
+            "request and say so"
         )
     return ""
 
@@ -121,7 +125,7 @@ def push(h: HubBase) -> str:
     except (NotAllowedError, ValueError):
         url = f"{repo.name}, {branch}"  # not known to be without one: say it once too often
     if url:
-        return f"pushed {sha[:9]} to {branch} in {repo.name}{_show_mentioned(h, tree, url)}"
+        return f"pushed {sha[:9]} to {branch} in {repo.name}{_show(h, tree, url)}"
     return f"pushed {sha[:9]} to {branch} in {repo.name}. Open its pull request with open_pr"
 
 
@@ -143,7 +147,7 @@ def open_pr(h: HubBase, title: str, body: str) -> str:
     }
     made = _gh(["api", f"repos/{repo.name}/pulls", "--method", "POST", "--input", "-"], text=json.dumps(request))
     url = json.loads(made)["html_url"]
-    return f"opened {url} into {repo.base}{_show_mentioned(h, tree, url)}"
+    return f"opened {url} into {repo.base}{_show(h, tree, url)}"
 
 
 def github(h: HubBase, what: str, number: int = 0, search: str = "", repo: str = "") -> str:
@@ -171,8 +175,7 @@ def github(h: HubBase, what: str, number: int = 0, search: str = "", repo: str =
     return said if len(said) <= LIMIT else said[:LIMIT] + "\n[cut: the rest is longer than this tool returns]"
 
 
-def _refused(h: HubBase, tool: str, why: str) -> None:
-    """Write the refusal down and tell the initiative manager; the worker gets it either way."""
+def _log(h: HubBase, tool: str, why: str) -> None:
     if h.manager_home is None:
         return
     row = {"at": datetime.fromtimestamp(h.now(), timezone.utc).isoformat(timespec="seconds"), "agent": h.me}
@@ -181,6 +184,13 @@ def _refused(h: HubBase, tool: str, why: str) -> None:
     path.parent.mkdir(exist_ok=True)
     with path.open("a", encoding="utf-8") as log:
         log.write(json.dumps(row | {"tool": tool, "why": why}) + "\n")
+
+
+def _refused(h: HubBase, tool: str, why: str) -> None:
+    """Write the refusal down and tell the initiative manager; the worker gets it either way."""
+    if h.manager_home is None:
+        return
+    _log(h, tool, why)
     folder = paths.machine()[0][FOLDER]
     text = (
         f"The hub refused {h.me}'s `{tool}`: {why}\nIts folder: {folder}\nIt was told why. {worker_git.BY_HAND}. "
@@ -239,9 +249,9 @@ def push_worker(h: HubBase, worker: str, approve: str = "") -> str:
         return f"{changes}\n\nThis runs in CI or deploys. To push it: approve = {sha}"
     if approve != sha:
         raise NotAllowedError(f"the worker's commit is now {sha}, not the one approved: look again")
-    files = tree.outgoing().mentioned
+    files = tree.outgoing().shown
     branch, repo, sha = tree.push(approved=approve)
-    also = f". It also changes files that CI scripts mention: {_named(files)}" if files else ""
+    also = f". It also {_look(files)}" if files else ""
     return f"pushed {sha[:9]} to {branch} in {repo.name}{also}"
 
 

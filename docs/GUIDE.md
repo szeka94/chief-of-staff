@@ -825,9 +825,10 @@ Four hub tools do what a ticket needs beyond that, on the initiative's own repos
   runs where only the worker's folder and its git data exist, so a file can't become a link to a secret.
 - `push`: that branch, never forced, no tags. Refused: a change to CI files or to a script they or
   their shell scripts name, and to deploy, infrastructure (Docker, Terraform, Pulumi), release,
-  migration-runner and publish files. Files that only other CI scripts mention, and documents about
-  deploying, go through: when the pull request opens, or gets a push later, its initiative manager
-  is told which to look at before merging. `package.json` and `pyproject.toml` are not held.
+  migration-runner and publish files (`core/lib/watched_files.py` has the names). Whatever else runs,
+  builds, configures or steers agents goes through (scripts, `package.json` beyond its dependencies,
+  `Makefile`, git hooks, `CLAUDE.md`, skills): when the pull request opens, or gets a push later, its
+  initiative manager is told which files to look at before merging.
 - `open_pr`: into the base branch. An `@name` in the text notifies nobody.
 - `github`: read pull requests, checks, issues and CI runs. A search can't leave the repo.
 
