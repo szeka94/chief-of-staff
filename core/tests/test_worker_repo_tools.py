@@ -29,7 +29,8 @@ class WorkerRepo(test_cos_mcp.Base):
         gh.parent.mkdir(exist_ok=True)
         gh.write_text(
             f'#!/bin/sh\nprintf "%s\\n" "$*" >> {self.said}\ncase "$1" in api) cat >> {self.said}; '
-            "echo '{\"html_url\":\"https://github.com/acme/shop/pull/7\"}';; *) echo '[]';; esac\n"
+            'echo \'{"html_url":"https://github.com/acme/shop/pull/7","title":"a","body":"b"}\';; '
+            f"*) cat {self.home}/open.json 2>/dev/null || echo '[]';; esac\n"
         )
         gh.chmod(0o755)
         env = patch.dict(os.environ, {"PATH": f"{gh.parent}:{os.environ['PATH']}", worker_repo.FOLDER: str(self.tree)})
@@ -120,6 +121,43 @@ class WorkerRepo(test_cos_mcp.Base):
         self.assertEqual((sent["title"], sent["base"], sent["head"]), ("--base main", "dev", "feat/cart"))
         self.assertIn("@\u200bann", sent["body"])
         self.assertIn("`@types/node` a@b.co\n```\nnpm i @acme/x\n```\n@\u200bbob", sent["body"])
+
+    def again(self, **now):
+        """Open the pull request, then call open_pr again on what GitHub has by then."""
+        url = "https://github.com/acme/shop/pull/7"
+        row = {"url": url, "number": 7, "title": "a", "body": "b", "isCrossRepository": False} | now
+        with self.outgoing():
+            self.call("open_pr", title="a", body="b")
+            (self.home / "open.json").write_text(json.dumps([row]))
+            self.said.write_text("")
+            return self.call("open_pr", title="new", body="thanks @ann"), self.said.read_text().splitlines()
+
+    def test_a_second_call_replaces_the_text_and_nothing_else(self):
+        said, calls = self.again(body="b\r\n")
+        self.assertEqual(said, "already open: https://github.com/acme/shop/pull/7. It has your new title and text")
+        self.assertEqual(calls[1], "api repos/acme/shop/pulls/7 --method PATCH --input -")
+        self.assertEqual(json.loads(calls[2]), {"title": "new", "body": f"thanks @\u200bann{worker_repo.MARK}"})
+
+    def test_a_text_that_somebody_changed_stays(self):
+        for now in ({"title": "better"}, {"body": "b, and what to check"}, {"body": None}):
+            with self.subTest(now):
+                (self.home / "open.json").unlink(missing_ok=True)
+                said, calls = self.again(**now)
+                self.assertIn("Its text stays: somebody changed it", said)
+                self.assertEqual(len(calls), 1)
+
+    def test_only_a_pull_request_opened_here_changes(self):
+        said, calls = self.again(url="https://github.com/acme/shop/pull/3", number=3)
+        self.assertIn("pull/3. Its text stays: it wasn't opened with this tool", said)
+        self.assertEqual(len(calls), 1)
+        (self.home / "open.json").unlink()
+        self.assertIn("opened https://", self.again(isCrossRepository=True)[0])  # a fork's branch of the same name
+
+    def test_a_text_that_cannot_be_read_whole_is_refused(self):
+        for title, body in (("a\nb", "b"), ("a" * 257, "b"), ("a", "b" * 60_001), ("a", "b\u202eb"), ("a\x1bb", "b")):
+            with self.subTest(title[:9] + body[:9]), self.assertRaises(worker_repo.Refused):
+                self.call("open_pr", title=title, body=body)
+        self.assertFalse(self.said.exists())
 
     def test_reads_stay_on_the_initiatives_repos(self):
         self.call("github", what="prs", search="--web is:open")

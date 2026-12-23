@@ -878,7 +878,9 @@ Five hub tools do the rest, on the initiative's own repos only:
   `Makefile`, git hooks, `CLAUDE.md`, skills): when the pull request opens, or gets a push later, its
   initiative manager is told which files to look at before merging, or gets a `codex_unsent` line when that
   message failed. A new dependency on a path, an address or a git repository counts too.
-- `open_pr`: into the base branch. An `@name` in the text notifies nobody.
+- `open_pr`: into the base branch. An `@name` in the text notifies nobody, and a last line says that a Codex
+  worker wrote it. Called again, it replaces the title and text and nothing else, unless somebody else has
+  changed them since: then theirs stay, and the worker is told.
 - `github`: read pull requests, checks, issues and CI runs. A search can't leave the repo.
 
 There is no merge tool. The repos and their base branches come from `bin/projects.toml` in the
