@@ -225,7 +225,8 @@
    "answer",
    "attention",
    "read_messages",
-   "progress"
+   "progress",
+   "review_guide"
   ],
   "tools": [
    {

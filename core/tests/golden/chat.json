@@ -105,7 +105,8 @@
    "answer",
    "attention",
    "show",
-   "progress"
+   "progress",
+   "review_guide"
   ],
   "ticket_agent": [
    "send",
@@ -128,7 +129,8 @@
    "attention",
    "show",
    "request_permission",
-   "progress"
+   "progress",
+   "review_guide"
   ],
   "pi_initiative_manager": [
    "send",

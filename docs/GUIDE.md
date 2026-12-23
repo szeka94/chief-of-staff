@@ -893,7 +893,7 @@ address and keys stay in a file the worker can't read. Comments appear under the
 with, for everyone on the board, and start with a line of the hub's that names the worker. What the board holds
 reaches the worker quoted. A closed ticket stays closed. The ticket is looked up before a tab opens.
 
-Five hub tools do the rest, on the initiative's own repos only:
+Six hub tools do the rest, on the initiative's own repos only:
 
 - `changes`: what a commit would take. `git status` in its shell can stop at a large file.
 - `commit`: everything changed in its folder, on a `feat/…` or `fix/…` branch. Git hooks and filters
@@ -907,6 +907,8 @@ Five hub tools do the rest, on the initiative's own repos only:
   `Makefile`, git hooks, `CLAUDE.md`, skills): when the pull request opens, or gets a push later, its
   initiative manager is told which files to look at before merging, or gets a `codex_unsent` line when that
   message failed. A new dependency on a path, an address or a git repository counts too.
+- `review_guide`: how to review its own change before the pull request (`.claude/skills/review-change`). Every
+  worker has it, Claude's too.
 - `open_pr`: into the base branch. An `@name` in the text notifies nobody, and a last line says that a Codex
   worker wrote it. Called again, it replaces the title and text and nothing else, unless somebody else has
   changed them since: then theirs stay, and the worker is told.
