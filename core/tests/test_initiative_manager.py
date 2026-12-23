@@ -439,6 +439,7 @@ class InitiativeWatchdogTest(Base):
         marks = self.manager / ".signals" / "bus" / "bookmarks"
         state.parent.mkdir()
         for path, text in ((state, "[]"), (state, '{"pending": [{"due": "soon"}]}'), (state, "{"),
+                           (state, "[" * 20000),
                            (marks / "im.shop.json", "[]"), (marks / "im.shop.json", "{}")):
             with self.subTest(text=text, path=path.name):
                 path.parent.mkdir(parents=True, exist_ok=True)

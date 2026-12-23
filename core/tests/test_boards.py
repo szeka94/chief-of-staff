@@ -36,6 +36,11 @@ class ElsewhereTests(test_board.unittest.TestCase):
             ("workitem", {"action": "update", "workitem_id": "BLOG-12"}),
             ("workitem", {"action": "update", "workitem_id": "SHOP-1", "parent": "blog-12"}),
             ("workitem", {"action": "bulk_update", "update_items": [{"id": "x", "parent": "BLOG-1"}]}),
+            ("workitem", {"action": "bulk_update", "update_items": [{"id": "BLOG-1", "name": "x"}]}),
+            ("workitem", {"action": "bulk_update", "update_items": '[{"id": "BLOG-1"}]'}),
+            ("workitem", {"action": "bulk_update", "options": {"rows": [{"fields": {"workitem_id": ["BLOG-1"]}}]}}),
+            ("workitem", {"action": "bulk_create", "items": [{"name": "x", "project_id": "BLOG"}]}),
+            ("workitem", {"action": "bulk_update", "update_items": "[" * 20000 + "]" * 20000}),
             ("workitem_relation", {"action": "create", "workitem_id": "SHOP-1", "workitem_ids": ["SHOP-2", "BLOG-1"]}),
             ("cycle", {"action": "manage_workitems", "cycle_id": "Sprint-24", "add_ids": "SHOP-1 BLOG-12"}),
             ("module", {"action": "manage_workitems", "remove_ids": '["BLOG-12"]'}),
@@ -54,6 +59,8 @@ class ElsewhereTests(test_board.unittest.TestCase):
             ("workitem", {"action": "update", "workitem_id": ident, "description_html": "see BLOG-12, UTF-8"}),
             ("workitem", {"action": "create", "name": "BLOG-12", "cycle_id": "Sprint-24", "labels": ["P-1"]}),
             ("cycle", {"action": "manage_workitems", "add_ids": f"SHOP-1,{ident}"}),
+            ("workitem", {"action": "bulk_update", "update_items": [{"id": "SHOP-1", "name": "as BLOG-1"}]}),
+            ("workitem", {"action": "bulk_create", "items": [{"name": "[BLOG-1] {x", "project_id": "Web Shop"}]}),
             ("workitem", {"action": "retrieve", "workitem_id": "BLOG-12"}),
             ("project", {"action": "update", "description": "New"}),
             ("initiative", {"action": "update", "project_ids": "Web Shop, SHOP"}),
@@ -98,6 +105,9 @@ class ApprovedTests(test_board.HomeCase):
         for broken in ("{", "[]"):
             (self.home / boards.FILE).write_text(broken)
             self.assertEqual(self.write(), "ask")
+        (self.home / boards.FILE).unlink()  # it existed, so nothing is allowed without it
+        self.assertEqual(self.write(), "ask")
+        self.assertIn("is gone", " ".join(boards.problems(self.home)["shop"]))
 
     def test_what_two_claim_is_named_for_both(self) -> None:
         self.names("SHOP")
@@ -142,9 +152,33 @@ class ApprovedTests(test_board.HomeCase):
         boards.approve(self.home)  # by an agent, say: its [board] is fine now, and the file isn't
         self.assertEqual((said(1510), said(1515)), ([("important", "")], []))
         (self.home / boards.FILE).unlink()
-        self.assertEqual((said(1520), said(1525)), ([("important", ""), ("info", "")], []))
+        self.assertEqual((said(1520), said(1525)), ([("important", ""), ("important", "shop")], []))
         source.home = self.ini
         self.assertEqual(said(9000), [])
+
+    def test_a_file_that_cannot_be_read_hides_no_change(self) -> None:
+        source = next(one for one in load_sources(CORE / "sources") if one.name == "board_claims")
+        source.home, memory = self.home, {}
+        self.names("SHOP")
+        self.names("BLOG", initiative="blog", project="p-blog")
+        boards.approve(self.home)
+        self.assertEqual(source.poll(memory), [])
+        for text in ("x = ", "x = " + "[" * 20000):
+            with self.subTest(text=text[:6]):
+                (self.home / "initiatives" / "blog" / "initiative.toml").write_text(text)
+                self.names("SHOP", text)
+                (self.home / boards.FILE).write_text('{"blog": {}}' + " " * len(text))  # forged meanwhile
+                memory = {"record": "the approved one"}
+                lines = source.poll(memory)
+                self.assertEqual([one.tag for one in lines], ["", "blog", "shop"])
+                self.assertIn("can't be read", lines[1].text)
+                self.assertIn("blog: ", self.run_command()[1])
+        kept = dict(memory)
+        (self.home / boards.FILE).write_text("{ }")
+        with patch.object(boards, "problems", side_effect=RuntimeError), self.assertRaises(RuntimeError):
+            source.poll(memory)
+        self.assertEqual(memory, kept)
+        self.assertIn("changed", source.poll(memory)[0].text)
 
 
 if __name__ == "__main__":

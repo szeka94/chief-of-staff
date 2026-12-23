@@ -22,12 +22,15 @@ def arguments(parser: ArgumentParser) -> None:
 
 def _show(home: Path, out: TextIO) -> None:
     wrong = boards.problems(home)
-    for name, found in sorted(boards.current(home).items()):
+    found_now = boards.current(home)
+    for name, found in sorted(found_now.items()):
         print(f"{name}: {', '.join(found.names) or 'no names'} · {found.project}", file=out)
         print(f"  tools: {', '.join(found.tools)} · {found.project_arg} · {found.action_arg}", file=out)
         for why in wrong.get(name, []):
             print(f"  ! {why}", file=out)
-    if boards.approved(home) is None:
+    for name in sorted(set(wrong) - set(found_now)):
+        print(f"{name}: {'; '.join(wrong[name])}", file=out)
+    if not boards.ever_approved(home):
         print("The owner has not approved any board yet: cos board approve", file=out)
 
 

@@ -42,25 +42,25 @@ class BoardClaims(Source):
         if inst.kind != "manager":
             return []
         now, record = time.time(), _record(inst.home)
+        wrong = {name: "; ".join(why) for name, why in sorted(boards.problems(inst.home).items())}
+        said = {} if now - memory.get("at", 0.0) >= DAY else memory["said"]
         lines = []
-        if memory.setdefault("record", record) != record:
-            memory["record"] = record
+        if memory.get("record", record) != record:
             what = f"the approved boards ({boards.FILE}) changed" if record else f"{boards.FILE} is gone"
             lines.append(Signal("board_claims", what, APPROVED, level=IMPORTANT))
-        said = {} if now - memory.get("at", 0.0) >= DAY else memory["said"]
-        wrong = {name: "; ".join(why) for name, why in sorted(boards.problems(inst.home).items())}
         lines += [
             Signal("board_claims", why, ACT, tag=name, level=IMPORTANT)
             for name, why in wrong.items()
             if said.get(name) != why
         ]
-        if not record and boards.current(inst.home):
+        if not boards.ever_approved(inst.home) and boards.current(inst.home):
             wrong[""] = "no ticket board was approved by the owner yet, so a changed [board] is allowed unasked"
             if said.get("") != wrong[""]:
                 lines.append(Signal("board_claims", wrong[""], "hand the owner `cos board approve`", level=INFO))
-        memory["said"] = wrong
-        if not wrong:
-            memory.pop("at", None)
-        elif not said:
-            memory["at"] = now
+        if record:
+            boards.mark(inst.home)
+        # Last: the watch keeps what a failed poll noted, but not its lines.
+        at = {"at": now if not said else memory["at"]} if wrong else {}
+        memory.clear()
+        memory.update(record=record, said=wrong, **at)
         return lines

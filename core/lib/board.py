@@ -29,6 +29,7 @@ Python 3.9+, standard library only.
 from __future__ import annotations
 
 import fnmatch
+import json
 import re
 import string
 from collections.abc import Iterator, Mapping
@@ -42,7 +43,7 @@ READS = re.compile(r"(list|retrieve|search|count|read|get)(_|$)")
 # The arguments that name work items; a cycle or a label may be called "Sprint-24" too.
 ITEMS = frozenset(
     {"workitem_id", "workitem_ids", "workitem_identifier", "related_workitem_id", "parent", "duplicate_to"}
-    | {"add_ids", "remove_ids", "link_ids", "unlink_ids"}
+    | {"add_ids", "remove_ids", "link_ids", "unlink_ids", "id", "ids"}
 )
 NUMBER = re.compile(r"([A-Za-z][A-Za-z0-9_]{0,40})-[0-9]{1,9}")
 SEPARATOR = re.compile(r"[,;\[\]\"']")
@@ -110,32 +111,44 @@ def parse(raw: object) -> tuple[Board | None, list[str]]:
     ), []
 
 
-def _named(args: object, keys: frozenset[str]) -> Iterator[str]:
-    """The names in these arguments, also in the rows of a bulk call; a text may list several."""
-    if isinstance(args, list):
-        for row in args:
-            yield from _named(row, keys)
-    elif isinstance(args, Mapping):
+def _opened(value: object) -> object:
+    """A list or table that was given as JSON text, as what it is."""
+    if isinstance(value, str) and value.lstrip()[:1] in ("[", "{"):
+        try:
+            return json.loads(value)
+        except ValueError:
+            return value
+    return value
+
+
+def _named(args: object, keys: frozenset[str], *, inside: bool = False) -> Iterator[str]:
+    """The names in these arguments, at any depth; a text may list several. `inside`: under one of the keys."""
+    args = _opened(args)
+    if isinstance(args, Mapping):
         for key, value in args.items():
-            if key not in keys:
-                yield from _named(value, keys)
-                continue
-            for one in value if isinstance(value, list) else [value]:
-                parts = SEPARATOR.split(one if isinstance(one, str) else "")
-                yield from filter(None, map(str.strip, parts))
+            yield from _named(value, keys, inside=inside or key in keys)
+    elif isinstance(args, list):
+        for row in args:
+            yield from _named(row, keys, inside=inside)
+    elif inside and isinstance(args, str):
+        yield from filter(None, map(str.strip, SEPARATOR.split(args)))
 
 
 def _elsewhere(board: Board, tool: str, verb: str, args: Mapping[str, object]) -> str:
     """What a write on its own project does beyond it; empty for nothing that shows."""
     if verb.lower() == "create_project" or (verb.lower() == "create" and tool.rsplit("__", 1)[-1] == "project"):
         return "creates a project"
-    for word in _named(args, frozenset({f"{board.project_arg}s"})):
-        if not board.owns(word):
-            return f"names another project ({word})"
-    if not board.names:  # then its own numbers can't be told from others
-        return ""
-    numbers = [(word, NUMBER.fullmatch(word)) for name in _named(args, ITEMS) for word in name.split()]
-    return next((f"names another project's {word}" for word, hit in numbers if hit and not board.owns(hit[1])), "")
+    try:
+        rest = {key: value for key, value in args.items() if key != board.project_arg}  # that one was compared
+        projects = list(_named(rest, frozenset({board.project_arg, f"{board.project_arg}s"})))
+        # Without names its own numbers can't be told from others.
+        words = [word for name in _named(args, ITEMS) for word in name.split()] if board.names else []
+    except RecursionError:
+        return "is nested too deeply to check"
+    foreign = [f"names another project ({name})" for name in projects if not board.owns(name)]
+    numbers = [(word, NUMBER.fullmatch(word)) for word in words]
+    foreign += [f"names another project's {word}" for word, hit in numbers if hit and not board.owns(hit[1])]
+    return foreign[0] if foreign else ""
 
 
 def decide(board: Board, initiative: str, tool: str, args: Mapping[str, object]) -> Decision | None:

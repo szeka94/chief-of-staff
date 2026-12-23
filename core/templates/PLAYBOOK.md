@@ -212,8 +212,8 @@ with `[stop]` are intended stops, not outages. The source never starts or stops 
 - **Reaches {{owner}}:** through the manager, only when they must act.
 
 ## board_claims (important, info when nothing was ever approved)
-The manager's side, within minutes and then once a day until it is put right. An initiative's `[board]` isn't the one {{owner}} approved, or it
-claims a project id or name that another initiative claims too. Writes on a changed board ask {{owner}} meanwhile. A line
+The manager's side, within minutes and then once a day until it is put right. An initiative's `[board]` isn't the one
+{{owner}} approved, is gone or can't be read, or claims a project id or name that another initiative claims too. Writes on a changed board ask {{owner}} meanwhile. A line
 without an initiative says that `boards.json` changed: right after {{owner}} approved it is expected, else an agent did.
 - **Do:** find out who changed it and why. Put it back, or hand {{owner}} `cos board approve` (the
   `command-for-owner` skill) and say what is new.
