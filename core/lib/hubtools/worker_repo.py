@@ -80,9 +80,11 @@ def _repos(h: HubBase) -> list[own_repos.Repo]:
 
 
 def _tree(h: HubBase, folder: Path | None = None) -> Tree:
-    env = paths.machine()[0]
-    closed = own_repos.closed_to_codex(h.manager_home, _initiative(h)) if h.manager_home else []
-    return Tree(folder or Path(env[FOLDER]), env, _repos(h), closed)
+    env, repos = paths.machine()[0], _repos(h)
+    folder = folder or Path(env[FOLDER])
+    name = worker_git.repo_name(folder, env, repos)
+    closed = own_repos.closed_to_codex(h.manager_home, _initiative(h), name) if h.manager_home else []
+    return Tree(folder, env, repos, closed)
 
 
 def changes(h: HubBase) -> str:

@@ -89,7 +89,8 @@ def worker_command(
         part.folder.resolve() == ini.notes.resolve() and (ini.notes / "manager.toml").is_file()
     ):
         raise ValueError("choose a project folder outside the manager home")
-    closed = own_repos.closed_to_codex(root, ini.name)
+    repo = worker_git.repo_name(part.folder.resolve(), paths.machine()[0], own_repos.load(root, ini.name))
+    closed = own_repos.closed_to_codex(root, ini.name, repo)
     binary = codex_cli.check(root, wanted).binary
     argv = _command(root, part, ini.name, opener, binary)
     proxy = codex_cli.has_feature(binary, codex_access.PROXY)

@@ -92,6 +92,14 @@ def git_dirs(folder: Path, env: Mapping[str, str]) -> tuple[Path, Path] | None:
     return (own, common) if mine else None
 
 
+def repo_name(folder: Path, env: Mapping[str, str], repos: list[own_repos.Repo]) -> str:
+    """The initiative's repo this folder is a checkout of, or empty."""
+    try:
+        return Tree(folder, env, repos).repo().name
+    except NotAllowedError:
+        return ""
+
+
 class Outgoing(NamedTuple):
     """What a push would send, the changed files that wait for a manager, and those a reviewer is shown."""
 
@@ -333,7 +341,10 @@ class Tree:
         sha = sha or self._run("rev-parse", "HEAD").strip()
         diff = ("diff", "--name-only", "--no-renames", "--no-ext-diff", "-z")
         changed = set(self._run(*diff, f"{base}...{sha}").split("\0")) - {""}
-        if shut := sorted(f for f in changed if f"{f}/".casefold().startswith(self.closed)):
+        # Every commit, not only what they come to: one that is undone later is pushed all the same.
+        log = ("log", "--format=", "--name-only", "-c", "--no-renames", "--no-ext-diff", "-z", f"{base}..{sha}")
+        touched = changed | set(self._run(*log).split("\0")) - {""}
+        if shut := sorted(f for f in touched if f"{f}/".casefold().startswith(self.closed)):
             raise NotAllowedError(
                 "Codex workers may not change these files here, and nobody can approve it: "
                 f"{watched_files.listed(shut)}"

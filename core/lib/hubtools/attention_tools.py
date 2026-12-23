@@ -25,6 +25,7 @@ from .relay import verified_raiser
 
 GRANT_FIELDS = ("action", "approves", "grant_minutes")
 FILE_MAX = 20 * 1024 * 1024  # bytes of a file a sandboxed worker may raise
+WORKER_MAX = 60 * 1024 * 1024  # bytes of such files kept for one worker's open items
 FILES_MAX = 200 * 1024 * 1024  # bytes of such files kept for one initiative's open items
 
 
@@ -63,11 +64,12 @@ class AttentionTools(HubBase):
         raiser.update(raised_by=who.terminal, session=who.session, role=who.role, initiative=who.initiative)
         return action
 
-    def _own_copy(self, file: object) -> object:
+    def _own_copy(self, file: object, replaces: str = "") -> object:
         """A copy of a sandboxed worker's file, for its item: the owner sees what was raised.
 
         Never a file it can't read itself (a link to a sign-in). The path is checked after opening, on
-        the open file: the worker can swap it for a link at any moment before or after.
+        the open file: the worker can swap it for a link at any moment before or after. The copy it
+        `replaces` goes afterwards, so it doesn't count against the limits.
         """
         folder = paths.machine()[0].get("COS_WORKER_FOLDER")
         if not folder or not file or self.manager_home is None:
@@ -87,9 +89,13 @@ class AttentionTools(HubBase):
             raise Refused(f"file: larger than {FILE_MAX // 1024 // 1024} MB")
         kept = attention.queue_dir(self.manager_home) / attention.FILES / self.initiative
         kept.mkdir(parents=True, exist_ok=True)
-        if sum(f.stat().st_size for f in kept.iterdir()) + len(data) > FILES_MAX:
+        mine = f"{self.me or 'no-id'}-"
+        sizes = {f.name: f.stat().st_size for f in kept.iterdir() if str(f) != replaces}
+        if sum(size for name, size in sizes.items() if name.startswith(mine)) + len(data) > WORKER_MAX:
+            raise Refused("file: your open items hold too many files: raise it without one")
+        if sum(sizes.values()) + len(data) > FILES_MAX:
             raise Refused("file: your initiative's open items hold too many files: raise it without one")
-        copy = kept / f"{uuid.uuid4().hex[:12]}-{re.sub(r'[^A-Za-z0-9._-]', '_', real.name)[-80:]}"
+        copy = kept / f"{mine}{uuid.uuid4().hex[:12]}-{re.sub(r'[^A-Za-z0-9._-]', '_', real.name)[-80:]}"
         copy.write_bytes(data)
         return str(copy)
 
@@ -105,8 +111,10 @@ class AttentionTools(HubBase):
         given = fields.get("file")
         try:
             clean = attention.check({k: v for k, v in fields.items() if k not in GRANT_FIELDS})
-            attention.may_update(queue, attention.item_id(attention.scope_of(raiser), clean["key"]), raiser)
-            fields["file"] = self._own_copy(given)
+            ident = attention.item_id(attention.scope_of(raiser), clean["key"])
+            attention.may_update(queue, ident, raiser)
+            old = attention.load(queue, ident)[0] if attention.path_of(queue, ident).is_file() else {}
+            fields["file"] = self._own_copy(given, old.get("file") or "")
             grant = self._exact_action(fields, raiser)
             folder = action_grants.folder_for(self.spool.root, home)
             item_id, new = attention.raise_item(queue, fields, raiser, grant_folder=folder, action_fields=grant)

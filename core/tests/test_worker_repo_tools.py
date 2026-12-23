@@ -166,8 +166,14 @@ class WorkerRepo(test_cos_mcp.Base):
                 with self.subTest(refused), self.assertRaises(Refused):
                     h.raise_item(**{**fields, **refused}, file=str(self.tree / "a.md"))
                 self.assertEqual(copies(), ["two"])
-            with patch.object(worker_tools, "FILES_MAX", 5), self.assertRaisesRegex(Refused, "too many files"):
-                h.raise_item(**{**fields, "key": "more"}, file=str(self.tree / "a.md"))
+            for limit, whose in (("WORKER_MAX", "your open items"), ("FILES_MAX", "your initiative's open items")):
+                with patch.object(worker_tools, limit, 5):
+                    with self.assertRaisesRegex(Refused, f"file: {whose} hold too many files"):
+                        h.raise_item(**{**fields, "key": "more"}, file=str(self.tree / "a.md"))
+                    h.raise_item(**fields, file=str(self.tree / "a.md"))
+            h.me = "t99"
+            with patch.object(worker_tools, "WORKER_MAX", 5):
+                Path(h._own_copy(str(self.tree / "a.md"))).unlink()
         item, body = attention.load(queue, "shop.page")
         attention.close(
             queue, item, body, attention.ANSWERED, {"choice": "Yes", "answers": {}, "note": ""}, "panel", "t2"
@@ -248,6 +254,12 @@ class WorkerRepo(test_cos_mcp.Base):
         for worker in (str(self.tree), "t8", "t9", ""):
             with self.subTest(worker), self.assertRaisesRegex(Refused, "no push of a worker"):
                 self.manager_push("+evil", worker=worker)
+
+    def test_the_rule_of_another_project_with_the_same_repo_holds_too(self):
+        rules = self.home / "bin/projects.toml"
+        rules.write_text(rules.read_text() + '[projects.blog]\nrepos = [{ name = "Acme/Shop" }]\ncodex = false\n')
+        with self.assertRaisesRegex(Refused, "Codex workers are off for blog"):
+            self.call("push")
 
     def test_the_initiatives_codex_rule_holds_for_a_running_worker(self):
         rules = self.home / "bin/projects.toml"
