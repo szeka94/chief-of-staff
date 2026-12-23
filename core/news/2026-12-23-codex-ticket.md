@@ -12,6 +12,7 @@ launcher loads: `mcp__<server>__*`. A ticket that can't be read is refused befor
 
 **When to use it:** each time you open a Codex worker for a ticket. Don't copy the ticket into the brief.
 
-**How to start:** restart at a quiet moment.
+**How to start:** restart at a quiet moment. A session that goes on after its restart may
+still show `open_agent` without `ticket`: give it anyway, it works.
 
 **Journal:** `HH:MM [global] news: ticket for Codex workers, from my next restart`.

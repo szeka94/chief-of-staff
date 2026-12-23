@@ -52,9 +52,15 @@ class LauncherServers(unittest.TestCase):
 
     def test_a_launcher_that_hangs_is_ended_with_what_it_started(self):
         with patch.object(launcher_servers, "TIMEOUT", 0.5), self.assertRaisesRegex(ValueError, "did not start Claude"):
-            self.record(f"(sleep 2; touch {self.folder}/late) & wait")
+            self.record(f"setsid sh -c 'sleep 2; touch {self.folder}/late' & wait")
         time.sleep(2)
         self.assertFalse((self.folder / "late").exists())
+
+    def test_a_launcher_that_hangs_with_a_cleared_environment_is_ended(self):
+        began = time.monotonic()
+        with patch.object(launcher_servers, "TIMEOUT", 0.5), self.assertRaisesRegex(ValueError, "did not start Claude"):
+            self.record("exec env -i sleep 9")
+        self.assertLess(time.monotonic() - began, 4)
 
     def test_what_a_launcher_leaves_running_does_not_hold_it_up(self):
         began = time.monotonic()
@@ -80,6 +86,12 @@ class LauncherServers(unittest.TestCase):
             "logs": {"url": "https://logs.example.com/mcp"},
             "fake": {"url": "http://127.0.0.1.example.com/mcp"},
             "remote": {"command": "npx", "args": ["mcp-remote", "https://board.example.com/mcp"]},
+            "odd": {"url": "http://evil.example.com#@localhost/"},
+            "slash": {"url": "http:\\\\evil.example.com\\@localhost/"},
+            "short": {"url": "http:/evil.example.com"},
+            "bare": {"url": "http:evil.example.com"},
+            "env": {"command": "db", "env": {"DB_URL": "postgresql://db.example.com/shop"}},
+            "stage": {"url": "http://localhost:3/", "headers": {"X-Project": "shop-prod"}},
             "far": {"command": "db", "args": ["postgresql://localhost:pw@db.example.com/shop"]},
             "product": {"url": "http://localhost:2/products"},
         }
@@ -87,7 +99,10 @@ class LauncherServers(unittest.TestCase):
             servers, {name: Listed("local", where(server), ["read"], []) for name, server in servers.items()}
         )
         self.assertEqual(sorted(kept), ["board", "db", "product", "supabase"])
-        self.assertEqual(sorted(o.name for o in out), ["fake", "far", "host", "host-prod-ro", "logs", "remote"])
+        self.assertEqual(
+            sorted(o.name for o in out),
+            ["bare", "env", "fake", "far", "host", "host-prod-ro", "logs", "odd", "remote", "short", "slash", "stage"],
+        )
         self.assertTrue(all(o.why for o in out))
 
     def test_a_server_not_listed_or_not_where_it_was_is_left_out(self):
@@ -104,6 +119,13 @@ class LauncherServers(unittest.TestCase):
         self.assertEqual([o.name for o in out], ["logs", "new", "moved"])
         self.assertIn("no tool of it is listed", out[0].why)
         self.assertIn("not at the address", out[2].why)
+
+    def test_the_mark_covers_variables_and_headers(self):
+        plain = {"command": "db", "args": ["a"]}
+        self.assertEqual(where(plain), where({**plain, "env": {}}))
+        self.assertNotEqual(where(plain), where({**plain, "env": {"PORT": "1"}}))
+        web = {"url": "http://localhost:1/", "headers": {"X-Key": "k-1"}}
+        self.assertRegex(where(web), r"^http://localhost:1/ [0-9a-f]{16}$")
 
     def test_a_mistake_in_the_list_is_an_error(self):
         self.assertEqual(launcher_servers.allowed(self.folder), {})

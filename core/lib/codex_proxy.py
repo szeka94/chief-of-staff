@@ -15,8 +15,7 @@ from typing import IO, Any, NamedTuple
 import mcp_ask
 
 FILE = "servers.json"  # in the worker's Codex home, for the owner's eyes only
-SHOWN = ("name", "title", "description", "inputSchema", "outputSchema", "annotations")
-PASSED = ("content", "structuredContent", "isError")
+SHOWN = ("name", "title", "description", "inputSchema", "annotations")
 NO_METHOD, FAILED = -32601, -32000
 
 
@@ -60,7 +59,9 @@ def _answer(server: Server, tools: mcp_ask.Tools, method: object, params: Mappin
         raise _RefusedError(NO_METHOD, f"no tool {name!r} here")
     result = tools.result(str(name), params.get("arguments") or {})
     content = [part for part in result.get("content", []) if part.get("type") in ("text", "image", "audio")]
-    return {key: result[key] for key in PASSED if key in result} | {"content": content}
+    if not content and "structuredContent" in result:
+        content = [{"type": "text", "text": json.dumps(result["structuredContent"])}]
+    return {"content": content, "isError": bool(result.get("isError"))}
 
 
 def serve(server: Server, env: Mapping[str, str], clock: Callable[[], float], lines: IO[str], out: IO[str]) -> None:
@@ -72,8 +73,11 @@ def serve(server: Server, env: Mapping[str, str], clock: Callable[[], float], li
 
     with mcp_ask.tools(server.server, mcp_ask.Place(Path(server.folder), env, clock)) as tools:
         for line in lines:
-            said = json.loads(line)
-            if "id" not in said or "method" not in said:
+            try:
+                said = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(said, dict) or "id" not in said or "method" not in said:
                 continue
             if said["method"] == "initialize":
                 hello = {"protocolVersion": mcp_ask.VERSION, "capabilities": {"tools": {}}}

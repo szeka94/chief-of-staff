@@ -62,7 +62,7 @@ class Compared(unittest.TestCase):
         self.assertEqual(sorted(claude), ["bad", "docs", "gone", "own", "ship"])
         errors = {str(self.home / "codex/project/bad/SKILL.md"): "no description"}
         fine, wrong = codex_check.skills(claude, codex_ask.Loaded([ship, own, docs, docs, extra], errors, {}))
-        self.assertEqual(fine, ["Skills: 3 the same as Claude Code."])
+        self.assertEqual(fine, ["Skills: 3 the same as Claude Code: docs, own, ship."])
         self.assertEqual(
             wrong,
             [

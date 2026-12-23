@@ -100,7 +100,8 @@ def skills(claude: dict[str, Path], codex: codex_ask.Loaded) -> tuple[list[str],
         )
         if names
     ]
-    return [f"Skills: {len(both) - len(other)} the same as Claude Code."], wrong
+    same = ", ".join(name if PLAIN.fullmatch(name) else ascii(name) for name in sorted(set(both) - set(other)))
+    return [f"Skills: {len(both) - len(other)} the same as Claude Code" + (f": {same}." if same else ".")], wrong
 
 
 def _switched_off(server: launcher_servers.Server) -> bool:

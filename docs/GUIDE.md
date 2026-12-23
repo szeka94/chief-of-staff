@@ -803,7 +803,8 @@ name another one in `manager.toml` with `[codex] command = "/full/path/to/codex"
 model it doesn't offer or an effort that model doesn't have is refused before a tab opens, and in
 `preview`.
 A Codex worker needs a git worktree of its own as `folder` (`git worktree add <folder> -b feat/<name> <base>`).
-The initiative's own folder is refused: it holds what runs outside the sandbox, like the Claude launcher.
+It must be a worktree of one of the initiative's own clones, not inside another worktree, and hold nothing that an
+initiative runs outside the sandbox: a launcher, a service, a folder on PATH. The initiative's own folder does.
 After a Codex worker, run nothing in its worktree and open no other agent there: hooks, `.envrc`, `.mcp.json`,
 scripts, `node_modules` and `.venv` are what it left, and files git ignores never show in the pull request.
 Check its branch out in a fresh worktree instead.
@@ -838,6 +839,7 @@ tools = []                  # left out on purpose
 ```
 
 `at` is the server's exact address; for one that runs a program, the `program:…` mark that `preview` gives.
+Its variables and headers count too, as a mark.
 A server that is somewhere else than its list says is refused until you change the list. So check where a
 server really leads before you list it: a tunnel on a local port can end in production.
 
