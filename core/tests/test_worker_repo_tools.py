@@ -51,25 +51,30 @@ class WorkerRepo(test_cos_mcp.Base):
         h.send = lambda *a, **k: self.sent.append(a) or "queued"
         return h
 
+    def manager(self):
+        """The initiative manager's hub as its session starts it: nothing set by hand."""
+        h = test_cos_mcp.cos_mcp.Hub.session(self.shop, False, herdr=self.herdr, me="t2")
+        self.assertIn("push_worker", [tool["name"] for tool in h.tools()])
+        return h
+
     def call(self, name, **args):
         return worker_repo.specs(self.worker())[name]["handler"](**args)
 
     def test_only_a_worker_with_a_folder_has_them(self):
-        self.assertEqual(sorted(worker_repo.specs(self.worker())), ["commit", "github", "open_pr", "push"])
+        self.assertEqual(sorted(worker_repo.specs(self.worker())), ["changes", "commit", "github", "open_pr", "push"])
+        self.assertEqual(list(worker_repo.specs(self.manager())), ["push_worker"])
         h = self.worker()
-        h.role = hub.INITIATIVE_MANAGER
-        self.assertEqual(list(worker_repo.specs(h)), ["push_worker"])
         h.role = hub.MANAGER
         self.assertEqual(worker_repo.specs(h), {})
         with patch.dict(os.environ):
             del os.environ[worker_repo.FOLDER]
             self.assertEqual(worker_repo.specs(self.worker()), {})
 
-    def outgoing(self, *mentioned):
-        out = Outgoing("feat/cart", own_repos.Repo("acme/shop", "dev"), "b" * 40, "a" * 40, [], list(mentioned))
-        return patch.object(worker_repo.Tree, "outgoing", return_value=out)
+    def outgoing(self, *shown):
+        out = Outgoing("feat/cart", own_repos.Repo("acme/shop", "dev"), "b" * 40, "a" * 40, [], list(shown))
+        return patch.multiple(worker_repo.Tree, outgoing=lambda _t: out, pushed=lambda _t: out)
 
-    def test_its_manager_is_told_what_ci_scripts_mention(self):
+    def test_its_manager_is_told_where_to_look(self):
         with self.outgoing():
             self.assertEqual(self.call("open_pr", title="a", body="b")[-4:], " dev")
         self.assertEqual(self.sent, [])
@@ -77,8 +82,8 @@ class WorkerRepo(test_cos_mcp.Base):
             self.call("open_pr", title="a", body="b")
         ((to, text, kind, _),) = self.sent
         self.assertEqual((to, kind), ("shop", "review"))
-        self.assertIn("https://github.com/acme/shop/pull/7 changes files that CI scripts mention", text)
-        self.assertIn("app/29.py and 2 more", text)
+        self.assertIn("https://github.com/acme/shop/pull/7 changes files that run, build or configure something", text)
+        self.assertIn("32 files, by folder: 32 in 'app'", text)
 
     def test_a_later_push_tells_too(self):
         url = "https://github.com/acme/shop/pull/7"
@@ -93,8 +98,10 @@ class WorkerRepo(test_cos_mcp.Base):
                 self.assertEqual(len(self.sent), told)
 
     def test_what_went_out_is_never_reported_as_refused(self):
-        with patch.object(worker_repo.Tree, "outgoing", side_effect=NotAllowedError("git fetch failed")):
+        with patch.object(worker_repo.Tree, "pushed", side_effect=NotAllowedError("git fetch failed")):
             said = self.call("open_pr", title="a", body="b")
+        log = next(Path(self.home).glob(f"**/{worker_repo.LOG}")).read_text()
+        self.assertIn("pull/7: its manager was not told what to look at: git fetch failed", log)
         self.assertIn(
             "opened https://github.com/acme/shop/pull/7 into dev. Your initiative manager could not be told", said
         )
@@ -206,8 +213,7 @@ class WorkerRepo(test_cos_mcp.Base):
 
     def manager_push(self, changes, **args):
         """push_worker as the initiative manager calls it, on a push that was held for `changes`."""
-        h = self.worker()
-        h.role = hub.INITIATIVE_MANAGER
+        h = self.manager()
         self.went = []
         sha, repo = "a" * 40, own_repos.Repo("acme/shop", "dev")
         with (
@@ -233,9 +239,7 @@ class WorkerRepo(test_cos_mcp.Base):
             self.manager_push("+evil", worker="t9", approve="b" * 40)
         self.assertEqual(self.went, [])
         said = self.manager_push("+evil", worker="t9", approve=sha)
-        self.assertIn(
-            "pushed aaaaaaaaa to feat/cart in acme/shop. It also changes files that CI scripts mention: app/a.py", said
-        )
+        self.assertIn("pushed aaaaaaaaa to feat/cart in acme/shop. It also changes files that run, build", said)
         self.assertEqual(self.went, [{"approved": sha}])
         for hidden in ("a\0b", "a\rb", "a\x1b[8mb", "a\u202eb", "a\u200bb", "a\u2028b", "+pad\n" * 12_001):
             for args in ({}, {"approve": sha}):
