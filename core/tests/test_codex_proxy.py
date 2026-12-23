@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -80,7 +82,7 @@ class Proxy(unittest.TestCase):
         self.assertNotIn("instructions", hello)
         self.assertEqual([tool["name"] for tool in tools["tools"]], ["read", "search"])
         self.assertNotIn("_meta", tools["tools"][0])
-        self.assertEqual(read, {"content": [{"type": "text", "text": "hi"}]})
+        self.assertEqual(read, {"content": [{"type": "text", "text": "hi"}], "isError": False})
         self.assertIn("no tool 'secret'", secret["message"])
         self.assertIn("no tool 'write'", write["message"])
         called = [row for row in map(json.loads, self.log.read_text().splitlines()) if row[0] == "tools/call"]
@@ -94,6 +96,12 @@ class Proxy(unittest.TestCase):
         seen = {row[0] for row in map(json.loads, self.log.read_text().splitlines())}
         # The proxy may end the server before it has written the last one down.
         self.assertLessEqual(seen, {"initialize", "notifications/initialized"})
+
+    def test_a_line_that_is_no_request_is_skipped(self):
+        broken = ["{", "[1]", "3", json.dumps({"jsonrpc": "2.0", "id": 0, "method": "initialize"})]
+        out = io.StringIO()
+        codex_proxy.serve(codex_proxy.read(self.home, "board"), os.environ, time.monotonic, broken, out)
+        self.assertEqual([json.loads(line)["id"] for line in out.getvalue().splitlines()], [0])
 
     def test_the_definition_is_the_owners(self):
         self.assertEqual((self.home / codex_proxy.FILE).stat().st_mode & 0o777, 0o600)
