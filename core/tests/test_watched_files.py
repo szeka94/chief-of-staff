@@ -128,6 +128,15 @@ class Names(unittest.TestCase):
             "a: 1\n---\napiVersion: v1\nkind: Pod",
             "kind: Pod\nmetadata:\n  name: a\n  labels:\n    b: c\napiVersion: v1",
             '{"kind": "Pod", "metadata": {}, "apiVersion": "v1"}',
+            "{apiVersion: v1, kind: Pod}",
+            "  apiVersion: v1\n  kind: Pod",
+            "items:\n  - apiVersion: v1\n    kind: Pod",
+            "\ufeffapiVersion: v1\nkind: Pod",
+            '{\r"apiVersion":"v1",\r"kind":"Pod"\r}',
+            '!!str "apiVersion": v1\n!!str "kind": Pod',
+            "!!str apiVersion: v1\n&a kind: Pod",
+            "apiVersion: v1\rkind: Pod",
+            "? apiVersion\n: v1\n? kind\n: Pod",
             '{"Type": "\\x41WS::EC2::VPC"}',
             '{"Type": "\\u0041WS::EC2::VPC"}',
             "a\0p\0i\0",
@@ -136,10 +145,16 @@ class Names(unittest.TestCase):
         for text in (
             "openapi: 3.1.0\ninfo:\n  title: AWS",
             '{"kind": "event", "id": 1}',
-            "a:\n  apiVersion: 1\n  kind: b",
         ):
             self.assertFalse(w.is_infra(text), text)
         self.assertTrue(w.may_be_infra("chart/templates/_helpers.tpl"))
+
+    def test_a_script_named_like_a_dependency_field_is_shown(self):
+        for name in ("dependencies", "version"):
+            old, new = ({"scripts": {name: said}} for said in ("a", "b"))
+            self.assertFalse(w.only_dependencies("package.json", json.dumps(old), json.dumps(new)), name)
+            before, after = (f'[project.scripts]\n{name} = "{said}:main"\n' for said in ("a", "b"))
+            self.assertFalse(w.only_dependencies("pyproject.toml", before, after), name)
 
     def test_only_dependencies(self):
         old = {"scripts": {"test": "a"}, "dependencies": {"a": "1"}, "version": "1"}

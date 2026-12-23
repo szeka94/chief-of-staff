@@ -26,7 +26,7 @@ PLAYERS: tuple[tuple[str, Callable[[str], list[str]]], ...] = (
 _SPOKEN = (
     (re.compile(r"```.*?(```|$)", re.DOTALL), " (code) "),
     (re.compile(r"`([^`]*)`"), r"\1"),
-    (re.compile(r"!?\[([^\]]*)\]\([^)]*\)"), r"\1"),
+    (re.compile(r"!?\[([^\]]{0,500})\]\([^)]{0,2000}\)"), r"\1"),
     (re.compile(r"https?://\S+"), "a link"),
     (re.compile(r"^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+", re.MULTILINE), ""),
     (re.compile(r"[*_~|]+"), ""),

@@ -46,6 +46,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 import action_grants
+import claude_worker
 import harness
 import initiative as ini_lib
 import instance
@@ -745,7 +746,7 @@ _SAID = (
     (re.compile(r"No: the owner did not allow"), "Not allowed: the agent is told."),
     (re.compile(r"Its hub sends it to .+?'s Claude Code"), "The waiting agent gets it now."),
     (re.compile(r"Not sent: you are"), "Recorded."),
-    (re.compile(r"(\S+?)'s initiative manager isn't running"),
+    (re.compile(r"(\S{1,100}?)'s initiative manager isn't running"),
      "{0}'s manager isn't running: it gets this when it starts."),
     (re.compile(r"the manager isn't running"), "The manager isn't running: it gets this when it starts."),
     (re.compile(r"Sent to \S+ \(initiative manager of (\S+?)[,)]"), "Sent to {0}'s manager."),
@@ -1505,14 +1506,17 @@ def resume_argv(home: Path, item: dict, *, harness_override: Optional[str] = Non
     if not folder.is_dir():
         raise ValueError(f"{folder}, where it ran, isn't a folder any more")
     hub_home = Path(item["hub_home"]) if item.get("hub_home") else None
+    inst = instance.load(home)
+    choice = harness.resolve(inst, ini, target, override=harness_override)
     argv = shlex.split(launcher) + ["--resume", item["session"]]
+    if ini is not None and role == hub.AGENT:
+        argv += claude_worker.resumed(ini, folder, choice.name)
     if hub_home is not None:
         argv += hub.claude_args(hub_home, opened_by=(item.get("opened_by") or "")
                                 if item.get("role") == hub.AGENT else None)
     if env:
         argv = ["env"] + [f"{k}={v}" for k, v in env.items()] + argv
-    inst = instance.load(home)
-    return harness.wrap(argv, harness.resolve(inst, ini, target, override=harness_override), ini_name), folder
+    return harness.wrap(argv, choice, ini_name), folder
 
 
 def resume(home: Path, queue: Path, id: str, herdr, sleep=time.sleep, clock=time.monotonic) -> dict:

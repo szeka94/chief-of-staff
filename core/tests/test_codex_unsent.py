@@ -28,9 +28,12 @@ class Unsent(unittest.TestCase):
             self.assertEqual(source.poll(memory), [])
             log = home / worker_repo.LOG
             log.parent.mkdir()
-            rows = [{"agent": "t5", "tool": tool, "why": f"{tool} failed"} for tool in ("push", worker_repo.UNSENT)]
+            rows = [
+                {"agent": "t5", "tool": tool, "why": f"{tool} \x1b[2J\u202efailed"}
+                for tool in ("push", worker_repo.UNSENT)
+            ]
             log.write_text("".join(json.dumps(row) + "\n" for row in rows) + '{"agent": "t6"')
-            self.assertEqual([signal.text for signal in source.poll(memory)], ["t5: review failed"])
+            self.assertEqual([signal.text for signal in source.poll(memory)], ["t5: review \\x1b[2J\\u202efailed"])
             self.assertEqual(source.poll(memory), [])
 
 

@@ -26,7 +26,7 @@ INTERNAL = re.compile(r"<(system-reminder|local-command-caveat|local-command-std
                       r"command-name|command-message|command-args|channel)\b[^>]*>.*?(?:</\1>|\Z)", re.S)
 CHANNEL = re.compile(r"<channel\b[^>]*>.*?(?:</channel>|\Z)", re.S)
 HUB_CHANNEL = re.compile(r"<channel\b([^>]*)>\n?(.*?)\n?(?:</channel>|\Z)", re.DOTALL)
-ATTRIBUTE = re.compile(r'([A-Za-z_][\w.-]*)="([^"]*)"')
+ATTRIBUTE = re.compile(r'(?<![\w.-])([A-Za-z_][\w.-]*)="([^"]*)"')
 TYPED_HEAD = re.compile(r"(?P<kind>\S+) from (?P<sender>\S+)")
 WITHHELD = ("permission",)  # a permission request quotes the command it asks about
 PERMISSION = re.compile(r"^(?:Do you want to (?:allow|proceed|run|make this edit)\b|(?:Tool use|Permission) request\b)", re.I)
