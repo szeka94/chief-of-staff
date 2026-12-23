@@ -420,11 +420,89 @@ class InitiativeWatchdogTest(Base):
         self.overdue()
         self.assertIn("session idle (t2)", self.watchdog(sessions).poll({})[0].text)
 
-    def test_nothing_in_an_initiative_manager_and_a_missing_outbox_raises(self) -> None:
+    def test_nothing_in_an_initiative_manager(self) -> None:
         self.assertEqual(self.source("initiative_watchdog", self.shop).poll({}), [])
+
+    def blog(self) -> Path:
+        """A second initiative manager, checked before shop; it wrote long ago and has no session."""
+        home = self.manager / "initiatives" / "blog"
+        toml(home, f'[instance]\nkind = "initiative"\ninitiative = "blog"\nparent = "{self.manager}"\n'
+                   f'repo = "{self.root}/blog"\n')
+        (home / "outbox").mkdir()
+        entry(home / "outbox", "day.md", "report", age=9000)
+        return home
+
+    def test_a_file_that_cannot_be_read_is_a_line_of_its_own(self) -> None:
+        self.blog()
+        self.quiet_for(3 * 3600)
+        state = self.shop / ".signals" / "state.json"
+        marks = self.manager / ".signals" / "bus" / "bookmarks"
+        state.parent.mkdir()
+        for path, text in ((state, "[]"), (state, '{"pending": [{"due": "soon"}]}'), (state, "{"),
+                           (marks / "im.shop.json", "[]"), (marks / "im.shop.json", "{}")):
+            with self.subTest(text=text, path=path.name):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+                memory: dict = {}
+                src = self.watchdog(self.terminal("idle"))
+                lines = src.poll(memory)
+                self.assertEqual([(s.kind, s.tag, s.level) for s in lines],
+                                 [("initiative_silent", "blog", IMPORTANT), ("initiative_unreadable", "shop", IMPORTANT)])
+                self.assertIn(str(path.parent if path == state else marks.parent), lines[1].text)
+                self.assertEqual(src.poll(memory), [])             # each told once
+                src.sessions = dict                                # a dead one is noticed all the same
+                self.assertEqual([(s.kind, s.tag) for s in src.poll(memory)], [("initiative_silent", "shop")])
+                path.unlink()
         shutil.rmtree(self.shop / "outbox")
-        with self.assertRaises(FileNotFoundError):
-            self.watchdog({}).poll({})
+        self.assertEqual([s.kind for s in self.watchdog({}).poll({})], ["initiative_silent", "initiative_unreadable"])
+
+    def test_a_round_that_fails_notes_nothing(self) -> None:
+        self.quiet_for(3 * 3600)
+        src, memory = self.watchdog({}), {}
+        with mock.patch.object(src, "_specialists", side_effect=RuntimeError), self.assertRaises(RuntimeError):
+            src.poll(memory)
+        self.assertEqual(memory, {})
+        self.assertEqual([s.kind for s in src.poll(memory)], ["initiative_silent"])
+
+    def test_a_kept_message_that_cannot_be_read_is_named(self) -> None:
+        self.quiet_for(3 * 3600)
+        path = self.manager / ".signals" / "undelivered" / "im.shop" / "1-1.json"
+        path.parent.mkdir(parents=True)
+        path.write_text("[]")
+        with mock.patch("time.time", return_value=time.time() + 960):
+            (signal,) = self.watchdog(self.terminal("idle")).poll({})
+        self.assertIn("a kept message to it can't be read (1-1.json)", signal.text)
+
+    def test_told_once_it_is_news_again_when_its_session_ends_or_is_stopped(self) -> None:
+        self.quiet_for(3 * 3600)
+        self.overdue()
+        now, memory = time.time(), {}
+        silent, back, blocked = ["initiative_silent"], ["initiative_back"], ["initiative_blocked"]
+        delivered = (self.shop / ".signals" / "state.json").unlink
+        for minutes, sessions, before, told in (
+            (0, self.terminal("idle"), None, silent),
+            (5, {}, None, silent),                                 # it ended
+            (10, {}, None, []),
+            (15, None, None, []),                                  # Herdr doesn't answer: nothing new
+            (20, self.terminal("idle"), None, []),                 # it runs again, and something still waits
+            (25, self.terminal("idle"), delivered, back),
+            (30, self.terminal("idle"), None, []),
+            (35, {}, None, silent),                                # it ended after that
+            (40, self.terminal("idle"), None, back),
+            (45, self.terminal("blocked"), None, []),
+            (65, self.terminal("blocked"), None, blocked),
+            (70, {}, None, silent),
+            (75, self.terminal("idle"), None, back),
+        ):
+            with self.subTest(minutes), mock.patch("time.time", return_value=now + minutes * 60):
+                if before:
+                    before()
+                self.assertEqual([s.kind for s in self.watchdog(sessions).poll(memory)], told)
+
+    def test_what_an_older_release_noted_ends_too(self) -> None:
+        self.quiet_for(3 * 3600)
+        memory = {"shop": {"started": True, "silent": True, "last": time.time()}}
+        self.assertEqual([s.kind for s in self.watchdog(self.terminal("idle")).poll(memory)], ["initiative_back"])
 
 
 class InitiativeInboxTest(Base):

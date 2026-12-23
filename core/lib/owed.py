@@ -41,9 +41,14 @@ def _older(paths: Iterable[Path], before: float) -> list[Path]:
     return [path for path in paths if _since(path) < before]
 
 
-def _messages(home: Path, name: str, terminal: str, hub: Path, before: float) -> bool:
-    kept = kept_messages.waiting(home, im(name), before=before).messages
-    return bool(kept or _older((hub / "mail" / terminal).glob("[!.]*.json"), before))
+def _messages(home: Path, name: str, terminal: str, hub: Path, before: float) -> str:
+    kept = kept_messages.waiting(home, im(name), before=before)
+    said = []
+    if kept.messages or _older((hub / "mail" / terminal).glob("[!.]*.json"), before):
+        said.append("a message to it is undelivered")
+    if kept.broken:
+        said.append(f"a kept message to it can't be read ({', '.join(path.name for path in kept.broken[:3])})")
+    return " and ".join(said)
 
 
 def _inbox(folder: Path, hub: Path, before: float, now: float) -> bool:
@@ -58,13 +63,19 @@ def _inbox(folder: Path, hub: Path, before: float, now: float) -> bool:
     return False
 
 
+def _pending(path: Path) -> list[float]:
+    """When each signal its watch holds is due."""
+    if not path.exists():
+        return []
+    try:
+        return [float(row["due"]) for row in json.loads(path.read_text(encoding="utf-8"))["pending"]]
+    except (ValueError, TypeError, LookupError, AttributeError) as exc:
+        raise ValueError(f"{path}: {exc!r}") from None
+
+
 def _signals(folder: Path, before: float) -> bool:
     state = folder / ".signals"
-    try:
-        pending = json.loads((state / "state.json").read_text(encoding="utf-8")).get("pending", [])
-    except (OSError, ValueError):
-        pending = []
-    return any(row.get("due", before) < before for row in pending) or bool(
+    return min(_pending(state / "state.json"), default=before) < before or bool(
         _older((state / "inbox").glob("[!.]*.json"), before)
     )
 
@@ -73,15 +84,21 @@ def _bus(home: Path, name: str, before: float) -> bool:
     folder = home / ".signals" / "bus"
     if not (folder / "bookmarks").is_dir():
         return False
-    view = waiting.waiting(Log(folder / "log", lambda: before), folder / "bookmarks", im(name), now=before)
+    try:
+        view = waiting.waiting(Log(folder / "log", lambda: before), folder / "bookmarks", im(name), now=before)
+    except (ValueError, TypeError, LookupError, AttributeError) as exc:
+        raise ValueError(f"{folder}, for {im(name)}: {exc!r}") from None
     return view.due or any(float(str(row["ts"])) < before for row in view.pushable_messages)
 
 
 def owed(home: Path, folder: Path, terminal: str, hub: Path, now: float) -> str:
-    """What the initiative manager of `folder` should have had by now, in words; "" when nothing waits."""
+    """What the initiative manager of `folder` should have had by now, in words; "" when nothing waits.
+
+    ValueError names a file that can't be read.
+    """
     before = now - PATIENCE
-    if _messages(home, folder.name, terminal, hub, before):
-        return "a message to it is undelivered"
+    if said := _messages(home, folder.name, terminal, hub, before):
+        return said
     if _inbox(folder, hub, before, now):
         return "an entry in its inbox was never delivered"
     if _signals(folder, before) or _bus(home, folder.name, before):

@@ -76,12 +76,14 @@ wake or briefing (alone, a report waits 8 hours).
 - **Reaches {{owner}}:** escalations they must act on, at once; decisions in the briefing; reports
   only when they change {{owner}}'s plans.
 
-## initiative_silent (important) · initiative_blocked (important) · initiative_back (info)
+## initiative_silent (important) · initiative_blocked (important) · initiative_unreadable (important) · initiative_back (info)
 The manager's side. Sent by `core/sources/initiative_watchdog.py` (a core default) when an
 initiative manager has written nothing (outbox and journal, or outgoing log messages, reports and
 journal in log mode) for `[instance] initiative_silent_after`
 seconds and its session isn't working (idle, waiting on a person, or gone), and again when it
 writes once more. A session at rest is reported only when something waits for it; the line says what.
+One that was reported and then ends is reported again. `initiative_unreadable`: a file in its home is broken, so it can't be
+checked; put that file right.
 `initiative_blocked`: its session has waited at a prompt for 15 minutes; it wakes you at once.
 - **Do:** read its screen (`hc read <address>`): a permission prompt or a question is {{owner}}'s
   call; a dead session is started again as the first tab of the initiative's space. Until

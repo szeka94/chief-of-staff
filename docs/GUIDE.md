@@ -651,7 +651,9 @@ What happened, the evidence, the recommendation, links.
 written nothing (no outbox entry, no journal line) for `[instance] initiative_silent_after`
 seconds (default 2 h) and its session isn't working, and `initiative_back` when it writes again.
 One whose session is at rest is reported only when something has waited for it for 15 minutes: an undelivered
-message, an inbox entry, an overdue signal, or a `notify_when` that ran out. Otherwise it has nothing to do.
+message, an inbox entry, an overdue signal, or a `notify_when` that ran out. Otherwise it has nothing to do. One that
+was reported and then ends is reported again. A broken file in one home is a line of its own (`initiative_unreadable`)
+and doesn't keep the others from being checked.
 One that waits at a prompt gets nothing done until somebody answers there: after 15 minutes that is
 `initiative_blocked`, once per prompt, and it wakes the manager at once.
 

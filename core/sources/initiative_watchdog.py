@@ -10,7 +10,8 @@ A default source, on the manager's side, for every initiative that has an initia
                        waiting for it (core/lib/owed.py): it has nothing to do
     initiative_blocked (important, wakes at once) its session has waited at a prompt for BLOCKED_AFTER:
                        nothing reaches it until somebody answers there
-    initiative_back    (info) it has written again since
+    initiative_unreadable (important) a file of its home can't be read, so it can't be checked; once per fault
+    initiative_back    (info) it has written again since, or rests and nothing waits for it any more
 
 How it tells:
 - **Written** is the newest modification time of its outbox/ entries and its journal.md. It
@@ -31,19 +32,20 @@ How it tells:
 - Without Herdr (`hc` missing, or not answering), the session is unknown and the times alone
   decide: silent once nothing was written for initiative_silent_after.
 
-One initiative_silent per silent spell, one initiative_blocked per prompt,
-one initiative_back when it ends: changes, not states.
+One initiative_silent per silent spell, and another when its session ends in it; one initiative_blocked
+per prompt; one initiative_back when it ends: changes, not states.
 """
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import re
 import subprocess
 import time
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, NamedTuple, Optional
 
 import harness
 import instance
@@ -56,6 +58,8 @@ from watch import IMPORTANT, INFO, Signal, Source
 
 HC_TIMEOUT = 10
 BLOCKED_AFTER = 900.0  # seconds at a prompt
+DEAD, UNKNOWN, WAITING = "dead", "unknown", "waiting"  # with BLOCKED, what `told` says was reported
+UNREADABLE = (OSError, ValueError, TypeError, LookupError, AttributeError)
 RESTING = ("idle", "done")  # a session that finished its turn
 _STANDING = "specialist.parts"
 ENTRY = re.compile(r"(?m)^\s*(?:[-*]\s*)?\d{1,2}:\d{2}\s")   # a journal line: `HH:MM [tag] …`
@@ -141,7 +145,7 @@ def _blocked(name: str, mem: dict, terminal: dict | None, last: float) -> list[S
     if seen["told"] or now - seen["since"] < BLOCKED_AFTER:
         return []
     seen["told"] = True
-    mem.update(silent=True, last=last)
+    mem.update(told=BLOCKED, last=last)
     return [Signal(
         "initiative_blocked",
         f"{name}'s initiative manager has waited at a prompt for {span(now - seen['since'])} ({address})",
@@ -156,18 +160,100 @@ def _due(home: Path, folder: Path, terminal: dict | None, now: float) -> str | N
     return owed.owed(home, folder, terminal.get("address", ""), instance.hub_dir(place.current(home)), now)
 
 
-def _state(name: str, terminal: dict | None, due: str | None) -> tuple[str, str]:
+def _condition(terminal: dict | None, due: str | None, *, known: bool) -> str:
+    """What may be wrong with a manager that has written nothing for long; empty when nothing is."""
+    if not known:
+        return UNKNOWN
+    if not terminal:
+        return DEAD
+    if terminal.get("status") in ("working", BLOCKED):   # busy; _blocked tells the other
+        return ""
+    return "" if due == "" else WAITING
+
+
+def _state(name: str, terminal: dict | None, due: str | None, *, known: bool) -> tuple[str, str]:
     """How its session is, and what to do about it."""
-    if terminal is None:
+    if not known:
+        return "session unknown (no answer from hc)", "look for its tab"
+    if not terminal:
         return "no live session", f"start it again as the first tab of {name}'s space"
     address = terminal.get("address", "?")
     state = f"session {terminal.get('status', 'unknown')} ({address})" + (f", but {due}" if due else "")
     return state, f"read its screen (hc read {address}): it may be waiting on a person"
 
 
+def _back(name: str, mem: dict, terminal: dict | None, last: float, due: str | None) -> list[Signal]:
+    """The end of what was told: it wrote again, or its session rests and nothing waits for it any more."""
+    if last > mem.get("last", 0):
+        said = "is writing again"
+    elif terminal and due == "":
+        said = "is at rest, and nothing waits for it any more"
+    else:
+        return []
+    del mem["told"]
+    return [Signal("initiative_back", f"{name}'s initiative manager {said}",
+                   f"{name}'s signals are its own again", tag=name, level=INFO)]
+
+
 def span(seconds: float) -> str:
     minutes = int(seconds // 60)
     return f"{minutes // 60} h {minutes % 60:02d} min" if minutes >= 60 else f"{minutes} min"
+
+
+class _Look(NamedTuple):
+    """One initiative manager, as this round finds it."""
+
+    inst: instance.Instance
+    folder: Path
+    terminal: dict | None   # empty when Herdr doesn't answer
+    messages: dict[str, float] | None
+    known: bool             # whether Herdr answered
+
+
+def _checked(look: _Look, mem: dict) -> list[Signal]:
+    """The lines for one initiative manager; a file of its own that can't be read is one, told once."""
+    draft = copy.deepcopy(mem)
+    try:
+        signals = _changes(look, draft)
+    except UNREADABLE as exc:
+        why, name = f"{type(exc).__name__}: {exc}", look.folder.name
+        if mem.get("unreadable") == why:
+            return []
+        mem["unreadable"] = why
+        return [Signal("initiative_unreadable", f"{name}'s initiative manager can't be checked: {why}",
+                       "read the file it names and put it right; until then its silence isn't noticed",
+                       tag=name, level=IMPORTANT)]
+    draft.pop("unreadable", None)
+    mem.clear()
+    mem.update(draft)
+    return signals
+
+
+def _changes(look: _Look, mem: dict) -> list[Signal]:
+    name, folder, terminal, now = look.folder.name, look.folder, look.terminal, time.time()
+    log_times = _log_times(folder, look.messages)
+    last = written(folder, log_times=log_times)
+    if not mem.get("started"):
+        if not (terminal or wrote(folder, log_times=log_times)):
+            return []                                    # made, never started: not a silent agent
+        mem["started"] = True
+    if mem.pop("silent", False):                         # noted by a release before `told`
+        mem["told"] = WAITING
+    signals = _blocked(name, mem, (terminal or {}) if look.known else None, last)
+    due = _due(look.inst.home, folder, terminal, now)
+    if "told" in mem and (back := _back(name, mem, terminal, last, due)):
+        return signals + back
+    condition = _condition(terminal, due, known=look.known)
+    if not condition or now - last < look.inst.silent_after:
+        return signals
+    if "told" in mem and (condition != DEAD or mem["told"] == DEAD):
+        return signals                                   # told already; a session that died since is news
+    state, act = _state(name, terminal, due, known=look.known)
+    never = "nothing written yet" if last == 0 else f"nothing written for {span(now - last)}"
+    mem.update(told=condition, last=last)
+    return [*signals, Signal(
+        "initiative_silent", f"{name}'s initiative manager: {never}; {state} · {folder}",
+        f"{act}; until it is back, {name}'s signals are yours", tag=name, level=IMPORTANT)]
 
 
 class InitiativeWatchdog(Source):
@@ -184,44 +270,21 @@ class InitiativeWatchdog(Source):
         managers = instance.initiative_managers(inst.home)
         if not managers:
             return self._specialists(inst.home, memory)
-        now = time.time()
         sessions = self.sessions()
         messages = latest_writes(inst.home, time.time) if instance.message_mode(inst.home) == "log" else None
         signals: List[Signal] = []
+        # The watch keeps what a failed poll noted, but not its lines: note nothing before all of them are ready.
+        noted = copy.deepcopy(memory)
         for name, folder in managers.items():
-            mem = memory.setdefault(name, {})
-            log_times = _log_times(folder, messages)
-            last = written(folder, log_times=log_times)
-            terminal = None if sessions is None else sessions.get(os.path.realpath(folder))
-            if not mem.get("started"):
-                if not (terminal or wrote(folder, log_times=log_times)):
-                    continue                             # made, never started: not a silent agent
-                mem["started"] = True
-            ended = {} if sessions is not None else None   # no session, which ends a wait; or not known
-            signals += _blocked(name, mem, terminal or ended, last)
-            if mem.get("silent"):
-                if last > mem.get("last", 0):
-                    mem["silent"] = False
-                    signals.append(Signal("initiative_back", f"{name}'s initiative manager is writing again",
-                                          f"{name}'s signals are its own again", tag=name, level=INFO))
-                continue
-            if now - last < inst.silent_after:
-                continue
-            due = _due(inst.home, folder, terminal, now)
-            if due == "" or (terminal and terminal.get("status") == "working"):
-                continue                                 # nothing to do, or busy: not silent
-            if sessions is None:
-                state, look = "session unknown (no answer from hc)", "look for its tab"
-            else:
-                state, look = _state(name, terminal, due)
-            never = "nothing written yet" if last == 0 else f"nothing written for {span(now - last)}"
-            mem.update(silent=True, last=last)
-            signals.append(Signal(
-                "initiative_silent", f"{name}'s initiative manager: {never}; {state} · {folder}",
-                f"{look}; until it is back, {name}'s signals are yours", tag=name, level=IMPORTANT))
-        for gone in set(memory) - set(managers) - {_STANDING}:
-            del memory[gone]
-        return signals + self._specialists(inst.home, memory)
+            terminal = {} if sessions is None else sessions.get(os.path.realpath(folder))
+            look = _Look(inst, folder, terminal, messages, known=sessions is not None)
+            signals += _checked(look, noted.setdefault(name, {}))
+        for gone in set(noted) - set(managers) - {_STANDING}:
+            del noted[gone]
+        signals += self._specialists(inst.home, noted)
+        memory.clear()
+        memory.update(noted)
+        return signals
 
     def _specialists(self, home: Path, memory: dict) -> list[Signal]:
         tracked = standing.tracked(home)
