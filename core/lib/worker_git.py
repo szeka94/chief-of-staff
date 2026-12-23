@@ -151,13 +151,19 @@ class Tree:
         argv = [*before, program, *(a for k, v in settings.items() for a in ("-c", f"{k}={v}")), *args]
         try:
             done = subprocess.run(
-                argv, env=env, cwd="/", input=text, capture_output=True, text=True, timeout=TIMEOUT, check=False
+                argv,
+                env=env,
+                cwd="/",
+                input=None if text is None else text.encode(),
+                capture_output=True,
+                timeout=TIMEOUT,
+                check=False,
             )
         except subprocess.TimeoutExpired:
             raise NotAllowedError(f"git {args[0]} took too long") from None
         if done.returncode not in ok:
-            raise NotAllowedError(f"git {args[0]} failed: {done.stderr.strip()[-800:]}")
-        return done.stdout
+            raise NotAllowedError(f"git {args[0]} failed: {done.stderr.decode(errors='replace').strip()[-800:]}")
+        return done.stdout.decode()  # not `text=True`: that turns a carriage return into a line break
 
     def branch(self) -> str:
         """The worker's own branch, when it is one it may commit to."""

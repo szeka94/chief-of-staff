@@ -62,6 +62,7 @@ import subprocess
 import sys
 import time
 import typing
+import unicodedata
 from functools import partial
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
@@ -500,6 +501,12 @@ def message(sender: Agent, to: str, body: str, kind: str = "", title: str = "", 
     return {"from": sender.id or sender.role, "from_desc": sender.describe(), "to": to,
             "kind": kind or "message", "title": " ".join(title.split()), "body": body.strip(),
             "file": file, "sent": datetime.datetime.now().isoformat(timespec="seconds")}
+
+
+def refuse_keys(text: str) -> None:
+    """Raise ValueError when a message holds a control character: typed into a terminal, it is a key."""
+    if hidden := sorted({c for c in text if c not in "\n\t" and unicodedata.category(c) == "Cc"}):
+        raise ValueError(f"the text holds control characters ({', '.join(map(ascii, hidden))}): leave them out")
 
 
 def worker_words(sender: Agent, kind: str, body: str) -> str:

@@ -59,6 +59,8 @@ class Messages(BusTools, HubBase):
         d = self.directory()
         me = self.whoami(d)
         try:
+            body = body.replace("\r\n", "\n")
+            hub.refuse_keys(title + body)
             body = hub.worker_words(me, kind, body)
         except ValueError as exc:
             raise Refused(str(exc)) from None

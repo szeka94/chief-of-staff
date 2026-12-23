@@ -137,7 +137,7 @@ class WorkerRepo(test_cos_mcp.Base):
         self.assertEqual(self.went, [])
         self.assertIn("pushed aaaaaaaaa", self.manager_push("+evil", worker="t9", approve=sha))
         self.assertEqual(self.went, [{"approved": sha}])
-        for hidden in ("a\0b", "a\x1b[8mb", "a\u202eb", "a\u200bb", "a\u2028b", "+pad\n" * 12_001):
+        for hidden in ("a\0b", "a\rb", "a\x1b[8mb", "a\u202eb", "a\u200bb", "a\u2028b", "+pad\n" * 12_001):
             for args in ({}, {"approve": sha}):
                 with self.subTest(hidden[:9], **args), self.assertRaisesRegex(Refused, "can't be approved here"):
                     self.manager_push(hidden, worker="t9", **args)
