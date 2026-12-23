@@ -208,6 +208,25 @@ class Skills(unittest.TestCase):
         self.assertEqual(sorted(left_out), sorted(["a:b.md", "..md", ".md", f"{'n' * 220}.md"]))
         self.assertEqual(sorted(p.name for p in (self.home / "skills/commands").iterdir()), ["a:b", "ok"])
 
+    def test_a_command_whose_name_is_no_text_is_named(self):
+        folder = self.folder / ".claude/commands"
+        folder.mkdir(parents=True)
+        (folder / "ok.md").write_text("a")
+        with open(os.fsencode(folder) + b"/caf\xe9.md", "wb") as out:
+            out.write(b"a")
+        self.assertEqual(codex_skills.fill(self.home, self.folder, self.user), ["caf\ufffd.md"])
+        self.assertTrue((self.home / "skills/commands/ok/SKILL.md").is_file())
+
+    def test_a_link_to_itself_leads_nowhere(self):
+        for place in (self.folder / ".agents/skills", self.folder / ".claude/skills", self.user / ".claude/skills"):
+            place.parent.mkdir(parents=True, exist_ok=True)
+            place.symlink_to(place)
+        inside = self.folder / ".codex/skills/again"
+        inside.parent.mkdir(parents=True)
+        inside.symlink_to(inside)
+        self.assertEqual(self.fill(), {})
+        self.assertIn("skills.config=[]", codex_skills.settings(self.home, self.folder, self.user))
+
 
 if __name__ == "__main__":
     unittest.main()

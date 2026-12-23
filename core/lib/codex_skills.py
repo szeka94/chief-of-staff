@@ -37,6 +37,15 @@ PLAIN = re.compile(r"""(["']?)([\w][\w .:-]*?)\1(?:[ \t]+#.*)?""")
 SYSTEM = ("/usr", "/bin", "/lib", "/lib64")
 
 
+def _real(path: Path) -> Path | None:
+    """The folder this really is; none when it isn't one, or is a link that leads back to itself."""
+    try:
+        found = path.resolve()
+        return found if found.is_dir() else None
+    except (OSError, RuntimeError):
+        return None
+
+
 def _packed(folder: Path, what: str) -> bytes:
     """A folder of the project's as a tar, links followed.
 
@@ -75,8 +84,7 @@ def _packed(folder: Path, what: str) -> bytes:
 
 def personal(user_home: Path) -> Path | None:
     """The user's own skills folder, where it really is."""
-    folder = (user_home / CLAUDE).resolve()
-    return folder if folder.is_dir() else None
+    return _real(user_home / CLAUDE)
 
 
 def called(skill: Path) -> str:
@@ -127,12 +135,13 @@ def commands(folder: Path, to: Path) -> list[str]:
         if for_owner(path):
             continue
         name = ":".join(path.relative_to(raw).parts).removesuffix(".md")
-        if name.startswith(".") or len(name.encode()) > NAME_MAX or (to / name).exists():
-            left_out.append(str(path.relative_to(raw)))
+        said = os.fsencode(name).decode(errors="replace")  # it may hold bytes that are no text
+        if said != name or name.startswith(".") or len(name.encode()) > NAME_MAX or (to / name).exists():
+            left_out.append(os.fsencode(path.relative_to(raw)).decode(errors="replace"))
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
-        said = ABOUT.search(_top(text))
-        about = said.group(1).strip().strip("\"'") if said else f"The project's command /{name}"
+        described = ABOUT.search(_top(text))
+        about = described.group(1).strip().strip("\"'") if described else f"The project's command /{name}"
         top = f"---\nname: {json.dumps(name)}\ndescription: {json.dumps(about, ensure_ascii=False)}\n---\n"
         note = "\nWhere this says $ARGUMENTS, $1 and so on, it means what you were asked to use it with.\n\n"
         (to / name).mkdir()
@@ -173,6 +182,13 @@ def _names(root: Path) -> set[str]:
     return {name for skill in skills_in(root) for name in (skill.name, called(skill))}
 
 
+def _is_folder(entry: os.DirEntry[str]) -> bool:
+    try:
+        return entry.is_dir()
+    except OSError:  # a link that leads back to itself
+        return False
+
+
 def _loadable(root: Path) -> set[Path]:
     """Every skill file Codex could find below `root`: it goes into folders at any depth, linked ones too."""
     found, seen = set(), set()
@@ -180,8 +196,8 @@ def _loadable(root: Path) -> set[Path]:
     below: Counter[Path] = Counter()
     while todo:
         folder, top = todo.pop()
-        at = folder.resolve()
-        if at in seen or not at.is_dir():
+        at = _real(folder)
+        if at is None or at in seen:
             continue
         seen.add(at)
         below[top] += 1
@@ -192,7 +208,7 @@ def _loadable(root: Path) -> set[Path]:
         except PermissionError:  # closed to Codex too
             continue
         for entry in entries:
-            if entry.is_dir():  # also one called SKILL.md
+            if _is_folder(entry):  # also one called SKILL.md
                 if not entry.name.startswith("."):
                     todo.append((at / entry.name, root / entry.name if folder == root else top))
             elif entry.name == "SKILL.md":
