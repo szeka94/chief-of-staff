@@ -136,7 +136,15 @@ class WorkerRepo(test_cos_mcp.Base):
         said, calls = self.again(body="b\r\n")
         self.assertEqual(said, "already open: https://github.com/acme/shop/pull/7. It has your new title and text")
         self.assertEqual(calls[1], "api repos/acme/shop/pulls/7 --method PATCH --input -")
-        self.assertEqual(json.loads(calls[2]), {"title": "new", "body": f"thanks @\u200bann{worker_repo.MARK}"})
+        self.assertEqual(json.loads(calls[2]), {"title": "new", "body": f"{worker_repo.MARK}thanks @\u200bann"})
+
+    def test_a_text_read_back_from_github_goes_out_as_it_was(self):
+        first = worker_repo._texts("ask @ann", "thanks @ann\n\n`npm i @acme/x` <!--")
+        self.assertTrue(first["body"].startswith(worker_repo.MARK))
+        self.assertEqual(worker_repo._texts(first["title"], first["body"].replace("\n", "\r\n")), first)
+        for hidden in ("a\u200bb", "\u200b@ann", "@\u200b\u200bann", "@\u200cann"):
+            with self.subTest(ascii(hidden)), self.assertRaisesRegex(NotAllowedError, "don't show"):
+                worker_repo._texts("a", hidden)
 
     def test_a_text_that_somebody_changed_stays(self):
         for now in ({"title": "better"}, {"body": "b, and what to check"}, {"body": None}):

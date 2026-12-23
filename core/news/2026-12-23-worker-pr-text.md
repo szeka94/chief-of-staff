@@ -7,7 +7,7 @@ When a Codex worker's pull request is open already, `open_pr` now replaces its t
 the old text, and somebody had to correct it by hand after each review round.
 
 Nothing else on the pull request changes. If somebody else edited the text since, theirs stays and the worker is
-told; so does the text of a pull request opened before this change, or by hand. A last line now says that a Codex
+told; so does the text of a pull request opened before this change, or by hand. Its first line now says that a Codex
 worker wrote it.
 
 **Its branch** is now checked when the worker opens: a worktree that isn't on a `feat/` or `fix/` branch is refused.

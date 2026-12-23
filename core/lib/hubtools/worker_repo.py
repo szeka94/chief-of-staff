@@ -22,6 +22,7 @@ import hub
 import initiative as ini_lib
 import own_repos
 import paths
+import quiet_text
 import watched_files
 import worker_git
 from herdr import HerdrError
@@ -36,7 +37,7 @@ if TYPE_CHECKING:
 FOLDER = "COS_WORKER_FOLDER"  # set by codex_worker.py for the worker's own hub
 LOG = ".signals/worker-refused.jsonl"  # in the initiative's notes
 PRS = ".signals/worker-prs.jsonl"  # beside it: each pull request opened here, and the text it was given last
-MARK = "\n\n*Written by a Codex worker (automatic).*"
+MARK = "*Written by a Codex worker (automatic).*\n\n"  # first: nothing in the text can hide it there
 TITLE = 256  # characters GitHub takes
 UNSENT = "review"  # its `tool` for a manager that was not told what to look at (core/sources/codex_unsent.py)
 OPEN_SAYS = (
@@ -49,8 +50,6 @@ GITHUB_SAYS = (
 )
 BY_MANAGER = "Read it with github, and send your initiative manager what should change"
 LIMIT = 60_000  # characters of GitHub output a worker gets
-# Code is matched first and kept as it is: GitHub notifies nobody named in it.
-MENTION = re.compile(r"(```.*?```|`[^`\n]*`)|(?<![\w/.])@(?=[A-Za-z0-9])", re.DOTALL)
 READS: dict[str, tuple[str, ...]] = {
     "pr": ("pr", "view", "--json", "number,title,state,isDraft,headRefName,baseRefName,body,url,comments,reviews"),
     "pr_diff": ("pr", "diff"),
@@ -156,14 +155,13 @@ def push(h: HubBase) -> str:
 
 def _texts(title: str, body: str) -> dict[str, str]:
     """A pull request's title and body as they are sent: as data, so no text in it is a flag."""
-    title, body = title.strip(), body.replace("\r\n", "\n")
+    # A text read back from GitHub has the breaks and the mark it was given here.
+    title, body = (quiet_text.unbroken(text) for text in (title.strip(), body.replace("\r\n", "\n")))
     if not title or "\n" in title or len(title) > TITLE:
         raise NotAllowedError(f"give a one-line title of up to {TITLE} characters")
     if why := _hidden(title + body):
         raise NotAllowedError(f"this text can't go on a pull request: {why}")
-    # A name after @ would notify that person.
-    texts = {"title": title, "body": body.removesuffix(MARK) + MARK}
-    return {k: MENTION.sub(lambda m: m.group(1) or "@\u200b", v) for k, v in texts.items()}
+    return {"title": quiet_text.quiet(title), "body": MARK + quiet_text.quiet(body.removeprefix(MARK))}
 
 
 def _print(row: Mapping[str, str | None]) -> str:
