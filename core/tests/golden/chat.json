@@ -93,6 +93,7 @@
    "notify_when",
    "decide_permission",
    "progress",
+   "push_worker",
    "usage"
   ],
   "agent": [
@@ -158,6 +159,7 @@
    "request_permission",
    "decide_permission",
    "progress",
+   "push_worker",
    "usage"
   ],
   "initiative_manager_with_sessions": [
@@ -188,6 +190,7 @@
    "notify_when",
    "decide_permission",
    "progress",
+   "push_worker",
    "usage"
   ],
   "pi_permission_reviewer": [
@@ -217,6 +220,7 @@
    "notify_when",
    "decide_permission",
    "progress",
+   "push_worker",
    "usage"
   ]
  },

@@ -142,7 +142,11 @@ class WorkerGit(unittest.TestCase):
         (self.tree / "a").write_text("a")
         self.worker().commit("a")
         self.assertEqual(self.git(self.tree, "show", "--name-only", "--format="), "a\n")
+        self.assertEqual(self.worker().changes(), "nothing changed")
         (self.tree / "big.bin").write_text("new\n")
+        (self.tree / "sub").mkdir()
+        (self.tree / "sub/stray").write_text("")
+        self.assertEqual(self.worker().changes(), " M big.bin\n?? sub/stray\n")
         self.refused("can't push: 'big.bin'", self.worker().commit, "b")
 
     def test_a_nested_repository_is_refused_and_its_settings_never_run(self):

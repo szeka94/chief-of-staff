@@ -234,6 +234,10 @@ class Tree:
                 f"{watched_files.listed(filtered)}. Undo the change to them, or hand it to your initiative manager"
             )
 
+    def changes(self) -> str:
+        """Every changed and new file, one a line, with a name that could be read as two quoted."""
+        return self._inside("status", "--short", "--untracked-files=all", "--no-renames") or "nothing changed"
+
     def commit(self, message: str) -> str:
         """Commit everything changed in the folder, without hooks."""
         branch = self.branch()
