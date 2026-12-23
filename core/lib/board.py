@@ -112,13 +112,14 @@ def parse(raw: object) -> tuple[Board | None, list[str]]:
 
 
 def _opened(value: object) -> object:
-    """A list or table that was given as JSON text, as what it is."""
-    if isinstance(value, str) and value.lstrip()[:1] in ("[", "{"):
-        try:
-            return json.loads(value)
-        except ValueError:
-            return value
-    return value
+    """A list or table that was given as JSON text, as what it is, however often it was encoded."""
+    if not isinstance(value, str) or value.lstrip()[:1] not in ("[", "{", '"'):
+        return value
+    try:
+        inner = json.loads(value)
+    except ValueError:
+        return value
+    return _opened(inner)
 
 
 def _named(args: object, keys: frozenset[str], *, inside: bool = False) -> Iterator[str]:
@@ -151,13 +152,23 @@ def _elsewhere(board: Board, tool: str, verb: str, args: Mapping[str, object]) -
     return foreign[0] if foreign else ""
 
 
+def _verb(board: Board, tool: str, args: Mapping[str, object]) -> str:
+    action = args.get(board.action_arg)
+    return action if isinstance(action, str) and action.strip() else tool.rsplit("__", 1)[-1]
+
+
+def reads(board: Board, tool: str, args: Mapping[str, object]) -> bool:
+    """Whether a call only reads."""
+    return READS.match(_verb(board, tool, args).lower()) is not None
+
+
 def decide(board: Board, initiative: str, tool: str, args: Mapping[str, object]) -> Decision | None:
     """What the hook answers for one call; None when it has no opinion."""
     if not tool.startswith("mcp__") or not any(fnmatch.fnmatchcase(tool, p) for p in board.tools):
         return None
     action = args.get(board.action_arg)
     named = isinstance(action, str) and bool(action.strip())
-    verb = str(action) if named else tool.rsplit("__", 1)[-1]
+    verb = _verb(board, tool, args)
     if REMOVES.search(verb.lower()):
         return Decision(ASK, f"{verb}: deletes on a board wait for the owner")
     project = args.get(board.project_arg)

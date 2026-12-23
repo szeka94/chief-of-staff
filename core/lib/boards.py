@@ -17,6 +17,7 @@ import board
 import initiative
 
 FILE = "boards.json"
+UNREADABLE = (OSError, ValueError, TypeError, LookupError, AttributeError, RecursionError)
 MARK = Path(".signals") / "boards-approved"
 
 
@@ -25,28 +26,28 @@ def terms(found: board.Board) -> dict[str, Any]:
     return {**found._asdict(), "tools": sorted(found.tools), "names": sorted(found.names)}
 
 
-def _read(home: Path) -> tuple[dict[str, board.Board], dict[str, str]]:
-    """The boards the initiatives' files name now, and why a file can't be read, by initiative."""
+def _load(home: Path, name: str) -> tuple[initiative.Initiative | None, str]:
+    try:
+        return initiative.load(home, name), ""
+    except UNREADABLE as exc:
+        return None, f"{initiative.FILE} can't be read ({type(exc).__name__})"
+
+
+def _read(home: Path) -> tuple[dict[str, initiative.Initiative], dict[str, str]]:
+    """The initiatives with a board in their file now, and why a file can't be read, by name."""
     found, broken = {}, {}
     for name in initiative.names(home):
-        one, why = _board(home, name)
-        if one is not None:
-            found[name] = one
-        elif why:
+        ini, why = _load(home, name)
+        if ini is None:
             broken[name] = why
+        elif ini.board is not None:
+            found[name] = ini
     return found, broken
-
-
-def _board(home: Path, name: str) -> tuple[board.Board | None, str]:
-    try:
-        return initiative.load(home, name).board, ""
-    except (OSError, ValueError, TypeError, LookupError, AttributeError, RecursionError) as exc:
-        return None, f"{initiative.FILE} can't be read ({type(exc).__name__})"
 
 
 def current(home: Path) -> dict[str, board.Board]:
     """The boards the initiatives' files name now; one whose file can't be read is left out."""
-    return _read(home)[0]
+    return {name: ini.board for name, ini in _read(home)[0].items() if ini.board is not None}
 
 
 def ever_approved(home: Path) -> bool:
@@ -72,29 +73,60 @@ def approved(home: Path) -> dict[str, Any] | None:
     return kept
 
 
-def unapproved(home: Path, name: str, found: board.Board) -> str:
-    """Why this board isn't the approved one; empty when it is, or when there is no record."""
+def _kept(home: Path) -> dict[str, dict[str, Any]]:
+    """What the record holds for each initiative; nothing when there is none, or it can't be read."""
+    try:
+        return {name: row for name, row in (approved(home) or {}).items() if isinstance(row, dict)}
+    except UNREADABLE:
+        return {}
+
+
+def unapproved(home: Path, name: str, found: board.Board | None) -> str:
+    """Why this board (None: its file has none) isn't the approved one; empty when it is, or when none was approved."""
     try:
         kept = approved(home)
     except FileNotFoundError:
         return f"{FILE}, with the approved boards, is gone"
-    except (OSError, ValueError, TypeError, RecursionError):
+    except UNREADABLE:
         return f"{FILE} can't be read"
-    if kept is None:
+    if kept is None or (found is None and name not in kept):
         return ""
     if name not in kept:
         return f"{name}'s [board] was never approved"
+    if found is None:
+        return f"{name}'s approved [board] is gone from {initiative.FILE}, or can't be read there"
     was, now = kept[name], terms(found)
     changed = [f"{key} {now[key]!r}" for key in now if not isinstance(was, dict) or was.get(key) != now[key]]
     return f"{name}'s [board] changed since it was approved: now {', '.join(changed)}" if changed else ""
 
 
-def _gone(home: Path, now: set[str]) -> set[str]:
-    """The initiatives with an approved board whose file names none now."""
-    try:
-        return set(approved(home) or {}) - now
-    except (OSError, ValueError, TypeError, RecursionError):
-        return set()  # said for each board there is
+def standing(home: Path, name: str) -> tuple[board.Board | None, str]:
+    """The board to judge an initiative's calls by, and why its file's isn't the approved one.
+
+    The approved one judges then, so a change of `tools` or `action_arg` takes no call out of the gate's sight.
+    """
+    ini, _ = _load(home, name)
+    now = ini.board if ini is not None else None
+    why = unapproved(home, name, now)
+    kept = _kept(home).get(name, {}) if why else {}
+    was, _ = board.parse({key: value for key, value in kept.items() if key in board.Board._fields})
+    return was or now, why
+
+
+def _places(ini: initiative.Initiative) -> list[Path]:
+    return [ini.folder, *ini.repos]
+
+
+def roots(home: Path) -> list[tuple[bool, str, Path]]:
+    """The folders of each initiative: whether its file names them now, its name, the folder.
+
+    Those noted at the approval count too, so that a broken file, or another `folder`, doesn't take its agents out.
+    """
+    found = [(False, name, Path(str(place))) for name, row in _kept(home).items() for place in row.get("places", [])]
+    for name in initiative.names(home):
+        ini, _ = _load(home, name)
+        found += [(True, name, place) for place in (_places(ini) if ini is not None else [])]
+    return found
 
 
 def twice(found: dict[str, board.Board]) -> dict[str, list[str]]:
@@ -108,16 +140,15 @@ def twice(found: dict[str, board.Board]) -> dict[str, list[str]]:
 
 def problems(home: Path) -> dict[str, list[str]]:
     """What is wrong with each initiative's board: claimed twice, not the approved one, or not readable."""
-    found, broken = _read(home)
+    inis, broken = _read(home)
+    found = {name: ini.board for name, ini in inis.items() if ini.board is not None}
     wrong = defaultdict(list, {name: [why] for name, why in broken.items()})
-    for name in _gone(home, {*found, *broken}):
-        wrong[name].append(f"its approved [board] is gone from {initiative.FILE}, or can't be read there")
     for own, names in twice(found).items():
         for name in names:
             others = " and ".join(other for other in names if other != name)
             wrong[name].append(f"[board] claims {own!r}, and so does {others}")
-    for name, one in found.items():
-        if why := unapproved(home, name, one):
+    for name in {*found, *_kept(home)} - set(broken):
+        if why := unapproved(home, name, found.get(name)):
             wrong[name].append(why)
     return dict(wrong)
 
@@ -126,7 +157,11 @@ def approve(home: Path) -> None:
     """Keep the boards as they are now; the caller has the owner's word."""
     path = home / FILE
     tmp = path.with_name(f".{FILE}.tmp")
-    kept = {name: terms(found) for name, found in sorted(current(home).items())}
+    kept = {
+        name: {**terms(ini.board), "places": [str(place) for place in _places(ini)]}
+        for name, ini in sorted(_read(home)[0].items())
+        if ini.board is not None
+    }
     tmp.write_text(json.dumps(kept, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     tmp.replace(path)
     mark(home)

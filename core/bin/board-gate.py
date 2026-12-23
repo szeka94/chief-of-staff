@@ -32,7 +32,6 @@ sys.path.insert(0, str(ROOT / "core" / "lib"))
 
 import board
 import boards
-import initiative
 import instance
 import paths
 
@@ -63,29 +62,35 @@ def _checkout(cwd: Path) -> Path | None:
     return common.parent if common is not None and common.name == ".git" else None
 
 
-def owner(manager: Path, cwd: Path) -> initiative.Initiative | None:
+def owner(manager: Path, cwd: Path) -> str | None:
     """The initiative whose folder or repos hold cwd; the deepest one when they nest."""
-    inis = [initiative.load(manager, name) for name in initiative.names(manager)]
+    roots = boards.roots(manager)
     for place in (cwd, _checkout(cwd)):
         if place is None:
             continue
-        found = [
-            (len(root.parts), ini)
-            for ini in inis
-            for root in (ini.folder, *ini.repos)
-            if _inside(place, root.resolve())
-        ]
+        found = [(len(root.parts), now, name) for now, name, root in roots if _inside(place, root.resolve())]
         if found:
-            return max(found, key=lambda f: f[0])[1]
+            return max(found)[2]
     return None
 
 
-def target(home: Path, cwd: Path) -> initiative.Initiative | None:
-    """An initiative manager's home: its initiative; the manager's: the one cwd belongs to."""
+def target(home: Path, cwd: Path) -> tuple[Path, str] | None:
+    """The manager's home, and an initiative: that of its own home, or in the manager's the one cwd belongs to."""
     inst = instance.load(home)
     if inst.kind == "initiative" and inst.parent is not None:
-        return initiative.load(inst.parent, inst.initiative)
-    return owner(home, cwd)
+        return inst.parent, inst.initiative
+    name = owner(home, cwd)
+    return (home, name) if name else None
+
+
+def judge(manager: Path, name: str, tool: str, args: dict) -> board.Decision | None:
+    """The decision for one call by an initiative's agent; only the approved board allows a write."""
+    own, why = boards.standing(manager, name)
+    decision = board.decide(own, name, tool, args) if own is not None else None
+    if own is None or decision is None or not why or decision.decision != board.ALLOW:
+        return decision
+    # A read is as free as one anywhere else: the session's own rules decide.
+    return None if board.reads(own, tool, args) else board.Decision(board.ASK, why)
 
 
 def answer(home: Path, call: dict) -> dict | None:
@@ -93,14 +98,10 @@ def answer(home: Path, call: dict) -> dict | None:
     tool, args = call.get("tool_name"), call.get("tool_input")
     if not isinstance(tool, str) or not tool.startswith("mcp__") or not isinstance(args, dict):
         return None
-    ini = target(home, Path(call.get("cwd") or ".").resolve())
-    if ini is None or ini.board is None:
-        return None
-    decision = board.decide(ini.board, ini.name, tool, args)
+    found = target(home, Path(call.get("cwd") or ".").resolve())
+    decision = judge(*found, tool, args) if found else None
     if decision is None:
         return None
-    if decision.decision == board.ALLOW and (why := boards.unapproved(ini.notes.parent.parent, ini.name, ini.board)):
-        decision = board.Decision(board.ASK, why)
     return {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",

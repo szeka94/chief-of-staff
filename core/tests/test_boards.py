@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import sys
 import time
 from argparse import ArgumentParser
@@ -38,6 +39,7 @@ class ElsewhereTests(test_board.unittest.TestCase):
             ("workitem", {"action": "bulk_update", "update_items": [{"id": "x", "parent": "BLOG-1"}]}),
             ("workitem", {"action": "bulk_update", "update_items": [{"id": "BLOG-1", "name": "x"}]}),
             ("workitem", {"action": "bulk_update", "update_items": '[{"id": "BLOG-1"}]'}),
+            ("workitem", {"action": "bulk_update", "update_items": json.dumps(json.dumps('[{"id": "BLOG-1"}]'))}),
             ("workitem", {"action": "bulk_update", "options": {"rows": [{"fields": {"workitem_id": ["BLOG-1"]}}]}}),
             ("workitem", {"action": "bulk_create", "items": [{"name": "x", "project_id": "BLOG"}]}),
             ("workitem", {"action": "bulk_update", "update_items": "[" * 20000 + "]" * 20000}),
@@ -109,6 +111,50 @@ class ApprovedTests(test_board.HomeCase):
         self.assertEqual(self.write(), "ask")
         self.assertIn("is gone", " ".join(boards.problems(self.home)["shop"]))
 
+    def test_a_board_that_is_gone_asks_for_the_approved_ones_writes(self) -> None:
+        self.names("SHOP")
+        path = self.ini / "initiative.toml"
+        whole = path.read_text()
+        bare = whole.split("[board]")[0]
+        path.write_text(bare)
+        self.assertIsNone(self.write())  # never approved: no opinion, as before
+        path.write_text(whole)
+        boards.approve(self.home)
+        for text in (bare, bare.replace(str(self.repo), str(self.home)), "x = ", "x = " + "[" * 20000, None):
+            path.unlink(missing_ok=True)
+            if text is not None:
+                path.write_text(text)
+            for home, cwd in ((self.ini, Path("/")), (self.home, self.repo)):
+                with self.subTest(text=str(text)[:20], home=home.name):
+                    self.assertEqual(self.answer(home, cwd, "update"), "ask")
+                    self.assertEqual(self.answer(home, cwd, "delete"), "ask")
+                    self.assertIsNone(self.answer(home, cwd, "list"))
+        self.assertIn("is gone", boards.standing(self.home, "shop")[1])
+        self.assertIsNone(boards.standing(self.home, "blog")[0])
+
+    def test_a_changed_board_is_judged_by_the_approved_one(self) -> None:
+        self.names("SHOP")
+        boards.approve(self.home)
+        path = self.ini / "initiative.toml"
+        whole = path.read_text()
+        call = {"action": "update", "project_id": "SHOP", "note": "list"}
+        for text in (whole + 'action_arg = "note"\n', whole.replace("mcp__plane__*", "mcp__other__*")):
+            path.write_text(text)
+            out = test_board.cli.answer(self.ini, {"tool_name": test_board.TOOL, "tool_input": call, "cwd": "/"})
+            self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask")
+            for action, project in (("delete", "SHOP"), ("update", "BLOG")):
+                self.assertEqual(self.answer(self.ini, self.repo, action, project), "ask")
+            self.assertIsNone(self.answer(self.ini, self.repo, "list"))
+
+    def test_the_folder_a_file_names_now_goes_before_what_was_noted(self) -> None:
+        self.names("SHOP")
+        boards.approve(self.home)
+        path = self.ini / "initiative.toml"
+        path.write_text(path.read_text().replace(str(self.repo), str(self.home)))
+        self.assertEqual(test_board.cli.owner(self.home, self.repo), "shop")
+        self.names("BLOG", initiative="blog", project="p-blog")  # it has the folder now
+        self.assertEqual(test_board.cli.owner(self.home, self.repo), "blog")
+
     def test_what_two_claim_is_named_for_both(self) -> None:
         self.names("SHOP")
         self.names("shop", initiative="blog", project="p-blog")
@@ -153,6 +199,9 @@ class ApprovedTests(test_board.HomeCase):
         self.assertEqual((said(1510), said(1515)), ([("important", "")], []))
         (self.home / boards.FILE).unlink()
         self.assertEqual((said(1520), said(1525)), ([("important", ""), ("important", "shop")], []))
+        (self.home / boards.MARK).unlink()  # in another round than the record
+        self.assertEqual((said(1530), said(1535)), ([("important", "")], []))
+        self.assertEqual(said(9000), [("important", "")])
         source.home = self.ini
         self.assertEqual(said(9000), [])
 

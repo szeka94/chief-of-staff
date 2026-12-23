@@ -21,6 +21,10 @@ ACT = "ask who changed it and why; put it back, or let the owner approve it (cos
 
 
 APPROVED = "if the owner didn't just approve them, an agent wrote the file: restore it, and find out which"
+NEVER = "no ticket board was approved by the owner yet, so a changed [board] is allowed unasked"
+LOST = (
+    f"{boards.FILE} and {boards.MARK}, which say that boards were approved, are gone: a changed [board] passes unasked"
+)
 DAY = 86400.0
 
 
@@ -53,14 +57,17 @@ class BoardClaims(Source):
             for name, why in wrong.items()
             if said.get(name) != why
         ]
-        if not boards.ever_approved(inst.home) and boards.current(inst.home):
-            wrong[""] = "no ticket board was approved by the owner yet, so a changed [board] is allowed unasked"
+        ever = boards.ever_approved(inst.home)
+        before = ever or memory.get("ever", False)
+        if not ever and boards.current(inst.home):
+            wrong[""] = LOST if before else NEVER
             if said.get("") != wrong[""]:
-                lines.append(Signal("board_claims", wrong[""], "hand the owner `cos board approve`", level=INFO))
+                level = IMPORTANT if before else INFO
+                lines.append(Signal("board_claims", wrong[""], "hand the owner `cos board approve`", level=level))
         if record:
             boards.mark(inst.home)
         # Last: the watch keeps what a failed poll noted, but not its lines.
         at = {"at": now if not said else memory["at"]} if wrong else {}
         memory.clear()
-        memory.update(record=record, said=wrong, **at)
+        memory.update(record=record, said=wrong, ever=before, **at)
         return lines

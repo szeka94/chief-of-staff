@@ -599,11 +599,13 @@ it.
 
 **The approved boards.** An agent can edit its `initiative.toml`, so a changed `[board]` gives it nothing by itself.
 `cos board approve`, in a terminal, lists every board and keeps them in `boards.json` in the manager's home when the
-owner presses Enter. From then on a write is allowed only while the table is the approved one, and asks otherwise.
+owner presses Enter. From then on a write is allowed only while the table is the approved one, and asks otherwise. That
+includes a table that was removed or can't be read: the approved one says which calls to look at. Reads stay free.
 `cos check` and a `board_claims` line (within minutes, then daily) name a changed board, an id or name that two
 initiatives claim, an approved board that is gone, and a change of `boards.json` itself, whoever made it. Until the
 first approval nothing is compared; after it, a missing `boards.json` asks too. `cos board` shows where things stand.
-This stops a slip, not a determined program: one that fakes a terminal can approve, and a `boards.json` that is changed
+This stops a slip, not a determined program: one that fakes a terminal can approve, deleting `boards.json` together with
+`.signals/boards-approved` takes the approval away (the line says so), and a `boards.json` that is changed
 and put back between two looks goes unseen. Its history in the manager's repository shows what was committed.
 
 On its own project a write still asks when it names another project's work item (`BLOG-12`) or project, and creating a
