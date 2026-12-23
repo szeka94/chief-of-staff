@@ -177,7 +177,8 @@ class PaneTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.home = Path(self.tmp.name)
         (self.home / "core" / "lib").mkdir(parents=True)
-        (self.home / "core/lib/watch.py").write_text((ROOT / "core/lib/watch.py").read_text())
+        for name in ("watch.py", "shown_text.py"):
+            (self.home / "core/lib" / name).write_text((ROOT / "core/lib" / name).read_text())
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -285,7 +286,7 @@ class InitiativePaneTest(unittest.TestCase):
         root = Path(self.tmp.name).resolve()
         self.manager, self.repo = root / "manager", root / "shop"
         self.home = self.manager / "initiatives" / "shop"
-        for rel in ("core/lib/watch.py", "core/bin/for-owner.py", "core/lib/paths.py"):
+        for rel in ("core/lib/watch.py", "core/bin/for-owner.py", "core/lib/paths.py", "core/lib/shown_text.py"):
             (self.manager / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / rel, self.manager / rel)
         self.home.mkdir(parents=True)
