@@ -275,7 +275,7 @@ class WorkerGit(unittest.TestCase):
         worker.push()
         for text in ("evil", "1"):
             commit("app.txt", text)
-        self.refused("nobody can approve it: app.txt", worker.push)
+        self.refused("nobody can approve it: 'app.txt'", worker.push)
 
     def test_other_branches_are_refused(self):
         for name in ("main", "staging", "release/1", "feature"):
