@@ -745,7 +745,7 @@ _SAID = (
     (re.compile(r"No: the owner did not allow"), "Not allowed: the agent is told."),
     (re.compile(r"Its hub sends it to .+?'s Claude Code"), "The waiting agent gets it now."),
     (re.compile(r"Not sent: you are"), "Recorded."),
-    (re.compile(r"(\S+?)'s initiative manager isn't running"),
+    (re.compile(r"(\S{1,100}?)'s initiative manager isn't running"),
      "{0}'s manager isn't running: it gets this when it starts."),
     (re.compile(r"the manager isn't running"), "The manager isn't running: it gets this when it starts."),
     (re.compile(r"Sent to \S+ \(initiative manager of (\S+?)[,)]"), "Sent to {0}'s manager."),

@@ -58,10 +58,14 @@ DEPENDENCIES = {
     *("dependencies", "devDependencies", "peerDependencies", "optionalDependencies", "version"),
     *("optional-dependencies", "dependency-groups"),
 }
-# What a template says of itself, whatever its name: CloudFormation, and Kubernetes at the top level or in JSON.
+# Where a package file has them. Anywhere else, like among the scripts, the same word is a name of its own.
+TABLES = re.compile(r"(?:project|tool/poetry(?:/group/[^/]+)?)?")
+# What a template says of itself, whatever its name: CloudFormation, and Kubernetes in any way YAML can write it.
 CLOUD = re.compile(r"AWSTemplateFormatVersion|\bAWS::\w+::\w+")
+# Quoted, a key counts anywhere. Bare, at a line's start or in braces, after any dashes, tags and anchors.
+BEFORE = r"(?:^|[\r\x85\u2028\u2029{,])[ \t\ufeff]*(?:[-?][ \t]+|[!&][^\s{,]*[ \t]+)*[\"']?"
 KUBERNETES = [
-    re.compile(rf"""^(?:- )?["']?{key}["']?\s*:|["']{key}["']\s*:""", re.MULTILINE) for key in ("apiVersion", "kind")
+    re.compile(rf"""["']{key}["']\s*:|{BEFORE}{key}["']?\s*:""", re.MULTILINE) for key in ("apiVersion", "kind")
 ]
 ESCAPED = re.compile(r"\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4}))")
 SOURCE = re.compile(r"[/:]")  # in a dependency's version: a path, an address or another package, not a number
@@ -112,11 +116,12 @@ def is_infra(text: str) -> bool:
     return "\0" in text or bool(CLOUD.search(text)) or all(key.search(text) for key in KUBERNETES)
 
 
-def _settings(value: object) -> object:
+def _settings(value: object, at: str = "") -> object:
     """A package file without its dependencies and version."""
-    if isinstance(value, dict):
-        return {k: _settings(v) for k, v in value.items() if k not in DEPENDENCIES}
-    return value
+    if not isinstance(value, dict):
+        return value
+    here = DEPENDENCIES if TABLES.fullmatch(at) else set()
+    return {k: _settings(v, f"{at}/{k}" if at else str(k)) for k, v in value.items() if k not in here}
 
 
 def _sources(value: object, *, inside: bool = False) -> set[str]:

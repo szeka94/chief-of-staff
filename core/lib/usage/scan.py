@@ -368,7 +368,7 @@ def _save(path: Path, logs: dict[str, Log]) -> None:
         tmp.unlink(missing_ok=True)
 
 
-_PATTERNS = {CLAUDE: re.compile(r".+\.jsonl"), PI: re.compile(r".+\.jsonl"), CODEX: re.compile(r"rollout-.+\.jsonl")}
+_PATTERNS = {CLAUDE: re.compile(r"^.+\.jsonl"), PI: re.compile(r"^.+\.jsonl"), CODEX: re.compile(r"^rollout-.+\.jsonl")}
 
 
 def update(since: float, roots: Roots, folder: Path) -> list[Log]:
