@@ -14,6 +14,7 @@ import textwrap
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "core" / "lib"))
@@ -222,6 +223,36 @@ class InitiativeWatchdogTest(Base):
         self.quiet_for(600)
         self.assertEqual(self.watchdog(self.terminal("idle")).poll({}), [])
         self.assertEqual(self.watchdog({}).poll({}), [])           # gone, but not quiet for long yet
+
+    def test_waiting_at_a_prompt_is_told_after_a_quarter_of_an_hour(self) -> None:
+        self.quiet_for(60)
+        src = self.watchdog(self.terminal("blocked"))
+        memory: dict = {}
+        self.assertEqual(src.poll(memory), [])
+        now = time.time()
+        with mock.patch("time.time", return_value=now + 600):
+            self.assertEqual(src.poll(memory), [])
+        with mock.patch("time.time", return_value=now + 960):
+            (signal,) = src.poll(memory)
+        self.assertEqual((signal.kind, signal.tag, signal.level), ("initiative_blocked", "shop", IMPORTANT))
+        self.assertIn("at a prompt for 16 min (t4)", signal.text)
+        with mock.patch("time.time", return_value=now + 9000):
+            self.assertEqual(src.poll(memory), [])                 # once, and not as silent too
+        entry(self.shop / "outbox", "day.md", "report", age=0)
+        src.sessions = lambda: self.terminal("working")
+        self.assertEqual([s.kind for s in src.poll(memory)], ["initiative_back"])
+        src.sessions = lambda: self.terminal("blocked")            # another prompt counts from its own start
+        self.assertEqual(src.poll(memory), [])
+
+    def test_one_already_silent_is_told_when_a_prompt_stops_it(self) -> None:
+        self.quiet_for(3 * 3600)
+        src = self.watchdog(self.terminal("idle"))
+        memory: dict = {}
+        self.assertEqual([s.kind for s in src.poll(memory)], ["initiative_silent"])
+        src.sessions = lambda: self.terminal("blocked")
+        self.assertEqual(src.poll(memory), [])
+        with mock.patch("time.time", return_value=time.time() + 960):
+            self.assertEqual([s.kind for s in src.poll(memory)], ["initiative_blocked"])
 
     def test_no_session_and_no_herdr(self) -> None:
         self.quiet_for(5 * 3600)
