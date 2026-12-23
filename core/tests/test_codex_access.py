@@ -30,8 +30,9 @@ class Base(unittest.TestCase):
 class Access(Base):
     def settings(self, *, proxy: bool = True) -> list[str]:
         env = {"SHOP_DIR": "/x"}
+        self.place = codex_access.Place(self.notes, self.folder, self.home, self.home / "codex")
         machine = {"PATH": str(self.home / "tools/uv-1") + ":/usr/bin", "HOME": str(self.home)}
-        return codex_access.settings(self.notes, self.folder, self.home, env, machine=machine, proxy=proxy)
+        return codex_access.settings(self.place, env, machine=machine, proxy=proxy)
 
     def profile(self, **kw) -> str:
         return next(a for a in self.settings(**kw) if a.startswith("permissions."))
@@ -50,6 +51,10 @@ class Access(Base):
 
     def test_it_writes_three_folders_and_reads_what_is_listed(self):
         (self.notes / "briefs").mkdir()
+        (self.home / "codex/skills").mkdir(parents=True)
+        (self.home / "dotfiles").mkdir()
+        (self.home / ".claude").mkdir()
+        (self.home / ".claude/skills").symlink_to(self.home / "dotfiles")
         (self.folder / ".git").mkdir()
         uv = self.home / "tools/uv-1/uv"
         uv.parent.mkdir(parents=True)
@@ -67,6 +72,8 @@ class Access(Base):
                 "notes/shop/reports": "write",
                 cache: "write",
                 "notes/shop/briefs": "read",
+                "codex/skills": "read",
+                "dotfiles": "read",
                 "tools/uv-1": "read",
                 "tree/.git": "read",
             },
@@ -112,6 +119,11 @@ class ProxyFeature(unittest.TestCase):
 
 
 class WorkersHome(Base):
+    def prepared(self) -> Path:
+        home = self.home / codex_home.HOME / "shop/one"
+        codex_home.prepare(self.home, home)
+        return home
+
     def test_it_shares_the_sign_in_only(self):
         own = self.home / ".codex"
         (own / "rules").mkdir()
@@ -119,57 +131,76 @@ class WorkersHome(Base):
         (own / "config.toml").write_text(
             'model = "m-1"\nsandbox_mode = "danger-full-access"\n[mcp_servers.x]\nmodel = "no"\n'
         )
-        home = codex_home.prepare(self.home, "shop")
+        home = self.prepared()
         self.assertEqual(sorted(p.name for p in home.iterdir()), ["auth.json", "auth.lock", "config.toml"])
         self.assertEqual((home / "auth.json").readlink(), own / "auth.json")
         said = [line for line in (home / "config.toml").read_text().splitlines() if not line.startswith("#")]
         self.assertEqual(said, ['model = "m-1"'])
-        self.assertEqual(codex_home.prepare(self.home, "shop"), home)
+        self.assertEqual((home / "config.toml").stat().st_mode & 0o777, 0o600)
+        codex_home.prepare(self.home, home, "[mcp_servers.x]\n")
+        self.assertIn("mcp_servers", (home / "config.toml").read_text())
 
     def test_rules_in_it_stop_the_start(self):
-        home = codex_home.prepare(self.home, "shop")
+        home = self.prepared()
         (home / "rules").mkdir()
-        codex_home.prepare(self.home, "shop")
+        self.prepared()
         (home / "rules/default.rules").write_text("")
         with self.assertRaisesRegex(ValueError, "must be empty"):
-            codex_home.prepare(self.home, "shop")
+            self.prepared()
 
     def test_the_owners_conversations_stay_out_of_it(self):
-        home = codex_home.prepare(self.home, "shop")
+        home = self.prepared()
         (self.home / ".codex/sessions").mkdir()
         (home / "sessions").symlink_to(self.home / ".codex/sessions")
         with self.assertRaisesRegex(ValueError, "is a link"):
-            codex_home.prepare(self.home, "shop")
+            self.prepared()
 
-    def test_each_initiative_has_its_own(self):
-        shop, blog = (codex_home.prepare(self.home, name) for name in ("shop", "blog"))
-        for home in (shop, blog):
-            (home / "sessions").mkdir()
-        self.assertNotEqual(shop, blog)
-        self.assertEqual(
-            codex_home.stores(self.home),
-            [blog / "sessions", shop / "sessions", shop.parent / "sessions", self.home / ".codex/sessions"],
-        )
+    def test_each_worker_has_its_own(self):
+        workers = self.home / codex_home.HOME
+        one, two = codex_home.new(self.home, "shop"), codex_home.new(self.home, "shop")
+        self.assertNotEqual(one, two)
+        old = workers / "shop"  # what an initiative's workers shared at first
+        for home in (one, two, old):
+            (home / "sessions/2030/01/01").mkdir(parents=True)
+            record = home / "sessions/2030/01/01/rollout-x.jsonl"
+            self.assertEqual(codex_home.of_record(self.home, "shop", record), home)
+            self.assertIsNone(codex_home.of_record(self.home, "blog", record))
+        for elsewhere in (workers / "sessions/2030/01/01/x", self.home / ".codex/sessions/2030/01/01/x"):
+            self.assertIsNone(codex_home.of_record(self.home, "shop", elsewhere))
+        stores = codex_home.stores(self.home)
+        self.assertEqual(set(stores[:3]), {home / "sessions" for home in (one, two, old)})
+        self.assertEqual(stores[3:], [workers / "sessions", self.home / ".codex/sessions"])
+
+    def test_a_home_long_unused_keeps_only_its_conversations(self):
+        home = self.prepared()
+        for name in ("skills/project", "sessions"):
+            (home / name).mkdir(parents=True)
+        other = home.with_name("two")
+        codex_home.prepare(self.home, other)
+        self.assertTrue((home / "config.toml").is_file())
+        os.utime(home / "config.toml", (1, 1))
+        codex_home.prepare(self.home, other)
+        self.assertEqual(sorted(p.name for p in home.iterdir()), ["auth.json", "auth.lock", "sessions"])
 
     def test_a_file_in_the_links_place_is_repaired_unless_it_is_newer(self):
         own = self.home / ".codex/auth.json"
-        kept = codex_home.prepare(self.home, "shop") / "auth.json"
+        kept = self.prepared() / "auth.json"
         kept.unlink()
         kept.write_text("newer")
         os.utime(own, (1, 1))
         with self.assertRaisesRegex(ValueError, "newer sign-in .* he runs `codex login` once"):
-            codex_home.prepare(self.home, "shop")
+            self.prepared()
         self.assertEqual((kept.read_text(), own.read_text()), ("newer", "{}"))
         os.utime(kept, (2, 2))
         os.utime(own, (3, 3))
-        codex_home.prepare(self.home, "shop")
+        self.prepared()
         self.assertEqual((kept.readlink(), own.read_text()), (own, "{}"))
         self.assertEqual(len(list(kept.parent.iterdir())), 3)
 
     def test_no_sign_in_stops_the_start(self):
         os.unlink(self.home / ".codex/auth.json")
         with self.assertRaisesRegex(ValueError, "codex login"):
-            codex_home.prepare(self.home, "shop")
+            self.prepared()
 
 
 if __name__ == "__main__":

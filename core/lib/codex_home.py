@@ -1,20 +1,24 @@
-"""The Codex home of an initiative's unattended workers, apart from the owner's own.
+"""The Codex home of each unattended worker, apart from the owner's own.
 
 The owner's Codex home brings things that run outside a worker's sandbox: "always allow" command
-rules, plugins, and MCP servers such as a browser. A worker's home has none of them. It shares only
-the login, through a link, so there is one sign-in. Conversations stay within the initiative: Codex
-gives every session tools that read, rename and archive any conversation in its home, and nothing turns
-them off.
+rules, plugins, and MCP servers such as a browser. A worker's home has none of them, only its own skills
+(codex_skills.py) and tool servers (launcher_servers.py). It shares only the login, through a link, so
+there is one sign-in. Conversations stay the worker's own: Codex gives every session tools that read,
+rename and archive any conversation in its home, and nothing turns them off.
 """
 
 from __future__ import annotations
 
 import os
 import re
+import shutil
+import time
+import uuid
 from pathlib import Path
 
 SHARED = ("auth.json", "auth.lock")
-HOME = ".local/state/cos/codex-worker"  # one folder per initiative in it
+HOME = ".local/state/cos/codex-worker"  # in it a folder per initiative, in that one per worker
+UNUSED = 14 * 86400.0  # seconds
 DEFAULT = re.compile(r'^(?:model|model_reasoning_effort)\s*=\s*"[\w./:-]+"', re.MULTILINE)
 CONFIG = """# Written by the hub at every worker start (core/lib/codex_home.py); edits are lost.
 # What a worker may do is passed on its command line (core/lib/codex_access.py).
@@ -48,27 +52,43 @@ def _link(link: Path, target: Path) -> None:
     fresh.replace(link)
 
 
-def store(user_home: Path, initiative: str) -> Path:
-    """Where the conversations of an initiative's workers are kept."""
-    return user_home / HOME / initiative / "sessions"
+def new(user_home: Path, initiative: str) -> Path:
+    """The Codex home of a worker about to start."""
+    return user_home / HOME / initiative / uuid.uuid4().hex[:12]
+
+
+def of_record(user_home: Path, initiative: str, record: Path) -> Path | None:
+    """The home a conversation of this initiative's workers is in; None when it is elsewhere."""
+    home = next((p.parent for p in record.parents if p.name == "sessions"), None)
+    return home if home and home.is_relative_to(user_home / HOME / initiative) else None
 
 
 def stores(user_home: Path) -> list[Path]:
-    """Where Codex conversations are kept: the workers' of each initiative, then the owner's.
+    """Where Codex conversations are kept: each worker's, then the owner's.
 
-    Between them, the one folder all workers shared at first: read, never resumed.
+    Between them, folders shared by an initiative's workers at first (still resumable), and the one
+    all workers shared before that: read, never resumed.
     """
     workers = user_home / HOME
-    return [*sorted(workers.glob("*/sessions")), workers / "sessions", user_home / ".codex/sessions"]
+    kept = [*workers.glob("*/*/sessions"), *workers.glob("*/sessions")]
+    return [*sorted(kept), workers / "sessions", user_home / ".codex/sessions"]
 
 
-def prepare(user_home: Path, initiative: str) -> Path:
-    """Make the Codex home of an initiative's workers, or bring it back to what it should be."""
+def _tidy(homes: Path) -> None:
+    """Take the skills and the settings (they may hold keys) out of homes long unused; a resume makes them anew."""
+    for config in homes.glob("*/config.toml"):
+        if time.time() - config.stat().st_mtime > UNUSED:
+            shutil.rmtree(config.parent / "skills", ignore_errors=True)
+            config.unlink(missing_ok=True)
+
+
+def prepare(user_home: Path, home: Path, servers: str = "") -> None:
+    """Make a worker's Codex home, or bring it back to what it should be. `servers` are its tool servers' settings."""
     own = user_home / ".codex"
     if not (own / "auth.json").is_file():
         raise ValueError("Codex has no saved sign-in (~/.codex/auth.json): run `codex login` once")
-    home = store(user_home, initiative).parent
     home.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _tidy(home.parent)
     (own / "auth.lock").touch()
     for name in SHARED:
         _link(home / name, own / name)
@@ -78,6 +98,6 @@ def prepare(user_home: Path, initiative: str) -> Path:
     if rules.is_symlink() or (rules.is_dir() and any(rules.iterdir())):
         raise ValueError(f"{rules} must be empty: its rules would run commands outside the workers' sandbox")
     fresh = home / f"config.toml.{os.getpid()}"
-    fresh.write_text(CONFIG + _defaults(own / "config.toml"), encoding="utf-8")
+    fresh.touch(mode=0o600)
+    fresh.write_text(CONFIG + _defaults(own / "config.toml") + servers, encoding="utf-8")
     fresh.replace(home / "config.toml")
-    return home
