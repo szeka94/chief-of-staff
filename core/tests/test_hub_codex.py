@@ -5,16 +5,19 @@ from __future__ import annotations
 import json
 import os
 import sys
+import unittest
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from uuid import UUID
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 import agent_read
 import codex_cli
+import codex_home
 import codex_worker
+import initiative
 import test_cos_mcp
 
 CATALOG = {"models": [{"slug": "acme/model", "supported_reasoning_levels": [{"effort": "low"}, {"effort": "medium"}]}]}
@@ -31,6 +34,29 @@ def fake_cli(path: Path, *, options: str = "--no-daemon", catalog: str = json.du
     return str(path)
 
 
+class Restricted(unittest.TestCase):
+    """The hub answers one question at a worker's start, and only that one."""
+
+    ASKED = """Folder access
+Config, hooks, and exec policies from untrusted folders stay disabled. Trusted project
+\u203a 1. Open restricted
+  2. Back to Agent Command Center"""
+
+    def pressed(self, screen):
+        ui = MagicMock()
+        ui.snapshot.return_value.live_terminals.return_value = [{"terminal": "t7"}]
+        ui.read.return_value = screen
+        codex_worker._open_restricted(ui, MagicMock(space="shop"), MagicMock(tab="docs"))
+        return [call.args for call in ui.keys.call_args_list]
+
+    def test_only_that_question(self):
+        self.assertEqual(self.pressed(self.ASKED), [("t7", "enter")])
+        moved = self.ASKED.replace("\u203a 1.", "  1.").replace("  2.", "\u203a 2.")
+        for screen in ("", "Trust this folder?\n\u203a 1. Yes", moved):
+            with self.subTest(screen):
+                self.assertEqual(self.pressed(screen), [])
+
+
 class CodexWorker(test_cos_mcp.Base):
     def setUp(self):
         super().setUp()
@@ -41,17 +67,21 @@ class CodexWorker(test_cos_mcp.Base):
         binary = patch.object(codex_cli.shutil, "which", return_value=self.cli)
         binary.start()
         self.addCleanup(binary.stop)
+        (self.home / ".codex").mkdir()
+        (self.home / ".codex/auth.json").write_text("{}")
         self.sid = "01912345-1234-7123-8123-123456789abc"
         day = datetime.fromtimestamp((UUID(self.sid).int >> 80) / 1000, timezone.utc)
-        path = self.home / ".codex/sessions" / day.strftime("%Y/%m/%d")
+        path = codex_home.stores(self.home)[0] / day.strftime("%Y/%m/%d")
         path.mkdir(parents=True)
         self.path = path / f"rollout-test-{self.sid}.jsonl"
 
     def check_access(self, argv, config):
         self.assertIn('"send"={approval_mode="approve"}', config)
         self.assertNotIn('"answer"', config)
-        opened = [argv[i + 1] for i, a in enumerate(argv) if a == "--add-dir"]
-        self.assertEqual(opened, [str((self.shop / "reports").resolve())])
+        self.assertIn('approval_policy="never"', argv)
+        self.assertIn("CODEX_HOME=" + str(self.home / ".local/state/cos/codex-worker"), argv)
+        self.assertIn("env={}", config)  # not a checkout: no repo tools
+        self.assertNotIn("--add-dir", argv)
 
     def fake_worker(self, model=None, effort=None):
         ui = self.herdr
@@ -121,6 +151,8 @@ class CodexWorker(test_cos_mcp.Base):
         manager = self.hub(self.home, self.opener)
         result = manager.open_agent("shop", "docs", "Check the docs", harness="codex")
         tid = result.split("its id: ")[-1]
+        self.assertIn("You get a message when it stops working", result)
+        self.assertEqual([(w.when, w.target) for w in manager.waits.waits.values()], [("agent_idle", tid)])
         self.assertEqual(self.herdr.labels[tid]["cos.session"], self.sid)
         text = manager.read_agent(tid)
         self.assertIn("Assistant: Done", text)
@@ -129,6 +161,17 @@ class CodexWorker(test_cos_mcp.Base):
         self.assertIsNone(agent_read.record_path(self.home, "codex", "/other", self.sid))
         self.assertIn(self.sid, manager.close_agent(tid))
         self.assertIn("Resumed session", manager.open_agent("shop", "docs", resume=self.sid, harness="codex"))
+
+    def test_a_worker_from_the_owners_home_is_read_but_not_resumed(self):
+        old = codex_home.stores(self.home)[1] / self.path.relative_to(codex_home.stores(self.home)[0])
+        old.parent.mkdir(parents=True)
+        head = {"type": "session_meta", "payload": {"id": self.sid, "cwd": str(self.folder)}}
+        old.write_text(json.dumps(head) + "\n")
+        self.assertEqual(agent_read.record_path(self.home, "codex", str(self.folder), self.sid), old)
+        ini, part = initiative.load(self.home, "shop"), initiative.Part("docs")
+        part.folder = self.folder
+        with self.assertRaisesRegex(ValueError, "can't be resumed"):
+            codex_worker.worker_command(self.home, ini, part, "", resume=self.sid)
 
     def test_model_reaches_native_cli_without_changing_approvals(self):
         self.opener = "t2"

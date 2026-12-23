@@ -106,6 +106,13 @@ class Journal(Base):
         with self.assertRaisesRegex(cos_mcp.Refused, "not in your home"):
             self.call(self.hub(self.shop, "t2"), text="x", files=["out.md"])
 
+    def test_a_file_inside_a_planted_repository_is_refused(self) -> None:
+        inner = self.shop / "reports" / "cart"
+        (inner / ".git").mkdir(parents=True)
+        (inner / "a.md").write_text("a", encoding="utf-8")
+        with self.assertRaisesRegex(cos_mcp.Refused, "a repository inside your home"):
+            self.call(self.hub(self.shop, "t2"), text="x", files=["reports/cart/a.md"])
+
     def test_bad_text_and_tag(self) -> None:
         im = self.hub(self.shop, "t2")
         with self.assertRaisesRegex(cos_mcp.Refused, "text is empty"):

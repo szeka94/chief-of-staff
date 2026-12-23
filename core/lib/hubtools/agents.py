@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Optional, cast
 import agent_read
 import agent_record
 import attention
+import callbacks
 import codex_cli
 import codex_worker
 import harness as harness_lib
@@ -142,7 +143,7 @@ class Agents(HubBase):
                 address = codex_worker.registered_worker(self, ini, part, prompt, opener=self.me)
             except (OSError, ValueError, HerdrError) as exc:
                 raise Refused(str(exc)) from None
-            return f"{ini.name}: Codex worker running (tab {tab})\nits id: {address}"
+            return f"{ini.name}: Codex worker running (tab {tab}){self._tell_when_idle(address)}\nits id: {address}"
         part.launcher = " ".join([ini.launcher] + [shlex.quote(a) for a in
                                                    hub.claude_args(
                                                        self._record_home(), opened_by=self.me, at=self.place)])
@@ -156,6 +157,17 @@ class Agents(HubBase):
             return out
         address = live[0]["terminal"]
         return f"{out}\nits id: {address}{self._real_folder(after.live[address], part.folder, choice.name)}"
+
+    def _tell_when_idle(self, address: str) -> str:
+        """An unattended worker that stops is never a silent end: its opener hears of it."""
+        if not self.manages:
+            return ""
+        note = "Its result, or what it was refused, is in read_agent; see that the work goes on."
+        try:
+            self.waits.add(callbacks.AGENT_IDLE, address, note, now=self.now(), minutes=callbacks.MAX_MINUTES)
+        except ValueError as exc:
+            return f"\nno notice when it stops: {exc}"
+        return "\nYou get a message when it stops working."
 
     @staticmethod
     def _real_folder(live: dict, asked: Path, harness: str) -> str:
@@ -182,6 +194,8 @@ class Agents(HubBase):
             if record["harness"] == "codex":
                 codex_worker.registered_worker(self, ini, part, "", resume=session, opener=record["opened_by"])
             address = self._resumed_terminal(ini, tab, record)
+            if record["harness"] == "codex":
+                out += self._tell_when_idle(address)
         except HerdrError as exc:
             raise Refused(f"Herdr: {exc}") from None
         except (OSError, ValueError) as exc:

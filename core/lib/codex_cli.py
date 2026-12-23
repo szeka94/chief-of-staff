@@ -72,6 +72,12 @@ def _efforts(binary: str) -> dict[str, list[str]]:
         return {}
 
 
+def has_feature(binary: str, name: str) -> bool:
+    """Whether this CLI knows the feature; no when it can't say, or has removed it."""
+    rows = [line.split() for line in _ask(binary, "features", "list").splitlines()]
+    return any(row[0] == name and "removed" not in row for row in rows if row)
+
+
 def check(home: Path, wanted: Wanted = DEFAULTS) -> Cli:
     """Refuse, before any tab opens, a CLI, model or effort that would end in a dead worker."""
     model, effort = wanted

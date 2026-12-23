@@ -4,14 +4,17 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 import uuid
 from pathlib import Path
 from typing import Protocol
 
 import codex_access
 import codex_cli
+import codex_home
 import codex_record
 import paths
+import worker_git
 from herdr import Herdr
 from initiative import Initiative, Part
 
@@ -32,15 +35,21 @@ class Session(Protocol):
 
 
 def _command(home: Path, part: Part, initiative: str, opener: str, binary: str) -> list[str]:
-    """Use the installed CLI's normal login and model. Never inherit a manager role."""
+    """Use the owner's login in the workers' own Codex home. Never inherit a manager role."""
     args = [str(paths.ROOT / "core/bin/cos-mcp.py"), "--home", str(home)]
     args.extend(["--agent", "--initiative", initiative])
     if opener:
         args.extend(["--opened-by", opener])
+    # Only a checkout that is there before the worker: git data it made itself could name programs to run.
+    folder = part.folder.resolve()
+    mine = worker_git.git_dirs(folder, paths.machine()[0]) is not None
+    checkout = f"COS_WORKER_FOLDER={json.dumps(str(folder), ensure_ascii=False)}" if mine else ""
     config = (
         'mcp_servers.cos={command="python3",args='
         + json.dumps(args, ensure_ascii=False)
-        + ',env_vars=["HC_TERMINAL_ID","MANAGER_HOME","COS_HUB_DIR","HC_SESSION","HERDR_APP_HOME"],required=true,tools='
+        + ',env_vars=["HC_TERMINAL_ID","MANAGER_HOME","COS_HUB_DIR","HC_SESSION","HERDR_APP_HOME"],required=true,env='
+        + f"{{{checkout}}}"
+        + ",tools="
         + codex_access.hub_tools()
         + "}"
     )
@@ -48,6 +57,7 @@ def _command(home: Path, part: Part, initiative: str, opener: str, binary: str) 
         "env",
         *(f"{key}={value}" for key, value in part.env.items()),
         f"MANAGER_HOME={home}",
+        f"CODEX_HOME={codex_home.prepare(paths.machine()[1])}",
         binary,
         "--no-daemon",
         "-c",
@@ -69,17 +79,25 @@ def worker_command(
         part.folder.resolve() == ini.notes.resolve() and (ini.notes / "manager.toml").is_file()
     ):
         raise ValueError("choose a project folder outside the manager home")
-    argv = _command(root, part, ini.name, opener, codex_cli.check(root, wanted).binary)
-    for path in codex_access.folders(ini.notes):
-        argv.extend(["--add-dir", str(path)])
+    binary = codex_cli.check(root, wanted).binary
+    argv = _command(root, part, ini.name, opener, binary)
+    proxy = codex_cli.has_feature(binary, codex_access.PROXY)
+    argv.extend(
+        codex_access.settings(
+            ini.notes, part.folder, paths.machine()[1], part.env, machine=paths.machine()[0], proxy=proxy
+        )
+    )
     if resume:
+        kept = codex_record.locate(paths.machine()[1], str(part.folder), resume)
+        if kept and not kept.is_relative_to(codex_home.stores(paths.machine()[1])[0]):
+            raise ValueError("this worker is from before workers ran unattended and can't be resumed: open a new one")
         return [*argv, "resume", resume], ""
     if wanted.model:
         argv.extend(["--model", wanted.model])
     if wanted.effort:
         argv.extend(["-c", f"model_reasoning_effort={json.dumps(wanted.effort)}"])
     task = (
-        f"You are a worker for {ini.name} in Herdr. Use the cos MCP tools to report back. "
+        f"You are a worker for {ini.name} in Herdr. Use the cos MCP tools to report back. {codex_access.BRIEF} "
         f"{part.task}\nHerdr launch ID: {uuid.uuid4().hex}"
     )
     return argv, task
@@ -106,7 +124,7 @@ def _match(path: Path, folder: Path, marker: str) -> str:
 
 def find_session(home: Path, folder: Path, task: str) -> str:
     """Search recent rollouts by launch marker, never by folder alone."""
-    store = home / ".codex/sessions"
+    store = codex_home.stores(home)[0]
     marker = task.splitlines()[-1]
     for path in sorted(store.glob("*/*/*/rollout-*.jsonl"), reverse=True)[:50]:
         with contextlib.suppress(OSError, ValueError, TypeError, KeyError, AttributeError):
@@ -132,13 +150,30 @@ def _worker(ui: Herdr, ini: Initiative, part: Part, opener: str) -> str:
     return ""
 
 
+# Codex asks once per start how to open a folder it is told not to trust; the first answer, already
+# chosen, keeps the project's own Codex settings off.
+RESTRICTED = re.compile(r"Folder access.*untrusted folders stay disabled.*\u203a\s*1\.\s*Open restricted", re.DOTALL)
+
+
+def _open_restricted(ui: Herdr, ini: Initiative, part: Part) -> bool:
+    """Press Enter on that question, when it is what the worker's tab shows."""
+    snap = ui.snapshot()
+    terms = snap.live_terminals(snap.tab(ini.space, part.tab))
+    if len(terms) != 1 or not RESTRICTED.search(ui.read(str(terms[0]["terminal"]))):
+        return False
+    ui.keys(str(terms[0]["terminal"]), "enter")
+    return True
+
+
 def registered_worker(
     session: Session, ini: Initiative, part: Part, task: str, *, resume: str = "", opener: str = ""
 ) -> str:
     """Require the expected worker registration before accepting a new or resumed conversation."""
     deadline = session.clock() + 45
     home = paths.machine()[1]
+    opened = False
     while True:
+        opened = opened or _open_restricted(session.herdr, ini, part)
         tid = _worker(session.herdr, ini, part, opener)
         if tid and (sid := resume or find_session(home, part.folder, task)):
             session.herdr.label(tid, {"cos.session": sid})

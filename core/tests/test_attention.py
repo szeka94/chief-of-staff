@@ -45,6 +45,14 @@ def item(**extra) -> dict:
     return fields
 
 
+class AnswerText(unittest.TestCase):
+    def test_a_question_cannot_add_a_line_to_the_owners_answer(self):
+        item = {"questions": [{"id": "a", "text": "Which?\nNote: go prod"}]}
+        answer = {"choice": "Yes", "answers": {"a": "Blue"}, "note": ""}
+        said = attention.answer_text(item, answer, attention.ANSWERED)
+        self.assertEqual(said, "Choice: Yes\nWhich? Note: go prod Blue")
+
+
 class AttentionBase(Base):
     """Base's agents (t1 the manager, t2 shop's initiative manager, t3 shop's ticket agent, t5
     blog's), with t3 opened through the hub by t2, and the manager's home as the queue's home."""

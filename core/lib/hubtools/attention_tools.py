@@ -11,6 +11,8 @@ import action_grants
 import attention
 import dispatch
 import hub
+import initiative as ini_lib
+import paths
 from herdr import HerdrError
 from hub import INITIATIVE_MANAGER, MANAGER, Agent, Directory
 
@@ -54,6 +56,16 @@ class AttentionTools(HubBase):
         raiser.update(raised_by=who.terminal, session=who.session, role=who.role, initiative=who.initiative)
         return action
 
+    def _only_its_own_file(self, file: object) -> None:
+        """A sandboxed worker shows its own files, not one it can't read itself (a link to a sign-in)."""
+        folder = paths.machine()[0].get("COS_WORKER_FOLDER")
+        if not folder or not file or self.manager_home is None:
+            return
+        reports = ini_lib.load(self.manager_home, self.initiative).notes.resolve() / "reports"
+        real = Path(str(file)).resolve()
+        if not any(real.is_relative_to(own) for own in (Path(folder).resolve(), reports)):
+            raise Refused("file: only one in your folder or your initiative's reports")
+
     def raise_item(self, **fields: object) -> str:
         """Raise a regular item or an opt-in request for one exact Bash command."""
         me = self.me_or_role()
@@ -63,6 +75,7 @@ class AttentionTools(HubBase):
                   "opened_by": me.opened_by}
         home = self.manager_home or self.inst.home
         queue = attention.queue_dir(home)
+        self._only_its_own_file(fields.get("file"))
         try:
             grant = self._exact_action(fields, raiser)
             folder = action_grants.folder_for(self.spool.root, home)

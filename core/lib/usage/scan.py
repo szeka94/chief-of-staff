@@ -26,6 +26,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
 
+import codex_home
 import paths
 from usage.prices import LONG_PROMPT
 
@@ -60,6 +61,7 @@ class Roots:
     claude: Path
     pi: Path
     codex: Path
+    codex_workers: Path
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Roots:
@@ -68,7 +70,7 @@ class Roots:
         claude = Path(env["CLAUDE_CONFIG_DIR"]) if env.get("CLAUDE_CONFIG_DIR") else home / ".claude"
         pi = Path(env["PI_CODING_AGENT_DIR"]) if env.get("PI_CODING_AGENT_DIR") else home / ".pi" / "agent"
         codex = Path(env["CODEX_HOME"]) if env.get("CODEX_HOME") else home / ".codex"
-        return cls(claude / "projects", pi / "sessions", codex / "sessions")
+        return cls(claude / "projects", pi / "sessions", codex / "sessions", codex_home.stores(home)[0])
 
 
 @dataclass
@@ -379,7 +381,8 @@ def update(since: float, roots: Roots, folder: Path) -> list[Log]:
         logs = _load(path)
         found: list[Log] = []
         changed = False
-        for harness, root in ((CLAUDE, roots.claude), (PI, roots.pi), (CODEX, roots.codex)):
+        for harness, root in ((CLAUDE, roots.claude), (PI, roots.pi), (CODEX, roots.codex),
+                              (CODEX, roots.codex_workers)):
             for name, st in _walk(root, since, _PATTERNS[harness]):
                 log = logs.get(name)
                 if log is None:
