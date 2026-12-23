@@ -15,7 +15,7 @@ import re
 
 BREAK = "@\u200b"
 ENCODED = re.compile(r"&#0*64;|&#x0*40;|&commat;", re.IGNORECASE)  # an @ all the same, once it is rendered
-NAME = re.compile(r"(?<![A-Za-z0-9])@(?=\S)")  # after a letter or digit it is an email address
+MENTION = re.compile(r"(?<![A-Za-z0-9])@(?=\S)")  # after a letter or digit it is an email address
 # At the start of a line: inside a list or a quote, a fence can end before its closing line.
 FENCE = re.compile(r"(^```[\w+.-]*[ \t]*\n(?:.*\n)*?```+[ \t]*$)", re.MULTILINE)
 SPAN = re.compile(r"(`[^`\n]+`)")
@@ -42,7 +42,7 @@ def _pieces(text: str) -> list[str]:
 def quiet(text: str) -> str:
     """The text with a break after each `@` that could name somebody. Given its own result, it changes nothing."""
     pieces = _pieces(ENCODED.sub("@", unbroken(text)))
-    return "".join(piece if n % 2 else NAME.sub(BREAK, piece) for n, piece in enumerate(pieces))
+    return "".join(piece if n % 2 else MENTION.sub(BREAK, piece) for n, piece in enumerate(pieces))
 
 
 def unbroken(text: str) -> str:
