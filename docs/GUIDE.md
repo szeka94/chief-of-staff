@@ -812,9 +812,9 @@ The tab runs with the initiative's environment and a worker connection
 to the hub. A Codex worker runs unattended: nothing asks you, and what it may not do fails with an
 error it reads. What it can reach decides, not a reviewer (`core/lib/codex_access.py`):
 
-- It writes its folder, `reports/<its folder's name>/` in the initiative's folder and a package cache of its
+- It writes its folder, `reports/codex-<its folder's name>/` in the initiative's folder and a package cache of its
   own, with its `TMPDIR`. While a command of it runs, its sandbox keeps an empty `.git`, `.agents`, `.codex` and
-  `.aws` in the first two: leave them, they go by themselves.
+  `.aws` in the first two: leave them, they go by themselves (after a kill, with `close_agent` or `journal`).
 - It reads those, the initiative's `briefs/` and `reports/`, the system's programs and the language tools in your home
   folder. Nothing else exists for it: no other project, no sign-in, no `/tmp`. Its git data is read-only.
 - It downloads from package sites (PyPI, npm), sends nothing there, and its commands reach nothing else, not
@@ -909,7 +909,7 @@ codex_closed = ["app/"]    # from the repo's top; no patterns
 A held CI or deploy change is its initiative manager's: `push_worker`, given the worker's id,
 shows it, then pushes exactly the commit approved. A change it can't show whole (too long, or with
 characters that don't show) can't be approved. Never run git by hand in a worker's folder or on a repository inside `reports/`: files
-there could run as you. What a pushed branch may do in CI is up to the repo: its tests run there, with
+there could run as you. `read_agent` and `close_agent` warn of one, and `journal` commits nothing beside it. What a pushed branch may do in CI is up to the repo: its tests run there, with
 the secrets and runners its workflows give a pull request.
 
 What any worker sends arrives with every line quoted (`> `), and it can't use the hub's own message

@@ -71,7 +71,7 @@ class Access(Base):
             {
                 "tree": "write",
                 "notes/shop/reports": "read",
-                "notes/shop/reports/tree": "write",
+                "notes/shop/reports/codex-tree": "write",
                 cache: "write",
                 "notes/shop/briefs": "read",
                 "codex/skills": "read",
@@ -90,7 +90,7 @@ class Access(Base):
 
     def test_a_link_in_reports_opens_nothing(self):
         (self.notes / "reports").mkdir()
-        (self.notes / "reports/tree").symlink_to(self.home / ".ssh")
+        (self.notes / "reports/codex-tree").symlink_to(self.home / ".ssh")
         with self.assertRaisesRegex(ValueError, "is a link"):
             self.settings()
 
