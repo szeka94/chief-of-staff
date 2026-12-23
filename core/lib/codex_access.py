@@ -138,12 +138,15 @@ def _files(at: Place, folder: Path, cache: Path, env: Mapping[str, str]) -> dict
     """All a worker can reach. Its folder's git data is read-only, wherever it is."""
     read = {Path(name) for name in SYSTEM} | {at.user_home / name for name in TOOLS}
     read |= _programs(at.user_home, env.get("PATH")) | {at.notes.resolve() / "briefs", at.home / "skills"}
-    read |= codex_skills.readable(at.user_home)
+    skills = codex_skills.readable(at.user_home)
+    read |= skills
+    closed = {str(path) for skill in skills for path in codex_skills.secrets(skill)}
     read |= {folder / ".git", *(worker_git.git_dirs(folder, env) or ())}
     read |= {own_reports(at).parent}
     write = (folder, own_reports(at), cache)
     rules = {str(path): "write" for path in write}
-    return {":minimal": "read"} | rules | {str(path): "read" for path in sorted(read) if path.exists()}
+    rules |= {str(path): "read" for path in sorted(read) if path.exists()}
+    return {":minimal": "read"} | rules | dict.fromkeys(sorted(closed), "deny")
 
 
 def settings(at: Place, env: Mapping[str, str], *, machine: Mapping[str, str], proxy: bool) -> list[str]:
