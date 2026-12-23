@@ -7,6 +7,8 @@ A default source, on the manager's side, for every initiative that has an initia
                        [instance] initiative_silent_after seconds (default 2 h), and its session
                        isn't working: idle, waiting on a person, or not running at all. Never
                        for one that has not run yet
+    initiative_blocked (important) its session has waited at a prompt for BLOCKED_AFTER: nothing reaches it
+                       until somebody answers there
     initiative_back    (info) it has written again since
 
 How it tells:
@@ -28,7 +30,8 @@ How it tells:
 - Without Herdr (`hc` missing, or not answering), the session is unknown and the times alone
   decide: silent once nothing was written for initiative_silent_after.
 
-One initiative_silent per silent spell, one initiative_back when it ends: changes, not states.
+One initiative_silent per silent spell, one initiative_blocked per prompt,
+one initiative_back when it ends: changes, not states.
 """
 
 from __future__ import annotations
@@ -44,12 +47,13 @@ from typing import Dict, List, Optional
 import harness
 import instance
 import place
-from herdr import Herdr, HerdrError, Snapshot
+from herdr import BLOCKED, Herdr, HerdrError, Snapshot
 from hubtools.message_activity import latest_writes, report_times
 from specialists import standing
 from watch import IMPORTANT, INFO, Signal, Source
 
 HC_TIMEOUT = 10
+BLOCKED_AFTER = 900.0  # seconds at a prompt
 _STANDING = "specialist.parts"
 ENTRY = re.compile(r"(?m)^\s*(?:[-*]\s*)?\d{1,2}:\d{2}\s")   # a journal line: `HH:MM [tag] …`
 
@@ -117,6 +121,31 @@ def hc_sessions() -> Optional[Dict[str, dict]]:
     return found
 
 
+def _blocked(name: str, mem: dict, terminal: dict | None, last: float) -> list[Signal]:
+    """The signal for one that has waited at a prompt for BLOCKED_AFTER, once per prompt.
+
+    It then counts as silent, so it is not told again as that, and is back when it writes.
+    """
+    if terminal is None:                                 # gone, or Herdr doesn't answer
+        return []
+    if terminal.get("status") != BLOCKED:
+        mem.pop("blocked", None)
+        return []
+    now, address = time.time(), terminal.get("address", "?")
+    seen = mem.get("blocked", {})
+    if seen.get("at") != address:
+        seen = mem["blocked"] = {"at": address, "since": now, "told": False}
+    if seen["told"] or now - seen["since"] < BLOCKED_AFTER:
+        return []
+    seen["told"] = True
+    mem.update(silent=True, last=last)
+    return [Signal(
+        "initiative_blocked",
+        f"{name}'s initiative manager has waited at a prompt for {span(now - seen['since'])} ({address})",
+        f"read its screen (hc read {address}): the prompt is the owner's to answer, so tell them what it asks; "
+        f"until it is back, {name}'s signals are yours", tag=name, level=IMPORTANT)]
+
+
 def span(seconds: float) -> str:
     minutes = int(seconds // 60)
     return f"{minutes // 60} h {minutes % 60:02d} min" if minutes >= 60 else f"{minutes} min"
@@ -149,6 +178,7 @@ class InitiativeWatchdog(Source):
                 if not (terminal or wrote(folder, log_times=log_times)):
                     continue                             # made, never started: not a silent agent
                 mem["started"] = True
+            signals += _blocked(name, mem, terminal, last)
             if mem.get("silent"):
                 if last > mem.get("last", 0):
                     mem["silent"] = False

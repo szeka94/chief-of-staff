@@ -56,6 +56,23 @@ class DecideTests(unittest.TestCase):
         self.assertIsNone(decide(TOOL, action="search", query="login"))
         self.assertIsNone(decide("mcp__plane__get_pql_reference"))
 
+    def test_a_call_that_says_nothing_to_do_is_refused_not_asked(self) -> None:
+        for tool, args in (
+            (TOOL, {}),
+            (TOOL, {"action": ""}),
+            (TOOL, {"action": None, "name": "Fix login"}),
+            (COMMENT, {"comment_html": "<p>hi</p>"}),
+            ("mcp__plane__create_issue", {}),
+        ):
+            with self.subTest(tool, args=args):
+                self.assertEqual(decide(tool, **args), "deny")
+        reason = board.decide(BOARD, "shop", TOOL, {}).reason
+        for word in ("action", "project_id", SHOP, "ToolSearch"):
+            self.assertIn(word, reason)
+        self.assertEqual(decide("mcp__plane__create_issue", title="Fix login"), "ask")  # its name says what it does
+        self.assertEqual(decide(TOOL, action="create"), "ask")
+        self.assertEqual(decide("mcp__plane__empty_trash"), "ask")
+
     def test_other_tools_get_no_decision(self) -> None:
         self.assertIsNone(decide("mcp__mail__send_message", project_id=SHOP))
         self.assertIsNone(decide("Bash", command="rm -rf /"))
@@ -134,6 +151,11 @@ class HookTests(HomeCase):
         self.assertEqual(self.answer(self.ini, Path("/"), "update"), "allow")
         self.assertEqual(self.answer(self.ini, self.repo, "delete"), "ask")
         self.assertEqual(self.answer(self.ini, self.repo, "update", "p-blog"), "ask")
+
+    def test_an_empty_call_is_denied_with_the_reason(self) -> None:
+        out = cli.answer(self.ini, {"tool_name": TOOL, "tool_input": {}, "cwd": "/"})["hookSpecificOutput"]
+        self.assertEqual(out["permissionDecision"], "deny")
+        self.assertIn("board-gate: this call says nothing to do", out["permissionDecisionReason"])
 
     def test_the_managers_home_finds_the_initiative_from_the_folder(self) -> None:
         (self.repo / "api").mkdir()
