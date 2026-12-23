@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -66,6 +69,39 @@ class Skills(unittest.TestCase):
         path.write_text('---\ndescription: "a name: b"\nname: "ship"  # ours\n---\nx')
         self.assertIn("project/ship/SKILL.md", self.fill())
 
+    def test_the_projects_commands_come_as_skills(self):
+        folder = self.folder / ".claude/commands"
+        folder.mkdir(parents=True)
+        (folder / "demo.md").write_text("---\ndescription: Make a demo: fast\n---\nOpen $ARGUMENTS\n")
+        (folder / "web").mkdir()
+        (folder / "web/seo.md").write_text("Check it\n")
+        (folder / "ship.md").write_text("the command\n")
+        (folder / "cut.md").write_text("---\ndisable-model-invocation: true\n---\nx")
+        (self.user / "secret").write_text("KEY")
+        (folder / "bad.md").symlink_to(self.user / "secret")
+        self.skill(self.folder / ".claude/skills", "ship", "the skill")
+        found = self.fill()
+        self.assertEqual(
+            sorted(found), ["commands/demo/SKILL.md", "commands/web:seo/SKILL.md", "project/ship/SKILL.md"]
+        )
+        self.assertTrue(
+            found["commands/demo/SKILL.md"].startswith('---\nname: "demo"\ndescription: "Make a demo: fast"\n---\n')
+        )
+        self.assertTrue(found["commands/demo/SKILL.md"].endswith("\nOpen $ARGUMENTS\n"))
+
+    def test_what_only_the_owner_starts_is_left_out(self):
+        top = "---\nname: cut\ndisable-model-invocation: true\n---\nx"
+        self.skill(self.folder / ".claude/skills", "cut", top)
+        self.skill(self.folder / ".claude/skills", "talk", "x\ndisable-model-invocation: true\n")
+        mine = self.skill(self.user / ".claude/skills", "commit", top.replace("cut", "commit"))
+        self.skill(self.user / ".claude/skills", "pm")
+        found = self.fill()
+        self.assertIn("project/talk/SKILL.md", found)
+        self.assertNotIn("project/cut/SKILL.md", found)
+        said = " ".join(codex_skills.settings(self.home, self.folder, self.user))
+        self.assertIn(f'{{path="{mine}",enabled=false}}', said)
+        self.assertNotIn("/pm/", said)
+
     def test_a_link_gives_away_nothing_outside_the_folder(self):
         secret = self.user / "secret"
         secret.write_text("key")
@@ -90,12 +126,87 @@ class Skills(unittest.TestCase):
         with unittest.mock.patch.object(codex_skills, "SIZE_MAX", 100), self.assertRaisesRegex(ValueError, "too large"):
             self.fill()
 
+    def off(self) -> list[str]:
+        self.fill()
+        said = next(
+            a for a in codex_skills.settings(self.home, self.folder, self.user) if a.startswith("skills.config")
+        )
+        return re.findall(r'path="([^"]*)"', said)
+
     def test_what_codex_finds_by_itself_is_off(self):
-        paths = [self.skill(root / ".agents/skills", "pm") for root in (self.folder, self.user)]
-        said = codex_skills.settings(self.folder, self.user)
-        listed = ",".join(f'{{path="{path}",enabled=false}}' for path in sorted(map(str, paths)))
-        self.assertIn(f"skills.config=[{listed}]", said)
-        self.assertIn("skills.bundled.enabled=false", said)
+        elsewhere = self.skill(self.user / "lab", "far")
+        paths = [self.skill(self.folder / ".codex/skills", "own"), elsewhere]
+        paths += [self.skill(root / ".agents/skills", "pm") for root in (self.folder, self.user)]
+        (self.folder / ".agents/skills/far").symlink_to(elsewhere.parent)
+        (self.folder / ".agents/skills/loop").symlink_to(self.folder / ".agents")
+        self.assertEqual(self.off(), sorted(map(str, paths)))
+        self.assertIn("skills.bundled.enabled=false", codex_skills.settings(self.home, self.folder, self.user))
+
+    def test_a_skill_inside_a_skill_is_off(self):
+        self.skill(self.folder / ".claude/skills", "ok")
+        mine = self.skill(self.user / ".claude/skills", "pm")
+        nested = [self.skill(mine.parent / "a/b/c", "cut", "---\ndisable-model-invocation: true\n---\n")]
+        self.skill(self.folder / ".claude/skills/ok", "sub", "---\nname: pm\n---\nx")
+        nested.append(self.home / "skills/project/ok/sub/SKILL.md")
+        self.assertEqual(self.off(), sorted(map(str, nested)))
+
+    def test_a_folder_called_like_a_skill_file_is_gone_into(self):
+        path = self.skill(self.folder / ".agents/skills/x/SKILL.md", "y", "---\nname: pm\n---\nx")
+        self.assertEqual(self.off(), [str(path)])
+
+    def test_what_stops_a_start_is_named(self):
+        skills = self.folder / ".agents/skills"
+        self.assertEqual(self.off(), [])
+        self.skill(skills, "a\x7fb")
+        self.assertIn("a\\u007fb", self.off()[0])
+        odd = self.skill(skills, os.fsdecode(b"bad\xff"))
+        with self.assertRaisesRegex(ValueError, r"bad\\udcff.*isn't UTF-8"):
+            self.off()
+        shutil.rmtree(odd.parent)
+        with (
+            unittest.mock.patch.object(codex_skills, "SETTING_MAX", 10),
+            self.assertRaisesRegex(ValueError, "1 are in"),
+        ):
+            self.off()
+        for number in range(4):
+            (self.user / f"big/{number}").mkdir(parents=True)
+        (skills / "link").symlink_to(self.user / "big")
+        with (
+            unittest.mock.patch.object(codex_skills, "FOLDERS_MAX", 5),
+            self.assertRaisesRegex(ValueError, "skills/link' leads to too many"),
+        ):
+            self.off()
+
+    def test_one_skill_in_two_places_stays_on(self):
+        mine = self.skill(self.user / ".claude/skills", "pm")
+        (self.user / ".agents/skills").mkdir(parents=True)
+        (self.user / ".agents/skills/pm").symlink_to(mine.parent)
+        self.assertEqual(self.off(), [])
+
+    def test_a_command_keeps_every_line(self):
+        folder = self.folder / ".claude/commands"
+        folder.mkdir(parents=True)
+        texts = {
+            "plain": "Ship it.\n---\nNEVER push to main\n---\nThen stop.\n",
+            "top": "---\nNEVER push to main\n---\nShip it.\n",
+            "windows": "---\r\ndescription: d\r\n---\r\nNEVER push to main\r\n",
+        }
+        for name, text in texts.items():
+            (folder / f"{name}.md").write_bytes(text.encode())
+        found = self.fill()
+        for name, text in texts.items():
+            with self.subTest(name):
+                self.assertTrue(found[f"commands/{name}/SKILL.md"].endswith("\n\n" + text.replace("\r\n", "\n")))
+
+    def test_a_command_that_cannot_be_a_skill_is_named_and_the_rest_stay(self):
+        folder = self.folder / ".claude/commands"
+        (folder / "a").mkdir(parents=True)
+        (folder / "x.md").mkdir()
+        for name in ("a/b.md", "a:b.md", "..md", ".md", f"{'n' * 220}.md", "ok.md"):
+            (folder / name).write_text(name)
+        left_out = codex_skills.fill(self.home, self.folder, self.user)
+        self.assertEqual(sorted(left_out), sorted(["a:b.md", "..md", ".md", f"{'n' * 220}.md"]))
+        self.assertEqual(sorted(p.name for p in (self.home / "skills/commands").iterdir()), ["a:b", "ok"])
 
 
 if __name__ == "__main__":
