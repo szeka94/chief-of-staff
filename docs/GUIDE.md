@@ -817,8 +817,9 @@ error it reads. What it can reach decides, not a reviewer (`core/lib/codex_acces
   this can be read but not resumed. Your "always allow" commands, plugins, account apps and MCP
   servers don't reach it, and neither do the project's own `.codex` settings.
 
-Four hub tools do what a ticket needs beyond that, on the initiative's own repos only:
+Five hub tools do what a ticket needs beyond that, on the initiative's own repos only:
 
+- `changes`: what a commit would take. `git status` in its shell can stop at a large file.
 - `commit`: everything changed in its folder, on a `feat/…` or `fix/…` branch. Git hooks and filters
   don't run. Refused: a repository with submodules, a changed file that goes through a filter (a large
   file in LFS), and a change to `.gitattributes` or `.lfsconfig`. It needs `bwrap` (bubblewrap): git

@@ -30,6 +30,7 @@ CHANGED: list[str] = [
     "decide_permission",  # advertised before assigning Pi permission requests
     "notify_when",  # new: callbacks instead of polling
     "set_codex_model",
+    "push_worker",  # new: an initiative manager pushes what a worker's push was refused for
     "usage",  # new: who spent what, per initiative and agent role
 ]
 

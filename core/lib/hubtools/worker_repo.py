@@ -1,6 +1,6 @@
 """Register what an unattended worker may do with its repo, and `push_worker` for its manager.
 
-The worker's sandbox has no git data and no GitHub. These four do the narrow things a ticket needs,
+The worker's sandbox has no git data and no GitHub. These do the narrow things a ticket needs,
 outside it. There is no merge, comment, tag or force here, so a worker has no way to do them.
 """
 
@@ -34,6 +34,10 @@ if TYPE_CHECKING:
 
 FOLDER = "COS_WORKER_FOLDER"  # set by codex_worker.py for the worker's own hub
 LOG = ".signals/worker-refused.jsonl"  # in the initiative's notes
+GITHUB_SAYS = (
+    "Read pull requests, issues and CI runs of this initiative's repos. Lists take search; the rest take the "
+    "number (a run's id for run and run_log). repo is owner/name when it isn't your folder's."
+)
 LIMIT = 60_000  # characters of GitHub output a worker gets
 # Code is matched first and kept as it is: GitHub notifies nobody named in it.
 MENTION = re.compile(r"(```.*?```|`[^`\n]*`)|(?<![\w/.])@(?=[A-Za-z0-9])", re.DOTALL)
@@ -66,14 +70,25 @@ def _gh(args: list[str], *, text: str | None = None, ok: tuple[int, ...] = (0,))
     return done.stdout
 
 
+def _initiative(h: HubBase) -> str:
+    """Whose repos these are: a manager's initiative is its home's, an agent's is given at its start."""
+    return h.inst.initiative if h.role == hub.INITIATIVE_MANAGER else h.initiative
+
+
 def _repos(h: HubBase) -> list[own_repos.Repo]:
-    return own_repos.load(h.manager_home, h.initiative) if h.manager_home else []
+    return own_repos.load(h.manager_home, _initiative(h)) if h.manager_home else []
 
 
 def _tree(h: HubBase, folder: Path | None = None) -> Tree:
     env = paths.machine()[0]
-    closed = own_repos.closed_to_codex(h.manager_home, h.initiative) if h.manager_home else []
+    closed = own_repos.closed_to_codex(h.manager_home, _initiative(h)) if h.manager_home else []
     return Tree(folder or Path(env[FOLDER]), env, _repos(h), closed)
+
+
+def changes(h: HubBase) -> str:
+    """What a commit would take: the worker's own `git status` can stop at a large file."""
+    said = _tree(h).changes()
+    return said if len(said) <= LIMIT else said[:LIMIT] + "\n[cut: the rest is longer than this tool returns]"
 
 
 def commit(h: HubBase, message: str) -> str:
@@ -103,7 +118,7 @@ def _show(h: HubBase, tree: Tree, url: str) -> str:
     try:
         files = tree.pushed().shown
         if files:
-            cast("Messages", h).send(h.initiative, f"{url} {_look(files)}", "review", "look at these files first")
+            cast("Messages", h).send(_initiative(h), f"{url} {_look(files)}", "review", "look at these files first")
     except (NotAllowedError, OSError, ValueError, Refused, HerdrError) as exc:
         with contextlib.suppress(OSError):
             _log(h, "review", f"{url}: its manager was not told what to look at: {exc}")
@@ -178,7 +193,7 @@ def _log(h: HubBase, tool: str, why: str) -> None:
         return
     row = {"at": datetime.fromtimestamp(h.now(), timezone.utc).isoformat(timespec="seconds"), "agent": h.me}
     row["folder"] = paths.machine()[0][FOLDER]  # what push_worker goes by
-    path = ini_lib.load(h.manager_home, h.initiative).notes / LOG
+    path = ini_lib.load(h.manager_home, _initiative(h)).notes / LOG
     path.parent.mkdir(exist_ok=True)
     with path.open("a", encoding="utf-8") as log:
         log.write(json.dumps(row | {"tool": tool, "why": why}) + "\n")
@@ -195,7 +210,7 @@ def _refused(h: HubBase, tool: str, why: str) -> None:
         f"To push CI or deploy files for it, use push_worker with worker = {h.me}."
     )
     # Not h.call: this runs inside a tool call, which holds the hub's lock.
-    cast("Messages", h).send(h.initiative, text, "refused", f"{tool} refused")
+    cast("Messages", h).send(_initiative(h), text, "refused", f"{tool} refused")
 
 
 def _guard(h: HubBase, tool: str, run: Callable[..., str], **args: object) -> str:
@@ -216,7 +231,7 @@ def _held_folder(h: HubBase, worker: str) -> Path:
 
     Never a path from the caller: a worker can plant a repository and name it in a message.
     """
-    path = ini_lib.load(h.manager_home, h.initiative).notes / LOG if h.manager_home else None
+    path = ini_lib.load(h.manager_home, _initiative(h)).notes / LOG if h.manager_home else None
     lines = path.read_text(encoding="utf-8").split("\n") if path and path.is_file() else []
     for row in map(json.loads, filter(None, reversed(lines))):
         if row["agent"] == worker and row["tool"] == "push" and "folder" in row:
@@ -272,13 +287,20 @@ def _manager_specs(session: HubBase) -> dict[str, ToolSpec]:
 
 def specs(session: HubBase) -> dict[str, ToolSpec]:
     """Offer them to a worker the hub started in a checkout, and `push_worker` to an initiative manager."""
-    if session.role == hub.INITIATIVE_MANAGER and session.initiative:
+    if session.role == hub.INITIATIVE_MANAGER and _initiative(session):
         return _manager_specs(session)
-    if session.role != hub.AGENT or not session.initiative or not paths.machine()[0].get(FOLDER):
+    if session.role != hub.AGENT or not _initiative(session) or not paths.machine()[0].get(FOLDER):
         return {}
     text: dict[str, object] = {"type": "string"}
     number: dict[str, object] = {"type": "integer", "minimum": 1}
     entries: tuple[tuple[str, Callable[..., str], dict[str, dict[str, object]], list[str], str], ...] = (
+        (
+            "changes",
+            changes,
+            {},
+            [],
+            "Every changed and new file in your folder, as git status shows it: what commit would take.",
+        ),
         (
             "commit",
             commit,
@@ -307,8 +329,7 @@ def specs(session: HubBase) -> dict[str, ToolSpec]:
             github,
             {"what": {**text, "enum": [*LISTS, *READS]}, "number": number, "search": text, "repo": text},
             ["what"],
-            "Read pull requests, issues and CI runs of this initiative's repos. Lists take search; the rest take the "
-            "number (a run's id for run and run_log). repo is owner/name when it isn't your folder's.",
+            GITHUB_SAYS,
         ),
     )
     return _specs(

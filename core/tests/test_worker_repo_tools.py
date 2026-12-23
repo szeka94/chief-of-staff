@@ -51,14 +51,19 @@ class WorkerRepo(test_cos_mcp.Base):
         h.send = lambda *a, **k: self.sent.append(a) or "queued"
         return h
 
+    def manager(self):
+        """The initiative manager's hub as its session starts it: nothing set by hand."""
+        h = test_cos_mcp.cos_mcp.Hub.session(self.shop, False, herdr=self.herdr, me="t2")
+        self.assertIn("push_worker", [tool["name"] for tool in h.tools()])
+        return h
+
     def call(self, name, **args):
         return worker_repo.specs(self.worker())[name]["handler"](**args)
 
     def test_only_a_worker_with_a_folder_has_them(self):
-        self.assertEqual(sorted(worker_repo.specs(self.worker())), ["commit", "github", "open_pr", "push"])
+        self.assertEqual(sorted(worker_repo.specs(self.worker())), ["changes", "commit", "github", "open_pr", "push"])
+        self.assertEqual(list(worker_repo.specs(self.manager())), ["push_worker"])
         h = self.worker()
-        h.role = hub.INITIATIVE_MANAGER
-        self.assertEqual(list(worker_repo.specs(h)), ["push_worker"])
         h.role = hub.MANAGER
         self.assertEqual(worker_repo.specs(h), {})
         with patch.dict(os.environ):
@@ -202,8 +207,7 @@ class WorkerRepo(test_cos_mcp.Base):
 
     def manager_push(self, changes, **args):
         """push_worker as the initiative manager calls it, on a push that was held for `changes`."""
-        h = self.worker()
-        h.role = hub.INITIATIVE_MANAGER
+        h = self.manager()
         self.went = []
         sha, repo = "a" * 40, own_repos.Repo("acme/shop", "dev")
         with (
