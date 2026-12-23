@@ -64,6 +64,7 @@ CACHES = {
     "UV_CACHE_DIR": "uv",
     "XDG_CACHE_HOME": "other",
     "TMPDIR": "tmp",
+    "TMPPREFIX": "tmp/zsh",  # where zsh writes a heredoc: with /tmp closed it empties the file it goes to
 }
 
 
@@ -85,7 +86,8 @@ BRIEF = (
     "would take), commit, push, open_pr and github. Before open_pr, load review_guide and do what it says. "
     "Only package sites "
     "are reachable, for downloads. Of the home folder you see your own folder, your initiative's briefs and "
-    "reports, and the language tools; /tmp and /dev/shm are closed, so use $TMPDIR. For tests that need Postgres, "
+    "reports, and the language tools; /tmp and /dev/shm are closed, so use $TMPDIR. Unix sockets are closed too: run "
+    "a TypeScript file with node --import tsx, not with the tsx command. For tests that need Postgres, "
     "install the npm package @embedded-postgres/linux-x64 and run it on 127.0.0.1 in the same command as the tests, "
     "with dynamic_shared_memory_type=mmap and no unix socket. A test that calls its own server on 127.0.0.1 needs "
     "NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost in front of its command. "
@@ -116,13 +118,29 @@ def _programs(user_home: Path, path: str | None) -> set[Path]:
     return {f for f in folders if f.is_relative_to(user_home) and len(f.relative_to(user_home).parts) > 1}
 
 
+def own_reports(at: Place) -> Path:
+    """The one folder in the initiative's reports a worker writes to.
+
+    While its command runs, the sandbox keeps an empty `.git` in each folder it may write to. In `reports/`
+    itself that would stop the managers' commits.
+    """
+    return (at.notes / "reports").resolve() / at.folder.resolve().name
+
+
+def _make(reports: Path) -> None:
+    reports.mkdir(parents=True, exist_ok=True)
+    if reports.resolve() != reports:  # a link would open the folder it leads to
+        raise ValueError(f"{reports} is a link, and a worker would write where it leads: have its owner look at it")
+
+
 def _files(at: Place, folder: Path, cache: Path, env: Mapping[str, str]) -> dict[str, str]:
     """All a worker can reach. Its folder's git data is read-only, wherever it is."""
     read = {Path(name) for name in SYSTEM} | {at.user_home / name for name in TOOLS}
     read |= _programs(at.user_home, env.get("PATH")) | {at.notes.resolve() / "briefs", at.home / "skills"}
     read |= {own} if (own := codex_skills.personal(at.user_home)) else set()
     read |= {folder / ".git", *(worker_git.git_dirs(folder, env) or ())}
-    write = (folder, at.notes.resolve() / "reports", cache)
+    read |= {own_reports(at).parent}
+    write = (folder, own_reports(at), cache)
     rules = {str(path): "write" for path in write}
     return {":minimal": "read"} | rules | {str(path): "read" for path in sorted(read) if path.exists()}
 
@@ -133,7 +151,7 @@ def settings(at: Place, env: Mapping[str, str], *, machine: Mapping[str, str], p
     Without the proxy feature it has no network.
     """
     folder = at.folder.resolve()
-    (at.notes.resolve() / "reports").mkdir(exist_ok=True)
+    _make(own_reports(at))
     cache = at.user_home / ".cache/cos/codex-worker" / at.notes.name / at.folder.name
     cache.mkdir(mode=0o700, parents=True, exist_ok=True)
     (cache / CACHES["TMPDIR"]).mkdir(exist_ok=True)

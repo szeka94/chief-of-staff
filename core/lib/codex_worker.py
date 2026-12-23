@@ -133,11 +133,8 @@ def worker_command(
         own_ticket.keep(home, name, own_ticket.way(ini, machine))
     argv = _command(root, part, ini.name, opener, binary, home)
     proxy = codex_cli.has_feature(binary, codex_access.PROXY)
-    argv.extend(
-        codex_access.settings(
-            codex_access.Place(ini.notes, part.folder, user_home, home), part.env, machine=machine, proxy=proxy
-        )
-    )
+    at = codex_access.Place(ini.notes, part.folder, user_home, home)
+    argv.extend(codex_access.settings(at, part.env, machine=machine, proxy=proxy))
     if resume:
         return [*argv, "resume", resume], ""
     if wanted.model:
@@ -146,6 +143,7 @@ def worker_command(
         argv.extend(["-c", f"model_reasoning_effort={json.dumps(wanted.effort)}"])
     task = (
         f"You are a worker for {ini.name} in Herdr. Use the cos MCP tools to report back. {codex_access.BRIEF} "
+        f"Of the reports you write only to your own folder, {codex_access.own_reports(at)}, whatever your brief says. "
         f"{_closed_note(closed)}{_ticket_note(name)}{part.task}\nHerdr launch ID: {uuid.uuid4().hex}"
     )
     return argv, task
