@@ -169,5 +169,5 @@ def settings(at: Place, env: Mapping[str, str], *, machine: Mapping[str, str], p
     ]
     features = ["--enable", PROXY] if proxy else []
     features.extend(arg for name in OFF for arg in ("--disable", name))
-    features.extend(codex_skills.settings(folder, at.user_home))
+    features.extend(codex_skills.settings(at.home, folder, at.user_home))
     return [*features, *(arg for line in lines for arg in ("-c", line))]

@@ -826,8 +826,11 @@ error it reads. What it can reach decides, not a reviewer (`core/lib/codex_acces
   account apps and own MCP servers don't reach it, and neither do the project's own `.codex` settings.
 
 It has the skills a Claude worker has in the same folder: the project's `.claude/skills`, copied at each
-start, and your own. Of the tool servers the initiative's Claude launcher loads, it gets the tools that
-`codex-tools.toml` in the initiative's notes names. Workers can't read or change that file:
+start, and your own. The project's commands (`.claude/commands`) come as skills. What only you may start
+(`disable-model-invocation: true`) is left out, as Claude leaves it out by itself.
+
+Of the tool servers the initiative's Claude launcher loads, it gets the tools that `codex-tools.toml` in the
+initiative's notes names. Workers can't read or change that file:
 
 ```toml
 [servers.board]
@@ -852,7 +855,8 @@ keys, are where the worker can't read them.
 Name a tool only after you read what it does. No SQL and no "run anything" tool: a worker has nobody to
 check its calls, and what a tool returns can end up in a pull request. A "read" can hold secrets too, like
 an app's environment on a deploy server. Servers for production (by name) and on the internet, also through a program's arguments, are never
-passed on. claude.ai connectors, Claude in Chrome and Claude Code plugins are Claude's only.
+passed on. Claude's only are claude.ai connectors, Claude in Chrome, Claude Code's own skills and plugins, and
+the project's workflows.
 
 `preview` and a daily check (`core/lib/codex_check.py`) compare the two: skills by name and content, and
 tools by the list. The initiative manager gets a `codex_parity` line for what is wrong, a server nobody
