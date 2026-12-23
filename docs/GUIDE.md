@@ -919,7 +919,8 @@ Seven hub tools do the rest, on the initiative's own repos only:
 - `app_logs`: the last lines of the local app's logs. A part of the stack opens them with `worker_logs = true`
   beside its `logs` command in `initiative.toml`; without that the worker has no such tool. **Only for the
   local stack, with made-up data:** a worker can push what it reads, and logs hold what customers wrote. A part
-  whose name, commands or settings say production or staging stays closed whatever the setting says. Lines come
+  whose name, folder, commands or settings say production or staging, or whose `logs` command reads another
+  machine (`ssh`, `kubectl`, `docker -H`, an address), stays closed whatever the setting says. Lines come
   quoted, without what looks like a secret, an email address or a phone number; that is a safety net, not a
   proof. It is the main checkout's app, not one with the worker's change.
 - `open_pr`: into the base branch. An `@name` in the text notifies nobody, and its first line says that a Codex

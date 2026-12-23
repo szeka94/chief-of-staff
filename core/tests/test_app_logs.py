@@ -80,13 +80,29 @@ class AppLogs(test_cos_mcp.Base):
             ("shop logs", ', health = "curl https://live.example.com"'),
             ("shop logs staging", ""),
             ("PRODDB=1 shop logs", ""),
+            ("shop logs uat", ""),
+            ("shop logs", ', folder = "/srv/prod/shop"'),
+            ("ssh box journalctl", ""),
+            ("docker compose -f a.yml --host tcp://box logs", ""),
+            ("docker -H box logs", ""),
+            ("DOCKER_HOST=tcp://box docker logs", ""),
+            ("kubectl logs", ""),
+            ("curl -s https://logs.example.com", ""),
         ):
             with self.subTest(command + more):
                 self.logs(command, more)
                 with self.assertRaisesRegex(Refused, "isn't only local"):
                     self.worker().call("app_logs", {})
-        self.logs("echo products reproduced, delivered")
-        self.assertIn("> products reproduced, delivered", self.worker().call("app_logs", {}))
+        said = "products reproduced, delivered docker logs x -n 5 http://localhost:1 http://me:x@127.0.0.1/a"
+        self.logs(f"echo {said}")
+        self.assertIn("> products reproduced, delivered docker logs x -n 5", self.worker().call("app_logs", {}))
+
+    def test_the_machines_own_remote_docker_is_not_used(self):
+        self.logs("env")
+        with patch.dict(os.environ, {"DOCKER_HOST": "tcp://b", "DOCKER_CONTEXT": "b", "KUBECONFIG": "/b", "FINE": "1"}):
+            said = self.worker().call("app_logs", {"lines": 400})
+        self.assertIn("> FINE=1", said)
+        self.assertNotRegex(said, "DOCKER|KUBECONFIG")
 
     def test_a_mistake_in_the_setting_is_said(self):
         self.logs("", opened="true")
@@ -95,9 +111,22 @@ class AppLogs(test_cos_mcp.Base):
         self.assertIn("worker_logs must be true or false", " ".join(initiative.load(self.home, "shop").problems))
 
     def test_what_a_slow_command_started_ends_with_it(self):
-        self.logs("sleep 30 & echo $! > pid; wait")
-        with patch.object(initiatives, "CHECK_TIMEOUT", 0.5), self.assertRaisesRegex(Refused, "took too long"):
+        for start in ("", "setsid "):
+            with self.subTest(start):
+                self.logs(f"{start}sleep 30 & echo $! > pid; wait")
+                with patch.object(initiatives, "CHECK_TIMEOUT", 0.5), self.assertRaisesRegex(Refused, "took too long"):
+                    self.worker().call("app_logs", {})
+                self.gone()
+
+    def test_a_command_that_never_stops_printing_is_ended(self):
+        self.logs("echo $$ > pid; exec yes")
+        began = time.monotonic()
+        with self.assertRaisesRegex(Refused, "never stopped printing"):
             self.worker().call("app_logs", {})
+        self.assertLess(time.monotonic() - began, 10)
+        self.gone()
+
+    def gone(self) -> None:
         child = Path("/proc") / (self.home / "pid").read_text().strip() / "stat"
         until = time.monotonic() + 5
         while child.exists() and child.read_text().split()[2] != "Z" and time.monotonic() < until:
@@ -113,7 +142,9 @@ class Redaction(unittest.TestCase):
             '{"a": "{\\"password\\": \\"k1 k1\\"}"}', '{"api_key": "k 1 k1"}', 'token="k1 k1',
             "id AKIAK1K1K1K1K1K1K1K1",
             "postgres://u:p/k1@k1@host/db", "redis://:k1@host", "Bearer k1", "Authorization: Basic a2sxa2sxa2sx",
-            "STRIPE sk_test_k1k1k1k1", "'secret': 'it\\'s k1'",
+            "STRIPE sk_test_k1k1k1k1", "'secret': 'it\\'s k1'", "session_id=k1", "by glpat-k1k1k1k1k1",
+            "https://hooks.slack.com/services/T0/B0/k1k1", f"aws {'K1a/' * 10}", "ALTER USER a PASSWORD 'k1 k1'",
+            "'password' => 'k1 k1'", f"eyJhbGciOiJIUzI1.eyJk1k1.\napi | {'k1aB' * 6}\napi | {'k1aB' * 6}",
         ):  # fmt: skip
             with self.subTest(text):
                 said = shown_text.redact(text)
@@ -135,8 +166,20 @@ class Redaction(unittest.TestCase):
             self.assertEqual(shown_text.last_lines(f"a\n{text}\nb", 9), ["a", gone, "b"])
             self.assertEqual(shown_text.redact(text.replace("\n", "\\n")), gone)
         self.assertEqual(shown_text.last_lines(f"{body}\n{end}\nb", 9), [gone, "b"])
-        self.assertEqual(shown_text.last_lines(f"a.\n{begin}\nready to serve\n", 9), ["a.", gone, "ready to serve"])
-        self.assertEqual(shown_text.last_lines(f"it is ready.\n{end}\nb", 9), ["it is ready.", end, "b"])
+        self.assertEqual(shown_text.last_lines(f"a.\n{begin}\nready to serve\n", 9), ["a.", gone])
+        self.assertEqual(shown_text.last_lines(f"it is ready.\n{end}\nb", 9), ["it is ready.", gone, "b"])
+
+    def test_a_key_goes_from_lines_that_start_with_a_name_or_a_time(self):
+        lines = ["-----BEGIN RSA PRIVATE KEY-----", *["k1aB+/" * 10] * 3, "k1==", "-----END RSA PRIVATE KEY-----"]
+        for before in ("api-1  | ", "2026-12-23T15:36:01.1Z ", '{"log":"', "\x1b[33mapi |\x1b[0m "):
+            text = [f"{before}{line}" for line in lines]
+            for part in (text, text[:3], text[2:]):  # whole, without its end, without its start
+                with self.subTest(before=before, lines=len(part)):
+                    said = shown_text.last_lines("\n".join(["it is ready.", *part]), 99)
+                    self.assertEqual(said[0], "it is ready.")
+                    self.assertNotIn("k1", "".join(said))
+        whole = "\n".join(f"api | {line}" for line in lines)
+        self.assertEqual(shown_text.last_lines(f"{whole}\nup", 9), ["api | <redacted private key>", "up"])
 
     def test_text_made_to_be_slow_is_not(self):
         began = time.monotonic()
@@ -151,6 +194,12 @@ class Redaction(unittest.TestCase):
             "://a:",
             "a@a.",
             "1 ",
+            "-----BEGIN PRIVATE KEY-----",
+            "-----END PRIVATE KEY-----",
+            "aaaaaaaaaaaaaaaa\n-----END PRIVATE KEY-----\n",
+            "eyJaaaaaaaa",
+            "eyJaaaaaaaa.a\n",
+            "key 'a",
         ):
             shown_text.without_people(shown_text.redact(unit * (65536 // len(unit))))
         self.assertLess(time.monotonic() - began, 5)

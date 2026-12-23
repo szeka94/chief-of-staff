@@ -6,39 +6,46 @@ A safety net, not a proof: a secret with no telling name and no usual form stays
 from __future__ import annotations
 
 import re
+import string
 
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]")
 # Anywhere in a name, and the short ones as a word of their own: `DB_PASS`, but not `passed`.
 NAME = (
-    r"(?:(?:passw(?:or)?d|passphrase|secret|token|credential|api[_-]?key|(?:access|private|signing)[_-]?key|jwt)"
+    r"(?:(?:passw(?:or)?d|passphrase|secret|token|credential|session[_-]?id|api[_-]?key|(?:access|private|signing)[_-]?key|jwt)"
     r"[\w.-]{0,60}|(?<![A-Za-z])(?:pass|pwd|key|sig|signature)(?![\w-]))"
 )
 # In quotes to their end, also escaped ones (JSON in JSON); an open quote goes to the end of the line.
 VALUE = r"(?:(?P<q>\\{0,7}[\"'])[^\n]{0,2000}?(?<!\\)(?P=q)|\\{0,7}[\"'][^\n]*|\S+)"
-BREAK = r"(?:\s|\\[nr])"  # a line's end, also written out in a string
-KEY_END = r"-----END [A-Z ]{0,40}PRIVATE KEY-----"
+KEY = r"[A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----"
+WHOLE_KEY = re.compile(rf"-----BEGIN {KEY}[\s\S]*?(?:-----END {KEY}|\Z)")
+KEY_END = re.compile(rf"-----END {KEY}")
+KEY_GONE = "<redacted private key>"
+KEY_LINE = re.compile(r"(?:.*[\s|\"'])?[A-Za-z0-9+/=]{16,}\s*")  # also behind a name or a time, as compose prints
+IN_KEY = string.ascii_letters + string.digits + "+/=\\"
 SECRETS = [
-    # Only what looks like the key's lines goes: a stray first or last line hides nothing else.
-    (
-        re.compile(
-            rf"-----BEGIN [A-Z ]{{0,40}}PRIVATE KEY-----(?:{BREAK}{{0,4}}[A-Za-z-]{{1,20}}: [^\n]{{0,200}}){{0,5}}"
-            rf"(?:{BREAK}{{0,4}}[A-Za-z0-9+/=]{{16,}}){{0,400}}"
-            rf"(?:{BREAK}{{0,4}}[A-Za-z0-9+/=]{{0,16}}{BREAK}{{0,4}}{KEY_END})?"
-        ),
-        "<redacted private key>",
-    ),
-    (re.compile(rf"\A(?:[A-Za-z0-9+/=]+{BREAK}{{1,4}}){{0,400}}{KEY_END}"), "<redacted private key>"),
     # A header with a sign-in: all of it, whatever the scheme and however many cookies.
     (re.compile(r"(?i)((?:authorization|cookie)[\"'\\]{0,8}\s{0,20}[:=]\s{0,20})[^\n]+"), r"\1<redacted>"),
     (re.compile(r"(?i)\b(bearer)\s+[A-Za-z0-9._~+/=-]+"), r"\1 <redacted>"),
     (re.compile(r"(?i)\b(basic)\s+[A-Za-z0-9+/=]{8,}"), r"\1 <redacted>"),
-    (re.compile(rf"(?i)({NAME}[\"'\\]{{0,8}}\s{{0,20}}[:=]\s{{0,20}}){VALUE}"), r"\1<redacted>"),
+    (re.compile(rf"(?i)({NAME}[\"'\\]{{0,8}}\s{{0,20}}(?:=>|[:=]{{1,2}})\s{{0,20}}){VALUE}"), r"\1<redacted>"),
+    (re.compile(rf"(?i)({NAME}\s{{1,20}})(?:'[^'\n]{{1,2000}}'|\"[^\"\n]{{1,2000}}\")"), r"\1<redacted>"),
     (re.compile(rf"(?i)(--?[\w-]{{0,60}}{NAME}\s{{1,20}}){VALUE}"), r"\1<redacted>"),
     (re.compile(r"([?&][\w.\[\]-]{1,60}=)[^\s&#\"']+"), r"\1<redacted>"),
     (re.compile(r"(://)[^\s/:@]{0,200}:\S{0,500}@"), r"\1<redacted>@"),  # user:pass@host
-    (re.compile(r"\b(?:AKIA|ASIA|AROA|AIDA)[A-Z0-9]{12,}|\b(?:sk|pk|rk|gh[a-z]|xox[a-z])[-_][\w-]{8,}"), "<redacted>"),
+    (
+        re.compile(r"\b(?:AKIA|ASIA|AROA|AIDA)[A-Z0-9]{12,}|\b(?:sk|pk|rk|gh[a-z]|gl[a-z]{2,6}|xox[a-z])[-_][\w-]{8,}"),
+        "<redacted>",
+    ),
+    (re.compile(r"(hooks\.slack\.com/[a-z]{1,20}/)[\w/-]+"), r"\1<redacted>"),
+    # A signed token, on over the next lines when it stands at the end of one.
+    (
+        re.compile(
+            r"\beyJ[\w-]{8,}(?:[.=][\w-]*){0,4}(?:\n(?:[^\n]{0,80}[\s|])?[\w.=-]{20,}(?=[ \t]*(?:\n|\Z))){0,40}"
+        ),
+        "<redacted>",
+    ),
 ]
-LONG = re.compile(r"[\w-]{32,}")
+LONG = re.compile(r"[\w-]{32,}|(?<![\w+/=-])[A-Za-z0-9+/]{40}(?![\w+/=-])")  # the second: an AWS secret key
 PEOPLE = [
     (re.compile(r"[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,5}"), "<email>"),
     (
@@ -57,8 +64,32 @@ def _opaque(found: re.Match[str]) -> str:
     return "<redacted>" if re.search(r"\d", word) and re.search(r"[A-Za-z]", word) else word
 
 
+def _above(lines: list[str], end: int) -> range:
+    """The lines before a key's last one that look like the key's own."""
+    first = end - 1
+    if first > 0 and KEY_LINE.fullmatch(lines[first - 1]):  # the one right before it may be short
+        first -= 1
+    while first >= 0 and KEY_LINE.fullmatch(lines[first]):
+        first -= 1
+    return range(first + 1, end)
+
+
+def _without_keys(text: str) -> str:
+    """The text without private keys: all from the first line to the last, or to the end when that is missing."""
+    lines = WHOLE_KEY.sub(KEY_GONE, text).split("\n")
+    for n, line in enumerate(lines):
+        if not KEY_END.search(line):
+            continue
+        *before, after = KEY_END.split(line)
+        lines[n] = KEY_GONE.join([*(part.rstrip(IN_KEY) for part in before), after])
+        for above in _above(lines, n):
+            lines[above] = ""
+    return "\n".join(lines)
+
+
 def redact(text: str) -> str:
     """The text with secret-looking values taken out."""
+    text = _without_keys(text)
     for pattern, replacement in SECRETS:
         text = pattern.sub(replacement, text)
     return LONG.sub(_opaque, text)

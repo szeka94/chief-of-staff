@@ -17,8 +17,15 @@ from .initiatives import KEPT, _run_check
 from .worker_repo import FOLDER, guard
 
 LINES, LINES_MAX, WIDTH = 100, 400, 500
-# Real people's data, whatever the setting says: production by any usual name, and staging.
-NOT_LOCAL = re.compile(r"prod(?!uc(?!tion))|prd|(?<![a-z])(?:live|stag(?:e|ing)|stg)(?![a-z])", re.IGNORECASE)
+# Real people's data, whatever the setting says: production by any usual name, staging and acceptance.
+NOT_LOCAL = re.compile(r"prod(?!uc(?!tion))|prd|(?<![a-z])(?:live|stag(?:e|ing)|stg|uat)(?![a-z])", re.IGNORECASE)
+# A command that reads another machine: by its program, an option of docker's, or an address.
+REMOTE = re.compile(
+    r"(?<![\w-])(?:ssh|mosh|kubectl|helm|k9s|oc|gcloud|aws|az|heroku|flyctl|fly|vercel|doctl|railway)(?![\w-])"
+    r"|(?<![\w-])docker(?:-compose)?\s[^|;&\n]{0,200}?(?<!\S)(?:-H|-c|--host|--context)"
+    r"|://(?!(?:[^/\s@]{0,200}@)?(?:localhost|127\.|0\.0\.0\.0|\[::1\]))"
+)
+ELSEWHERE = ("DOCKER_HOST", "DOCKER_CONTEXT", "KUBECONFIG")  # they send a local command to another machine
 SAYS = (
     "The last lines of the local app's logs, of the main checkout's stack and not of your change. Read only. "
     "They can hold what people wrote: never copy them into a commit, a pull request or a ticket."
@@ -32,8 +39,9 @@ def _open_parts(ini: initiative.Initiative) -> dict[str, initiative.Part]:
 
 def _not_local(part: initiative.Part) -> bool:
     settings = [f"{key}={value}" for key, value in part.env.items()]  # the initiative's are among them
-    said = (part.name, part.run, part.up, part.stop, part.health, part.logs, *settings)
-    return any(NOT_LOCAL.search(text) for text in said if text)
+    said = (part.name, str(part.folder), part.run, part.up, part.stop, part.health, part.logs, *settings)
+    named = any(NOT_LOCAL.search(text) for text in said if text)
+    return named or REMOTE.search(part.logs) is not None or any(name in part.logs for name in ELSEWHERE)
 
 
 def app_logs(h: HubBase, part: str = "", lines: int = LINES) -> str:
@@ -47,9 +55,9 @@ def app_logs(h: HubBase, part: str = "", lines: int = LINES) -> str:
         raise NotAllowedError(f"no logs for {part!a}; open to workers: {', '.join(known) or 'none'}")
     if _not_local(chosen):
         raise NotAllowedError(f"{chosen.name} isn't only local, by its commands or settings: its logs stay closed")
-    code, out = _run_check(h.place, chosen.logs, chosen.folder, chosen.env)
+    code, out = _run_check(h.place, chosen.logs, chosen.folder, chosen.env, ELSEWHERE)
     if code is None:
-        raise NotAllowedError(f"the logs command of {chosen.name} took too long")
+        raise NotAllowedError(f"the logs command of {chosen.name} took too long, or never stopped printing")
     if len(out.encode()) >= KEPT:  # cut at the front: half a line may be a value without its name
         out = out.partition("\n")[2]
     found = map(shown_text.without_people, shown_text.last_lines(out, max(1, min(lines, LINES_MAX))))
