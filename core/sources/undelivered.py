@@ -13,6 +13,7 @@ from pathlib import Path
 
 import instance
 import kept_messages
+import plain_text
 from watch import IMPORTANT, Signal, Source
 
 WAIT = 3 * 60  # seconds
@@ -20,21 +21,31 @@ ACT = "read_messages shows it whole; its sender was only told that it is queued"
 
 
 class Undelivered(Source):
-    """Say each one once."""
+    """One line for each sender, and another when it sends something urgent."""
 
     every = 60
     home: Path | None = None
 
     def poll(self, memory: dict) -> list:
-        """List the messages that are older than WAIT and not said yet."""
+        """List the senders whose messages are older than WAIT and not said yet."""
         inst = instance.load(self.home)
         mine = f"im.{inst.initiative}" if inst.kind == "initiative" else "manager"
-        late = kept_messages.late(inst.parent or inst.home, mine, time.time() - WAIT)
-        seen, memory["seen"] = memory.get("seen", []), list(late)
-        signals = []
-        for name, msg in late.items():
-            if name in seen:
-                continue
-            about = msg["title"] or msg["body"].split("\n", 1)[0][:80]
-            signals.append(Signal("undelivered", f"{msg['kind']} from {msg['from']}: {about}", ACT, level=IMPORTANT))
-        return signals
+        late = kept_messages.waiting(inst.parent or inst.home, mine, before=time.time() - WAIT)
+        senders: dict[str, list[dict[str, str]]] = {}
+        for msg in late.messages.values():
+            senders.setdefault(msg["from"], []).append(msg)
+        urgent = {who: sum(msg["kind"] in kept_messages.URGENT for msg in sent) for who, sent in senders.items()}
+        said, memory["said"] = memory.get("said", {}), urgent
+        lines = [_line(who, sent) for who, sent in senders.items() if who not in said or urgent[who] > said[who]]
+        broken = sorted(path.name for path in late.broken)
+        known, memory["broken"] = memory.get("broken", []), broken
+        if new := [name for name in broken if name not in known]:
+            lines.append(f"{len(new)} kept files hold no message: {', '.join(new[:3])}")
+        return [Signal("undelivered", plain_text.shown(line), ACT, level=IMPORTANT) for line in lines]
+
+
+def _line(who: str, sent: list[dict[str, str]]) -> str:
+    first = sent[0]
+    about = first["title"] or first["body"].split("\n", 1)[0]
+    more = f" (and {len(sent) - 1} more)" if len(sent) > 1 else ""
+    return f"{first['kind']} from {who}: {about[:120]}{more}"

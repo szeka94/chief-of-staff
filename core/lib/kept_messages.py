@@ -11,12 +11,16 @@ are given by name, and delivery takes it away again. What stays becomes a signal
 from __future__ import annotations
 
 import json
+import math
 import os
+from collections import Counter
 from collections.abc import Callable, Mapping
-from contextlib import suppress
 from pathlib import Path
+from typing import NamedTuple
 
 RECEIPT = "receipt"  # the message's key that names its file here
+FIELDS = ("from", "from_desc", "to", "kind", "title", "body", "sent")
+URGENT = ("escalation", "refused")
 
 
 def _root(home: Path) -> Path:
@@ -29,7 +33,8 @@ def keep(home: Path, address: str, msg: Mapping[str, str], clock: Callable[[], i
     path = _root(home) / name
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}")
-    tmp.write_text(json.dumps(msg, ensure_ascii=False), encoding="utf-8")
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as out:
+        json.dump(msg, out, ensure_ascii=False)
     tmp.replace(path)
     return {**msg, RECEIPT: name}
 
@@ -39,14 +44,42 @@ def files(home: Path, address: str) -> list[Path]:
     return sorted(path for path in (_root(home) / address).glob("*.json") if not path.name.startswith("."))
 
 
-def late(home: Path, address: str, before: float) -> dict[str, dict[str, str]]:
-    """The messages written before this time, by the name of their file; one delivered meanwhile is skipped."""
-    found = {}
-    for path in files(home, address):
-        with suppress(FileNotFoundError):
-            if path.stat().st_mtime < before:
-                found[path.name] = json.loads(path.read_text(encoding="utf-8"))
-    return found
+class Waiting(NamedTuple):
+    """What a receiver has not had: its messages by file, and the files that hold none."""
+
+    messages: dict[Path, dict[str, str]]
+    broken: list[Path]
+
+
+def _message(path: Path, before: float) -> dict[str, str] | None:
+    """The message in this file: None when it holds none, empty when it is newer or gone."""
+    try:
+        if path.stat().st_mtime >= before:
+            return {}
+        msg = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (ValueError, RecursionError):
+        return None
+    return msg if isinstance(msg, dict) and all(isinstance(msg.get(key), str) for key in FIELDS) else None
+
+
+def waiting(home: Path, address: str, *, before: float = math.inf) -> Waiting:
+    """Everything written before this time, in the order to read it.
+
+    What is urgent comes first; then each sender's first message, each one's second, and so on, so that
+    nobody's many messages hide another's. One delivered meanwhile is skipped.
+    """
+    read = {path: _message(path, before) for path in files(home, address)}
+    messages = {path: msg for path, msg in read.items() if msg}
+    broken = [path for path, msg in read.items() if msg is None]
+    turn: Counter[tuple[bool, str]] = Counter()
+    order = {}
+    for path, msg in messages.items():
+        who = (msg["kind"] not in URGENT, msg["from"])
+        order[path] = (who[0], turn[who], path.name)
+        turn[who] += 1
+    return Waiting({path: messages[path] for path in sorted(messages, key=order.__getitem__)}, broken)
 
 
 def _path(home: Path, msg: Mapping[str, str]) -> Path | None:
@@ -66,11 +99,6 @@ def delivered(home: Path, msg: Mapping[str, str]) -> None:
         path.unlink(missing_ok=True)
 
 
-def take(home: Path, address: str) -> list[dict[str, str]]:
-    """Every message this receiver has not had, now read."""
-    found = []
-    for path in files(home, address):
-        with suppress(FileNotFoundError):
-            found.append(json.loads(path.read_text(encoding="utf-8")))
-            path.unlink()
-    return found
+def take(path: Path) -> None:
+    """Its receiver reads it now."""
+    path.unlink(missing_ok=True)
