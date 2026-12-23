@@ -29,7 +29,7 @@ SECRETS = [
     (re.compile(r"(?i)\b(basic)\s+[A-Za-z0-9+/=]{8,}"), r"\1 <redacted>"),
     (re.compile(rf"(?i)({NAME}[\"'\\]{{0,8}}\s{{0,20}}(?:=>|[:=]{{1,2}})\s{{0,20}}){VALUE}"), r"\1<redacted>"),
     (re.compile(rf"(?i)({NAME}\s{{1,20}})(?:'[^'\n]{{1,2000}}'|\"[^\"\n]{{1,2000}}\")"), r"\1<redacted>"),
-    (re.compile(rf"(?i)(--?[\w-]{{0,60}}{NAME}\s{{1,20}}){VALUE}"), r"\1<redacted>"),
+    (re.compile(rf"(?i)((?<![\w-])--?[\w-]{{0,60}}{NAME}\s{{1,20}}){VALUE}"), r"\1<redacted>"),
     (re.compile(r"([?&][\w.\[\]-]{1,60}=)[^\s&#\"']+"), r"\1<redacted>"),
     (re.compile(r"(://)[^\s/:@]{0,200}:\S{0,500}@"), r"\1<redacted>@"),  # user:pass@host
     (
