@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import initiative
 import shown_text
 import test_cos_mcp
-from hubtools import initiatives, worker_repo
+from hubtools import app_logs, initiatives, worker_repo
 
 Refused = test_cos_mcp.cos_mcp.Refused
 
@@ -83,7 +83,15 @@ class AppLogs(test_cos_mcp.Base):
             ("shop logs uat", ""),
             ("shop logs", ', folder = "/srv/prod/shop"'),
             ("ssh box journalctl", ""),
-            ("docker compose -f a.yml --host tcp://box logs", ""),
+            ("docker --tls --host tcp://box compose logs", ""),
+            ("docker --log-level info -c box logs", ""),
+            ("docker-compose -H box logs", ""),
+            ("podman --remote logs a", ""),
+            ("journalctl -u shop -H box", ""),
+            ("curl -s box/logs", ""),
+            ("curl -s localhost.example.com/logs | cat", ""),
+            ("wget -qO- 'box/localhost'", ""),
+            ("shop logs http://127.example.com http://localhost:1", ""),
             ("docker -H box logs", ""),
             ("DOCKER_HOST=tcp://box docker logs", ""),
             ("kubectl logs", ""),
@@ -93,6 +101,12 @@ class AppLogs(test_cos_mcp.Base):
                 self.logs(command, more)
                 with self.assertRaisesRegex(Refused, "isn't only local"):
                     self.worker().call("app_logs", {})
+        for command in (
+            "docker exec api sh -c 'tail -n 5 /a'", "docker compose -f a.yml logs -n 5", "docker logs -n 5 a",
+            "podman logs a", "journalctl --user -u shop -n 5", "curl -s localhost:1/logs", "curl 'http://127.0.0.1:1'",
+        ):  # fmt: skip
+            with self.subTest(command):
+                self.assertIsNone(app_logs.REMOTE.search(command))
         said = "products reproduced, delivered docker logs x -n 5 http://localhost:1 http://me:x@127.0.0.1/a"
         self.logs(f"echo {said}")
         self.assertIn("> products reproduced, delivered docker logs x -n 5", self.worker().call("app_logs", {}))
@@ -171,7 +185,8 @@ class Redaction(unittest.TestCase):
 
     def test_a_key_goes_from_lines_that_start_with_a_name_or_a_time(self):
         lines = ["-----BEGIN RSA PRIVATE KEY-----", *["k1aB+/" * 10] * 3, "k1==", "-----END RSA PRIVATE KEY-----"]
-        for before in ("api-1  | ", "2026-12-23T15:36:01.1Z ", '{"log":"', "\x1b[33mapi |\x1b[0m "):
+        names = ("api-1  | ", "2026-12-23T15:36:01.1Z ", '{"log":"', "\x1b[33mapi |\x1b[0m ", "api:", "INFO:app:")
+        for before in names:
             text = [f"{before}{line}" for line in lines]
             for part in (text, text[:3], text[2:]):  # whole, without its end, without its start
                 with self.subTest(before=before, lines=len(part)):
@@ -180,6 +195,11 @@ class Redaction(unittest.TestCase):
                     self.assertNotIn("k1", "".join(said))
         whole = "\n".join(f"api | {line}" for line in lines)
         self.assertEqual(shown_text.last_lines(f"{whole}\nup", 9), ["api | <redacted private key>", "up"])
+
+    def test_a_key_without_its_start_goes_from_lines_of_json(self):
+        body = [f'{{"log":"{line}\\n","stream":"stdout"}}' for line in ("k1aB+/" * 10, "k1aB+/" * 10, "k1==")]
+        said = shown_text.last_lines("\n".join(['{"log":"up"}', *body, '{"log":"-----END PRIVATE KEY-----"}']), 9)
+        self.assertEqual(said, ['{"log":"up"}', '{"log":"<redacted private key>"}'])
 
     def test_text_made_to_be_slow_is_not(self):
         began = time.monotonic()

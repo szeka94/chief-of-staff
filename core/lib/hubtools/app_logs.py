@@ -19,11 +19,16 @@ from .worker_repo import FOLDER, guard
 LINES, LINES_MAX, WIDTH = 100, 400, 500
 # Real people's data, whatever the setting says: production by any usual name, staging and acceptance.
 NOT_LOCAL = re.compile(r"prod(?!uc(?!tion))|prd|(?<![a-z])(?:live|stag(?:e|ing)|stg|uat)(?![a-z])", re.IGNORECASE)
-# A command that reads another machine: by its program, an option of docker's, or an address.
+# A command that reads another machine: by its program, by an option, or by an address.
+OPTIONS = r"(?:\s+-[^\s|;&]+(?:[ \t]+[^-\s|;&][^\s|;&]*)?){0,8}?\s+"  # what stands before docker's own command
+HERE = r"(?:localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1\])(?![\w.-])"
 REMOTE = re.compile(
     r"(?<![\w-])(?:ssh|mosh|kubectl|helm|k9s|oc|gcloud|aws|az|heroku|flyctl|fly|vercel|doctl|railway)(?![\w-])"
-    r"|(?<![\w-])docker(?:-compose)?\s[^|;&\n]{0,200}?(?<!\S)(?:-H|-c|--host|--context)"
-    r"|://(?!(?:[^/\s@]{0,200}@)?(?:localhost|127\.|0\.0\.0\.0|\[::1\]))"
+    rf"|(?<![\w-])docker(?:-compose)?{OPTIONS}(?:-H|-c\b|--host|--context)"
+    rf"|(?<![\w-])podman{OPTIONS}(?:-r\b|-c\b|--remote|--url|--connection)"
+    r"|(?<![\w-])journalctl\s(?:[^|;&\n]{0,200}\s)?(?:-H|--host)"
+    rf"|(?<![\w-])(?:curl|wget)(?![\w-])(?![^|;&\n]{{0,500}}(?:[\s\"'@]|//){HERE})"
+    rf"|://(?!(?:[^/\s@]{{0,200}}@)?{HERE})"
 )
 ELSEWHERE = ("DOCKER_HOST", "DOCKER_CONTEXT", "KUBECONFIG")  # they send a local command to another machine
 SAYS = (

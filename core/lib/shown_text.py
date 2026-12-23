@@ -20,7 +20,8 @@ KEY = r"[A-Z ]{0,40}PRIVATE KEY(?: BLOCK)?-----"
 WHOLE_KEY = re.compile(rf"-----BEGIN {KEY}[\s\S]*?(?:-----END {KEY}|\Z)")
 KEY_END = re.compile(rf"-----END {KEY}")
 KEY_GONE = "<redacted private key>"
-KEY_LINE = re.compile(r"(?:.*[\s|\"'])?[A-Za-z0-9+/=]{16,}\s*")  # also behind a name or a time, as compose prints
+# Whatever stands before it, as a service's name; a long run also with more behind it, as in a line of JSON.
+KEY_LINE = re.compile(r"(?:.*[^A-Za-z0-9+/=])?[A-Za-z0-9+/=]{16,}(?:\\[nr]|[^A-Za-z0-9])*|.*?[A-Za-z0-9+/]{40}.*")
 IN_KEY = string.ascii_letters + string.digits + "+/=\\"
 SECRETS = [
     # A header with a sign-in: all of it, whatever the scheme and however many cookies.
