@@ -10,6 +10,7 @@ import agent_record
 import hub
 import initiative as ini_lib
 import instance
+import kept_messages
 from bus import listeners
 from hub import AGENT, INITIATIVE_MANAGER, MANAGER, TICKET_AGENT, Agent, Directory
 from message_log import document_fields, listener, message_entry, reply_line, sender_fields
@@ -214,6 +215,9 @@ class Messages(BusTools, HubBase):
 
     def _deliver(self, d: Directory, target: Agent, msg: dict[str, str]) -> str:
         record = msg["file"]
+        address = listener(target)
+        if not record and address and self.manager_home and target.role in (MANAGER, INITIATIVE_MANAGER):
+            msg = kept_messages.keep(self.manager_home, address, msg, self.spool.clock)
         path = self.spool.put(target.id, msg)
         where = f"{target.id} ({target.describe()}, {target.space} / {target.tab})"
         box = self.spool.files(path.parent)
@@ -279,7 +283,17 @@ class Messages(BusTools, HubBase):
         mailbox = mailbox_view.render(boxes, limit=limit, now=self.now(), whole=whole)
         messages = queue.take(address, self.spool) if queue is not None and address is not None else []
         signals = self.bus_read_messages()
-        return "\n\n".join(messages + signals + mailbox) or "no messages"
+        return "\n\n".join(self._undelivered() + messages + signals + mailbox) or "no messages"
+
+    def _undelivered(self) -> list[str]:
+        """What was sent to this manager and never reached its session; it counts as read from now on."""
+        address = listener(Agent(self.me, self.role or "", self.inst.initiative)) if self.manages else None
+        if address is None or self.manager_home is None:
+            return []
+        return [
+            f"Sent {msg['sent']}, not delivered until now:\n\n{hub.render(msg, typed=False, receiver_has_hub=True)}"
+            for msg in kept_messages.take(self.manager_home, address)
+        ]
 
 
 def _mailbox_body(body: str, documents: dict[str, str]) -> str:

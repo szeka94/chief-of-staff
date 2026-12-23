@@ -137,6 +137,7 @@ def _hub_flags(args: list[str]) -> argparse.Namespace:
     parser.add_argument("--agent", action="store_true")
     parser.add_argument("--channel", action="store_true")
     parser.add_argument("--opened-by", default="")
+    parser.add_argument("--hub-dir", default="")
     parser.add_argument("--initiative", default="")
     try:
         flags, unknown = parser.parse_known_args(args)
