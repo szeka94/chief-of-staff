@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import stat
+import uuid
 from pathlib import Path
 from typing import Optional, cast
 
@@ -19,6 +22,8 @@ from hub import INITIATIVE_MANAGER, MANAGER, Agent, Directory
 from .base import S, HubBase, Refused, _ToolEntry, _schema, _specs
 from .catalog import ToolSpec
 from .relay import verified_raiser
+
+FILE_MAX = 20 * 1024 * 1024  # bytes of a file a sandboxed worker may raise
 
 
 class AttentionTools(HubBase):
@@ -56,15 +61,33 @@ class AttentionTools(HubBase):
         raiser.update(raised_by=who.terminal, session=who.session, role=who.role, initiative=who.initiative)
         return action
 
-    def _only_its_own_file(self, file: object) -> None:
-        """A sandboxed worker shows its own files, not one it can't read itself (a link to a sign-in)."""
+    def _own_copy(self, file: object) -> object:
+        """A copy of a sandboxed worker's file, for its item: the owner sees what was raised.
+
+        Never a file it can't read itself (a link to a sign-in). The path is checked after opening, on
+        the open file: the worker can swap it for a link at any moment before or after.
+        """
         folder = paths.machine()[0].get("COS_WORKER_FOLDER")
         if not folder or not file or self.manager_home is None:
-            return
+            return file
         reports = ini_lib.load(self.manager_home, self.initiative).notes.resolve() / "reports"
-        real = Path(str(file)).resolve()
-        if not any(real.is_relative_to(own) for own in (Path(folder).resolve(), reports)):
-            raise Refused("file: only one in your folder or your initiative's reports")
+        try:
+            with os.fdopen(os.open(str(file), os.O_RDONLY | os.O_NONBLOCK), "rb") as opened:
+                real = Path(f"/proc/self/fd/{opened.fileno()}").readlink()
+                if not any(real.is_relative_to(own) for own in (Path(folder).resolve(), reports)):
+                    raise Refused("file: only one in your folder or your initiative's reports")
+                if not stat.S_ISREG(os.fstat(opened.fileno()).st_mode):
+                    raise Refused("file: not a regular file")
+                data = opened.read(FILE_MAX + 1)
+        except OSError as exc:
+            raise Refused(f"file: {exc.strerror}") from None
+        if len(data) > FILE_MAX:
+            raise Refused(f"file: larger than {FILE_MAX // 1024 // 1024} MB")
+        kept = attention.queue_dir(self.manager_home) / "files"
+        kept.mkdir(parents=True, exist_ok=True)
+        copy = kept / f"{uuid.uuid4().hex[:12]}-{re.sub(r'[^A-Za-z0-9._-]', '_', real.name)[-80:]}"
+        copy.write_bytes(data)
+        return str(copy)
 
     def raise_item(self, **fields: object) -> str:
         """Raise a regular item or an opt-in request for one exact Bash command."""
@@ -75,8 +98,9 @@ class AttentionTools(HubBase):
                   "opened_by": me.opened_by}
         home = self.manager_home or self.inst.home
         queue = attention.queue_dir(home)
-        self._only_its_own_file(fields.get("file"))
         try:
+            attention.check({k: v for k, v in fields.items() if k not in ("action", "approves", "grant_minutes")})
+            fields["file"] = self._own_copy(fields.get("file"))
             grant = self._exact_action(fields, raiser)
             folder = action_grants.folder_for(self.spool.root, home)
             item_id, new = attention.raise_item(queue, fields, raiser, grant_folder=folder, action_fields=grant)

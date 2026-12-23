@@ -479,10 +479,31 @@ def raise_item(queue: Path, fields: dict, raiser: dict,
     still names the raiser to its initiative manager, and Discuss finds both."""
     if grant_folder is not None and (action_fields or grant_folder.is_dir()):
         clean = check(fields)
+        _may_update(queue, item_id(scope_of(raiser), clean["key"]), raiser)     # before its grant goes
         with action_grants.locked(grant_folder):
             action_grants.revoke(grant_folder, item_id(scope_of(raiser), clean["key"]))
             return _write_raised(queue, fields, raiser, now, action_fields=action_fields)
     return _write_raised(queue, fields, raiser, now)
+
+
+def _may_update(queue: Path, ident: str, raiser: dict) -> None:
+    """Refuse a worker that would replace an open item it didn't raise.
+
+    The owner's click would then answer other words than its raiser wrote. Managers may; so may the
+    item's assistant.
+    """
+    if raiser.get("role") in (MANAGER_ROLE, IM_ROLE) or not path_of(queue, ident).is_file():
+        return
+    try:
+        old, _ = load(queue, ident)
+    except (ValueError, UnicodeDecodeError):
+        return                                  # a broken file: replaced
+    same = [(old.get(k) or "") == (raiser.get(k) or "") for k in ("raised_by", "session")]
+    known = [bool(raiser.get(k)) for k in ("raised_by", "session")]
+    nobody = all(same) and not any(known)       # two shells without an id: nothing to tell them apart
+    if not (nobody or any(s and k for s, k in zip(same, known)) or is_assistant(old, raiser)):
+        raise ValueError(f"{ident} is open and was raised by {old.get('raised_by') or 'another agent'}, not you: pick "
+                         "another key, or ask your initiative manager to update it")
 
 
 def _write_raised(queue: Path, fields: dict, raiser: dict, now: datetime.datetime | None, *,
@@ -490,6 +511,7 @@ def _write_raised(queue: Path, fields: dict, raiser: dict, now: datetime.datetim
     clean = check(fields)
     body = clean.pop("body")
     id = item_id(scope_of(raiser), clean["key"])
+    _may_update(queue, id, raiser)
     path = path_of(queue, id)
     stamp = now_iso(now)
     created, new, old = stamp, True, {}

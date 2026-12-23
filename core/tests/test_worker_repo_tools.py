@@ -98,15 +98,26 @@ class WorkerRepo(test_cos_mcp.Base):
         with patch.object(worker_repo, "_gh", return_value=json.dumps(rows)):
             self.assertEqual(json.loads(self.call("github", what="prs", search="cart order")), rows[:1])
 
-    def test_a_worker_raises_only_its_own_files(self):
+    def test_a_worker_raises_a_copy_of_its_own_file(self):
         (self.tree / "a.md").write_text("a")
         (self.home / "secret").write_text("s")
         (self.tree / "link").symlink_to(self.home / "secret")
+        (self.tree / "in").symlink_to(self.home)
+        os.mkfifo(self.tree / "pipe")
         h = self.worker()
-        h._only_its_own_file(str(self.tree / "a.md"))
-        for name in ("link", "../secret"):
+        copy = Path(h._own_copy(str(self.tree / "a.md")))
+        (self.tree / "a.md").unlink()
+        (self.tree / "a.md").symlink_to(self.home / "secret")
+        self.assertEqual((copy.read_text(), copy.is_relative_to(self.tree)), ("a", False))
+        for name in ("a.md", "link", "in/secret", "../secret"):
             with self.subTest(name), self.assertRaisesRegex(Refused, "only one in your folder"):
-                h._only_its_own_file(str(self.tree / name))
+                h._own_copy(str(self.tree / name))
+        for name in ("pipe", ".", "missing"):
+            with self.subTest(name), self.assertRaises(Refused):
+                h._own_copy(str(self.tree / name))
+        with patch.dict(os.environ):
+            del os.environ[worker_repo.FOLDER]
+            self.assertEqual(h._own_copy("/any/file.md"), "/any/file.md")
 
     def manager_push(self, changes, **args):
         """push_worker as the initiative manager calls it, on a push that was held for `changes`."""

@@ -119,37 +119,47 @@ class WorkersHome(Base):
         (own / "config.toml").write_text(
             'model = "m-1"\nsandbox_mode = "danger-full-access"\n[mcp_servers.x]\nmodel = "no"\n'
         )
-        home = codex_home.prepare(self.home)
+        home = codex_home.prepare(self.home, "shop")
         self.assertEqual(sorted(p.name for p in home.iterdir()), ["auth.json", "auth.lock", "config.toml"])
         self.assertEqual((home / "auth.json").readlink(), own / "auth.json")
         said = [line for line in (home / "config.toml").read_text().splitlines() if not line.startswith("#")]
         self.assertEqual(said, ['model = "m-1"'])
-        self.assertEqual(codex_home.prepare(self.home), home)
+        self.assertEqual(codex_home.prepare(self.home, "shop"), home)
 
     def test_rules_in_it_stop_the_start(self):
-        home = codex_home.prepare(self.home)
+        home = codex_home.prepare(self.home, "shop")
         (home / "rules").mkdir()
-        codex_home.prepare(self.home)
+        codex_home.prepare(self.home, "shop")
         (home / "rules/default.rules").write_text("")
         with self.assertRaisesRegex(ValueError, "must be empty"):
-            codex_home.prepare(self.home)
+            codex_home.prepare(self.home, "shop")
 
     def test_the_owners_conversations_stay_out_of_it(self):
-        home = codex_home.prepare(self.home)
+        home = codex_home.prepare(self.home, "shop")
         (self.home / ".codex/sessions").mkdir()
         (home / "sessions").symlink_to(self.home / ".codex/sessions")
         with self.assertRaisesRegex(ValueError, "is a link"):
-            codex_home.prepare(self.home)
+            codex_home.prepare(self.home, "shop")
+
+    def test_each_initiative_has_its_own(self):
+        shop, blog = (codex_home.prepare(self.home, name) for name in ("shop", "blog"))
+        for home in (shop, blog):
+            (home / "sessions").mkdir()
+        self.assertNotEqual(shop, blog)
+        self.assertEqual(
+            codex_home.stores(self.home),
+            [blog / "sessions", shop / "sessions", shop.parent / "sessions", self.home / ".codex/sessions"],
+        )
 
     def test_a_copied_sign_in_or_none_stops_the_start(self):
-        home = codex_home.prepare(self.home)
+        home = codex_home.prepare(self.home, "shop")
         (home / "auth.json").unlink()
         (home / "auth.json").write_text("{}")
         with self.assertRaisesRegex(ValueError, "should be a link"):
-            codex_home.prepare(self.home)
+            codex_home.prepare(self.home, "shop")
         os.unlink(self.home / ".codex/auth.json")
         with self.assertRaisesRegex(ValueError, "codex login"):
-            codex_home.prepare(self.home)
+            codex_home.prepare(self.home, "shop")
 
 
 if __name__ == "__main__":
