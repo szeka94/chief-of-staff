@@ -109,9 +109,26 @@ class Journal(Base):
     def test_a_file_inside_a_planted_repository_is_refused(self) -> None:
         inner = self.shop / "reports" / "cart"
         (inner / ".git").mkdir(parents=True)
+        (inner / ".git/config").write_text("", encoding="utf-8")
         (inner / "a.md").write_text("a", encoding="utf-8")
         with self.assertRaisesRegex(cos_mcp.Refused, "a repository inside your home"):
             self.call(self.hub(self.shop, "t2"), text="x", files=["reports/cart/a.md"])
+
+    def test_the_empty_repository_of_a_running_sandbox_is_waited_for(self) -> None:
+        own = self.shop / "reports" / "cart"
+        (own / ".git").mkdir(parents=True)
+        (own / "a.md").write_text("a", encoding="utf-8")
+        im, sleep = self.hub(self.shop, "t2"), "hubtools.journal.time.sleep"
+        with mock.patch(sleep), self.assertRaisesRegex(cos_mcp.Refused, "try again in a minute, and leave"):
+            self.call(im, text="x", files=["reports/cart/a.md"])
+        self.assertFalse((self.shop / "journal.md").exists())
+        # Filled while it is waited for: refused, and nobody is told to delete it.
+        filled = mock.patch(sleep, lambda _s: (own / ".git/config").write_text(""))
+        with filled, self.assertRaisesRegex(cos_mcp.Refused, "Don't delete or move its .git"):
+            self.call(im, text="x", files=["reports/cart/a.md"])
+        (own / ".git/config").unlink()
+        with mock.patch(sleep, lambda _s: (own / ".git").rmdir()):
+            self.assertIn("journal: ", self.call(im, text="x", files=["reports/cart/a.md"]))
 
     def test_bad_text_and_tag(self) -> None:
         im = self.hub(self.shop, "t2")
