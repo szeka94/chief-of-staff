@@ -1,12 +1,16 @@
-"""A pull request's text that notifies nobody, whatever Markdown makes of it.
+"""A worker's text for GitHub: it notifies nobody and closes nothing elsewhere, whatever Markdown makes of it.
 
 GitHub notifies whoever stands after an `@` in the text it renders, except in code. So every `@` that could
 start a name gets a character after it that doesn't show. Code keeps its `@`, as a command is copied from it, but
 only where it is code beyond doubt. One doubtful place, and every `@` in the text gets the break.
+
+A merge closes the issues that its text says it closes, in another repository too. `closes_elsewhere` finds
+those, and would rather find one too many: the worker can write a plain link instead.
 """
 
 from __future__ import annotations
 
+import html
 import re
 
 BREAK = "@\u200b"
@@ -17,6 +21,12 @@ FENCE = re.compile(r"(^```[\w+.-]*[ \t]*\n(?:.*\n)*?```+[ \t]*$)", re.MULTILINE)
 SPAN = re.compile(r"(`[^`\n]+`)")
 # Escaped, doubled or left open, another kind of fence, HTML, or a table, which is cut at each | first.
 DOUBT = re.compile(r"`|~~~|<[A-Za-z/!?]")
+MARKUP = re.compile(r"<!--(?:(?!<!--).)*?-->|</?[a-z][\w-]*(?:\s[^<>]*)?/?>|[\\*`]", re.IGNORECASE | re.DOTALL)
+CLOSES = re.compile(
+    r"(?<![a-z0-9])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?![a-z0-9])[^a-z0-9]{0,20}(?:[^\]\n]{0,200}\]\(\W{0,3})?"
+    r"(?:(?:https?://)?(?:[a-z]+\.)?github\.com/([\w.-]+/[\w.-]+)/[a-z]+/\d+|([\w.-]+/[\w.-]+)#\d+)",
+    re.IGNORECASE,
+)
 
 
 def _pieces(text: str) -> list[str]:
@@ -38,3 +48,10 @@ def quiet(text: str) -> str:
 def unbroken(text: str) -> str:
     """The text without the breaks `quiet` puts in, as when it was read back from GitHub."""
     return text.replace(BREAK, "@")
+
+
+def closes_elsewhere(text: str, repo: str) -> str:
+    """The first words with which a merge into `repo` would close something in another one; empty for none."""
+    plain = MARKUP.sub("", html.unescape(text))
+    others = (m for m in CLOSES.finditer(plain) if (m[1] or m[2]).casefold() != repo.casefold())
+    return " ".join(next((m[0] for m in others), "").split())
