@@ -81,9 +81,9 @@ class Fixture(unittest.TestCase):
         box = self.spool.root / "mail" / terminal
         return [json.loads(p.read_text()) for p in self.spool.files(box)] if box.is_dir() else []
 
-    def updated(self, stamp: str = "s1") -> hub_gone.Gone:
+    def updated(self) -> hub_gone.Gone:
         why = f"{hub_gone.UPDATED}: its hub, pid {SHOP_PID}, started from older code"
-        return hub_gone.Gone("shop", "t2", "shop", "manager", why, updated=True, stamp=stamp)
+        return hub_gone.Gone("shop", "t2", "shop", "manager", why, updated=True)
 
     def raise_old_item(self, gone: hub_gone.Gone) -> None:
         """What the code before this change raised for an initiative manager."""
@@ -120,15 +120,14 @@ class HubGoneTests(Fixture):
 
         self.assertEqual(hub_gone.find(self.home, herdr, reconnected, alive=self.alive.__contains__), [])
 
-    def test_a_hub_updated_under_it_carries_the_checkouts_stamp_now(self):
+    def test_a_hub_started_from_older_code_is_updated_under_it(self):
         code = self.home / "code"
         (code / "core" / "lib").mkdir(parents=True)
         (code / "core" / "lib" / "a.py").write_text("")
         self.herdr.labels["t2"].update({hub.CODE_LABEL: str(code), hub.CODE_STAMP_LABEL: "older"})
         (gone,) = self.find()
         self.assertTrue(gone.updated)
-        self.assertEqual(gone.stamp, hub_gone.code_stamp.digest(code))
-        self.assertIn(gone.stamp, gone.key)
+        self.assertEqual(gone.key, "t2:updated")
 
     def test_an_initiative_whose_manager_is_off_is_not_watched(self):
         (self.home / "initiatives" / "shop" / "initiative.toml").write_text(
@@ -156,7 +155,7 @@ class HubGoneTests(Fixture):
 
     def test_the_managers_hub_updated_under_it_closes_once_it_runs_the_new_code(self):
         why = f"{hub_gone.UPDATED}: its hub, pid {MANAGER_PID}, started from older code"
-        stale = hub_gone.Gone("", "t1", hub.MANAGER_SPACE, hub.MANAGER_TAB, why, updated=True, stamp="s1")
+        stale = hub_gone.Gone("", "t1", hub.MANAGER_SPACE, hub.MANAGER_TAB, why, updated=True)
         self.assertEqual(self.report([stale]), (["manager.hub-gone"], []))
         self.assertIn("updated under it", attention.load(self.queue, "manager.hub-gone")[0]["title"])
         self.assertEqual(self.report([]), ([], ["manager.hub-gone"]))
@@ -173,14 +172,25 @@ class HubGoneTests(Fixture):
         self.assertEqual(len(self.mail("t2")), 1)
         self.assertEqual(attention.items(self.queue), [])
 
-    def test_a_second_update_tells_it_again_and_a_restart_forgets_it(self):
-        self.report([self.updated("s1")])
-        self.report([self.updated("s2")])
+    def test_it_is_asked_to_restart_for_an_update_at_most_once_a_day(self):
+        self.report([self.updated()])
+        for hours in (1, 5, 23):  # it restarts each time, and the framework is updated again
+            self.report([], NOW + datetime.timedelta(hours=hours))
+            self.report([self.updated()], NOW + datetime.timedelta(hours=hours, minutes=10))
+        self.assertEqual(len(self.mail("t2")), 1)
+        gone = hub_gone.Gone("shop", "t2", "shop", "manager", "its hub, pid 202, has ended")
+        self.report([gone], NOW + datetime.timedelta(hours=23, minutes=20))  # a gone hub is told all the same
         self.assertEqual(len(self.mail("t2")), 2)
-        self.report([])  # restarted on the new code
-        self.assertEqual(json.loads((self.spool.root / hub_gone.TOLD).read_text()), {})
-        self.report([self.updated("s2")])  # updated again later, same stamp: a new update all the same
+        self.report([], NOW + datetime.timedelta(hours=23, minutes=30))
+        self.report([self.updated()], NOW + datetime.timedelta(hours=25))
         self.assertEqual(len(self.mail("t2")), 3)
+
+    def test_one_that_has_not_restarted_is_not_asked_again_also_after_this_release(self):
+        old = {"key": "t2:updated:0123456789abcdef", "initiative": "shop", "since": NOW.isoformat()}
+        self.spool.root.mkdir(parents=True)
+        (self.spool.root / hub_gone.TOLD).write_text(json.dumps({"t2": old}))
+        self.report([self.updated()], NOW + datetime.timedelta(days=3))
+        self.assertEqual(self.mail("t2"), [])
 
     def test_an_initiative_manager_whose_hub_is_gone_is_told_first_then_the_owner(self):
         self.herdr.labels["t2"] = {}

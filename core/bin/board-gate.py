@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Let an initiative's agents work on its own board with no prompt; deletes and other boards ask.
+"""Let an initiative's agents work on its own board with no prompt; deletes and other boards ask, empty calls don't run.
 
     board-gate.py hook --home H
                         a Claude Code PreToolUse hook: reads the call on stdin and answers allow,
-                        ask or nothing (core/lib/board.py decides). H is an initiative manager's
+                        ask, deny or nothing (core/lib/board.py decides). H is an initiative manager's
                         home (that initiative's board), or the manager's home (the initiative whose
                         folder or repos hold the call's cwd, a worktree counting as its checkout).
                         Never fails a call: on any error it answers nothing, and the session's own
