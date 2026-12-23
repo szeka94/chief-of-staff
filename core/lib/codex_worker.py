@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import re
 import uuid
 from pathlib import Path
 from typing import Protocol
@@ -137,13 +138,30 @@ def _worker(ui: Herdr, ini: Initiative, part: Part, opener: str) -> str:
     return ""
 
 
+# Codex asks once per start how to open a folder it is told not to trust; the first answer, already
+# chosen, keeps the project's own Codex settings off.
+RESTRICTED = re.compile(r"Folder access.*untrusted folders stay disabled.*\u203a\s*1\.\s*Open restricted", re.DOTALL)
+
+
+def _open_restricted(ui: Herdr, ini: Initiative, part: Part) -> bool:
+    """Press Enter on that question, when it is what the worker's tab shows."""
+    snap = ui.snapshot()
+    terms = snap.live_terminals(snap.tab(ini.space, part.tab))
+    if len(terms) != 1 or not RESTRICTED.search(ui.read(str(terms[0]["terminal"]))):
+        return False
+    ui.keys(str(terms[0]["terminal"]), "enter")
+    return True
+
+
 def registered_worker(
     session: Session, ini: Initiative, part: Part, task: str, *, resume: str = "", opener: str = ""
 ) -> str:
     """Require the expected worker registration before accepting a new or resumed conversation."""
     deadline = session.clock() + 45
     home = paths.machine()[1]
+    opened = False
     while True:
+        opened = opened or _open_restricted(session.herdr, ini, part)
         tid = _worker(session.herdr, ini, part, opener)
         if tid and (sid := resume or find_session(home, part.folder, task)):
             session.herdr.label(tid, {"cos.session": sid})

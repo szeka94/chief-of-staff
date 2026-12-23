@@ -5,9 +5,10 @@ from __future__ import annotations
 import json
 import os
 import sys
+import unittest
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 from uuid import UUID
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
@@ -29,6 +30,29 @@ def fake_cli(path: Path, *, options: str = "--no-daemon", catalog: str = json.du
     )
     path.chmod(0o755)
     return str(path)
+
+
+class Restricted(unittest.TestCase):
+    """The hub answers one question at a worker's start, and only that one."""
+
+    ASKED = """Folder access
+Config, hooks, and exec policies from untrusted folders stay disabled. Trusted project
+\u203a 1. Open restricted
+  2. Back to Agent Command Center"""
+
+    def pressed(self, screen):
+        ui = MagicMock()
+        ui.snapshot.return_value.live_terminals.return_value = [{"terminal": "t7"}]
+        ui.read.return_value = screen
+        codex_worker._open_restricted(ui, MagicMock(space="shop"), MagicMock(tab="docs"))
+        return [call.args for call in ui.keys.call_args_list]
+
+    def test_only_that_question(self):
+        self.assertEqual(self.pressed(self.ASKED), [("t7", "enter")])
+        moved = self.ASKED.replace("\u203a 1.", "  1.").replace("  2.", "\u203a 2.")
+        for screen in ("", "Trust this folder?\n\u203a 1. Yes", moved):
+            with self.subTest(screen):
+                self.assertEqual(self.pressed(screen), [])
 
 
 class CodexWorker(test_cos_mcp.Base):

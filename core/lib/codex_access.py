@@ -18,7 +18,16 @@ from pathlib import Path
 
 PROFILE = "cos-worker"
 # The owner's account apps, plugins and desktop tools act outside the sandbox.
-OFF = ("apps", "plugins", "browser_use", "computer_use", "in_app_browser", "image_generation", "memories")
+OFF = (
+    "apps",
+    "plugins",
+    "browser_use",
+    "computer_use",
+    "in_app_browser",
+    "image_generation",
+    "memories",
+    "hooks",
+)
 PROXY = "network_proxy"  # the Codex feature that holds the site list; without it any site is open
 SITES = ("pypi.org", "files.pythonhosted.org", "registry.npmjs.org")
 # Sign-ins a commit or pull request could carry out, below the user's home.
@@ -100,6 +109,8 @@ def settings(notes: Path, folder: Path, user_home: Path, env: Mapping[str, str],
     network = f"{{enabled=true,domains={sites}}}" if proxy else "{enabled=false}"
     lines = [
         'approval_policy="never"',
+        "check_for_update_on_startup=false",
+        'mcp_servers.codex_tui={command="false",enabled=false}',  # starts and writes to other conversations
         'web_search="cached"',  # answers from an index; a live fetch could carry text out
         f'permissions.{PROFILE}={{extends=":workspace",filesystem={_table(rules)},network={network}}}',
         f"default_permissions={json.dumps(PROFILE)}",
