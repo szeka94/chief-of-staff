@@ -16,8 +16,8 @@ import shlex
 import shutil
 import subprocess
 import sys
-import time
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
@@ -97,35 +97,40 @@ def skills(claude: dict[str, Path], codex: codex_ask.Loaded) -> tuple[list[str],
 
 
 def servers(
-    found: dict[str, launcher_servers.Server], tools: dict[str, list[str]], codex: codex_ask.Loaded
+    found: dict[str, launcher_servers.Server], tools: dict[str, launcher_servers.Listed], codex: codex_ask.Loaded
 ) -> tuple[list[str], list[str]]:
     """What is fine and what is wrong about the tool servers, given what the launcher loads and the list allows."""
     fine: list[str] = []
-    wrong = [f"{launcher_servers.LIST} lists {name}, which its Claude launcher doesn't load" for name in tools
-             if name not in found]
+    wrong = [
+        f"{launcher_servers.LIST} lists {name}, which its Claude launcher doesn't load"
+        for name in tools
+        if name not in found
+    ]
     for name, server in found.items():
         if why := launcher_servers.why_not(name, server):
             fine.append(f"{name}: left out on purpose, {why}.")
         elif name not in tools:
             wrong.append(f"{name}: nobody decided which of its tools a Codex worker gets ({launcher_servers.LIST})")
-        elif not tools[name]:
+        elif not tools[name].names():
             fine.append(f"{name}: left out on purpose, its list in {launcher_servers.LIST} is empty.")
         elif not (offered := codex.servers.get(name)):
             wrong.append(f"{name}: did not start for Codex, or offers no tools")
         else:
-            given = [tool for tool in tools[name] if offered.get(tool)]
-            gone = [tool for tool in tools[name] if tool not in offered]
-            writes = [tool for tool in tools[name] if tool in offered and not offered[tool]]
-            fine.append(f"{name}: {len(given)} of {len(offered)} tools, the ones its list names.")
+            gone = [tool for tool in tools[name].names() if tool not in offered]
+            writes = [tool for tool in tools[name].tools if offered.get(tool) is False]
+            given = len(tools[name].names()) - len(gone) - len(writes)
+            fine.append(f"{name}: {given} of {len(offered)} tools, the ones its list names.")
             if gone:
                 wrong.append(f"{name}: listed, but the server doesn't have: {_names(gone)}")
             if writes:
-                wrong.append(f"{name}: listed, but refused to a worker because they don't declare a read: "
-                             f"{_names(writes)}")
+                wrong.append(
+                    f"{name}: refused to a worker, since they don't declare a read (list them as checked): "
+                    f"{_names(writes)}"
+                )
     return fine, wrong
 
 
-def check(root: Path, ini: initiative.Initiative, folder: Path) -> Report:
+def check(root: Path, ini: initiative.Initiative, folder: Path, clock: Callable[[], float]) -> Report:
     """Compare a Codex worker and a Claude worker of this initiative in `folder`."""
     machine, user_home, *_ = paths.machine()
     binary = codex_cli.check(root).binary
@@ -141,7 +146,7 @@ def check(root: Path, ini: initiative.Initiative, folder: Path) -> Report:
         settings = codex_access.settings(
             place, ini.env, machine=machine, proxy=codex_cli.has_feature(binary, codex_access.PROXY)
         )
-        codex = codex_ask.loaded([binary, *settings], folder, {**env, "CODEX_HOME": str(home)})
+        codex = codex_ask.loaded([binary, *settings], folder, {**env, "CODEX_HOME": str(home)}, clock)
         compared = (skills(claude_skills(folder, user_home), codex), servers(found, tools, codex))
     finally:
         shutil.rmtree(home, ignore_errors=True)
@@ -152,6 +157,14 @@ def check(root: Path, ini: initiative.Initiative, folder: Path) -> Report:
     )
 
 
+def attempt(root: Path, ini: initiative.Initiative, folder: Path, clock: Callable[[], float]) -> Report:
+    """The check, or as its one finding why it could not run."""
+    try:
+        return check(root, ini, folder, clock)
+    except (OSError, ValueError) as exc:
+        return Report([], [f"the check could not run: {exc}"], {})
+
+
 def result(user_home: Path, name: str) -> Path:
     """Where the daily check of an initiative leaves what it found."""
     return user_home / RESULTS / f"{name}.json"
@@ -160,7 +173,7 @@ def result(user_home: Path, name: str) -> Path:
 def start(root: Path, name: str) -> None:
     """Run the check on its own: a launcher and its servers can take minutes to start."""
     subprocess.Popen(
-        [sys.executable, str(Path(__file__).resolve()), str(root), name],
+        [sys.executable, str(paths.ROOT / "core/bin/codex-check.py"), str(root), name],
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
@@ -168,20 +181,13 @@ def start(root: Path, name: str) -> None:
     )
 
 
-def main(root: str, name: str) -> int:
+def main(root: str, name: str, clock: Callable[[], float], now: Callable[[], float]) -> int:
     """Check one initiative in its own folder and leave the result for the signal source."""
     ini = initiative.load(Path(root), name)
-    try:
-        report = check(Path(root), ini, ini.folder)
-    except (OSError, ValueError) as exc:
-        report = Report([], [f"the check could not run: {exc}"], {})
+    report = attempt(Path(root), ini, ini.folder, clock)
     path = result(paths.machine()[1], name)
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     fresh = path.with_suffix(f".{os.getpid()}")
-    fresh.write_text(json.dumps({"when": time.time(), **report._asdict()}), encoding="utf-8")
+    fresh.write_text(json.dumps({"when": now(), **report._asdict()}), encoding="utf-8")
     fresh.replace(path)
     return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main(*sys.argv[1:]))

@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 import selectors
 import subprocess
-import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import IO, Any, NamedTuple, cast
 
 TIMEOUT = 120.0  # s, for all answers together: a tool server may be slow to start
 PAGES = 50
@@ -25,18 +25,17 @@ class Loaded(NamedTuple):
 class _Server:
     """One conversation with `codex app-server`: a JSON object a line, both ways."""
 
-    def __init__(self, process: subprocess.Popen[bytes], clock: float) -> None:
-        self.process, self.end, self.count, self.rest = process, clock + TIMEOUT, 0, b""
+    def __init__(self, to: IO[bytes], back: IO[bytes], clock: Callable[[], float]) -> None:
+        self.to, self.back, self.clock, self.end, self.count, self.rest = to, back, clock, clock() + TIMEOUT, 0, b""
 
     def _line(self) -> bytes:
-        assert self.process.stdout is not None
         with selectors.DefaultSelector() as ready:
-            ready.register(self.process.stdout, selectors.EVENT_READ)
+            ready.register(self.back, selectors.EVENT_READ)
             while b"\n" not in self.rest:
-                left = self.end - time.monotonic()
+                left = self.end - self.clock()
                 if left <= 0 or not ready.select(left):
                     raise ValueError(f"Codex did not say what it loads within {TIMEOUT:.0f} s")
-                part = self.process.stdout.read1(1 << 16)  # type: ignore[attr-defined]
+                part = os.read(self.back.fileno(), 1 << 16)
                 if not part:
                     raise ValueError("Codex ended before it said what it loads")
                 self.rest += part
@@ -44,9 +43,8 @@ class _Server:
         return line
 
     def tell(self, message: dict[str, object]) -> None:
-        assert self.process.stdin is not None
-        self.process.stdin.write(json.dumps(message).encode() + b"\n")
-        self.process.stdin.flush()
+        self.to.write(json.dumps(message).encode() + b"\n")
+        self.to.flush()
 
     def ask(self, method: str, params: dict[str, object]) -> dict[str, Any]:
         self.count += 1
@@ -55,7 +53,7 @@ class _Server:
             said = json.loads(self._line())
             if said.get("id") != self.count or "method" in said:
                 continue
-            if not isinstance(said.get("result"), dict):
+            if "result" not in said:
                 raise ValueError(f"Codex refused {method}: {str(said.get('error'))[:300]}")
             found: dict[str, Any] = said["result"]
             return found
@@ -77,7 +75,7 @@ def _servers(codex: _Server) -> dict[str, dict[str, bool]]:
     return found
 
 
-def loaded(argv: Sequence[str], folder: Path, env: Mapping[str, str]) -> Loaded:
+def loaded(argv: Sequence[str], folder: Path, env: Mapping[str, str], clock: Callable[[], float]) -> Loaded:
     """Start Codex with a worker's own settings, without a conversation, and list what it has."""
     with subprocess.Popen(
         [*argv, "app-server"],
@@ -87,8 +85,9 @@ def loaded(argv: Sequence[str], folder: Path, env: Mapping[str, str]) -> Loaded:
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
     ) as process:
+        pipes = cast("tuple[IO[bytes], IO[bytes]]", (process.stdin, process.stdout))
         try:
-            codex = _Server(process, time.monotonic())
+            codex = _Server(*pipes, clock)
             codex.ask("initialize", {"clientInfo": {"name": "cos", "version": "1"}})
             codex.tell({"method": "initialized"})
             rows = codex.ask("skills/list", {"cwds": [str(folder)]})["data"]

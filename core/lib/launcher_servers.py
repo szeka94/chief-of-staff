@@ -58,6 +58,17 @@ class LeftOut(NamedTuple):
     why: str
 
 
+class Listed(NamedTuple):
+    """The tools of one server a Codex worker may call."""
+
+    tools: list[str]  # run when the server declares them reads
+    checked: list[str]  # run whatever the server declares: a person read what they do
+
+    def names(self) -> list[str]:
+        """All of them."""
+        return [*self.tools, *self.checked]
+
+
 def record(launcher: Sequence[str], folder: Path, env: Mapping[str, str]) -> dict[str, Server]:
     """Run the launcher up to where it would start Claude, and return the servers it would load."""
     with tempfile.TemporaryDirectory(prefix="cos-servers-") as tmp:  # mode 700: the list may hold keys
@@ -87,18 +98,22 @@ def record(launcher: Sequence[str], folder: Path, env: Mapping[str, str]) -> dic
         return found
 
 
-def allowed(notes: Path) -> dict[str, list[str]]:
-    """The tools a Codex worker may call, by server: `[servers.<name>]` with `tools = ["…"]`."""
+def allowed(notes: Path) -> dict[str, Listed]:
+    """The tools a Codex worker may call, by server: `[servers.<name>]` with `tools` and `checked`, lists of names."""
     path = notes / LIST
     if not path.is_file():
         return {}
     servers = toml_lite.loads(path.read_text(encoding="utf-8")).get("servers", {})
-    found: dict[str, list[str]] = {}
+    found: dict[str, Listed] = {}
     for name, entry in servers.items():
-        tools = entry.get("tools") if isinstance(entry, dict) else None
-        if not isinstance(tools, list) or not all(isinstance(t, str) and TOOL.fullmatch(t) for t in tools):
-            raise ValueError(f"{path}: [servers.{name}] needs tools, a list of tool names (no patterns)")
-        found[name] = tools
+        rows = entry if isinstance(entry, dict) else {}
+        lists = [rows.get("tools"), rows.get("checked", [])]
+        for tools in lists:
+            if not isinstance(tools, list) or not all(isinstance(t, str) and TOOL.fullmatch(t) for t in tools):
+                raise ValueError(f"{path}: [servers.{name}] needs tools, a list of tool names (no patterns)")
+        if unknown := rows.keys() - {"tools", "checked"}:
+            raise ValueError(f"{path}: [servers.{name}] has {', '.join(sorted(unknown))}: only tools and checked count")
+        found[name] = Listed(*lists)
     return found
 
 
@@ -114,21 +129,24 @@ def why_not(name: str, server: Server) -> str:
     return ""
 
 
-def split(servers: Mapping[str, Server], tools: Mapping[str, Sequence[str]]) -> tuple[dict[str, Server], list[LeftOut]]:
+def split(servers: Mapping[str, Server], tools: Mapping[str, Listed]) -> tuple[dict[str, Server], list[LeftOut]]:
     """What a Codex worker gets, and what it doesn't on purpose."""
     unlisted = f"no tool of it is listed in {LIST}"
-    whys = {name: why_not(name, server) or ("" if tools.get(name) else unlisted) for name, server in servers.items()}
+    whys = {
+        name: why_not(name, server) or ("" if name in tools and tools[name].names() else unlisted)
+        for name, server in servers.items()
+    }
     return (
         {name: server for name, server in servers.items() if not whys[name]},
         [LeftOut(name, why) for name, why in whys.items() if why],
     )
 
 
-def codex_settings(servers: Mapping[str, Server], tools: Mapping[str, Sequence[str]] | None, folder: Path) -> str:
+def codex_settings(servers: Mapping[str, Server], tools: Mapping[str, Listed] | None, folder: Path) -> str:
     """The servers as Codex settings, for a file only the owner reads (never argv: they may hold keys).
 
     A server that runs a program runs it in the initiative's own folder. Only its listed
-    tools exist for the worker, and of those only the ones that declare themselves reads run.
+    tools exist for the worker, and of those only the checked ones and the ones that declare themselves reads run.
     Without `tools` all of them show: for the check, which starts no worker.
     """
 
@@ -143,7 +161,7 @@ def codex_settings(servers: Mapping[str, Server], tools: Mapping[str, Sequence[s
     for name, server in servers.items():
         lines += ["", f"[mcp_servers.{json.dumps(name)}]", 'default_tools_approval_mode = "writes"']
         if tools is not None:
-            lines.append(f"enabled_tools = {value(list(tools[name]))}")
+            lines.append(f"enabled_tools = {value(tools[name].names())}")
         if "url" in server:
             lines.append(f"url = {value(server['url'])}")
             if server.get("headers"):
@@ -153,4 +171,7 @@ def codex_settings(servers: Mapping[str, Server], tools: Mapping[str, Sequence[s
         lines.append(f"cwd = {value(str(folder))}")
         if server.get("env"):
             lines.append(f"env = {value(server['env'])}")
+    checked = [(name, tool) for name in servers for tool in (tools[name].checked if tools else ())]
+    for name, tool in checked:
+        lines += ["", f"[mcp_servers.{json.dumps(name)}.tools.{json.dumps(tool)}]", 'approval_mode = "approve"']
     return "\n".join(lines) + "\n" if lines else ""

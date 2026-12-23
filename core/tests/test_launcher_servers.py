@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 import launcher_servers
 import toml_lite
+from launcher_servers import Listed
 
 
 class LauncherServers(unittest.TestCase):
@@ -57,7 +58,7 @@ class LauncherServers(unittest.TestCase):
             "fake": {"url": "http://127.0.0.1.example.com/mcp"},
             "product": {"url": "http://localhost:2/products"},
         }
-        kept, out = launcher_servers.split(servers, {name: ["read"] for name in servers})
+        kept, out = launcher_servers.split(servers, {name: Listed(["read"], []) for name in servers})
         self.assertEqual(sorted(kept), ["board", "product", "supabase"])
         self.assertEqual(sorted(o.name for o in out), ["fake", "host", "host-prod-ro", "logs"])
         self.assertTrue(all(o.why for o in out))
@@ -74,21 +75,27 @@ class LauncherServers(unittest.TestCase):
 
     def test_the_list_takes_names_only(self):
         self.assertEqual(launcher_servers.allowed(self.folder), {})
-        for entry in ('tools = ["*"]', 'tools = "read"', "", 'tools = ["a b"]'):
+        for entry in ('tools = ["*"]', 'tools = "read"', "", 'tools = ["a b"]', 'tools = []\nchecked = ["*"]'):
             (self.folder / launcher_servers.LIST).write_text(f"[servers.board]\n{entry}\n")
             with self.subTest(entry), self.assertRaisesRegex(ValueError, "a list of tool names"):
                 launcher_servers.allowed(self.folder)
+
+    def test_a_key_that_does_not_count_is_an_error(self):
+        (self.folder / launcher_servers.LIST).write_text('[servers.board]\ntools = []\ncheked = ["a"]\n')
+        with self.assertRaisesRegex(ValueError, "cheked: only tools and checked count"):
+            launcher_servers.allowed(self.folder)
 
     def test_the_settings_run_programs_in_the_initiatives_folder_and_only_reads(self):
         servers = {
             "board": {"command": "sh", "args": ["-c", 'cd "$(x)" && y'], "env": {"KEY": "k"}},
             "web.1": {"url": "http://localhost:1/mcp", "headers": {"X-Id": "1"}},
         }
-        tools = {name: ["read_ticket"] for name in servers}
+        tools = {"board": Listed(["read_ticket"], []), "web.1": Listed([], ["search"])}
         said = toml_lite.loads(launcher_servers.codex_settings(servers, tools, self.folder))["mcp_servers"]
         reads = {"default_tools_approval_mode": "writes", "enabled_tools": ["read_ticket"]}
+        checked = {**reads, "enabled_tools": ["search"], "tools": {"search": {"approval_mode": "approve"}}}
         self.assertEqual(said["board"], {**servers["board"], "cwd": str(self.folder), **reads})
-        self.assertEqual(said["web.1"], {"url": "http://localhost:1/mcp", "http_headers": {"X-Id": "1"}, **reads})
+        self.assertEqual(said["web.1"], {"url": "http://localhost:1/mcp", "http_headers": {"X-Id": "1"}, **checked})
         self.assertEqual(launcher_servers.codex_settings({}, {}, self.folder), "")
 
 

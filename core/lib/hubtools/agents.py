@@ -11,6 +11,7 @@ import agent_read
 import agent_record
 import attention
 import callbacks
+import codex_check
 import codex_cli
 import codex_worker
 import harness as harness_lib
@@ -88,7 +89,7 @@ class Agents(HubBase):
         task = _first_message(task)
         plan = self._plan(ini, harness, model, effort)
         if preview:
-            return self._preview(ini, plan)
+            return self._preview(ini, plan, folder)
         return self._open(ini, tab, task, folder=folder, plan=plan)
 
     def _specialist(self, initiative: str, tab: str | None, task: str | None, resume: str | None,
@@ -110,15 +111,17 @@ class Agents(HubBase):
         except (OSError, ValueError) as exc:
             raise Refused(str(exc)) from None
 
-    def _preview(self, ini: ini_lib.Initiative, plan: harness_lib.WorkerPlan) -> str:
+    def _preview(self, ini: ini_lib.Initiative, plan: harness_lib.WorkerPlan, folder: str) -> str:
         if plan.choice.name != "codex":
             return plan.describe()
         try:
             own_repos.closed_to_codex(self._record_home(), ini.name)
             cli = codex_cli.check(self._record_home(), codex_cli.Wanted(plan.choice.model, plan.effort))
+            at = Path(folder).expanduser().resolve() if folder else ini.folder
+            same = codex_check.attempt(self._record_home(), ini, at, self.clock).text()
         except (OSError, ValueError) as exc:
             raise Refused(str(exc)) from None
-        return f"{plan.describe()} Runs {cli.binary} ({cli.version})."
+        return f"{plan.describe()} Runs {cli.binary} ({cli.version}).\nCompared with a Claude worker there:\n{same}"
 
     def _open(self, ini: ini_lib.Initiative, tab: str, task: str, *, folder: str,
               plan: harness_lib.WorkerPlan) -> str:
