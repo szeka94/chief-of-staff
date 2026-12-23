@@ -842,7 +842,8 @@ repos = [{ name = "acme/shop", bases = ["dev"], release = ["main"] }]
 To keep Codex workers out of an initiative, or away from some of its files, add one of these there. The
 hub then refuses to open (or resume) the worker, or refuses its push, and nobody can approve it. Use it
 where a pushed branch alone does something outward, like uploading a build. A mistake in these lines
-refuses the worker too.
+refuses the worker too. A repo listed under several projects has the rules of all of them, and a
+closed file that is changed and put back in a later commit is still refused.
 
 ```toml
 codex = false

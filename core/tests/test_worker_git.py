@@ -259,6 +259,24 @@ class WorkerGit(unittest.TestCase):
         worker().commit("free")
         worker().push()
 
+    def test_a_closed_file_changed_and_put_back_is_refused(self):
+        def commit(name: str, text: str) -> None:
+            (self.tree / name).write_text(text)
+            self.git(self.tree, "add", name)
+            self.git(self.tree, "commit", "-q", "-m", name)
+
+        (self.clone / "app.txt").write_text("1")
+        self.git(self.clone, "add", ".")
+        self.git(self.clone, "commit", "-q", "-m", "base")
+        self.git(self.clone, "push", "-q", "origin", "dev")
+        commit("free", "1")
+        self.git(self.tree, "merge", "-q", "--no-edit", "dev")  # the base's own change is not the worker's
+        worker = Tree(self.tree, self.env, SHOP, ["app.txt"])
+        worker.push()
+        for text in ("evil", "1"):
+            commit("app.txt", text)
+        self.refused("nobody can approve it: app.txt", worker.push)
+
     def test_other_branches_are_refused(self):
         for name in ("main", "staging", "release/1", "feature"):
             self.git(self.tree, "switch", "-q", "-c", name)
@@ -376,10 +394,46 @@ class OwnRepos(unittest.TestCase):
             self.assertEqual(closed('codex = true\ncodex_closed = ["app/", ".github"]'), ["app/", ".github"])
             with self.assertRaisesRegex(ValueError, "Codex workers are off for shop"):
                 closed("codex = false")
-            bad = ('codex = "off"', "codex = 0", 'codex_close = ["app"]', 'codex_closed = "app"', "codex_closed = [1]")
-            for rule in (*bad, *(f'codex_closed = ["{p}"]' for p in ("", "/app", "app/*", "a/../b"))):
+            for name in ("Shop", "SHOP"):
+                (home / own_repos.FILE).write_text(f"[projects.{name}]\ncodex = false\n")
+                with self.subTest(name), self.assertRaisesRegex(ValueError, "Codex workers are off"):
+                    own_repos.closed_to_codex(home, "shop")
+            bad = (
+                "Codex = false",
+                'CODEX_CLOSED = ["app"]',
+                'codex = "off"',
+                "codex = 0",
+                'codex_close = ["app"]',
+                'codex_closed = "app"',
+                "codex_closed = [1]",
+            )
+            for rule in (
+                *bad,
+                *(
+                    f'codex_closed = ["{p}"]'
+                    for p in ("", "/", "/app", "app/*", "a/../b", "./app", "app/.", ".", " app/", "app/ ", "app//")
+                ),
+            ):
                 with self.subTest(rule), self.assertRaisesRegex(ValueError, "takes codex = true or false"):
                     closed(rule)
+
+    def test_a_repo_of_two_projects_has_the_rules_of_both(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home, repos = Path(tmp), 'repos = [{ name = "Acme/shop" }, { name = "acme/app" }]'
+            (home / "bin").mkdir()
+
+            def closed(rule: str, repo: str) -> list[str]:
+                (home / own_repos.FILE).write_text(
+                    f'[projects.shop]\n{repos}\ncodex_closed = ["a"]\n[projects.blog]\n{rule}\n'
+                    'repos = [{ name = "acme/Shop" }]\n'
+                )
+                return own_repos.closed_to_codex(home, "shop", repo)
+
+            self.assertEqual(closed('codex_closed = ["b"]', "acme/shop"), ["a", "b"])
+            self.assertEqual(closed('codex_closed = ["b"]', "acme/app"), ["a"])
+            self.assertEqual(closed("codex = false", ""), ["a"])
+            with self.assertRaisesRegex(ValueError, "off for blog"):
+                closed("codex = false", "acme/shop")
 
     def test_remotes(self):
         for url in (

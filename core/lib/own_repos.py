@@ -9,6 +9,8 @@ A repo with no base here can be read, never pushed to.
 
     codex = false             # no Codex worker in this initiative
     codex_closed = ["app/"]   # or: they work there, but never push a change to these paths
+
+A repo under several projects has the `codex` rules of all of them.
 """
 
 from __future__ import annotations
@@ -21,7 +23,6 @@ import toml_lite
 
 FILE = "bin/projects.toml"
 NAME = re.compile(r"[A-Za-z0-9][\w.-]*/[\w.-]+")
-PATH = re.compile(r"[^/*?\\][^*?\\]*")
 REMOTE = re.compile(r"(?:git@github\.com:|ssh://git@github\.com/|https://github\.com/)([^/\s]+/[^/\s]+?)(?:\.git)?/?")
 
 
@@ -56,25 +57,47 @@ def load(manager_home: Path, initiative: str) -> list[Repo]:
     return found
 
 
-def closed_to_codex(manager_home: Path, initiative: str) -> list[str]:
-    """The paths a Codex worker of this initiative may not push a change to.
+def _is_path(path: object) -> bool:
+    """A path from the repo's top as git writes it: no patterns, no empty or dot parts, no outer spaces."""
+    if not isinstance(path, str) or re.search(r"[*?\\]", path):
+        return False
+    parts = path.removesuffix("/").split("/")
+    return all(part == part.strip() and part not in ("", ".", "..") for part in parts)
 
-    Raises ValueError when it may have no Codex worker, and when a `codex…` setting can't be read: a
-    mistake there must not open anything.
-    """
-    path = manager_home / FILE
-    projects = toml_lite.loads(path.read_text(encoding="utf-8")).get("projects") if path.is_file() else None
-    table = projects.get(initiative) if isinstance(projects, dict) else None
-    rules = {k: v for k, v in table.items() if k.startswith("codex")} if isinstance(table, dict) else {}
+
+def _rule(path: Path, name: str, table: dict[str, object]) -> list[str]:
+    """The paths one project's table closes; ValueError when it closes all, or can't be read."""
+    rules = {k: v for k, v in table.items() if k.strip().casefold().startswith("codex")}
     on, closed = rules.pop("codex", True), rules.pop("codex_closed", [])
-    named = isinstance(closed, list) and all(isinstance(p, str) and PATH.fullmatch(p) for p in closed)
-    if rules or not isinstance(on, bool) or not named or any(".." in p.split("/") for p in closed):
+    if rules or not isinstance(on, bool) or not isinstance(closed, list) or not all(map(_is_path, closed)):
         raise ValueError(
-            f"{path}: [projects.{initiative}] takes codex = true or false, and codex_closed = a list of paths "
+            f"{path}: [projects.{name}] takes codex = true or false, and codex_closed = a list of paths "
             'from the repo\'s top, like "app/" (no patterns)'
         )
     if not on:
-        raise ValueError(f"Codex workers are off for {initiative} ({FILE}): use another harness")
+        raise ValueError(f"Codex workers are off for {name} ({FILE}): use another harness")
+    return closed
+
+
+def _lists(table: dict[str, object], repo: str) -> bool:
+    rows = table.get("repos")
+    names = [row.get("name") for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+    return repo.casefold() in [name.casefold() for name in names if isinstance(name, str)]
+
+
+def closed_to_codex(manager_home: Path, initiative: str, repo: str = "") -> list[str]:
+    """The paths a Codex worker of this initiative may not push a change to, in `repo` when it is known.
+
+    A repo listed under several projects has the rules of all of them. Raises ValueError when no Codex
+    worker may be there, and when a `codex…` setting can't be read: a mistake must not open anything.
+    """
+    path = manager_home / FILE
+    projects = toml_lite.loads(path.read_text(encoding="utf-8")).get("projects") if path.is_file() else None
+    closed: list[str] = []
+    for name, table in projects.items() if isinstance(projects, dict) else ():
+        own = name.casefold() == initiative.casefold()
+        if isinstance(table, dict) and (own or (repo and _lists(table, repo))):
+            closed.extend(_rule(path, name, table))
     return closed
 
 

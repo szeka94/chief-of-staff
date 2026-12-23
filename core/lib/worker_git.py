@@ -106,6 +106,14 @@ def git_dirs(folder: Path, env: Mapping[str, str]) -> tuple[Path, Path] | None:
     return (own, common) if mine else None
 
 
+def repo_name(folder: Path, env: Mapping[str, str], repos: list[own_repos.Repo]) -> str:
+    """The initiative's repo this folder is a checkout of, or empty."""
+    try:
+        return Tree(folder, env, repos).repo().name
+    except NotAllowedError:
+        return ""
+
+
 class Outgoing(NamedTuple):
     """What a push would send, and the changed files in it that CI or a deploy uses."""
 
@@ -314,7 +322,10 @@ class Tree:
         sha = self._run("rev-parse", "HEAD").strip()
         diff = ("diff", "--name-only", "--no-renames", "--no-ext-diff", "-z")
         changed = set(self._run(*diff, f"{base}...{sha}").split("\0")) - {""}
-        if shut := sorted(f for f in changed if f"{f}/".casefold().startswith(self.closed)):
+        # Every commit, not only what they come to: one that is undone later is pushed all the same.
+        log = ("log", "--format=", "--name-only", "-c", "--no-renames", "--no-ext-diff", "-z", f"{base}..{sha}")
+        touched = changed | set(self._run(*log).split("\0")) - {""}
+        if shut := sorted(f for f in touched if f"{f}/".casefold().startswith(self.closed)):
             names = ", ".join(shut[:10])
             raise NotAllowedError(f"Codex workers may not change these files here, and nobody can approve it: {names}")
         started, named = self._ci_files(base)
