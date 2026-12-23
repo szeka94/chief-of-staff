@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import unittest
+import unittest.mock
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,6 +16,7 @@ import attention
 import claude_worker
 import hub
 import initiative
+import initiative_keys
 import test_cos_mcp
 
 DOCS = '[mcp.docs]\ntype = "http"\nurl = "https://docs.example.com/mcp"\n'
@@ -34,6 +36,16 @@ class WorkerServers(test_cos_mcp.Base):
 
     def test_without_the_line_nothing_changes(self) -> None:
         self.assertNotIn("--strict-mcp-config", self.opened(""))
+
+    def test_a_hub_that_skipped_a_newer_key_says_so(self) -> None:
+        known = initiative_keys.KEYS["board"]
+        board = '[board]\ntools = ["mcp__plane__*"]\nproject = "p"\nnames = ["SHOP"]\n'
+        self.note.write_text(f"{self.text}\n{board}")
+        self.assertNotIn("WARNING", self.hub(self.home, "t1").open_agent("shop", "one", "Check"))
+        older = tuple(key for key in known if key != "names")
+        with unittest.mock.patch.dict(initiative_keys.KEYS, {"board": older}):
+            said = self.hub(self.home, "t1").open_agent("shop", "two", "Check")
+        self.assertIn("skipped board.names in initiative.toml. Restart yourself", said)
 
     def test_a_worker_gets_the_launchers_the_hub_and_the_named_ones(self) -> None:
         argv = self.opened("worker_servers = []")
