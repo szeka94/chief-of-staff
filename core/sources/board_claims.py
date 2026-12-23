@@ -48,8 +48,6 @@ class BoardClaims(Source):
             what = f"the approved boards ({boards.FILE}) changed" if record else f"{boards.FILE} is gone"
             lines.append(Signal("board_claims", what, APPROVED, level=IMPORTANT))
         said = {} if now - memory.get("at", 0.0) >= DAY else memory["said"]
-        if not said:
-            memory["at"] = now
         wrong = {name: "; ".join(why) for name, why in sorted(boards.problems(inst.home).items())}
         lines += [
             Signal("board_claims", why, ACT, tag=name, level=IMPORTANT)
@@ -61,4 +59,8 @@ class BoardClaims(Source):
             if said.get("") != wrong[""]:
                 lines.append(Signal("board_claims", wrong[""], "hand the owner `cos board approve`", level=INFO))
         memory["said"] = wrong
+        if not wrong:
+            memory.pop("at", None)
+        elif not said:
+            memory["at"] = now
         return lines
