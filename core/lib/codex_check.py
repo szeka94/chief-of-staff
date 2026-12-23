@@ -14,12 +14,14 @@ import json
 import os
 import shlex
 import shutil
+import socket
 import subprocess
 import sys
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
+from urllib.parse import urlsplit
 
 import codex_access
 import codex_ask
@@ -96,6 +98,18 @@ def skills(claude: dict[str, Path], codex: codex_ask.Loaded) -> tuple[list[str],
     return [f"Skills: {len(both) - len(other)} the same as Claude Code."], wrong
 
 
+def _switched_off(server: launcher_servers.Server) -> bool:
+    """Whether nothing listens at a local server's address: then a Claude worker doesn't have it either."""
+    at = urlsplit(str(server.get("url", "")))
+    if not at.hostname:
+        return False
+    try:
+        with socket.create_connection((at.hostname, at.port or 80), timeout=5):
+            return False
+    except OSError:
+        return True
+
+
 def servers(
     found: dict[str, launcher_servers.Server], tools: dict[str, launcher_servers.Listed], codex: codex_ask.Loaded
 ) -> tuple[list[str], list[str]]:
@@ -113,6 +127,8 @@ def servers(
             wrong.append(f"{name}: nobody decided which of its tools a Codex worker gets ({launcher_servers.LIST})")
         elif not tools[name].names():
             fine.append(f"{name}: left out on purpose, its list in {launcher_servers.LIST} is empty.")
+        elif not codex.servers.get(name) and _switched_off(server):
+            fine.append(f"{name}: not running now, for Claude neither.")
         elif not (offered := codex.servers.get(name)):
             wrong.append(f"{name}: did not start for Codex, or offers no tools")
         else:

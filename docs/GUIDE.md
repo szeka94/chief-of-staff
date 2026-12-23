@@ -809,13 +809,35 @@ error it reads. What it can reach decides, not a reviewer (`core/lib/codex_acces
 - It writes its folder, the initiative's `reports/` and a package cache of its own, with its `TMPDIR`.
 - It reads those, the initiative's `briefs/`, the system's programs and the language tools in your home
   folder. Nothing else exists for it: no other project, no sign-in, no `/tmp`. Its git data is read-only.
-- It downloads from package sites (PyPI, npm), sends nothing there, and reaches nothing else, not even
-  servers on this machine. That needs Codex's `network_proxy` feature; a CLI without it gives the
+- It downloads from package sites (PyPI, npm), sends nothing there, and its commands reach nothing else, not
+  even servers on this machine. That needs Codex's `network_proxy` feature; a CLI without it gives the
   worker no network at all. For tests that need Postgres it can run a throwaway one from npm.
-- It has a Codex home of its own, one per initiative (in `~/.local/state/cos/codex-worker`) that shares only your sign-in and
-  your default model. Workers' conversations are kept there, apart from yours, and one from before
-  this can be read but not resumed. Your "always allow" commands, plugins, account apps and MCP
-  servers don't reach it, and neither do the project's own `.codex` settings.
+- It has a Codex home of its own (in `~/.local/state/cos/codex-worker/<initiative>`) that shares only your
+  sign-in and your default model. Its conversations are kept there, apart from yours and from other
+  workers'. One from before this can be read but not resumed. Your "always allow" commands, plugins,
+  account apps and own MCP servers don't reach it, and neither do the project's own `.codex` settings.
+
+It has the skills a Claude worker has in the same folder: the project's `.claude/skills`, copied at each
+start, and your own. Of the tool servers the initiative's Claude launcher loads, it gets the tools that
+`codex-tools.toml` in the initiative's notes names. Workers can't read or change that file:
+
+```toml
+[servers.board]
+tools = ["read_ticket"]     # run when the server declares them reads
+checked = ["search_code"]   # run whatever the server declares: you read what they do
+
+[servers.deploy]
+tools = []                  # left out on purpose
+```
+
+Name a tool only after you read what it does. No SQL and no "run anything" tool: a worker has nobody to
+check its calls, and what a tool returns can end up in a pull request. A "read" can hold secrets too, like
+an app's environment on a deploy server. Servers for production (by name) and on the internet are never
+passed on. claude.ai connectors, Claude in Chrome and Claude Code plugins are Claude's only.
+
+`preview` and a daily check (`core/lib/codex_check.py`) compare the two: skills by name and content, and
+tools by the list. The initiative manager gets a `codex_parity` line for what is wrong, a server nobody
+decided about, or a new tool on a server.
 
 Five hub tools do what a ticket needs beyond that, on the initiative's own repos only:
 
@@ -872,7 +894,8 @@ project's Claude launcher, Claude hooks and pi policy do not run.
 For a new ordinary worker, add `"preview":true` to the same call to see the harness, model
 or launcher default, transport, permission system and session binding without opening a tab.
 Optionally pass a single model identifier in `model` and, for Codex, a reasoning `effort` such as
-`"medium"`; without them Codex uses its own settings. Preview validates the selection only.
+`"medium"`; without them Codex uses its own settings. For Codex it also says
+what a worker would have there compared with a Claude worker, which starts its tool servers for a moment.
 The launcher still needs a working executable, provider access and any required approvals.
 Omit these fields on resume and for specialist jobs. A model choice never changes the harness.
 

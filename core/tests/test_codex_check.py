@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import sys
 import tempfile
 import time
@@ -83,7 +84,8 @@ class Compared(unittest.TestCase):
             "old": Listed(["read"], []),
         }
         offered = {"board": {"read": True, "write": False, "search": False, "other": False}, "down": {}}
-        fine, wrong = codex_check.servers(found, tools, codex_ask.Loaded([], {}, offered))
+        with unittest.mock.patch.object(codex_check, "_switched_off", return_value=False):
+            fine, wrong = codex_check.servers(found, tools, codex_ask.Loaded([], {}, offered))
         self.assertIn("board: 2 of 4 tools, the ones its list names.", fine)
         self.assertTrue(any(line.startswith("db: left out on purpose") for line in fine))
         self.assertTrue(any(line.startswith("board-prod: left out on purpose, production") for line in fine))
@@ -91,6 +93,14 @@ class Compared(unittest.TestCase):
         said = "\n".join(wrong)
         for part in ("lists old,", "doesn't have: gone", "checked): write", "did not start", "nobody decided"):
             self.assertIn(part, said)
+
+    def test_a_local_server_that_is_off_is_not_wrong(self):
+        with socket.create_server(("127.0.0.1", 0)) as listening:
+            found = {"db": {"url": f"http://127.0.0.1:{listening.getsockname()[1]}/mcp"}}
+            tools, nothing = {"db": Listed(["read"], [])}, codex_ask.Loaded([], {}, {"db": {}})
+            self.assertIn("did not start", codex_check.servers(found, tools, nothing)[1][0])
+        self.assertEqual(codex_check.servers(found, tools, nothing), (["db: not running now, for Claude neither."], []))
+        self.assertIn("did not start", codex_check.servers({"db": {"command": "x"}}, tools, nothing)[1][0])
 
     def ask(self, **answers) -> codex_ask.Loaded:
         base = {"initialize": {}, "skills/list": {"data": []}, "mcpServerStatus/list": {"data": []}}
