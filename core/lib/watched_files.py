@@ -62,9 +62,10 @@ DEPENDENCIES = {
 TABLES = re.compile(r"(?:project|tool/poetry(?:/group/[^/]+)?)?")
 # What a template says of itself, whatever its name: CloudFormation, and Kubernetes in any way YAML can write it.
 CLOUD = re.compile(r"AWSTemplateFormatVersion|\bAWS::\w+::\w+")
+# Quoted, a key counts anywhere. Bare, at a line's start or in braces, after any dashes, tags and anchors.
+BEFORE = r"(?:^|[\r\x85\u2028\u2029{,])[ \t\ufeff]*(?:[-?][ \t]+|[!&][^\s{,]*[ \t]+)*[\"']?"
 KUBERNETES = [
-    re.compile(rf"""(?:^|[{{,])[ \t\ufeff]*(?:-[ \t]+)*["']?{key}["']?\s*:""", re.MULTILINE)
-    for key in ("apiVersion", "kind")
+    re.compile(rf"""["']{key}["']\s*:|{BEFORE}{key}["']?\s*:""", re.MULTILINE) for key in ("apiVersion", "kind")
 ]
 ESCAPED = re.compile(r"\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4}))")
 SOURCE = re.compile(r"[/:]")  # in a dependency's version: a path, an address or another package, not a number
