@@ -10,6 +10,7 @@ another agent, let it do steps 1 to 3 with only the ticket and the diff, not you
 
 1. **Read the whole diff** against the base, file by file, new files too. Then read the ticket again, line by
    line. Name for each thing it asks where the diff does it. What is missing? What is in the diff that nobody asked for?
+   Then read only the lines it takes out: each fact, case, check and test that is gone. Did someone ask for that?
 2. **Look for what breaks.** For each change, one real case where it goes wrong:
    - empty, missing, very long or repeated input; an error from what it calls; two at the same time
    - everyone who calls what you changed: search for the name, don't guess
