@@ -22,8 +22,9 @@ CLAUDE, AGENTS = ".claude/skills", ".agents/skills"
 SIZE_MAX = 50 * 1024 * 1024  # bytes of one project's skills
 TIMEOUT = 60.0
 FOLDERS_MAX = 2000
-HEAD = 4096  # characters: a skill's name is at its top
-NAME = re.compile(r"---\s*\n(?:.*\n)*?name:[ \t]*(.+)")
+TOP = re.compile(r"\ufeff?---[ \t]*\n(.*?)^(?:---|\.\.\.)[ \t]*$", re.DOTALL | re.MULTILINE)
+KEY = re.compile(r"""^[ \t]*["']?name["']?[ \t]*:(.*)$""", re.MULTILINE | re.IGNORECASE)
+PLAIN = re.compile(r"""[ \t]+(["']?)([\w][\w .:-]*?)\1[ \t]*(?:[ \t]#.*)?""")
 SYSTEM = ("/usr", "/bin", "/lib", "/lib64")
 
 
@@ -69,11 +70,15 @@ def personal(user_home: Path) -> Path | None:
     return folder if folder.is_dir() else None
 
 
-def _name(skill: Path) -> str:
-    """What a skill calls itself: Codex goes by this, not by the folder."""
-    with (skill / "SKILL.md").open(encoding="utf-8", errors="replace") as text:
-        found = NAME.match(text.read(HEAD))
-    return found.group(1).strip().strip("\"'") if found else skill.name
+def called(skill: Path) -> str:
+    """What a skill calls itself: Codex goes by this, not by the folder. Empty when it isn't plainly one name."""
+    text = (skill / "SKILL.md").read_text(encoding="utf-8", errors="replace").replace("\r", "\n")
+    if not text.lstrip("\ufeff").startswith("---"):
+        return skill.name
+    top = TOP.match(text)
+    said = KEY.findall(top.group(1)) if top else []
+    plain = PLAIN.fullmatch(said[0]) if len(said) == 1 else None
+    return plain.group(2) if plain else ""
 
 
 def unpack(folder: Path, to: Path) -> None:
@@ -105,9 +110,10 @@ def fill(home: Path, folder: Path, user_home: Path) -> None:
         return
     (skills / "personal").symlink_to(own)
     # Claude Code takes the user's own skill over a project's of the same name.
-    taken = {name for skill in skills_in(own) for name in (skill.name, _name(skill))}
+    taken = {name for skill in skills_in(own) for name in (skill.name, called(skill))}
     for skill in skills_in(skills / "project"):
-        if taken.intersection((skill.name, _name(skill))):
+        # One whose name can't be read could be posing as one of the user's.
+        if not called(skill) or taken.intersection((skill.name, called(skill))):
             shutil.rmtree(skill)
 
 

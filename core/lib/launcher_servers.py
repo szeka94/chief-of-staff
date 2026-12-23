@@ -10,6 +10,7 @@ otherwise than when it was listed, is refused.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -33,7 +34,7 @@ RECORDED = "COS_RECORDED_SERVERS"
 TIMEOUT = 180.0  # a launcher may first start its own gateway
 LOCAL = {"127.0.0.1", "localhost", "::1"}
 PROD = re.compile(r"(?:^|[^a-z])(?:prod|production|live)(?:[^a-z]|$)", re.IGNORECASE)
-SITE = re.compile(r"[a-z][a-z0-9+.-]*://(?:[^/@\s]*@)?(\[[^\]]*\]|[^/:?#\s]*)", re.IGNORECASE)
+SITE = re.compile(r"[a-z][a-z0-9+.-]*:[/\\]{2}([^/\\?#\s]*)", re.IGNORECASE)  # to where the address's path starts
 ENVIRONMENTS = ("local", "dev")
 KEYS = {"environment", "at", "tools", "checked"}
 STAND_IN = """#!{python}
@@ -77,11 +78,32 @@ class Listed(NamedTuple):
 
 
 def where(server: Server) -> str:
-    """What to list as `at`: the address, or a mark of the program and its arguments (they may hold a password)."""
+    """What to list as `at`: the address, or a mark of the program and its arguments (they may hold a password).
+
+    Variables and headers can lead elsewhere too, so a mark of those goes with it.
+    """
+
+    def mark(value: object) -> str:
+        return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()[:16]
+
+    more = {key: server[key] for key in ("env", "headers") if server.get(key)}
     if "url" in server:
-        return str(server["url"])
-    program = json.dumps([server.get("command"), *server.get("args", [])])
-    return f"program:{hashlib.sha256(program.encode()).hexdigest()[:16]}"
+        return str(server["url"]) + (f" {mark(more)}" if more else "")
+    return f"program:{mark([server.get('command'), *server.get('args', []), *([more] if more else [])])}"
+
+
+def _host(site: str) -> str:
+    """The host of an address's `user@host:port` part."""
+    host = site.rsplit("@", 1)[-1]
+    return host[1:].split("]", 1)[0] if host.startswith("[") else host.split(":", 1)[0]
+
+
+def _end(mark: str) -> None:
+    """End every process with this mark in its environment: a launcher's children may have left its group."""
+    for path in Path("/proc").glob("[0-9]*/environ"):
+        with contextlib.suppress(OSError):  # not the owner's, or gone
+            if f"{RECORDED}={mark}\0".encode() in path.read_bytes():
+                os.kill(int(path.parent.name), signal.SIGKILL)
 
 
 def record(launcher: Sequence[str], folder: Path, env: Mapping[str, str]) -> dict[str, Server]:
@@ -104,7 +126,7 @@ def record(launcher: Sequence[str], folder: Path, env: Mapping[str, str]) -> dic
         try:
             code = process.wait(TIMEOUT)
         except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
+            _end(str(out))
             process.wait()
             raise ValueError(f"{launcher[0]} did not start Claude within {TIMEOUT:.0f} s") from None
         if not out.is_file():
@@ -141,9 +163,10 @@ def allowed(notes: Path) -> dict[str, Listed]:
 def why_not(name: str, server: Server) -> str:
     """Why no unattended worker gets this server, whatever the list says; empty when one may."""
     words = [name, str(server.get("url", "")), str(server.get("command", "")), *map(str, server.get("args", []))]
+    words += [str(text) for key in ("env", "headers") for pair in server.get(key, {}).items() for text in pair]
     if any(PROD.search(word) for word in words):
         return "production: an unattended worker has nobody to check its calls"
-    if any(site.strip("[]") not in LOCAL for word in words for site in SITE.findall(word)):
+    if any(_host(site).casefold() not in LOCAL for word in words for site in SITE.findall(word)):
         return "a server on the internet, outside what an unattended worker may reach"
     if "url" not in server and not server.get("command"):
         return "neither a command nor an address"

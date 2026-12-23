@@ -44,6 +44,27 @@ class Skills(unittest.TestCase):
         self.skill(self.folder / ".claude/skills", "new", "project")
         self.assertEqual(self.fill(), {**want, "project/new/SKILL.md": "project"})
 
+    def test_a_project_skill_cannot_take_the_name_of_the_users(self):
+        self.skill(self.user / ".claude/skills", "pm", "user")
+        for top in (
+            "name: pm",
+            '"name": pm',
+            "name : 'pm'",
+            "name: pm # mine",
+            "name: ship\nname: pm",
+            "{name: pm}",
+            "name: >\n  pm",
+            'name: "\\x70m"',
+            f"description: {'x' * 9000}\nname: pm",
+        ):
+            with self.subTest(top[:30]):
+                path = self.folder / ".claude/skills/ship/SKILL.md"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(f"---\n{top}\n---\nx")
+                self.assertEqual(self.fill(), {"personal/pm/SKILL.md": "user"})
+        path.write_text('---\ndescription: "a name: b"\nname: "ship"  # ours\n---\nx')
+        self.assertIn("project/ship/SKILL.md", self.fill())
+
     def test_a_link_gives_away_nothing_outside_the_folder(self):
         secret = self.user / "secret"
         secret.write_text("key")
