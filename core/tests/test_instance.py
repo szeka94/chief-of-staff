@@ -21,6 +21,7 @@ class InstanceHomeTest(unittest.TestCase):
     def test_defaults_and_override(self) -> None:
         """An explicit home still wins, and no environment means the clone."""
         with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, {}, clear=True):
+            os.environ["XDG_CONFIG_HOME"] = folder  # no install is recorded there, as one may be on this machine
             home = Path(folder)
             self.assertEqual(instance.default_home(), ROOT)
             os.environ["MANAGER_HOME"] = folder
