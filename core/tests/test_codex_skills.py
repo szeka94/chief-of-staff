@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 import tempfile
 import unittest
@@ -51,6 +52,7 @@ class Skills(unittest.TestCase):
             '"name": pm',
             "name : 'pm'",
             "name: pm # mine",
+            f"name: x{' ' * 60000}!",
             "name: ship\nname: pm",
             "{name: pm}",
             "name: >\n  pm",
@@ -94,7 +96,7 @@ class Skills(unittest.TestCase):
         found = self.fill()
         self.assertIn("project/talk/SKILL.md", found)
         self.assertNotIn("project/cut/SKILL.md", found)
-        said = " ".join(codex_skills.settings(self.folder, self.user))
+        said = " ".join(codex_skills.settings(self.home, self.folder, self.user))
         self.assertIn(f'{{path="{mine}",enabled=false}}', said)
         self.assertNotIn("/pm/", said)
 
@@ -122,12 +124,60 @@ class Skills(unittest.TestCase):
         with unittest.mock.patch.object(codex_skills, "SIZE_MAX", 100), self.assertRaisesRegex(ValueError, "too large"):
             self.fill()
 
+    def off(self) -> list[str]:
+        self.fill()
+        said = next(
+            a for a in codex_skills.settings(self.home, self.folder, self.user) if a.startswith("skills.config")
+        )
+        return re.findall(r'path="([^"]*)"', said)
+
     def test_what_codex_finds_by_itself_is_off(self):
-        paths = [self.skill(root / ".agents/skills", "pm") for root in (self.folder, self.user)]
-        said = codex_skills.settings(self.folder, self.user)
-        listed = ",".join(f'{{path="{path}",enabled=false}}' for path in sorted(map(str, paths)))
-        self.assertIn(f"skills.config=[{listed}]", said)
-        self.assertIn("skills.bundled.enabled=false", said)
+        elsewhere = self.skill(self.user / "lab", "far")
+        paths = [self.skill(self.folder / ".codex/skills", "own"), elsewhere]
+        paths += [self.skill(root / ".agents/skills", "pm") for root in (self.folder, self.user)]
+        (self.folder / ".agents/skills/far").symlink_to(elsewhere.parent)
+        (self.folder / ".agents/skills/loop").symlink_to(self.folder / ".agents")
+        self.assertEqual(self.off(), sorted(map(str, paths)))
+        self.assertIn("skills.bundled.enabled=false", codex_skills.settings(self.home, self.folder, self.user))
+
+    def test_a_skill_inside_a_skill_is_off(self):
+        self.skill(self.folder / ".claude/skills", "ok")
+        mine = self.skill(self.user / ".claude/skills", "pm")
+        nested = [self.skill(mine.parent / "a/b/c", "cut", "---\ndisable-model-invocation: true\n---\n")]
+        self.skill(self.folder / ".claude/skills/ok", "sub", "---\nname: pm\n---\nx")
+        nested.append(self.home / "skills/project/ok/sub/SKILL.md")
+        self.assertEqual(self.off(), sorted(map(str, nested)))
+
+    def test_one_skill_in_two_places_stays_on(self):
+        mine = self.skill(self.user / ".claude/skills", "pm")
+        (self.user / ".agents/skills").mkdir(parents=True)
+        (self.user / ".agents/skills/pm").symlink_to(mine.parent)
+        self.assertEqual(self.off(), [])
+
+    def test_a_command_keeps_every_line(self):
+        folder = self.folder / ".claude/commands"
+        folder.mkdir(parents=True)
+        texts = {
+            "plain": "Ship it.\n---\nNEVER push to main\n---\nThen stop.\n",
+            "top": "---\nNEVER push to main\n---\nShip it.\n",
+            "windows": "---\r\ndescription: d\r\n---\r\nNEVER push to main\r\n",
+        }
+        for name, text in texts.items():
+            (folder / f"{name}.md").write_bytes(text.encode())
+        found = self.fill()
+        for name, text in texts.items():
+            with self.subTest(name):
+                self.assertTrue(found[f"commands/{name}/SKILL.md"].endswith("\n\n" + text.replace("\r\n", "\n")))
+
+    def test_a_command_that_cannot_be_a_skill_is_named_and_the_rest_stay(self):
+        folder = self.folder / ".claude/commands"
+        (folder / "a").mkdir(parents=True)
+        (folder / "x.md").mkdir()
+        for name in ("a/b.md", "a:b.md", "..md", ".md", f"{'n' * 220}.md", "ok.md"):
+            (folder / name).write_text(name)
+        left_out = codex_skills.fill(self.home, self.folder, self.user)
+        self.assertEqual(sorted(left_out), sorted(["a:b.md", "..md", ".md", f"{'n' * 220}.md"]))
+        self.assertEqual(sorted(p.name for p in (self.home / "skills/commands").iterdir()), ["a:b", "ok"])
 
 
 if __name__ == "__main__":
