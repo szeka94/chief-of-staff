@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import json
 import os
 import re
@@ -10,9 +12,12 @@ import subprocess
 import sys
 import unittest
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 from uuid import UUID
+
+import tomllib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
@@ -22,9 +27,15 @@ import codex_home
 import codex_proxy
 import codex_worker
 import initiative
+import kept_messages
 import launcher_servers
+import own_repos
 import test_cos_mcp
+import worker_git
+from hubtools import worker_repo
 
+# What Codex gives a tool server of the environment it runs in; `env_vars` adds to it.
+CODEX_PASSES = {"HOME", "LOGNAME", "PATH", "SHELL", "USER", "LANG", "LC_ALL", "TERM", "TMPDIR", "TZ"}
 CATALOG = {"models": [{"slug": "acme/model", "supported_reasoning_levels": [{"effort": "low"}, {"effort": "medium"}]}]}
 
 
@@ -99,7 +110,9 @@ class CodexWorker(test_cos_mcp.Base):
         self.assertIn('approval_policy="never"', argv)
         homes = [a.removeprefix("CODEX_HOME=") for a in argv if a.startswith("CODEX_HOME=")]
         self.assertEqual([Path(home).parent for home in homes], [self.home / codex_home.HOME / "shop"])
-        self.assertIn(f'env={{COS_WORKER_FOLDER="{self.folder}"}}', config)
+        server = tomllib.loads(config.removeprefix("mcp_servers."))["cos"]
+        places = {key: os.environ[key] for key in ("XDG_RUNTIME_DIR", "XDG_STATE_HOME")}
+        self.assertEqual(server["env"], places | {"COS_WORKER_FOLDER": str(self.folder)})
         self.assertNotIn("--add-dir", argv)
 
     def fake_worker(self, model=None, effort=None):
@@ -126,7 +139,11 @@ class CodexWorker(test_cos_mcp.Base):
             config = next(a for a in argv if a.startswith("mcp_servers.cos="))
             params, _ = json.JSONDecoder().raw_decode(config.split("args=", 1)[1])
             self.assertEqual(
-                params[1:], ["--home", str(self.home), "--agent", "--initiative", "shop", "--opened-by", self.opener]
+                params[1:],
+                [
+                    *("--home", str(self.home), "--agent", "--initiative", "shop", "--opened-by", self.opener),
+                    *("--hub-dir", str(self.spool.root)),
+                ],
             )
             tid = self.term("shop", args["name"], app="codex")["terminal"]
             workers.add(tid)
@@ -180,6 +197,74 @@ class CodexWorker(test_cos_mcp.Base):
         self.assertIsNone(agent_read.record_path(self.home, "codex", "/other", self.sid))
         self.assertIn(self.sid, manager.close_agent(tid))
         self.assertIn("Resumed session", manager.open_agent("shop", "docs", resume=self.sid, harness="codex"))
+
+    def worker_hub(self, argv: list[str], me: str, **change: str):
+        """The hub of a worker started with this command, with no more of its tab's environment than Codex passes on."""
+        cos_mcp, started = test_cos_mcp.cos_mcp, []
+        session = partial(cos_mcp.Hub.session, herdr=self.herdr)
+        said = next(a for a in argv if a.startswith("mcp_servers.cos=")).removeprefix("mcp_servers.")
+        server = tomllib.loads(said)["cos"]
+        passed = {*CODEX_PASSES, *server["env_vars"]}
+        env = {k: v for k, v in os.environ.items() if k in passed} | server["env"] | {"HC_TERMINAL_ID": me} | change
+        with (
+            patch.dict(os.environ, env, clear=True),
+            patch.object(cos_mcp.Hub, "session", session),
+            patch.object(cos_mcp, "serve_session", lambda hub, *_: started.append(hub) or 0),
+        ):
+            code = cos_mcp.main(server["args"][1:])
+        return started[0] if code == 0 else None
+
+    def test_what_a_worker_and_its_hub_say_reaches_its_manager(self):
+        self.opener, got = "t2", []
+        self.fake_worker()
+        manager = test_cos_mcp.cos_mcp.Hub.session(
+            self.shop, False, herdr=self.herdr, me="t2", channel=True, notify=lambda content, _meta: got.append(content)
+        )
+        opened = manager.open_agent("shop", "docs", "Check the docs", folder=str(self.folder), harness="codex")
+        argv = [args for name, args in self.herdr.calls if name == "tab.new"][-1]["argv"]
+        worker = self.worker_hub(argv, opened.split("its id: ")[-1])
+        shown = MagicMock(shown=["app/run.py"], named=[])
+        pushed = ("feat/docs", own_repos.Repo("acme/shop", "dev"), "a" * 40)
+        held = worker_git.NotAllowedError("held: .github/workflows/ci.yml")
+        folder = patch.dict(os.environ, {worker_repo.FOLDER: str(self.folder)})
+        with folder, patch.object(worker_repo, "_open_url", return_value="https://github.com/acme/shop/pull/7"):
+            worker.call("send", {"to": "shop", "kind": "escalation", "title": "Stuck", "body": "No database"})
+            with self.assertRaises(test_cos_mcp.cos_mcp.Refused):
+                worker.call("commit", {"message": ""})
+            with patch.multiple(worker_repo.Tree, push=lambda _t: pushed, pushed=lambda _t: shown):
+                worker.call("push", {})
+            with (
+                patch.object(worker_repo.Tree, "push", side_effect=held),
+                self.assertRaises(test_cos_mcp.cos_mcp.Refused),
+            ):
+                worker.call("push", {})
+        waiting = kept_messages.files(self.home, "im.shop")
+        self.assertEqual(len(waiting), 4)
+        manager.dispatch.run_once()
+        self.assertEqual(kept_messages.files(self.home, "im.shop"), [])
+        for text in ("No database", "refused", "look at these files first", "use push_worker with worker = "):
+            self.assertIn(text, "\n".join(got))
+        self.assertEqual(len(got), 4)
+
+    def test_a_worker_hub_shares_its_openers_folder_or_does_not_start(self):
+        self.opener = "t2"
+        self.fake_worker()
+        manager = self.hub(self.shop, "t2")
+        opened = manager.open_agent("shop", "docs", "Check the docs", folder=str(self.folder), harness="codex")
+        argv = [args for name, args in self.herdr.calls if name == "tab.new"][-1]["argv"]
+        me = opened.split("its id: ")[-1]
+        with contextlib.redirect_stderr(io.StringIO()) as said:
+            self.assertIsNone(self.worker_hub(argv, me, XDG_RUNTIME_DIR=str(self.home / "elsewhere")))
+        self.assertIn("a message would reach nobody", said.getvalue())
+        worker = self.worker_hub(argv, me)
+        self.assertEqual(worker.spool.root, manager.spool.root)
+        # An entry the managers' hubs have delivered is not new to the worker's.
+        self.t[0] += 3600
+        self.hub(self.home, "t1").send("shop", "Do it", "task", "Old work")
+        manager.dispatch.run_once()
+        worker.dispatch.now = manager.dispatch.now
+        worker.dispatch.run_once()
+        self.assertEqual((self.queued("t2"), self.herdr.sent), ([], []))
 
     def test_a_worker_from_an_older_folder_is_read_but_not_resumed(self):
         ini, part = initiative.load(self.home, "shop"), initiative.Part("docs")

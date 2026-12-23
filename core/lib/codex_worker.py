@@ -17,6 +17,7 @@ import codex_place
 import codex_proxy
 import codex_record
 import codex_skills
+import instance
 import launcher_servers
 import own_repos
 import own_ticket
@@ -47,10 +48,14 @@ def _command(home: Path, part: Part, initiative: str, opener: str, binary: str, 
     args.extend(["--agent", "--initiative", initiative])
     if opener:
         args.extend(["--opened-by", opener])
+    # Codex passes on few variables: without these the hub would write its messages where no manager reads.
+    machine = paths.machine()[0]
+    args.extend(["--hub-dir", str(instance.place_for(home).hub_dir)])
+    given = {key: machine[key] for key in ("XDG_RUNTIME_DIR", "XDG_STATE_HOME") if machine.get(key)}
     # Only a checkout that is there before the worker: git data it made itself could name programs to run.
     folder = part.folder.resolve()
-    mine = worker_git.git_dirs(folder, paths.machine()[0]) is not None
-    given = {"COS_WORKER_FOLDER": str(folder)} if mine else {}
+    if worker_git.git_dirs(folder, machine) is not None:
+        given["COS_WORKER_FOLDER"] = str(folder)
     if own_ticket.kept(codex):
         given["COS_WORKER_HOME"] = str(codex)  # where its own hub finds the ticket
     env = ",".join(f"{key}={json.dumps(value, ensure_ascii=False)}" for key, value in given.items())

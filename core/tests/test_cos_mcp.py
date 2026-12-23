@@ -442,7 +442,8 @@ class Agents(Base):
         argv = self.herdr.tab_argv("shop", "fix-42")
         self.assertEqual(argv[:2], ["sh", "-l"])
         server = json.loads(argv[2].split("=", 1)[1])["mcpServers"]["cos"]["args"]
-        self.assertEqual(server[1:], ["--home", str(self.home), "--channel", "--agent", "--opened-by", "t1"])
+        self.assertEqual(server[1:], ["--home", str(self.home), "--channel", "--agent", "--opened-by", "t1",
+                                      "--hub-dir", str(self.spool.root)])
         self.assertEqual(argv[3], hub.CHANNELS)
         opened = self.herdr.calls[-1][1]
         self.assertEqual((opened["task"], opened["folder"]), ("Read /x/brief.md and follow it.", str(self.folder)))
