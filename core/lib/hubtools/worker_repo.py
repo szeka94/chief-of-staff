@@ -7,20 +7,22 @@ outside it. There is no merge, comment, tag or force here, so a worker has no wa
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import re
 import subprocess
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import hub
 import initiative as ini_lib
 import own_repos
 import paths
+import quiet_text
 import watched_files
 import worker_git
 from herdr import HerdrError
@@ -34,14 +36,20 @@ if TYPE_CHECKING:
 
 FOLDER = "COS_WORKER_FOLDER"  # set by codex_worker.py for the worker's own hub
 LOG = ".signals/worker-refused.jsonl"  # in the initiative's notes
+PRS = ".signals/worker-prs.jsonl"  # beside it: each pull request opened here, and the text it was given last
+MARK = "*Written by a Codex worker (automatic).*\n\n"  # first: nothing in the text can hide it there
+TITLE, BODY = 256, 65_536  # characters GitHub takes
 UNSENT = "review"  # its `tool` for a manager that was not told what to look at (core/sources/codex_unsent.py)
+OPEN_SAYS = (
+    "Open your pushed branch's pull request into the project's usual base branch. When it is open already, this "
+    "replaces its title and text: call it again after a change that makes them wrong."
+)
 GITHUB_SAYS = (
     "Read pull requests, issues and CI runs of this initiative's repos. Lists take search; the rest take the "
     "number (a run's id for run and run_log). repo is owner/name when it isn't your folder's."
 )
+BY_MANAGER = "Read it with github, and send your initiative manager what should change"
 LIMIT = 60_000  # characters of GitHub output a worker gets
-# Code is matched first and kept as it is: GitHub notifies nobody named in it.
-MENTION = re.compile(r"(```.*?```|`[^`\n]*`)|(?<![\w/.])@(?=[A-Za-z0-9])", re.DOTALL)
 READS: dict[str, tuple[str, ...]] = {
     "pr": ("pr", "view", "--json", "number,title,state,isDraft,headRefName,baseRefName,body,url,comments,reviews"),
     "pr_diff": ("pr", "diff"),
@@ -145,25 +153,78 @@ def push(h: HubBase) -> str:
     return f"pushed {sha[:9]} to {branch} in {repo.name}. Open its pull request with open_pr"
 
 
+def _texts(title: str, body: str) -> dict[str, str]:
+    """A pull request's title and body as they are sent: as data, so no text in it is a flag."""
+    # A text read back from GitHub has the breaks and the mark it was given here.
+    title, body = (quiet_text.unbroken(text) for text in (title.strip(), body.replace("\r\n", "\n")))
+    body = body.removeprefix(MARK)
+    if not title or "\n" in title or len(title) > TITLE:
+        raise NotAllowedError(f"give a one-line title of up to {TITLE} characters")
+    if why := _hidden(title + body):
+        raise NotAllowedError(f"this text can't go on a pull request: {why}")
+    texts = {"title": quiet_text.quiet(title), "body": MARK + quiet_text.quiet(body)}
+    if len(texts["title"]) > TITLE or len(texts["body"]) > BODY:
+        raise NotAllowedError(
+            f"this text is too long for GitHub ({TITLE} characters for a title, {BODY} for a body) once every @ in it "
+            "has a break, so that it names nobody: make it shorter, or use fewer @"
+        )
+    return texts
+
+
+def _print(row: Mapping[str, str | None]) -> str:
+    """Tells one pull request text from another, whichever line ends GitHub gives back."""
+    text = "\n".join((row["title"] or "", row["body"] or "")).replace("\r\n", "\n").strip()
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _prs(h: HubBase) -> Path | None:
+    return ini_lib.load(h.manager_home, _initiative(h)).notes / PRS if h.manager_home else None
+
+
+def _wrote(h: HubBase, url: str, row: Mapping[str, str | None]) -> str:
+    """Keep what the pull request says now, so an edit by somebody else is seen. It is out, whatever fails here."""
+    try:
+        if path := _prs(h):
+            path.parent.mkdir(exist_ok=True)
+            with path.open("a", encoding="utf-8") as out:
+                out.write(json.dumps({"url": url, "text": _print(row)}) + "\n")
+    except (OSError, KeyError) as exc:
+        return f" (open_pr can't change its text later: {type(exc).__name__})"
+    return ""
+
+
+def _rewrite(h: HubBase, repo: str, found: list[dict[str, Any]], texts: dict[str, str]) -> str:
+    """Give the open pull request this title and body; never one opened elsewhere, or edited by somebody since."""
+    path = _prs(h)
+    lines = path.read_text(encoding="utf-8").splitlines() if path and path.is_file() else []
+    last = {row["url"]: row["text"] for row in map(json.loads, lines)}
+    ours = next((row for row in found if row["url"] in last), None)
+    if ours is None:
+        return f"already open: {found[0]['url']}. Its text stays: it wasn't opened with this tool. {BY_MANAGER}"
+    url = ours["url"]
+    if _print(ours) != last[url]:
+        return f"already open: {url}. Its text stays: somebody changed it since you wrote it. {BY_MANAGER}"
+    # Only these two fields: base, draft state, labels and reviewers can't change here.
+    where = f"repos/{repo}/pulls/{ours['number']}"
+    made = _gh(["api", where, "--method", "PATCH", "--input", "-"], text=json.dumps(texts))
+    return f"already open: {url}. It has your new title and text{_wrote(h, url, json.loads(made))}"
+
+
 def open_pr(h: HubBase, title: str, body: str) -> str:
-    """Open the branch's pull request into the repo's usual base, or name the open one."""
-    if not title.strip() or "\n" in title:
-        raise NotAllowedError("give a one-line title")
+    """Open the branch's pull request into the repo's usual base, or give the open one this text."""
+    texts = _texts(title, body)
     tree = _tree(h)
     branch, repo = tree.branch(), tree.repo()
     if not repo.base:
         raise NotAllowedError(f"no base branch is set for {repo.name} in bin/projects.toml")
-    if url := _open_url(repo.name, branch):
-        return f"already open: {url}"
-    # Sent as data, so no text in it is a flag; a name after @ would notify that person.
-    texts = {"title": title.strip(), "body": body}
-    request = {k: MENTION.sub(lambda m: m.group(1) or "@\u200b", v) for k, v in texts.items()} | {
-        "head": branch,
-        "base": repo.base,
-    }
+    fields = "url,number,title,body,isCrossRepository"
+    listed = _gh(["pr", "list", "--repo", repo.name, "--head", branch, "--state", "open", "--json", fields])
+    if found := [row for row in json.loads(listed) if not row["isCrossRepository"]]:  # a fork may use the name too
+        return _rewrite(h, repo.name, found, texts)
+    request = texts | {"head": branch, "base": repo.base}
     made = _gh(["api", f"repos/{repo.name}/pulls", "--method", "POST", "--input", "-"], text=json.dumps(request))
     url = json.loads(made)["html_url"]
-    return f"opened {url} into {repo.base}{_show(h, tree, url)}"
+    return f"opened {url} into {repo.base}{_wrote(h, url, json.loads(made))}{_show(h, tree, url)}"
 
 
 def github(h: HubBase, what: str, number: int = 0, search: str = "", repo: str = "") -> str:
@@ -329,7 +390,7 @@ def specs(session: HubBase) -> dict[str, ToolSpec]:
             open_pr,
             {"title": text, "body": text},
             ["title", "body"],
-            "Open your pushed branch's pull request into the project's usual base branch.",
+            OPEN_SAYS,
         ),
         (
             "github",

@@ -53,7 +53,9 @@ class Access(Base):
     def test_it_writes_three_folders_and_reads_what_is_listed(self):
         (self.notes / "briefs").mkdir()
         (self.home / "codex/skills").mkdir(parents=True)
-        (self.home / "dotfiles").mkdir()
+        for name, text in (("pm", "x"), ("cut", "---\ndisable-model-invocation: true\n---\n")):
+            (self.home / "dotfiles" / name).mkdir(parents=True)
+            (self.home / "dotfiles" / name / "SKILL.md").write_text(text)
         (self.home / ".claude").mkdir()
         (self.home / ".claude/skills").symlink_to(self.home / "dotfiles")
         (self.folder / ".git").mkdir()
@@ -75,7 +77,7 @@ class Access(Base):
                 cache: "write",
                 "notes/shop/briefs": "read",
                 "codex/skills": "read",
-                "dotfiles": "read",
+                "dotfiles/pm": "read",
                 "tools/uv-1": "read",
                 "tree/.git": "read",
             },

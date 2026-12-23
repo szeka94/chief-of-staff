@@ -2,7 +2,7 @@
 
 Claude Code reads `.claude/skills` in the project and in the user's home; Codex reads `.agents/skills`
 in both, and `skills` in its own home. So a worker's Codex home gets the project's as a copy and the
-user's as a link, and what Codex finds by itself is switched off: a skill in both places would show
+user's as links, and what Codex finds by itself is switched off: a skill in both places would show
 twice, perhaps in an older version. Nothing is written in the project.
 """
 
@@ -35,6 +35,15 @@ COMMANDS = ".claude/commands"
 NAME_MAX = 200  # a longer one is no name
 PLAIN = re.compile(r"""(["']?)([\w][\w .:-]*?)\1(?:[ \t]+#.*)?""")
 SYSTEM = ("/usr", "/bin", "/lib", "/lib64")
+
+
+def _real(path: Path) -> Path | None:
+    """The folder this really is; none when it isn't one, or is a link that leads back to itself."""
+    try:
+        found = path.resolve()
+        return found if found.is_dir() else None
+    except (OSError, RuntimeError):
+        return None
 
 
 def _packed(folder: Path, what: str) -> bytes:
@@ -75,8 +84,20 @@ def _packed(folder: Path, what: str) -> bytes:
 
 def personal(user_home: Path) -> Path | None:
     """The user's own skills folder, where it really is."""
-    folder = (user_home / CLAUDE).resolve()
-    return folder if folder.is_dir() else None
+    return _real(user_home / CLAUDE)
+
+
+def shared(user_home: Path) -> list[Path]:
+    """The user's own skills a worker gets, each where it is in the user's folder: not those only the user starts."""
+    own = personal(user_home)
+    roots = (own, *sorted(own.glob("synced/*"))) if own else ()
+    return [skill for root in roots for skill in skills_in(root) if not for_owner(skill / "SKILL.md")]
+
+
+def readable(user_home: Path) -> set[Path]:
+    """The folders of those skills, where they really are. One that is kept elsewhere stays closed."""
+    own = personal(user_home)
+    return {at for skill in shared(user_home) if own and (at := skill.resolve()).is_relative_to(own) and at != own}
 
 
 def called(skill: Path) -> str:
@@ -127,12 +148,13 @@ def commands(folder: Path, to: Path) -> list[str]:
         if for_owner(path):
             continue
         name = ":".join(path.relative_to(raw).parts).removesuffix(".md")
-        if name.startswith(".") or len(name.encode()) > NAME_MAX or (to / name).exists():
-            left_out.append(str(path.relative_to(raw)))
+        said = os.fsencode(name).decode(errors="replace")  # it may hold bytes that are no text
+        if said != name or name.startswith(".") or len(name.encode()) > NAME_MAX or (to / name).exists():
+            left_out.append(os.fsencode(path.relative_to(raw)).decode(errors="replace"))
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
-        said = ABOUT.search(_top(text))
-        about = said.group(1).strip().strip("\"'") if said else f"The project's command /{name}"
+        described = ABOUT.search(_top(text))
+        about = described.group(1).strip().strip("\"'") if described else f"The project's command /{name}"
         top = f"---\nname: {json.dumps(name)}\ndescription: {json.dumps(about, ensure_ascii=False)}\n---\n"
         note = "\nWhere this says $ARGUMENTS, $1 and so on, it means what you were asked to use it with.\n\n"
         (to / name).mkdir()
@@ -156,8 +178,11 @@ def fill(home: Path, folder: Path, user_home: Path) -> list[str]:
     left_out = commands(folder, skills / "commands")
     taken: set[str] = set()
     if own := personal(user_home):
-        (skills / "personal").symlink_to(own)
         taken = _names(own)
+        for skill in shared(user_home):
+            link = skills / "personal" / skill.relative_to(own)
+            link.parent.mkdir(parents=True, exist_ok=True)
+            link.symlink_to(skill.resolve())
     # Claude Code takes the user's own skill over a project's of the same name, and that over a command.
     for root in (skills / one for one in COPIED):
         here = _names(root)
@@ -173,6 +198,13 @@ def _names(root: Path) -> set[str]:
     return {name for skill in skills_in(root) for name in (skill.name, called(skill))}
 
 
+def _is_folder(entry: os.DirEntry[str]) -> bool:
+    try:
+        return entry.is_dir()
+    except OSError:  # a link that leads back to itself
+        return False
+
+
 def _loadable(root: Path) -> set[Path]:
     """Every skill file Codex could find below `root`: it goes into folders at any depth, linked ones too."""
     found, seen = set(), set()
@@ -180,8 +212,8 @@ def _loadable(root: Path) -> set[Path]:
     below: Counter[Path] = Counter()
     while todo:
         folder, top = todo.pop()
-        at = folder.resolve()
-        if at in seen or not at.is_dir():
+        at = _real(folder)
+        if at is None or at in seen:
             continue
         seen.add(at)
         below[top] += 1
@@ -192,7 +224,7 @@ def _loadable(root: Path) -> set[Path]:
         except PermissionError:  # closed to Codex too
             continue
         for entry in entries:
-            if entry.is_dir():  # also one called SKILL.md
+            if _is_folder(entry):  # also one called SKILL.md
                 if not entry.name.startswith("."):
                     todo.append((at / entry.name, root / entry.name if folder == root else top))
             elif entry.name == "SKILL.md":
@@ -219,12 +251,8 @@ def _switched_off(paths: set[Path]) -> str:
 
 def _chosen(home: Path, user_home: Path) -> set[Path]:
     """The skill files a worker gets, of those `fill` left in its Codex home."""
-    own = personal(user_home)
-    mine = (own, *own.glob("synced/*")) if own else ()
-    skills = [
-        skill / "SKILL.md" for root in (*(home / "skills" / one for one in COPIED), *mine) for skill in skills_in(root)
-    ]
-    return {path.parent.resolve() / path.name for path in skills if not for_owner(path)}
+    copied = [skill for one in COPIED for skill in skills_in(home / "skills" / one)]
+    return {skill.resolve() / "SKILL.md" for skill in (*copied, *shared(user_home))}
 
 
 def settings(home: Path, folder: Path, user_home: Path) -> list[str]:

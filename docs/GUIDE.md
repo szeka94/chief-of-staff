@@ -919,7 +919,9 @@ Seven hub tools do the rest, on the initiative's own repos only:
   whose name, commands or settings say production or staging stays closed whatever the setting says. Lines come
   quoted, without what looks like a secret, an email address or a phone number; that is a safety net, not a
   proof. It is the main checkout's app, not one with the worker's change.
-- `open_pr`: into the base branch. An `@name` in the text notifies nobody.
+- `open_pr`: into the base branch. An `@name` in the text notifies nobody, and its first line says that a Codex
+  worker wrote it. Called again, it replaces the title and text and nothing else, unless somebody else has
+  changed them since: then theirs stay, and the worker is told.
 - `github`: read pull requests, checks, issues and CI runs. A search can't leave the repo.
 
 There is no merge tool. The repos and their base branches come from `bin/projects.toml` in the
