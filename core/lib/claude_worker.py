@@ -19,7 +19,8 @@ WORD = string.ascii_letters + string.digits + "_"
 MADE = frozenset(WORD + "-+=.~/")  # what a value made at each start is written with, like a token
 Leaves = dict[tuple[str, ...], str]
 SPLIT = re.compile(r"[\s=:,;\"'()|&<>]+")
-MODULE = re.compile(r"(?<!\S)[\"']?-[bBdEiIOPqsSuvx]{0,5}m\s*[\"']?(\w+)")  # python -m server.main, the first of its names
+# python -m server.main: the first of its names
+MODULE = re.compile(r"(?<!\S)[\"']?-[bBdEiIOPqsSuvx]{0,5}m\s*[\"']?(\w+)")
 ENDINGS = (".py", ".js", ".mjs", ".cjs", ".ts", ".sh")  # what `node ./server` finds without it
 STARTS = ("__main__.py", "package.json", "index.js", "index.mjs", "index.cjs", "index.ts")
 SEARCHED = ("PATH", "PYTHONPATH", "PYTHONHOME", "NODE_PATH", "LD_LIBRARY_PATH", "LD_PRELOAD")
