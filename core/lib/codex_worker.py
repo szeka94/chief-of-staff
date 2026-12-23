@@ -13,6 +13,8 @@ from typing import Protocol
 import codex_access
 import codex_cli
 import codex_home
+import codex_place
+import codex_proxy
 import codex_record
 import codex_skills
 import launcher_servers
@@ -91,17 +93,17 @@ def _ticket_note(name: str) -> str:
     )
 
 
-def _servers(ini: Initiative) -> str:
-    """The settings of the tool servers this initiative's Claude agents have, as far as its list allows.
+def _servers(ini: Initiative) -> dict[str, codex_proxy.Server]:
+    """The tool servers this initiative's Claude agents have, as far as its list allows.
 
     Without a list its launcher isn't asked: it may start things.
     """
-    tools = launcher_servers.allowed(ini.notes)
-    if not tools:
-        return ""
+    lists = launcher_servers.allowed(ini.notes)
+    if not any(one.names() for one in lists.values()):
+        return {}
     found = launcher_servers.record(shlex.split(ini.launcher), ini.folder, {**paths.machine()[0], **ini.env})
-    given, _ = launcher_servers.split(found, tools)
-    return launcher_servers.codex_settings(given, tools, ini.folder)
+    given, _ = launcher_servers.split(found, lists)
+    return launcher_servers.proxied(given, lists, ini.folder)
 
 
 def worker_command(
@@ -114,10 +116,7 @@ def worker_command(
     wanted: codex_cli.Wanted = codex_cli.DEFAULTS,
 ) -> tuple[list[str], str]:
     """Give each new tab an independent marker, even for simultaneous starts in one folder."""
-    if part.folder.resolve() == root.resolve() or (
-        part.folder.resolve() == ini.notes.resolve() and (ini.notes / "manager.toml").is_file()
-    ):
-        raise ValueError("choose a project folder outside the manager home")
+    codex_place.check(root, ini, part.folder, paths.machine()[0])
     repo = worker_git.repo_name(part.folder.resolve(), paths.machine()[0], own_repos.load(root, ini.name))
     closed = own_repos.closed_to_codex(root, ini.name, repo)
     binary = codex_cli.check(root, wanted).binary

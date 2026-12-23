@@ -11,6 +11,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -20,6 +21,9 @@ from pathlib import Path
 CLAUDE, AGENTS = ".claude/skills", ".agents/skills"
 SIZE_MAX = 50 * 1024 * 1024  # bytes of one project's skills
 TIMEOUT = 60.0
+FOLDERS_MAX = 2000
+HEAD = 4096  # characters: a skill's name is at its top
+NAME = re.compile(r"---\s*\n(?:.*\n)*?name:[ \t]*(.+)")
 SYSTEM = ("/usr", "/bin", "/lib", "/lib64")
 
 
@@ -65,39 +69,63 @@ def personal(user_home: Path) -> Path | None:
     return folder if folder.is_dir() else None
 
 
+def _name(skill: Path) -> str:
+    """What a skill calls itself: Codex goes by this, not by the folder."""
+    with (skill / "SKILL.md").open(encoding="utf-8", errors="replace") as text:
+        found = NAME.match(text.read(HEAD))
+    return found.group(1).strip().strip("\"'") if found else skill.name
+
+
+def unpack(folder: Path, to: Path) -> None:
+    """Copy a project's skills into the new folder `to`: plain files only, whatever the project's are."""
+    to.mkdir(parents=True)
+    if not (folder / CLAUDE).is_dir():
+        return
+    try:
+        with tarfile.open(fileobj=io.BytesIO(_packed(folder))) as packed:
+            packed.extractall(to, filter="data")
+    except tarfile.TarError as exc:
+        raise ValueError(f"the project's skills could not be read: {exc}") from None
+
+
+def skills_in(root: Path) -> list[Path]:
+    """The skills right in this folder."""
+    return [skill for skill in sorted(root.iterdir()) if (skill / "SKILL.md").is_file()] if root.is_dir() else []
+
+
 def fill(home: Path, folder: Path, user_home: Path) -> None:
     """Make the skills folder of a worker's Codex home anew."""
     skills = home / "skills"
     if skills.is_symlink():
         skills.unlink()
     shutil.rmtree(skills, ignore_errors=True)
-    project = skills / "project"
-    project.mkdir(parents=True)
+    unpack(folder, skills / "project")
     own = personal(user_home)
-    if own:
-        (skills / "personal").symlink_to(own)
-    if not (folder / CLAUDE).is_dir():
+    if own is None:
         return
-    try:
-        with tarfile.open(fileobj=io.BytesIO(_packed(folder))) as packed:
-            packed.extractall(project, filter="data")
-    except tarfile.TarError as exc:
-        raise ValueError(f"the project's skills could not be read: {exc}") from None
-    for skill in project.iterdir():
-        # Claude Code takes the user's own skill over a project's of the same name.
-        if own and (own / skill.name / "SKILL.md").is_file():
-            shutil.rmtree(skill, ignore_errors=True)
+    (skills / "personal").symlink_to(own)
+    # Claude Code takes the user's own skill over a project's of the same name.
+    taken = {name for skill in skills_in(own) for name in (skill.name, _name(skill))}
+    for skill in skills_in(skills / "project"):
+        if taken.intersection((skill.name, _name(skill))):
+            shutil.rmtree(skill)
+
+
+def _own_skills(root: Path) -> list[str]:
+    """The skill files below a project's `.agents/skills`, as they are in the project: links lead elsewhere."""
+    if any(at.is_symlink() for at in (root, root.parent)):
+        return []
+    found = []
+    for count, (at, _, names) in enumerate(os.walk(root)):
+        if count > FOLDERS_MAX:
+            raise ValueError(f"{root} has more than {FOLDERS_MAX} folders")
+        found += [str(Path(at) / name) for name in names if name == "SKILL.md"]
+    return found
 
 
 def settings(folder: Path, user_home: Path) -> list[str]:
     """The Codex arguments that leave only the skills of `fill`, each with its description."""
-    found = [
-        str(Path(at) / name)
-        for root in (folder / AGENTS, user_home / AGENTS)
-        for at, _, names in os.walk(root)
-        for name in names
-        if name == "SKILL.md"
-    ]
+    found = _own_skills(folder / AGENTS) + _own_skills((user_home / AGENTS).resolve())
     off = ",".join(f"{{path={json.dumps(path, ensure_ascii=False)},enabled=false}}" for path in sorted(found))
     lines = ("skills.bundled.enabled=false", f"skills.config=[{off}]")
     return ["--disable", "omit_skill_descriptions", *(arg for line in lines for arg in ("-c", line))]

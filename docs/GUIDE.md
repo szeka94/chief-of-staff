@@ -794,7 +794,7 @@ Closing the tab ends them.
 own Herdr tab. For example, to ask for a Codex review, call `open_agent` with
 
 ```json
-{"initiative":"shop","tab":"review","harness":"codex","task":"Read .manager/briefs/review.md and follow it."}
+{"initiative":"shop","tab":"review","harness":"codex","folder":"~/code/shop-review","task":"Read .manager/briefs/review.md and follow it."}
 ```
 
 Omit `harness` for the initiative default. The other choices are `claude` and `pi`.
@@ -802,7 +802,12 @@ For Codex, sign in to a CLI that supports `--no-daemon` and make `codex` availab
 name another one in `manager.toml` with `[codex] command = "/full/path/to/codex"`. An older CLI, a
 model it doesn't offer or an effort that model doesn't have is refused before a tab opens, and in
 `preview`.
-The tab runs in the project folder with the initiative's environment and a worker connection
+A Codex worker needs a git worktree of its own as `folder` (`git worktree add <folder> -b feat/<name> <base>`).
+The initiative's own folder is refused: it holds what runs outside the sandbox, like the Claude launcher.
+After a Codex worker, run nothing in its worktree and open no other agent there: hooks, `.envrc`, `.mcp.json`,
+scripts, `node_modules` and `.venv` are what it left, and files git ignores never show in the pull request.
+Check its branch out in a fresh worktree instead.
+The tab runs with the initiative's environment and a worker connection
 to the hub. A Codex worker runs unattended: nothing asks you, and what it may not do fails with an
 error it reads. What it can reach decides, not a reviewer (`core/lib/codex_access.py`):
 
@@ -823,6 +828,8 @@ start, and your own. Of the tool servers the initiative's Claude launcher loads,
 
 ```toml
 [servers.board]
+environment = "local"       # or "dev": nothing else is passed on
+at = "http://127.0.0.1:7001/mcp"
 tools = ["read_ticket"]     # run when the server declares them reads
 checked = ["search_code"]   # run whatever the server declares: you read what they do
 
@@ -830,16 +837,31 @@ checked = ["search_code"]   # run whatever the server declares: you read what th
 tools = []                  # left out on purpose
 ```
 
+`at` is the server's exact address; for one that runs a program, the `program:…` mark that `preview` gives.
+A server that is somewhere else than its list says is refused until you change the list. So check where a
+server really leads before you list it: a tunnel on a local port can end in production.
+
+Codex never talks to a listed server itself. A proxy (`core/lib/codex_proxy.py`) passes the listed tools
+and nothing else: no resources, prompts or requests from the server. The server's settings, which may hold
+keys, are where the worker can't read them.
+
 Name a tool only after you read what it does. No SQL and no "run anything" tool: a worker has nobody to
 check its calls, and what a tool returns can end up in a pull request. A "read" can hold secrets too, like
-an app's environment on a deploy server. Servers for production (by name) and on the internet are never
+an app's environment on a deploy server. Servers for production (by name) and on the internet, also through a program's arguments, are never
 passed on. claude.ai connectors, Claude in Chrome and Claude Code plugins are Claude's only.
 
 `preview` and a daily check (`core/lib/codex_check.py`) compare the two: skills by name and content, and
 tools by the list. The initiative manager gets a `codex_parity` line for what is wrong, a server nobody
 decided about, or a new tool on a server.
 
-Five hub tools do what a ticket needs beyond that, on the initiative's own repos only:
+Open it with `ticket` (`"ticket": "SHOP-12"`) and it gets a hub tool of that name, for that ticket only: read
+it with its comments, comment on it, and move it to In Progress, In Review or Needs Info. The board's own tools
+delete and reach every ticket, so a worker never gets those. The hub calls them through the server the
+initiative's launcher loads and its `[board] tools` names (`mcp__<server>__*`), also one on the internet. Its
+address and keys stay in a file the worker can't read. Comments appear under the account that server signs in
+with, for everyone on the board. The ticket is looked up before a tab opens.
+
+Five hub tools do the rest, on the initiative's own repos only:
 
 - `changes`: what a commit would take. `git status` in its shell can stop at a large file.
 - `commit`: everything changed in its folder, on a `feat/…` or `fix/…` branch. Git hooks and filters

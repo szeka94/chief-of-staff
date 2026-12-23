@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import codex_access
 import codex_cli
 import codex_home
+import codex_proxy
 
 
 class Base(unittest.TestCase):
@@ -132,12 +133,12 @@ class WorkersHome(Base):
             'model = "m-1"\nsandbox_mode = "danger-full-access"\n[mcp_servers.x]\nmodel = "no"\n'
         )
         home = self.prepared()
-        self.assertEqual(sorted(p.name for p in home.iterdir()), ["auth.json", "auth.lock", "config.toml"])
+        self.assertEqual({p.name for p in home.iterdir()}, {"auth.json", "auth.lock", "config.toml", "servers.json"})
         self.assertEqual((home / "auth.json").readlink(), own / "auth.json")
         said = [line for line in (home / "config.toml").read_text().splitlines() if not line.startswith("#")]
         self.assertEqual(said, ['model = "m-1"'])
         self.assertEqual((home / "config.toml").stat().st_mode & 0o777, 0o600)
-        codex_home.prepare(self.home, home, "[mcp_servers.x]\n")
+        codex_home.prepare(self.home, home, {"db": codex_proxy.Server({"command": "x"}, ["read"], [], "/")})
         self.assertIn("mcp_servers", (home / "config.toml").read_text())
 
     def test_rules_in_it_stop_the_start(self):
@@ -195,7 +196,7 @@ class WorkersHome(Base):
         os.utime(own, (3, 3))
         self.prepared()
         self.assertEqual((kept.readlink(), own.read_text()), (own, "{}"))
-        self.assertEqual(len(list(kept.parent.iterdir())), 3)
+        self.assertEqual(len(list(kept.parent.iterdir())), 4)
 
     def test_no_sign_in_stops_the_start(self):
         os.unlink(self.home / ".codex/auth.json")

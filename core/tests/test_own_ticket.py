@@ -130,6 +130,10 @@ class OwnTicket(test_cos_mcp.Base):
             h.call("ticket", {"state": "in_review"})
         self.assertIn('"tool": "ticket"', next(self.home.glob("**/worker-refused.jsonl")).read_text())
 
+    def test_a_failed_move_says_the_comment_is_there(self):
+        with self.assertRaisesRegex(test_cos_mcp.cos_mcp.Refused, "the comment is on SHOP-12, but the move failed"):
+            self.worker().call("ticket", {"comment": "a", "state": "in_review"})
+
     def test_a_ticket_elsewhere_or_that_is_none_is_refused(self):
         way, env = self.way(), {"PATH": os.environ["PATH"]}
         for name, says in (("BLOG-1", "not on this"), ("SHOP-13", "not on this"), ("shop 1", "not a ticket's name")):

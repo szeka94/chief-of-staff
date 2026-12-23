@@ -167,8 +167,15 @@ def use(home: Path, env: Mapping[str, str], clock: Callable[[], float], comment:
             raise ValueError(f"state is one of {', '.join(STATES)}")
         if comment.strip():
             own.comment(comment)
-        if state:
-            own.move(state)
+        try:
+            if state:
+                own.move(state)
+        except ValueError as exc:
+            if comment.strip():
+                raise ValueError(
+                    f"the comment is on {name}, but the move failed (don't comment again): {exc}"
+                ) from None
+            raise
         if not comment.strip() and not state:
             return own.read()
         done = [*(["commented"] if comment.strip() else []), *([f"moved to {STATES[state]}"] if state else [])]
