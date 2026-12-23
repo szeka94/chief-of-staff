@@ -60,6 +60,15 @@ def _package_home(pointer: Path) -> Path:
     raise NoHome("no install found: run `cos install`, or pass --home")
 
 
+def _installed_from(root: Path, pointer: Path) -> Path | None:
+    """The recorded home, when it runs on the code in this checkout; never for another clone or a worktree."""
+    try:
+        found = _package_home(pointer)
+        return found if (found / "core").resolve() == (root / "core").resolve() else None
+    except (NoHome, OSError, RuntimeError):
+        return None
+
+
 def home(
     explicit: _Path | None = None,
     called: _Path | None = None,
@@ -68,7 +77,11 @@ def home(
     *,
     pointer: Path | None = None,
 ) -> Path:
-    """Prefer an explicit home, the environment, the call path, then a clone root or package pointer."""
+    """Prefer an explicit home, the environment, the call path, then the install's record or a clone's root.
+
+    A clone that is a manager itself is its own home. One that only holds the code of an installed
+    manager is not: a script called by its path there acts on that manager.
+    """
     selected = explicit or env.get("MANAGER_HOME")
     if selected:
         return Path(selected)
@@ -79,8 +92,8 @@ def home(
             called_home = script.parents[2]
             if called_home != root:
                 return called_home
-    if kind(root) == "clone":
-        return root
     if pointer is None:
         pointer = config_home(env) / "chief-of-staff" / "home"
+    if kind(root) == "clone":
+        return root if (root / "manager.toml").exists() else _installed_from(root, pointer) or root
     return _package_home(pointer)
