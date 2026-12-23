@@ -117,9 +117,10 @@ def record(launcher: Sequence[str], folder: Path, env: Mapping[str, str]) -> dic
     return servers
 
 
-def files(launcher: str, folder: Path, env: Mapping[str, str]) -> list[Path]:
-    """The files a launcher started there would take its servers from."""
-    return [Path(name) for name in _run(shlex.split(launcher), folder, env)["files"]]
+def loaded(launcher: str, folder: Path, env: Mapping[str, str]) -> tuple[list[Path], dict[str, Server]]:
+    """What a launcher started there would load: the files it names, and every server."""
+    found = _run(shlex.split(launcher), folder, env)
+    return [Path(name) for name in found["files"]], found["servers"]
 
 
 def _run(launcher: Sequence[str], folder: Path, env: Mapping[str, str]) -> dict[str, Any]:

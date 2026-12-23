@@ -61,15 +61,18 @@ class DecideTests(unittest.TestCase):
             (TOOL, {}),
             (TOOL, {"action": ""}),
             (TOOL, {"action": None, "name": "Fix login"}),
-            (COMMENT, {"comment_html": "<p>hi</p>"}),
+            (TOOL, {"action": "  ", "project_id": "p-blog"}),
             ("mcp__plane__create_issue", {}),
+            ("mcp__plane__get_member", {"action": " "}),
         ):
             with self.subTest(tool, args=args):
                 self.assertEqual(decide(tool, **args), "deny")
         reason = board.decide(BOARD, "shop", TOOL, {}).reason
         for word in ("action", "project_id", SHOP, "ToolSearch"):
             self.assertIn(word, reason)
-        self.assertEqual(decide("mcp__plane__create_issue", title="Fix login"), "ask")  # its name says what it does
+        # What may do something is still the owner's to allow, whatever the tool is called.
+        for tool in ("create_issue", "invite_member", "duplicate_page"):
+            self.assertEqual(decide(f"mcp__plane__{tool}", title="Fix login"), "ask")
         self.assertEqual(decide(TOOL, action="create"), "ask")
         self.assertEqual(decide("mcp__plane__empty_trash"), "ask")
 

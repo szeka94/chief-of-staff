@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Dict, List
@@ -283,17 +284,23 @@ class Messages(BusTools, HubBase):
         mailbox = mailbox_view.render(boxes, limit=limit, now=self.now(), whole=whole)
         messages = queue.take(address, self.spool) if queue is not None and address is not None else []
         signals = self.bus_read_messages()
-        return "\n\n".join(self._undelivered() + messages + signals + mailbox) or "no messages"
+        return "\n\n".join(self._undelivered(limit) + messages + signals + mailbox) or "no messages"
 
-    def _undelivered(self) -> list[str]:
-        """What was sent to this manager and never reached its session; it counts as read from now on."""
+    def _undelivered(self, limit: int) -> list[str]:
+        """What was sent to this manager and never reached its session; what is shown counts as read from now on."""
         address = listener(Agent(self.me, self.role or "", self.inst.initiative)) if self.manages else None
         if address is None or self.manager_home is None:
             return []
-        return [
-            f"Sent {msg['sent']}, not delivered until now:\n\n{hub.render(msg, typed=False, receiver_has_hub=True)}"
-            for msg in kept_messages.take(self.manager_home, address)
-        ]
+        found = kept_messages.waiting(self.manager_home, address)
+        out = [f"Not a message, left where it is: {path}" for path in found.broken[:limit]]
+        for path, msg in list(found.messages.items())[:limit]:
+            text = hub.render(msg, typed=False, receiver_has_hub=True)
+            out.append(f"Sent {msg['sent']}, not delivered until now:\n\n{text}")
+            kept_messages.take(path)
+        if rest := Counter(msg["from"] for msg in list(found.messages.values())[limit:]):
+            more = ", ".join(f"{count} from {sender}" for sender, count in rest.most_common())
+            out.append(f"More that was not delivered: {more}. Call read_messages again for the next {limit}.")
+        return out
 
 
 def _mailbox_body(body: str, documents: dict[str, str]) -> str:

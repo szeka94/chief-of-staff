@@ -107,6 +107,14 @@ def commit(h: HubBase, message: str) -> str:
     return "committed " + _tree(h).commit(message)
 
 
+def _closes_only_here(text: str, repo: str) -> None:
+    if words := quiet_text.closes_elsewhere(text, repo):
+        raise NotAllowedError(
+            f"{words!r} would close something in another repository when this is merged. Name it without the closing "
+            "word, like: see owner/name#5"
+        )
+
+
 def _open_url(repo: str, branch: str) -> str:
     """The branch's open pull request, or empty."""
     rows = json.loads(_gh(["pr", "list", "--repo", repo, "--head", branch, "--state", "open", "--json", "url"]))
@@ -186,26 +194,40 @@ def _wrote(h: HubBase, url: str, row: Mapping[str, str | None]) -> str:
     try:
         if path := _prs(h):
             path.parent.mkdir(exist_ok=True)
-            with path.open("a", encoding="utf-8") as out:
-                out.write(json.dumps({"url": url, "text": _print(row)}) + "\n")
+            with path.open("a", encoding="utf-8") as out:  # a line of its own, also after a torn one
+                out.write("\n" + json.dumps({"url": url, "text": _print(row)}) + "\n")
     except (OSError, KeyError) as exc:
         return f" (open_pr can't change its text later: {type(exc).__name__})"
     return ""
 
 
+def _written(path: Path | None) -> tuple[dict[str, str], int]:
+    """The last text given to each pull request opened here, and how many lines of the record can't be read."""
+    lines = path.read_text(encoding="utf-8", errors="replace").split("\n") if path and path.is_file() else []
+    rows = [_row(line) for line in lines if line.strip()]
+    return {url: text for url, text in rows if url}, sum(not url for url, _ in rows)
+
+
+def _row(line: str) -> tuple[str, str]:
+    try:
+        row = json.loads(line)
+        return str(row["url"]), str(row["text"])
+    except (ValueError, KeyError, TypeError):  # torn, as when the disk was full
+        return "", ""
+
+
 def _rewrite(h: HubBase, repo: str, found: list[dict[str, Any]], texts: dict[str, str]) -> str:
     """Give the open pull request this title and body; never one opened elsewhere, or edited by somebody since."""
-    path = _prs(h)
-    lines = path.read_text(encoding="utf-8").splitlines() if path and path.is_file() else []
-    last = {row["url"]: row["text"] for row in map(json.loads, lines)}
+    last, torn = _written(_prs(h))
+    also = f" ({torn} line(s) of the hub's record {PRS} can't be read, and one may be about this)" if torn else ""
     ours = next((row for row in found if row["url"] in last), None)
     if ours is None:
-        return f"already open: {found[0]['url']}. Its text stays: it wasn't opened with this tool. {BY_MANAGER}"
-    url = ours["url"]
-    if _print(ours) != last[url]:
-        return f"already open: {url}. Its text stays: somebody changed it since you wrote it. {BY_MANAGER}"
+        return f"already open: {found[0]['url']}. Its text stays: it wasn't opened with this tool{also}. {BY_MANAGER}"
+    url, where = ours["url"], f"repos/{repo}/pulls/{ours['number']}"
+    # Read right before it is written. GitHub takes no condition, so an edit in between is still lost.
+    if _print(json.loads(_gh(["api", where]))) != last[url]:
+        return f"already open: {url}. Its text stays: somebody changed it since you wrote it{also}. {BY_MANAGER}"
     # Only these two fields: base, draft state, labels and reviewers can't change here.
-    where = f"repos/{repo}/pulls/{ours['number']}"
     made = _gh(["api", where, "--method", "PATCH", "--input", "-"], text=json.dumps(texts))
     return f"already open: {url}. It has your new title and text{_wrote(h, url, json.loads(made))}"
 
@@ -217,7 +239,8 @@ def open_pr(h: HubBase, title: str, body: str) -> str:
     branch, repo = tree.branch(), tree.repo()
     if not repo.base:
         raise NotAllowedError(f"no base branch is set for {repo.name} in bin/projects.toml")
-    fields = "url,number,title,body,isCrossRepository"
+    _closes_only_here("\n".join(texts.values()), repo.name)
+    fields = "url,number,isCrossRepository"
     listed = _gh(["pr", "list", "--repo", repo.name, "--head", branch, "--state", "open", "--json", fields])
     if found := [row for row in json.loads(listed) if not row["isCrossRepository"]]:  # a fork may use the name too
         return _rewrite(h, repo.name, found, texts)

@@ -54,6 +54,7 @@ MANAGER = "manager"            # the one fixed part name: the initiative manager
 DEFAULT = "default"            # the profile `run` and `stop` use with no words
 WAIT = 60                      # default seconds `up` may take after `run`
 NAME = re.compile(r"[A-Za-z0-9_-]+")
+WORKER_SERVERS = re.compile(r"workers?[_-]?servers?")
 TOP_KEYS = ("folder", "repos", "space", "space_by", "launcher", "env", "parts", "profiles", "mcp",
             "harness", "model", "view", "board", "worker_servers", "loops")
 COMMAND_KEYS = ("run", "up", "stop", "wait", "tab", "folder", "env", "needs", "health", "logs",
@@ -373,18 +374,18 @@ def _read_board(raw: dict[str, object], ini: Initiative) -> None:
 
 
 def _misplaced(value: object, at: str) -> list[str]:
-    """Where `worker_servers` stands below the top: TOML gives a line to the [table] above it."""
+    """Where `worker_servers`, or a slip of it, stands below the top: TOML gives a line to the [table] above it."""
     if isinstance(value, list):
         return [found for row in value for found in _misplaced(row, at)]
     if not isinstance(value, dict):
         return []
     below = [found for key, row in value.items() for found in _misplaced(row, f"{at}.{key}" if at else str(key))]
-    return below + ([at] if at and "worker_servers" in value else [])
+    return below + [f"{key} is in [{at}]" for key in value if at and WORKER_SERVERS.fullmatch(str(key))]
 
 
 def _read_worker_servers(raw: dict[str, object], ini: Initiative) -> None:
-    for at in _misplaced(raw, ""):
-        ini.problem(f"worker_servers is in [{at}], where it does nothing: put it above the first [table]")
+    for found in _misplaced(raw, ""):
+        ini.problem(f"{found}, where it does nothing: put worker_servers above the first [table]")
     if "worker_servers" not in raw:
         return
     names = _strings(raw["worker_servers"], "worker_servers", ini)

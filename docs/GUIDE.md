@@ -579,9 +579,8 @@ The home's settings run `core/bin/board-gate.py` as a PreToolUse hook on MCP cal
 `core/lib/board.py` decides. A call to one of those tools on this project is allowed with no
 prompt and no auto-mode review: work items, comments, states, cycles, modules, labels, links.
 A delete (an action or tool that says delete, remove, destroy, purge or trash) asks the owner on any board. So does a
-write on another project, or one with no project (workspace-wide). A call that names neither an action
-nor a project (an empty one, made to load the tool) can't do anything: it is refused with what to name,
-and nobody is asked. Everything else gets no decision
+write on another project, or one with no project (workspace-wide). A call with no arguments (made to load the tool), or with a blank action, can't do anything: it is refused
+with what to name, and nobody is asked. Everything else gets no decision
 from the hook, and the session's own rules and mode decide as before; so does every call when the
 hook fails. A connector whose tools take the project or the action under other names sets
 `project_arg` and `action_arg`. `cos check <i>` checks the table.
@@ -652,6 +651,10 @@ written nothing (no outbox entry, no journal line) for `[instance] initiative_si
 seconds (default 2 h) and its session isn't working, and `initiative_back` when it writes again.
 One that waits at a prompt gets nothing done until somebody answers there: after 15 minutes that is
 `initiative_blocked`, once per prompt.
+
+**Old hub code.** After an update of the framework, `cos hub-check` asks an initiative manager to restart at a quiet
+moment: at most once a day, and a second time when it still runs the old code a day later. Another day later the
+manager gets `hub_outdated`, once.
 The session comes from Herdr: the live Claude Code terminal that names the home among its program's
 arguments (`--add-dir <home>`; `hc ls --json`, then `hc get <t> --json`), and its status. Its
 folder can't tell it from its workers, which run in the initiative's folder too. Without Herdr,
@@ -839,9 +842,9 @@ The tab runs with the initiative's environment and a worker connection
 to the hub. A Codex worker runs unattended: nothing asks you, and what it may not do fails with an
 error it reads. What it can reach decides, not a reviewer (`core/lib/codex_access.py`):
 
-- It writes its folder, `reports/<its folder's name>/` in the initiative's folder and a package cache of its
+- It writes its folder, `reports/codex-<its folder's name>/` in the initiative's folder and a package cache of its
   own, with its `TMPDIR`. While a command of it runs, its sandbox keeps an empty `.git`, `.agents`, `.codex` and
-  `.aws` in the first two: leave them, they go by themselves.
+  `.aws` in the first two: leave them, they go by themselves (after a kill, with `close_agent` or `journal`).
 - It reads those, the initiative's `briefs/` and `reports/`, the system's programs and the language tools in your home
   folder. Nothing else exists for it: no other project, no sign-in, no `/tmp`. Its git data is read-only.
 - It downloads from package sites (PyPI, npm), sends nothing there, and its commands reach nothing else, not
@@ -921,7 +924,8 @@ Seven hub tools do the rest, on the initiative's own repos only:
   proof. It is the main checkout's app, not one with the worker's change.
 - `open_pr`: into the base branch. An `@name` in the text notifies nobody, and its first line says that a Codex
   worker wrote it. Called again, it replaces the title and text and nothing else, unless somebody else has
-  changed them since: then theirs stay, and the worker is told.
+  changed them since: then theirs stay, and the worker is told. An edit in the second between its last look and
+  its write is lost. Words that would close something in another repository are refused, in a commit too.
 - `github`: read pull requests, checks, issues and CI runs. A search can't leave the repo.
 
 There is no merge tool. The repos and their base branches come from `bin/projects.toml` in the
@@ -946,7 +950,7 @@ codex_closed = ["app/"]    # from the repo's top; no patterns
 A held CI or deploy change is its initiative manager's: `push_worker`, given the worker's id,
 shows it, then pushes exactly the commit approved. A change it can't show whole (too long, or with
 characters that don't show) can't be approved. Never run git by hand in a worker's folder or on a repository inside `reports/`: files
-there could run as you. What a pushed branch may do in CI is up to the repo: its tests run there, with
+there could run as you. `read_agent` and `close_agent` warn of one, and `journal` commits nothing beside it. What a pushed branch may do in CI is up to the repo: its tests run there, with
 the secrets and runners its workflows give a pull request.
 
 What any worker sends arrives with every line quoted (`> `), and it can't use the hub's own message
@@ -1014,7 +1018,8 @@ request. Zero gives only the state for a record, or the screen without scrollbac
 
 A message to the manager or an initiative manager that isn't in a mailbox is also written in the
 manager's home (`.signals/undelivered/`) until it is delivered. After three minutes it becomes an
-`undelivered` signal for that manager, and `read_messages` shows it. An agent's hub is told its opener's
+`undelivered` signal for that manager, one line per sender, and `read_messages` shows it: as many as its limit, what
+is urgent first, then one of each sender in turn. An agent's hub is told its opener's
 queue folder (`--hub-dir`) and doesn't start when its own is another one.
 
 A mailbox entry written by hand (by a session without the hub) is delivered the same way, once.

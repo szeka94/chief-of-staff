@@ -21,6 +21,7 @@ from typing import NamedTuple
 
 import codex_skills
 import worker_git
+import worker_reports
 
 PROFILE = "cos-worker"
 # The owner's account apps, plugins and desktop tools act outside the sandbox.
@@ -125,7 +126,7 @@ def own_reports(at: Place) -> Path:
     While its command runs, the sandbox keeps an empty `.git` in each folder it may write to. In `reports/`
     itself that would stop the managers' commits.
     """
-    return (at.notes / "reports").resolve() / at.folder.resolve().name
+    return worker_reports.folder(at.notes, at.folder)
 
 
 def _make(reports: Path) -> None:

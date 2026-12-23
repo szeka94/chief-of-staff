@@ -12,7 +12,7 @@ A connector that puts several actions in one tool (`workitem` with create, updat
 be split by a Claude Code permission rule, so `core/bin/board-gate.py` runs as a PreToolUse hook
 and asks `decide()` instead:
 
-- a call that says neither what to do nor on which project is refused: it can't do anything, so nobody is
+- a call with no arguments, or with a blank action, is refused: it can't do anything, so nobody is
   asked (12-23: an empty call, made to load the tool, kept an initiative manager waiting at a prompt for an hour);
 - a delete (an action, or an action-less tool's name, that says delete, remove, destroy, purge or
   trash) asks the owner, on any board;
@@ -34,8 +34,6 @@ from typing import NamedTuple
 KEYS = ("tools", "project", "project_arg", "action_arg")
 REMOVES = re.compile(r"delete|remove|destroy|purge|trash")
 READS = re.compile(r"(list|retrieve|search|count|read|get)(_|$)")
-# A tool for one thing says it in its name (create_issue). Any other one needs an action, or does nothing.
-WRITES = re.compile(r"add|archive|assign|close|create|edit|link|log|move|post|put|save|send|set|start|update|write")
 ALLOW, ASK, DENY = "allow", "ask", "deny"
 
 
@@ -92,16 +90,17 @@ def decide(board: Board, initiative: str, tool: str, args: Mapping[str, object])
     project = args.get(board.project_arg)
     if project == board.project:
         return Decision(ALLOW, f"{verb} on {initiative}'s own board")
-    if READS.match(verb.lower()):
+    blank = board.action_arg in args and not named
+    if READS.match(verb.lower()) and not blank:
         return None
-    if project:
-        why = f"{verb} on another board ({board.project_arg} {project}): only {initiative}'s is its own"
-    elif named or (args and WRITES.match(verb.lower())):
-        why = f"{verb} with no {board.project_arg}: not on {initiative}'s board, so the owner decides"
-    else:
+    if blank or not args:
         why = (
             f"this call says nothing to do, so it was not made and the owner was not asked. Name {board.action_arg} "
             f"and {board.project_arg} ({initiative}'s is {board.project}). To load a tool, use ToolSearch, not a call"
         )
         return Decision(DENY, why)
+    if project:
+        why = f"{verb} on another board ({board.project_arg} {project}): only {initiative}'s is its own"
+    else:
+        why = f"{verb} with no {board.project_arg}: not on {initiative}'s board, so the owner decides"
     return Decision(ASK, why)

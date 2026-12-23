@@ -28,7 +28,8 @@ class WorkerRepo(test_cos_mcp.Base):
         gh = self.home / "bin/gh"
         gh.parent.mkdir(exist_ok=True)
         gh.write_text(
-            f'#!/bin/sh\nprintf "%s\\n" "$*" >> {self.said}\ncase "$1" in api) cat >> {self.said}; '
+            f'#!/bin/sh\nprintf "%s\\n" "$*" >> {self.said}\n'
+            f'case "$1$3" in api) cat {self.home}/now.json;; api*) cat >> {self.said}; '
             'echo \'{"html_url":"https://github.com/acme/shop/pull/7","title":"a","body":"b"}\';; '
             f"*) cat {self.home}/open.json 2>/dev/null || echo '[]';; esac\n"
         )
@@ -129,14 +130,15 @@ class WorkerRepo(test_cos_mcp.Base):
         with self.outgoing():
             self.call("open_pr", title="a", body="b")
             (self.home / "open.json").write_text(json.dumps([row]))
+            (self.home / "now.json").write_text(json.dumps(row))
             self.said.write_text("")
             return self.call("open_pr", title="new", body="thanks @ann"), self.said.read_text().splitlines()
 
     def test_a_second_call_replaces_the_text_and_nothing_else(self):
         said, calls = self.again(body="b\r\n")
         self.assertEqual(said, "already open: https://github.com/acme/shop/pull/7. It has your new title and text")
-        self.assertEqual(calls[1], "api repos/acme/shop/pulls/7 --method PATCH --input -")
-        self.assertEqual(json.loads(calls[2]), {"title": "new", "body": f"{worker_repo.MARK}thanks @\u200bann"})
+        self.assertEqual(calls[1:3], [f"api repos/acme/shop/pulls/7{how}" for how in ("", " --method PATCH --input -")])
+        self.assertEqual(json.loads(calls[3]), {"title": "new", "body": f"{worker_repo.MARK}thanks @\u200bann"})
 
     def test_a_text_read_back_from_github_goes_out_as_it_was(self):
         first = worker_repo._texts("ask @ann", "thanks @ann\n\n`npm i @acme/x` <!--")
@@ -152,7 +154,21 @@ class WorkerRepo(test_cos_mcp.Base):
                 (self.home / "open.json").unlink(missing_ok=True)
                 said, calls = self.again(**now)
                 self.assertIn("Its text stays: somebody changed it", said)
-                self.assertEqual(len(calls), 1)
+                self.assertEqual(len(calls), 2)
+
+    def test_a_torn_line_in_the_record_stops_nothing(self):
+        record = self.shop / worker_repo.PRS
+        record.parent.mkdir(exist_ok=True)
+        record.write_text('[]\n{"url": "https://github.com/acme/shop/pull/3", "te')
+        self.assertIn("It has your new title and text", self.again()[0])
+        said, _ = self.again(url="https://github.com/acme/shop/pull/3", number=3)
+        self.assertIn(f"wasn't opened with this tool (2 line(s) of the hub's record {worker_repo.PRS} can't", said)
+
+    def test_a_text_that_closes_something_elsewhere_is_refused(self):
+        for title, body in (("a", "Closes acme/other#5"), ("Fixes a/b#5", "b")):
+            with self.subTest(title), self.assertRaisesRegex(Refused, "in another repository when this is merged"):
+                self.call("open_pr", title=title, body=body)
+        self.assertNotIn("POST", self.said.read_text() if self.said.exists() else "")
 
     def test_only_a_pull_request_opened_here_changes(self):
         said, calls = self.again(url="https://github.com/acme/shop/pull/3", number=3)

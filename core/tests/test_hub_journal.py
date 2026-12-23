@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import subprocess
 from datetime import datetime
+from importlib import import_module
 from pathlib import Path
 from unittest import mock
 
@@ -119,7 +120,7 @@ class Journal(Base):
         (own / ".git").mkdir(parents=True)
         (own / "a.md").write_text("a", encoding="utf-8")
         im, sleep = self.hub(self.shop, "t2"), "hubtools.journal.time.sleep"
-        with mock.patch(sleep), self.assertRaisesRegex(cos_mcp.Refused, "try again in a minute, and leave"):
+        with mock.patch(sleep), self.assertRaisesRegex(cos_mcp.Refused, "Try again in a minute, and leave"):
             self.call(im, text="x", files=["reports/cart/a.md"])
         self.assertFalse((self.shop / "journal.md").exists())
         # Filled while it is waited for: refused, and nobody is told to delete it.
@@ -129,6 +130,61 @@ class Journal(Base):
         (own / ".git/config").unlink()
         with mock.patch(sleep, lambda _s: (own / ".git").rmdir()):
             self.assertIn("journal: ", self.call(im, text="x", files=["reports/cart/a.md"]))
+
+    def worker_folder(self) -> Path:
+        """A Codex worker's reports, with a file and the empty repository of its sandbox."""
+        own = self.shop / "reports" / "codex-tree"
+        (own / ".git").mkdir(parents=True)
+        (own / "a.md").write_text("a", encoding="utf-8")
+        return own
+
+    def test_what_a_killed_sandbox_left_is_taken_away_once_no_worker_runs_there(self) -> None:
+        own = self.worker_folder()
+        im, sleep = self.hub(self.shop, "t2"), "hubtools.journal.time.sleep"
+        self.term("shop", "review", app="codex")
+        self.herdr.cwd["t3"] = str(self.folder / "tree")
+        snapshot = self.herdr.snapshot
+
+        def running():
+            snap = snapshot()
+            snap.live["t3"]["agent"] = "codex"
+            return snap
+
+        with (
+            mock.patch(sleep),
+            mock.patch.object(self.herdr, "snapshot", running),
+            self.assertRaisesRegex(cos_mcp.Refused, "Try again"),
+        ):
+            self.call(im, text="x", files=["reports/codex-tree/a.md"])
+        self.assertTrue((own / ".git").is_dir())
+        with mock.patch(sleep):
+            self.assertIn("journal: ", self.call(im, text="x", files=["reports/codex-tree/a.md"]))
+        self.assertFalse((own / ".git").exists())
+
+    def test_a_repository_that_comes_after_the_first_look_stops_the_commit(self) -> None:
+        self.repo()
+        own = self.worker_folder()
+        (own / ".git").rmdir()
+        (self.shop / "state.md").write_text("now", encoding="utf-8")
+        im = self.hub(self.shop, "t2")
+        append = import_module("hubtools.journal").append
+
+        def late(*args: object) -> None:
+            append(*args)
+            (own / ".git").mkdir()
+            (own / ".git/config").write_text("", encoding="utf-8")
+
+        with mock.patch("hubtools.journal.append", late):
+            said = self.call(im, text="x", files=["state.md", "reports/codex-tree/a.md"])
+        self.assertIn("not committed", said)
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
+
+    def test_a_repository_deeper_in_a_workers_reports_is_refused(self) -> None:
+        own = self.worker_folder()
+        (own / ".git").rmdir()
+        (own / "sub/.git").mkdir(parents=True)
+        with self.assertRaisesRegex(cos_mcp.Refused, "a Codex worker left"):
+            self.call(self.hub(self.shop, "t2"), text="x", files=["reports/codex-tree/a.md"])
 
     def test_bad_text_and_tag(self) -> None:
         im = self.hub(self.shop, "t2")

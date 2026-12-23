@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import time
@@ -68,6 +69,56 @@ class Undelivered(test_cos_mcp.Base):
         self.manager.send("t3", "Go on")
         self.assertEqual(kept_messages.files(self.home, "im.shop"), [])
         self.assertEqual(list((self.home / ".signals/undelivered").glob("*")), [])
+
+    def age(self) -> None:
+        for path in (self.home / ".signals/undelivered/im.shop").iterdir():
+            os.utime(path, (time.time() - source.WAIT - 1,) * 2)
+
+    def test_many_from_one_worker_hide_nobody(self):
+        for number in range(30):
+            self.lose(f"note {number}", f"Note {number}")
+            self.worker.send("shop", f"plain {number}", "report", f"Report {number}")
+        [first, *_] = kept_messages.files(self.home, "im.shop")
+        call = json.loads(first.read_text()) | {"from": "t9", "body": "Help me"}
+        kept_messages.keep(self.home, "im.shop", call, time.time_ns)
+        self.age()
+        memory: dict = {}
+        said = self.said(self.shop, memory)
+        self.assertEqual(
+            said, ["important escalation from t3: Note 0 (and 59 more)", "important escalation from t9: Note 0"]
+        )
+        shown = self.manager.read_messages(2)
+        self.assertIn("note 0", shown)
+        self.assertIn("Help me", shown)
+        self.assertNotIn("note 1", shown)
+        self.assertIn("More that was not delivered: 59 from t3.", shown)
+        self.assertEqual(len(kept_messages.files(self.home, "im.shop")), 59)
+        self.assertEqual(self.said(self.shop, memory), [])
+        self.lose("New trouble", "Again")
+        self.worker.send("shop", "x", "report", "Only a report")
+        self.age()
+        self.assertEqual(self.said(self.shop, memory), ["important escalation from t3: Note 1 (and 60 more)"])
+
+    def test_a_file_that_holds_no_message_is_named_and_left(self):
+        self.lose("No database", "Stuck\u202e")
+        box = self.home / ".signals/undelivered/im.shop"
+        for number, text in enumerate((b"{", b"\xff", b"[]", b'{"from": "t3"}', b"[" * 200000)):
+            (box / f"0{number}.json").write_bytes(text)
+        self.age()
+        memory: dict = {}
+        said = self.said(self.shop, memory)
+        self.assertEqual(said[0], "important escalation from t3: Stuck\\u202e")
+        self.assertIn("5 kept files hold no message: 00.json, 01.json", said[1])
+        self.assertEqual(self.said(self.shop, memory), [])
+        shown = self.manager.read_messages(10)
+        self.assertIn("No database", shown)
+        self.assertIn(f"Not a message, left where it is: {box}/00.json", shown)
+        self.assertEqual(len(list(box.iterdir())), 5)
+
+    def test_only_the_user_can_read_a_kept_message(self):
+        self.lose()
+        [path] = kept_messages.files(self.home, "im.shop")
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
     def test_a_name_in_a_message_stays_in_its_folder(self):
         (self.home / "keep.json").write_text("{}")

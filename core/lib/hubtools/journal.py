@@ -11,7 +11,9 @@ from datetime import datetime
 from functools import partial
 from importlib import import_module
 from pathlib import Path
-from typing import Protocol, cast
+from typing import Any, Protocol, cast
+
+import worker_reports
 
 from .catalog import ToolSpec
 
@@ -42,6 +44,8 @@ class _Session(Protocol):
     manager_home: Path | None
     now: Callable[[], float]
 
+    directory: Callable[[], Any]
+
     @property
     def inst(self) -> _Instance: ...
 
@@ -60,33 +64,52 @@ def _others(session: _Session) -> list[Path]:
     return [p.resolve() for p in import_module("instance").initiative_managers(session.inst.home).values()]
 
 
-def _empty(git: Path) -> bool:
-    try:
-        return git.is_dir() and not git.is_symlink() and not any(git.iterdir())
-    except OSError:  # gone since, or closed
-        return not git.exists()
+def _inside(home: Path, path: Path) -> list[Path]:
+    """The folders between the home and this path."""
+    return [folder for folder in path.parents if folder != home and folder.is_relative_to(home)]
 
 
-def _no_repository(git: Path, raw: str) -> None:
-    """Refuse a file in a repository inside the home: git would run what its settings say.
+def _repository(home: Path, path: Path) -> str:
+    """Why git must not touch this file: it is in a repository inside the home, whose settings git would follow.
 
-    An empty one is waited for and never passed over: a worker could fill it before the commit.
+    An empty `.git` counts too: a worker could fill it before the commit.
     """
+    for folder in _inside(home, path):
+        git = folder / ".git"
+        if worker_reports.empty(git):
+            return (
+                f"{folder} holds an empty .git. A Codex worker's sandbox puts one there while a command of the "
+                "worker runs, and takes it away after. Try again in a minute, and leave the folder be"
+            )
+        if git.exists() or git.is_symlink():
+            return (
+                f"it is in a repository inside your home ({folder}), whose settings can run code. "
+                "Don't delete or move its .git, it may be somebody's work: the owner decides what becomes of it"
+            )
+    own = worker_reports.holding(path)
+    return worker_reports.warning(own) if own else ""
+
+
+def _working(session: _Session, own: Path) -> bool:
+    """Whether a Codex worker may still be running that has this folder."""
+    try:
+        agents = session.directory().agents.values()
+    except import_module("hubtools.base").Refused:  # Herdr can't say
+        return True
+    return any(a.app == "codex" and own.name == worker_reports.PREFIX + Path(a.cwd).name for a in agents)
+
+
+def _wait_for_sandboxes(session: _Session, home: Path, paths: Sequence[Path]) -> None:
+    """Wait for the empty `.git` of a running command to go; take away the one a killed worker left."""
+    folders = {folder for path in paths for folder in _inside(home, path)}
     for _ in range(WAITS):
-        if not git.exists() or not _empty(git):
-            break
+        held = [folder for folder in folders if worker_reports.empty(folder / ".git")]
+        if not held:
+            return
         time.sleep(WAIT)
-    if not git.exists() and not git.is_symlink():
-        return
-    if _empty(git):
-        raise _refused(
-            f"{raw}: {git.parent} holds an empty .git. A Codex worker's sandbox puts one there while a command of the "
-            "worker runs, and takes it away after. Nothing was written: try again in a minute, and leave the folder be"
-        )
-    raise _refused(
-        f"{raw}: in a repository inside your home ({git.parent}), whose settings can run code. Nothing was written. "
-        "Don't delete or move its .git, it may be somebody's work: the owner decides what becomes of it"
-    )
+    for folder in held:
+        if worker_reports.holding(folder) == folder and not _working(session, folder):
+            worker_reports.tidy(folder)
 
 
 def _own_paths(session: _Session, files: Sequence[object]) -> list[Path]:
@@ -101,9 +124,6 @@ def _own_paths(session: _Session, files: Sequence[object]) -> list[Path]:
         resolved = path.resolve()
         if not resolved.is_relative_to(home) or ".git" in resolved.relative_to(home).parts:
             raise _refused(f"{raw}: not in your home ({home}): you commit only your own records")
-        inside = [p for p in resolved.parents if p != home and p.is_relative_to(home)]
-        for git in (p / ".git" for p in inside):
-            _no_repository(git, raw)
         if resolved.is_dir():
             raise _refused(f"{raw}: a folder: name the files")
         owner = next((o for o in others if resolved.is_relative_to(o)), None)
@@ -111,6 +131,10 @@ def _own_paths(session: _Session, files: Sequence[object]) -> list[Path]:
             raise _refused(f"{raw}: that is {owner.name}'s initiative manager's home: it commits its own files")
         if resolved not in out:
             out.append(resolved)
+    _wait_for_sandboxes(session, home, out)
+    for path in out:
+        if why := _repository(home, path):
+            raise _refused(f"{path.relative_to(home)}: {why}. Nothing was written")
     return out
 
 
@@ -142,6 +166,9 @@ def commit(home: Path, paths: Sequence[Path], subject: str) -> str:
         return "not committed: your home isn't in a git repo"
     repo = Path(top.stdout.strip()).resolve()
     names = [str(p.relative_to(repo)) for p in paths]
+    for path in paths:  # again, for all: one may have come while another was waited for
+        if stop := _repository(home, path):
+            return f"not committed: {path.relative_to(home)}: {stop}"
     added = _git(repo, "add", "--", *names)
     if added.returncode != 0:
         return "not committed: git add: " + (added.stderr.strip().splitlines() or ["failed"])[-1]

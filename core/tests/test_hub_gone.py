@@ -185,12 +185,40 @@ class HubGoneTests(Fixture):
         self.report([self.updated()], NOW + datetime.timedelta(hours=25))
         self.assertEqual(len(self.mail("t2")), 3)
 
-    def test_one_that_has_not_restarted_is_not_asked_again_also_after_this_release(self):
+    def signals(self) -> list[dict]:
+        return [json.loads(p.read_text()) for p in (self.home / ".signals/inbox").glob("*.json")]
+
+    def test_one_that_does_not_restart_is_asked_twice_then_the_manager_is_told_once(self):
+        for hours, asked, told in ((0, 1, 0), (23, 1, 0), (25, 2, 0), (48, 2, 0), (50, 2, 1), (200, 2, 1)):
+            with self.subTest(hours):
+                self.report([self.updated()], NOW + datetime.timedelta(hours=hours))
+                self.assertEqual((len(self.mail("t2")), len(self.signals())), (asked, told))
+        (signal,) = self.signals()
+        self.assertEqual((signal["kind"], signal["tag"]), ("hub_outdated", "shop"))
+        self.assertIn("still runs older hub code (t2): asked twice", signal["text"])
+        self.report([], NOW + datetime.timedelta(hours=201))  # it restarts; a later update is asked for anew
+        self.report([self.updated()], NOW + datetime.timedelta(hours=230))
+        self.assertEqual((len(self.mail("t2")), len(self.signals())), (3, 1))
+
+    def test_a_clock_set_back_or_a_broken_entry_stops_nothing(self):
+        self.report([self.updated()], NOW + datetime.timedelta(days=30))
+        self.report([self.updated()])
+        self.assertEqual(len(self.mail("t2")), 2)
+        for broken in ('{"asked:shop": {}, "t2": 5}', '{"asked:shop": {"since": "soon"}}', '{"asked:shop": 1}'):
+            with self.subTest(broken):
+                (self.spool.root / hub_gone.TOLD).write_text(broken)
+                before = len(self.mail("t2"))
+                self.report([self.updated()])
+                self.assertEqual(len(self.mail("t2")), before + 1)
+
+    def test_a_request_of_an_older_release_counts_as_the_first(self):
         old = {"key": "t2:updated:0123456789abcdef", "initiative": "shop", "since": NOW.isoformat()}
         self.spool.root.mkdir(parents=True)
         (self.spool.root / hub_gone.TOLD).write_text(json.dumps({"t2": old}))
-        self.report([self.updated()], NOW + datetime.timedelta(days=3))
+        self.report([self.updated()], NOW + datetime.timedelta(hours=23))
         self.assertEqual(self.mail("t2"), [])
+        self.report([self.updated()], NOW + datetime.timedelta(hours=25))
+        self.assertEqual(len(self.mail("t2")), 1)
 
     def test_an_initiative_manager_whose_hub_is_gone_is_told_first_then_the_owner(self):
         self.herdr.labels["t2"] = {}
