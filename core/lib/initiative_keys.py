@@ -8,15 +8,17 @@ every tool server to the workers with nobody told.
 
 from __future__ import annotations
 
-import runpy
+import ast
 from collections.abc import Iterable
 from pathlib import Path
+from typing import Any
 
 LOOPS = "loops"
+# Both lists are read as data by an older process: plain values only.
 KEYS = {
     "top": (
         "folder", "repos", "space", "space_by", "launcher", "env", "parts", "profiles", "mcp", "harness", "model",
-        "view", "board", "worker_servers", LOOPS,
+        "view", "board", "worker_servers", "loops",
     ),
     "command": (
         "run", "up", "stop", "wait", "tab", "folder", "env", "needs", "health", "logs", "worker_logs",
@@ -30,12 +32,19 @@ KEYS = {
 PROTECTS = ("worker_servers", "off")
 
 
+def _lists(source: Path) -> dict[str, Any]:
+    """KEYS and PROTECTS as the file on disk has them; the file isn't run."""
+    rows = [node for node in ast.parse(source.read_text(encoding="utf-8")).body if isinstance(node, ast.Assign)]
+    named = {node.targets[0].id: node.value for node in rows if isinstance(node.targets[0], ast.Name)}
+    return {name: ast.literal_eval(named[name]) for name in ("KEYS", "PROTECTS")}
+
+
 def skipped(table: str, keys: Iterable[str], source: Path = Path(__file__)) -> list[str]:
     """The keys this process doesn't know, and the code on disk does."""
     if not (unknown := [key for key in keys if key not in KEYS[table]]):
         return []
     try:
-        now = runpy.run_path(str(source))
+        now = _lists(source)
         return [key for key in unknown if key in now["KEYS"][table] and key not in now["PROTECTS"]]
-    except (OSError, SyntaxError, LookupError):  # an update under way, or a release that keeps its keys elsewhere
+    except (OSError, SyntaxError, ValueError, LookupError):  # an update under way, or keys kept elsewhere
         return []
