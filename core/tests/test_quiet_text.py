@@ -59,6 +59,7 @@ class QuietText(unittest.TestCase):
             "This RESOLVES\nhttps://github.com/other/repo/issues/5",
             "Close <https://www.github.com/other/repo/pull/5>",
             "Fix [it](https://github.com/other/repo/issues/5)",
+            "Fixes [other/repo#5](https://example.com)",
             "**Closes** other/repo&#35;5",
             "Clo<b></b>ses <!-- a: b --> other/repo\\#5",
             "_Closes_ other/repo#5",
@@ -73,6 +74,9 @@ class QuietText(unittest.TestCase):
             "It encloses other/repo#5",
             "Fixes the crash that other/repo#5 describes",
             "Fixes src/app/page.tsx",
+            "fix: flake described in [issue](https://github.com/other/repo/issues/5)",
+            "fix /api/v1#2",
+            "Fixed. other/repo#5 has more",
         ):
             with self.subTest(text):
                 self.assertEqual(closes_elsewhere(text, "acme/shop"), "")

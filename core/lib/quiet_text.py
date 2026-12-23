@@ -5,7 +5,7 @@ start a name gets a character after it that doesn't show. Code keeps its `@`, as
 only where it is code beyond doubt. One doubtful place, and every `@` in the text gets the break.
 
 A merge closes the issues that its text says it closes, in another repository too. `closes_elsewhere` finds
-those, and would rather find one too many: the worker can write a plain link instead.
+those where the closing word stands directly before the issue, as GitHub reads them.
 """
 
 from __future__ import annotations
@@ -23,8 +23,9 @@ SPAN = re.compile(r"(`[^`\n]+`)")
 DOUBT = re.compile(r"[\\$]\0|\0\$|\$\$|`|~~~|<[A-Za-z/!?]")
 MARKUP = re.compile(r"<!--(?:(?!<!--).)*?-->|</?[a-z][\w-]*(?:\s[^<>]*)?/?>|[\\*`]", re.IGNORECASE | re.DOTALL)
 CLOSES = re.compile(
-    r"(?<![a-z0-9])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?![a-z0-9])[^a-z0-9]{0,20}(?:[^\]\n]{0,200}\]\(\W{0,3})?"
-    r"(?:(?:https?://)?(?:[a-z]+\.)?github\.com/([\w.-]+/[\w.-]+)/[a-z]+/\d+|([\w.-]+/[\w.-]+)#\d+)",
+    r"(?<![a-z0-9])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?![a-z0-9])[\s:_~<]{0,20}(?:\[(?:[^\]\n]{0,200}\]\(<?)?)?"
+    r"(?:(?:https?://)?(?:[a-z]+\.)?github\.com/([\w.-]{1,100}/[\w.-]{1,100})/[a-z]+/\d+"
+    r"|([\w.-]{1,100}/[\w.-]{1,100})#\d+)",
     re.IGNORECASE,
 )
 

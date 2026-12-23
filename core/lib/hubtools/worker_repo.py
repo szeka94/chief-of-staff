@@ -104,9 +104,7 @@ def changes(h: HubBase) -> str:
 
 def commit(h: HubBase, message: str) -> str:
     """Commit the worker's folder."""
-    tree = _tree(h)
-    _closes_only_here(message, tree.repo().name)
-    return "committed " + tree.commit(message)
+    return "committed " + _tree(h).commit(message)
 
 
 def _closes_only_here(text: str, repo: str) -> None:

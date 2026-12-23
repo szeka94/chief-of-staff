@@ -116,6 +116,47 @@ class WorkerServers(test_cos_mcp.Base):
         ini.launcher = "false"  # without the line it isn't asked
         self.assertEqual(claude_worker.args(ini, tree, machine), [])
 
+    def started(self, servers: str, before: str = "") -> list[str]:
+        """What a worker in the worktree `tree` gets when its launcher, started in `main`, names these servers."""
+        main, tree = self.home / "main", self.home / "main-tree"
+        for folder in (main, tree):
+            folder.mkdir(exist_ok=True)
+            (folder / ".git").touch()
+        launcher = self.home / "claude-shop"
+        launcher.write_text(f'#!/bin/bash\n{before}\nexec claude --mcp-config "$(cat <<E\n{servers}\nE\n)"\n')
+        launcher.chmod(0o755)
+        ini = SimpleNamespace(worker_args=lambda: ["--strict"], folder=main, launcher=str(launcher), env={})
+        return claude_worker.args(ini, tree, {"PATH": os.environ["PATH"]})
+
+    def test_what_a_launcher_says_the_same_way_everywhere_is_fine(self) -> None:
+        main = self.home / "main"
+        for command, more in (
+            (f"{main}/mcp/s.py", ""),
+            ("$PWD/mcp/s.py", ""),
+            (f"$PWD/s.py:{main}/s.py", ""),
+            ("s", ', "env": {"TOKEN": "$(head -c 24 /dev/urandom | base64)"}'),
+            ("s", ', "args": ["--port=$RANDOM$RANDOM", "--at", "$(mktemp -u)/s"]'),
+        ):
+            with self.subTest(command + more):
+                self.assertEqual(
+                    self.started(f'{{"mcpServers": {{"s": {{"command": "{command}"{more}}}}}}}'), ["--strict"]
+                )
+
+    def test_what_the_worktree_changes_is_not(self) -> None:
+        main, tree = self.home / "main", self.home / "main-tree"
+        for command, more in (
+            ("$(test $PWD = {tree} && echo {tree} || echo {main}/lib)/s.py", ""),
+            ("s", ', "args": ["$(test $PWD = {tree} && echo ../x || echo $RANDOM$RANDOM)/s"]'),
+            ("s", ', "args": ["$(test $PWD = {tree} && echo .. || echo $RANDOM$RANDOM)/s"]'),
+            ("s", ', "args": ["$RANDOM$RANDOM$(test $PWD = {tree} && echo /x)"]'),
+            ("s", ', "env": {{"A": "$RANDOM$RANDOM", "B": "$(test $PWD = {tree} && echo x)"}}'),
+            ("s", '$(test $PWD = {tree} && echo \', "cwd": "x"\')'),
+        ):
+            where = {"main": main, "tree": tree}
+            servers = f'{{"mcpServers": {{"s": {{"command": "{command.format(**where)}"{more.format(**where)}}}}}}}'
+            with self.subTest(command + more), self.assertRaisesRegex(ValueError, "loads other tool servers"):
+                self.started(servers)
+
     def test_settings_that_take_the_hub_away_are_said(self) -> None:
         settings = self.home / ".claude/settings.local.json"
         settings.parent.mkdir(exist_ok=True)

@@ -165,12 +165,9 @@ class WorkerRepo(test_cos_mcp.Base):
         self.assertIn(f"wasn't opened with this tool (2 line(s) of the hub's record {worker_repo.PRS} can't", said)
 
     def test_a_text_that_closes_something_elsewhere_is_refused(self):
-        for tool, args in (
-            ("open_pr", {"title": "a", "body": "Closes acme/other#5"}),
-            ("commit", {"message": "Fixes a/b#5"}),
-        ):
-            with self.subTest(tool), self.assertRaisesRegex(Refused, "in another repository when this is merged"):
-                self.call(tool, **args)
+        for title, body in (("a", "Closes acme/other#5"), ("Fixes a/b#5", "b")):
+            with self.subTest(title), self.assertRaisesRegex(Refused, "in another repository when this is merged"):
+                self.call("open_pr", title=title, body=body)
         self.assertNotIn("POST", self.said.read_text() if self.said.exists() else "")
 
     def test_only_a_pull_request_opened_here_changes(self):
