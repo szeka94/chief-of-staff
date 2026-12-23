@@ -10,6 +10,9 @@ Nothing else on the pull request changes. If somebody else edited the text since
 told; so does the text of a pull request opened before this change, or by hand. A last line now says that a Codex
 worker wrote it.
 
+**Its branch** is now checked when the worker opens: a worktree that isn't on a `feat/` or `fix/` branch is refused.
+Before, its first commit was refused, with the work already done.
+
 **When to use it:** after a review that makes the text wrong, tell the worker to call `open_pr` again.
 
 **How to start:** nothing to set. Workers opened from now on have it.
