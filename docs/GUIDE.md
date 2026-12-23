@@ -560,7 +560,12 @@ Without the line nothing changes. It counts for workers opened or resumed throug
 your own sessions, or agents a ticket loop starts itself. The project's `.mcp.json` and plugins' servers are
 left out too, unless the launcher names them. A board that is a claude.ai connector would be lost, so
 `cos check` refuses the line until the launcher loads a server for it. A preview of `open_agent` says what a
-worker gets.
+worker gets. The line stands above the first `[table]`; below one, `cos check` refuses it. A launcher that takes
+its list of servers from the folder it starts in is refused for a worker in a worktree, where a branch could
+change that file. To find out, the hub runs the launcher once more, with a stand-in for Claude.
+
+A project's own Claude Code settings can take the hub from a worker (`allowedMcpServers`,
+`deniedMcpServers`), with this line or without. `open_agent` says so when it sees that.
 
 **Its board.** An initiative that keeps tickets on a board declares it in `initiative.toml`:
 

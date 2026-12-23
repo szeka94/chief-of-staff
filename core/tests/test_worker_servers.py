@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 import attention
+import claude_worker
 import hub
 import initiative
 import test_cos_mcp
@@ -46,10 +49,63 @@ class WorkerServers(test_cos_mcp.Base):
 
     def test_a_resumed_worker_keeps_them_and_a_manager_never_has_them(self) -> None:
         self.note.write_text(f"worker_servers = []\n{self.text}")
-        item = {"session": "s", "initiative": "shop", "folder": str(self.home), "hub_home": str(self.home)}
+        item = {
+            "session": "s",
+            "initiative": "shop",
+            "folder": str(initiative.load(self.home, "shop").folder),
+            "hub_home": str(self.home),
+        }
         for role, kept in ((hub.AGENT, True), (hub.INITIATIVE_MANAGER, False)):
             argv, _ = attention.resume_argv(self.home, {**item, "role": role})
             self.assertEqual("--strict-mcp-config" in argv, kept, role)
+
+    def resumed(self, folder: Path) -> list[str]:
+        item = {"session": "s", "initiative": "shop", "folder": str(folder), "hub_home": str(self.home)}
+        return attention.resume_argv(self.home, item)[0]
+
+    def test_a_worker_is_not_resumed_on_a_broken_file(self) -> None:
+        for text in (f"worker_server = []\n{self.text}", f"worker_servers = []\n{self.text}\n[["):
+            self.note.write_text(text)
+            with self.subTest(text[:20]), self.assertRaisesRegex(ValueError, "problem"):
+                self.resumed(self.home)
+
+    def test_a_launcher_that_reads_its_list_in_the_worktree_is_refused(self) -> None:
+        tree, other = self.home / "tree", self.home / "other"
+        launcher = self.home / "claude-shop"
+        launcher.write_text('#!/bin/sh\nexec claude --mcp-config "$PWD/.mcp.json" "$@"\n')
+        launcher.chmod(0o755)
+        ini = SimpleNamespace(worker_args=lambda: ["--strict-mcp-config"], folder=other, launcher=str(launcher), env={})
+        for folder in (tree, other):
+            folder.mkdir()
+        (other / ".mcp.json").write_text("{}")
+        (tree / ".mcp.json").symlink_to(other / ".mcp.json")
+        machine = {"PATH": os.environ["PATH"]}
+        with self.assertRaisesRegex(ValueError, "where a branch can change them"):
+            claude_worker.args(ini, tree, machine)
+        self.assertEqual(claude_worker.args(ini, other, machine), ["--strict-mcp-config"])  # the launcher's own folder
+        launcher.write_text(f'#!/bin/sh\nexec claude --mcp-config {other}/.mcp.json "$@"\n')
+        self.assertEqual(claude_worker.args(ini, tree, machine), ["--strict-mcp-config"])
+        ini.worker_args = list
+        ini.launcher = "false"  # without the line it isn't asked
+        self.assertEqual(claude_worker.args(ini, tree, machine), [])
+
+    def test_settings_that_take_the_hub_away_are_said(self) -> None:
+        settings = self.home / ".claude/settings.local.json"
+        settings.parent.mkdir(exist_ok=True)
+        for text, gone in (
+            ({"allowedMcpServers": []}, True),
+            ({"allowedMcpServers": [{"serverName": "docs"}]}, True),
+            ({"deniedMcpServers": [{"serverName": "cos"}]}, True),
+            ({"deniedMcpServers": [{"serverCommand": ["python3", "/x/cos-mcp.py"]}]}, True),
+            ({"allowedMcpServers": [{"serverName": "cos"}], "deniedMcpServers": [{"serverName": "docs"}]}, False),
+            ({}, False),
+            ([], False),
+        ):
+            with self.subTest(text):
+                settings.write_text(json.dumps(text))
+                self.assertEqual(
+                    "probably has no hub" in claude_worker.without_hub(self.home, self.home / "u", hub.SERVER), gone
+                )
 
     def test_a_mistake_is_said(self) -> None:
         board = '[board]\ntools = ["mcp__claude_ai_Board__*"]\nproject = "p"\n'
@@ -57,6 +113,8 @@ class WorkerServers(test_cos_mcp.Base):
             ('worker_servers = ["mail"]', "", "no server 'mail'"),
             ("worker_servers = true", "", "must be a list of names"),
             ("worker_servers = []", board, "would lose the board"),
+            ("", f"{DOCS}worker_servers = []", "worker_servers is in [mcp.docs], where it does nothing"),
+            ("", "[parts.mail]\nrun = 'x'\nenv = { worker_servers = 'a' }", "is in [parts.mail.env]"),
         ):
             with self.subTest(line):
                 self.note.write_text(f"{line}\n{self.text}\n{more}")

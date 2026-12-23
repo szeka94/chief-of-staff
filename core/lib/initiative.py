@@ -366,7 +366,19 @@ def _read_board(raw: dict[str, object], ini: Initiative) -> None:
         ini.problems.extend(problems)
 
 
+def _misplaced(value: object, at: str) -> list[str]:
+    """Where `worker_servers` stands below the top: TOML gives a line to the [table] above it."""
+    if isinstance(value, list):
+        return [found for row in value for found in _misplaced(row, at)]
+    if not isinstance(value, dict):
+        return []
+    below = [found for key, row in value.items() for found in _misplaced(row, f"{at}.{key}" if at else str(key))]
+    return below + ([at] if at and "worker_servers" in value else [])
+
+
 def _read_worker_servers(raw: dict[str, object], ini: Initiative) -> None:
+    for at in _misplaced(raw, ""):
+        ini.problem(f"worker_servers is in [{at}], where it does nothing: put it above the first [table]")
     if "worker_servers" not in raw:
         return
     names = _strings(raw["worker_servers"], "worker_servers", ini)

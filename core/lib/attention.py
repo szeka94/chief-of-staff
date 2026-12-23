@@ -46,6 +46,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 import action_grants
+import claude_worker
 import harness
 import initiative as ini_lib
 import instance
@@ -1508,8 +1509,8 @@ def resume_argv(home: Path, item: dict, *, harness_override: Optional[str] = Non
     inst = instance.load(home)
     choice = harness.resolve(inst, ini, target, override=harness_override)
     argv = shlex.split(launcher) + ["--resume", item["session"]]
-    if ini is not None and item.get("role") == hub.AGENT and choice.name == "claude":
-        argv += ini.worker_args()
+    if ini is not None and role == hub.AGENT:
+        argv += claude_worker.resumed(ini, folder, choice.name)
     if hub_home is not None:
         argv += hub.claude_args(hub_home, opened_by=(item.get("opened_by") or "")
                                 if item.get("role") == hub.AGENT else None)

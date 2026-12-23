@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -40,7 +41,7 @@ ENVIRONMENTS = ("local", "dev")
 KEYS = {"environment", "at", "tools", "checked"}
 STAND_IN = """#!{python}
 import json, os, sys
-args, found = sys.argv[1:], []
+args, found, files = sys.argv[1:], [], []
 for n, arg in enumerate(args):
     if arg == "--mcp-config":
         for value in args[n + 1:]:
@@ -51,10 +52,13 @@ for n, arg in enumerate(args):
         found.append(arg.split("=", 1)[1])
 servers = {{}}
 for value in found:
-    text = value if value.lstrip().startswith("{{") else open(value, encoding="utf-8").read()
+    text = value
+    if not value.lstrip().startswith("{{"):
+        files.append(os.path.abspath(value))
+        text = open(value, encoding="utf-8").read()
     servers.update(json.loads(text).get("mcpServers", {{}}))
 with open(os.environ["{recorded}"], "w", encoding="utf-8") as out:
-    json.dump(servers, out)
+    json.dump({{"servers": servers, "files": files}}, out)
 """
 
 
@@ -108,7 +112,18 @@ def _end(mark: str) -> None:
 
 
 def record(launcher: Sequence[str], folder: Path, env: Mapping[str, str]) -> dict[str, Server]:
-    """Run the launcher up to where it would start Claude, and return the servers it would load."""
+    """The servers a launcher started there would load."""
+    servers: dict[str, Server] = _run(launcher, folder, env)["servers"]
+    return servers
+
+
+def files(launcher: str, folder: Path, env: Mapping[str, str]) -> list[Path]:
+    """The files a launcher started there would take its servers from."""
+    return [Path(name) for name in _run(shlex.split(launcher), folder, env)["files"]]
+
+
+def _run(launcher: Sequence[str], folder: Path, env: Mapping[str, str]) -> dict[str, Any]:
+    """Run the launcher up to where it would start Claude, and return what it was given."""
     with tempfile.TemporaryDirectory(prefix="cos-servers-") as tmp:  # mode 700: the list may hold keys
         stand_in, out, nobody = Path(tmp) / "claude", Path(tmp) / "servers.json", Path(tmp) / "signed-out"
         stand_in.write_text(STAND_IN.format(python=sys.executable, recorded=RECORDED), encoding="utf-8")
@@ -134,7 +149,7 @@ def record(launcher: Sequence[str], folder: Path, env: Mapping[str, str]) -> dic
             raise ValueError(f"{launcher[0]} did not start Claude within {TIMEOUT:.0f} s") from None
         if not out.is_file():
             raise ValueError(f"{launcher[0]} ended ({code}) before it started Claude: run it by hand to see why")
-        found: dict[str, Server] = json.loads(out.read_text(encoding="utf-8"))
+        found: dict[str, Any] = json.loads(out.read_text(encoding="utf-8"))
         return found
 
 
