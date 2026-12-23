@@ -105,10 +105,12 @@ class ResumeTests(Base):
             dict(record, hub_home=str(self.home)),
             harness_override=selected,
         )
-        result = self.session.call(
-            "open_agent", {"initiative": "shop", "tab": "review", "resume": SESSION, "harness": selected}
-        )
+        with patch("claude_worker.without_hub", return_value="\nIt probably has no hub"):
+            result = self.session.call(
+                "open_agent", {"initiative": "shop", "tab": "review", "resume": SESSION, "harness": selected}
+            )
         self.assertIn(f"Resumed session: {SESSION}", result)
+        self.assertEqual("probably has no hub" in result, selected == "claude")
         _, opened = next((command, args) for command, args in self.herdr.calls if command == "tab.new")
         self.assertEqual(opened["argv"], expected)
         self.assertEqual(opened["folder"], str(folder))

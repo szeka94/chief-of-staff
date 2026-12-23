@@ -42,12 +42,12 @@ class Sandbox(Base):
 
     def test_the_shared_reports_folder_stays_free_of_the_guard_folders(self):
         reports = self.notes / "reports"
-        own = reports / "tree"
+        own = reports / "codex-tree"
         self.run_in("sh", f"ls -A {reports} {own} > seen; echo a > {own}/a.md; echo b > {reports}/b.md")
         shared, mine = (self.folder / "seen").read_text().split(f"{own}:\n")
-        self.assertEqual(shared.split()[1:], ["tree"])
+        self.assertEqual(shared.split()[1:], ["codex-tree"])
         self.assertIn(".git", mine.split())
-        self.assertEqual([p.name for p in reports.iterdir()], ["tree"])
+        self.assertEqual([p.name for p in reports.iterdir()], ["codex-tree"])
         self.assertEqual([p.name for p in own.iterdir()], ["a.md"])
 
     def test_the_hubs_message_folders_are_closed(self):

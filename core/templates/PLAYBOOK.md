@@ -87,6 +87,13 @@ writes once more. `initiative_blocked`: its session has waited at a prompt for 1
   `initiative_back`, the initiative's signals are yours.
 - **Reaches {{owner}}:** only when they must act (a prompt in its tab), in one line.
 
+## hub_outdated (important)
+The manager's side. Dropped by `cos hub-check` when the framework was updated under an initiative manager's hub, and
+it hasn't restarted a day after it was asked for the second time. It comes once; nobody asks it again.
+- **Do:** look at its tab (`hc read <address>`). When nothing is mid-flight there, restart it: `cos restart
+  <initiative> manager`. When it had a reason to wait, journal it and look again later.
+- **Reaches {{owner}}:** no.
+
 ## stack_unattended (important) · stack_attended (info)
 The manager's side. Sent by `core/sources/initiative_stack.py` (a core default) for an initiative
 whose space its stack builds (`space_by`): the stack runs and its initiative manager doesn't. It
@@ -108,11 +115,11 @@ raises no line.
 - **Reaches {{owner}}:** through `send` to the manager, when it needs them.
 
 ## undelivered (important)
-Sent by `core/sources/undelivered.py` (a core default, in both homes) for each message to this manager
-that was sent through the hub and hasn't reached its session after three minutes. Its sender was told
-only that it is queued.
-- **Do:** call `read_messages`, which shows it whole, and handle it like any message. More than one from
-  the same agent: something is wrong with its hub, so read it with `read_agent` and say so with `feedback`.
+Sent by `core/sources/undelivered.py` (a core default, in both homes) for each agent whose messages to this
+manager haven't reached its session after three minutes, with their number. The sender was told only
+that they are queued.
+- **Do:** call `read_messages`, which shows them whole, and handle them like any message. It says when more
+  wait: call it again. More than one from the same agent: something is wrong with its hub, so read it with `read_agent` and say so with `feedback`.
 - **Reaches {{owner}}:** only through what the message itself needs.
 
 ## feedback_new (important)

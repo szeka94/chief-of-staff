@@ -244,6 +244,23 @@ class InitiativeWatchdogTest(Base):
         src.sessions = lambda: self.terminal("blocked")            # another prompt counts from its own start
         self.assertEqual(src.poll(memory), [])
 
+    def test_a_prompt_after_a_time_without_a_session_counts_from_its_own_start(self) -> None:
+        self.quiet_for(60)
+        src = self.watchdog(self.terminal("blocked"))
+        memory: dict = {}
+        now = time.time()
+        for minutes, sessions, told in (
+            (0, self.terminal("blocked"), []),
+            (5, None, []),                                         # Herdr didn't answer: still the same wait
+            (16, self.terminal("blocked"), ["initiative_blocked"]),
+            (20, {}, []),                                          # its session ended
+            (80, self.terminal("blocked"), []),
+            (96, self.terminal("blocked"), ["initiative_blocked"]),
+        ):
+            src.sessions = lambda found=sessions: found
+            with self.subTest(minutes), mock.patch("time.time", return_value=now + minutes * 60):
+                self.assertEqual([s.kind for s in src.poll(memory)], told)
+
     def test_one_already_silent_is_told_when_a_prompt_stops_it(self) -> None:
         self.quiet_for(3 * 3600)
         src = self.watchdog(self.terminal("idle"))

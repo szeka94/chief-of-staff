@@ -1502,6 +1502,8 @@ def resume_argv(home: Path, item: dict, *, harness_override: Optional[str] = Non
         if part is not None:
             raise NoResume(f"its launcher, {launcher}, refuses --resume (resume = false on parts.{part.name} "
                            f"in {ini_name}'s initiative.toml)")
+    elif ini_name and role == hub.AGENT:        # it may be what keeps its workers to their own tool servers
+        raise ValueError(f"{ini_name} has no {ini_lib.FILE} any more, which says how its workers start")
     folder = Path(item.get("folder") or home)
     if not folder.is_dir():
         raise ValueError(f"{folder}, where it ran, isn't a folder any more")
@@ -1517,6 +1519,12 @@ def resume_argv(home: Path, item: dict, *, harness_override: Optional[str] = Non
     if env:
         argv = ["env"] + [f"{k}={v}" for k, v in env.items()] + argv
     return harness.wrap(argv, choice, ini_name), folder
+
+
+def _started(argv: list[str], folder: Path, server: str) -> dict[str, object]:
+    """How a session was resumed, with a note when Claude Code's settings take the hub from it."""
+    note = "" if harness.wrapped(argv) else claude_worker.without_hub(folder, Path.home(), server)
+    return {"argv": argv, "folder": str(folder), **({"note": note.strip()} if note else {})}
 
 
 def resume(home: Path, queue: Path, id: str, herdr, sleep=time.sleep, clock=time.monotonic) -> dict:
@@ -1583,7 +1591,7 @@ def resume(home: Path, queue: Path, id: str, herdr, sleep=time.sleep, clock=time
     if not harness.wrapped(argv) and hub.CHANNELS in argv:   # pass Claude Code's warning in the background
         subprocess.Popen([sys.executable, str(Path(hub.__file__)), "confirm", address],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-    return {"opened": address, "space": space, "tab": tab, "argv": argv, "folder": str(folder)}
+    return {"opened": address, "space": space, "tab": tab, **_started(argv, folder, hub.SERVER)}
 
 
 def tell_raiser(spool, herdr, agent, item: dict, note: str = "") -> None:

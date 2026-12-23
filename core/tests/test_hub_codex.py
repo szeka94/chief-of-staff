@@ -195,7 +195,15 @@ class CodexWorker(test_cos_mcp.Base):
         self.assertNotIn("private", text)
         self.assertNotIn("Herdr launch ID", text)
         self.assertIsNone(agent_read.record_path(self.home, "codex", "/other", self.sid))
-        self.assertIn(self.sid, manager.close_agent(tid))
+        own = self.shop / "reports" / f"codex-{self.folder.name}"
+        (own / "sub/.git").mkdir(parents=True)
+        (own / ".git").mkdir()
+        self.assertIn(f"WARNING: {own}/sub is a repository", manager.read_agent(tid))
+        self.assertTrue((own / ".git").exists())
+        closed = manager.close_agent(tid)
+        self.assertIn(self.sid, closed)
+        self.assertIn("WARNING", closed)
+        self.assertEqual([p.name for p in own.iterdir()], ["sub"])
         self.assertIn("Resumed session", manager.open_agent("shop", "docs", resume=self.sid, harness="codex"))
 
     def worker_hub(self, argv: list[str], me: str, **change: str):

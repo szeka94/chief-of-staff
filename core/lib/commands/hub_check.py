@@ -108,6 +108,7 @@ def _write(
             if silence is None
             else {"waiting": silence.waiting, "why": silence.why, "fix": silence.fix},
             "told": [g.label for g in done.told],
+            "ignored": [g.label for g in done.ignored],
             "raised": items.raised,
             "closed": items.closed,
             "doubled": items.doubled,
@@ -120,6 +121,7 @@ def _write(
         return
     lines = [g.line() for g in gone] + ([silence.line()] if silence is not None else [])
     lines += [f"told {g.label} ({g.terminal}) to restart itself" for g in done.told]
+    lines += [f"told the manager that {g.label} was asked twice to restart and didn't" for g in done.ignored]
     lines += [f"raised {ident} in Attention" for ident in items.raised]
     lines += [f"closed {ident} in Attention" for ident in items.closed]
     lines += [f"{ini}: {len(ids)} spaces answer to its space: {', '.join(ids)}" for ini, ids in items.doubled.items()]

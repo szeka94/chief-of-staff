@@ -12,9 +12,12 @@ restarted at a quiet moment rather than on a failure: its terminal's `cos.code.s
 matches the checkout, and it refuses whatever needs code it hadn't loaded (core/lib/code_stamp.py).
 
 Who hears about it: an initiative manager can restart itself (`cos restart <initiative> manager`),
-so it is told, through the hub, once per outage. For an update it is asked at most once in ASK_AGAIN, and
-never again while it hasn't restarted: 12-23, twelve installs asked an idle one to restart ten times. What
-can't wait says so in its news note (`restart: true`), and a tool that is refused says how to fix it.
+so it is told, through the hub, once per outage. For an update it is asked at most once in ASK_AGAIN:
+12-23, twelve installs asked an idle one to restart ten times. What can't wait says so in its news note
+(`restart: true`), and a tool that is refused says how to fix it. One that hasn't restarted ASK_AGAIN later
+is asked a second time, as the first request may be lost; after another ASK_AGAIN the manager gets a
+`hub_outdated` signal, and nothing more follows.
+
 Nothing reaches the owner for a hub updated under it, and a gone hub reaches the owner only when it is
 still gone ESCALATE after the initiative manager was told (12-21: one item per hub flooded the owner).
 Only the manager's own hub needs the owner (/mcp, then reconnect cos, in its tab): one item, closed
@@ -37,6 +40,7 @@ import harness
 import hub
 import initiative as ini_lib
 import manager_lifecycle as lifecycle
+import watch
 from herdr import Herdr, Snapshot
 
 ASKED = "asked:"  # in TOLD, before an initiative's name: its last request to restart for an update
@@ -46,6 +50,7 @@ UPDATED = "the framework was updated"
 RECHECK = 3.0  # seconds: a hub that a reconnect is replacing is back by then
 ESCALATE = datetime.timedelta(minutes=5)  # an initiative manager told its hub is gone, still gone: the owner
 ASK_AGAIN = datetime.timedelta(days=1)  # between two requests to restart for an update
+GIVEN_UP = "3"  # `times` in TOLD: asked twice, then the manager was told
 TOLD = "hub-check.json"  # beside the spool: whom it told, about what, since when
 
 
@@ -222,6 +227,7 @@ class Outcome:
     raised: list[str] = field(default_factory=list)
     closed: list[str] = field(default_factory=list)
     told: list[Gone] = field(default_factory=list)
+    ignored: list[Gone] = field(default_factory=list)  # asked twice to restart: the manager was told
 
 
 def _message(gone: Gone) -> dict[str, str]:
@@ -246,12 +252,22 @@ def _message(gone: Gone) -> dict[str, str]:
     return hub.message(hub.Agent("hub", "hub"), gone.terminal, body, "task", title)
 
 
-def _load_told(path: Path) -> dict[str, dict[str, str]]:
+def _load_told(path: Path, now: datetime.datetime) -> dict[str, dict[str, str]]:
+    """Whom it told; without what can't be read, or lies ahead because the clock was set back."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    return data if isinstance(data, dict) else {}
+    return {k: v for k, v in data.items() if _good(v, now)} if isinstance(data, dict) else {}
+
+
+def _good(entry: object, now: datetime.datetime) -> bool:
+    if not isinstance(entry, dict) or not all(isinstance(v, str) for v in entry.values()):
+        return False
+    try:
+        return _since(entry) <= now
+    except (KeyError, ValueError, TypeError):
+        return False
 
 
 def _save_told(path: Path, told: dict[str, dict[str, str]]) -> None:
@@ -265,30 +281,60 @@ def _since(entry: dict[str, str]) -> datetime.datetime:
     return datetime.datetime.fromisoformat(entry["since"])
 
 
-def _tell(gone: list[Gone], spool: hub.Spool, now: datetime.datetime, out: Outcome) -> set[str]:
-    """Tell each initiative manager without a working hub, once per key, and of an update not twice in ASK_AGAIN.
+def _ask(g: Gone, entry: dict[str, str], last: dict[str, str] | None, now: datetime.datetime) -> dict[str, str]:
+    """What is remembered of one updated under it from now on: `times` goes up when it is due to be asked, or told of.
+
+    `entry` is this terminal's, empty after a restart; `last` its initiative's last request, when that is recent.
+    """
+    if not entry:
+        return {} if last else {"key": g.key, "initiative": g.initiative, "since": _stamp(now), "times": "1"}
+    times = entry.get("times", "1")
+    if times == GIVEN_UP or now - _since(entry) < ASK_AGAIN:
+        return entry
+    return entry | {"since": _stamp(now), "times": "2" if times == "1" else GIVEN_UP}
+
+
+def _stamp(now: datetime.datetime) -> str:
+    return now.isoformat(timespec="seconds")
+
+
+def _ignored(home: Path, gone: Gone) -> None:
+    """Tell the manager of one that was asked twice to restart and still runs older code."""
+    text = f"{gone.initiative}'s initiative manager still runs older hub code ({gone.terminal}): asked twice to restart"
+    act = f"look at its tab; when nothing is mid-flight there, `cos restart {gone.initiative} manager`"
+    watch.drop(home / ".signals", watch.Signal("hub_outdated", text, act, tag=gone.initiative, level=watch.IMPORTANT))
+
+
+def _tell(home: Path, gone: list[Gone], spool: hub.Spool, now: datetime.datetime, out: Outcome) -> set[str]:
+    """Tell each initiative manager without a working hub: once per outage, and of an update as `_ask` says.
 
     Returns the initiatives whose gone hub has outlasted ESCALATE since they were told.
     """
     path = spool.root / TOLD
-    before = _load_told(path)
+    before = _load_told(path, now)
     # When each was last asked to restart for an update: kept over its restart, unlike the rest.
     told = {k: v for k, v in before.items() if k.startswith(ASKED) and _since(v) > now - ASK_AGAIN}
     late = set()
-    for g in gone:
-        if not g.initiative:
-            continue
+    for g in (g for g in gone if g.initiative):
         entry = before.get(g.terminal, {})
         if not entry.get("key", "").startswith(g.key):  # an older release wrote more after it
-            if g.updated and ASKED + g.initiative in told:
-                continue
-            spool.put(g.terminal, _message(g))
-            out.told.append(g)
-            entry = {"key": g.key, "initiative": g.initiative, "since": now.isoformat(timespec="seconds")}
+            entry = {}
+        if g.updated:
+            new = _ask(g, entry, told.get(ASKED + g.initiative), now)
+        else:
+            new = entry or {"key": g.key, "initiative": g.initiative, "since": _stamp(now)}
+        if new and new != entry:
+            if new.get("times") == GIVEN_UP:
+                _ignored(home, g)
+                out.ignored.append(g)
+            else:
+                spool.put(g.terminal, _message(g))
+                out.told.append(g)
             if g.updated:
-                told[ASKED + g.initiative] = entry
-        told[g.terminal] = entry  # a terminal whose hub is back drops out
-        if not g.updated and now - _since(entry) >= ESCALATE:
+                told[ASKED + g.initiative] = new
+        if new:
+            told[g.terminal] = new  # a terminal whose hub is back drops out
+        if not g.updated and now - _since(new) >= ESCALATE:
             late.add(g.initiative)
     if told != before:
         _save_told(path, told)
@@ -305,7 +351,7 @@ def report(home: Path, gone: list[Gone], now: datetime.datetime, spool: hub.Spoo
     """
     queue = attention.queue_dir(home)
     out = Outcome()
-    late = _tell(gone, spool, now, out)
+    late = _tell(home, gone, spool, now, out)
     owners = {g.initiative: g for g in gone if not g.initiative or g.initiative in late}
     for name, g in owners.items():
         ident = attention.item_id(attention.scope_of(_raiser(home, name)), KEY)

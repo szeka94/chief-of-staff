@@ -23,6 +23,7 @@ import instance
 import own_repos
 import own_ticket
 import paths
+import worker_reports
 from herdr import AT_REST, HerdrError, Snapshot
 from hub import AGENT, INITIATIVE_MANAGER, MANAGER, Agent
 
@@ -232,6 +233,8 @@ class Agents(HubBase):
             address = self._resumed_terminal(ini, tab, record)
             if record["harness"] == "codex":
                 out += self._tell_when_idle(address)
+            elif record["harness"] == harness_lib.AGENT_NAMES["claude"]:
+                out += claude_worker.without_hub(folder, user_home, hub.SERVER)
         except HerdrError as exc:
             raise Refused(f"Herdr: {exc}") from None
         except (OSError, ValueError) as exc:
@@ -432,7 +435,17 @@ class Agents(HubBase):
                     pass                           # the record is still useful
         if state == "blocked" and agent_read.permission_prompt(raw):
             state = "blocked (permission)"
-        return f"{a.id} · {app} · {state} · {source}\n\n{text}".rstrip()
+        return f"{a.id} · {app} · {state} · {source}{self._left_behind(a)}\n\n{text}".rstrip()
+
+    def _left_behind(self, a: Agent, *, ended: bool = False) -> str:
+        """The warning about a repository in a Codex worker's reports."""
+        if a.app != "codex" or not a.initiative:
+            return ""
+        own = worker_reports.folder(self.load(a.initiative).notes, Path(a.cwd))
+        if ended:
+            worker_reports.tidy(own)
+        said = worker_reports.warning(own)
+        return f"\nWARNING: {said}" if said else ""
 
     def close_agent(self, id: str, force: bool = False) -> str:
         """Close a worker and keep its session details when Herdr knows the id."""
@@ -461,6 +474,7 @@ class Agents(HubBase):
             raise Refused(f"Herdr: {exc}") from None
         text = f"closed {id} ({a.space} / {a.tab})"
         text += f"\nsession id: {a.session}" if a.session else ""
+        text += self._left_behind(a, ended=True)
         if record is not None:
             try:
                 agent_record.save(self._record_home(), record)
