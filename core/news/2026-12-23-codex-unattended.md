@@ -12,7 +12,7 @@ the hub or a manager relaying it sends kind `answer`: quoted words are the worke
 How it works: `docs/GUIDE.md`, "Choosing a worker".
 
 **When to use it:** for a ticket a Codex worker should finish alone. Put it in a git worktree on a
-`feat/` or `fix/` branch: it can't change branches itself. The manager's `bin/projects.toml` must
+`feat/` or `fix/` branch: it can't change branches itself, and it is refused anywhere else. The manager's `bin/projects.toml` must
 name the repo and its base branch, or push and pull request are refused.
 
 **How to start:** restart at a quiet moment. A worker that already runs keeps its old limits: close

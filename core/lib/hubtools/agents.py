@@ -13,6 +13,7 @@ import attention
 import callbacks
 import codex_check
 import codex_cli
+import codex_place
 import codex_worker
 import harness as harness_lib
 import hub
@@ -116,6 +117,8 @@ class Agents(HubBase):
             return plan.describe()
         try:
             own_repos.closed_to_codex(self._record_home(), ini.name)
+            at = Path(folder).expanduser() if folder else ini.folder
+            codex_place.check(self._record_home(), ini, at, paths.machine()[0])
             cli = codex_cli.check(self._record_home(), codex_cli.Wanted(plan.choice.model, plan.effort))
             at = Path(folder).expanduser().resolve() if folder else ini.folder
             same = codex_check.attempt(self._record_home(), ini, at, self.clock).text()

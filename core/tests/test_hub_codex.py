@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shutil
+import subprocess
 import sys
 import unittest
 from datetime import datetime, timezone
@@ -64,7 +67,10 @@ class CodexWorker(test_cos_mcp.Base):
         env.start()
         self.addCleanup(env.stop)
         self.cli = fake_cli(self.home / "codex")
-        binary = patch.object(codex_cli.shutil, "which", return_value=self.cli)
+        real = shutil.which
+        binary = patch.object(
+            shutil, "which", side_effect=lambda name, path=None: self.cli if name == "codex" else real(name, path=path)
+        )
         binary.start()
         self.addCleanup(binary.stop)
         (self.home / ".codex").mkdir()
@@ -75,6 +81,13 @@ class CodexWorker(test_cos_mcp.Base):
         path = self.kept / "sessions" / day.strftime("%Y/%m/%d")
         path.mkdir(parents=True)
         self.path = path / f"rollout-test-{self.sid}.jsonl"
+        clone, self.folder = self.home / "clone", self.home / "tree"
+        for args in (
+            ("init", "-q", clone),
+            ("-C", clone, "-c", "user.name=a", "-c", "user.email=a@b.co", "commit", "-q", "--allow-empty", "-m", "a"),
+            ("-C", clone, "worktree", "add", "-q", self.folder, "-b", "feat/docs"),
+        ):
+            subprocess.run(["git", *map(str, args)], check=True)
 
     def check_access(self, argv, config):
         self.assertIn('"send"={approval_mode="approve"}', config)
@@ -82,7 +95,7 @@ class CodexWorker(test_cos_mcp.Base):
         self.assertIn('approval_policy="never"', argv)
         homes = [a.removeprefix("CODEX_HOME=") for a in argv if a.startswith("CODEX_HOME=")]
         self.assertEqual([Path(home).parent for home in homes], [self.home / codex_home.HOME / "shop"])
-        self.assertIn("env={}", config)  # not a checkout: no repo tools
+        self.assertIn(f'env={{COS_WORKER_FOLDER="{self.folder}"}}', config)
         self.assertNotIn("--add-dir", argv)
 
     def fake_worker(self, model=None, effort=None):
@@ -151,7 +164,7 @@ class CodexWorker(test_cos_mcp.Base):
         self.opener = "t1"
         self.fake_worker()
         manager = self.hub(self.home, self.opener)
-        result = manager.open_agent("shop", "docs", "Check the docs", harness="codex")
+        result = manager.open_agent("shop", "docs", "Check the docs", folder=str(self.folder), harness="codex")
         tid = result.split("its id: ")[-1]
         self.assertIn("You get a message when it stops working", result)
         self.assertEqual([(w.when, w.target) for w in manager.waits.waits.values()], [("agent_idle", tid)])
@@ -205,7 +218,9 @@ class CodexWorker(test_cos_mcp.Base):
         self.opener = "t2"
         self.fake_worker(model="acme/model")
         im = self.hub(self.shop, self.opener)
-        result = im.open_agent("shop", "docs", "Check the docs", harness="codex", model="acme/model")
+        result = im.open_agent(
+            "shop", "docs", "Check the docs", folder=str(self.folder), harness="codex", model="acme/model"
+        )
         self.assertIn("its id:", result)
 
     def test_an_initiative_can_be_closed_to_codex(self):
@@ -218,7 +233,9 @@ class CodexWorker(test_cos_mcp.Base):
             rules.write_text(f"[projects.shop]\n{rule}\n")
             for preview in (True, False):
                 with self.subTest(rule, preview=preview), self.assertRaisesRegex(test_cos_mcp.cos_mcp.Refused, says):
-                    manager.open_agent("shop", "docs", "Check", harness="codex", preview=preview)
+                    manager.open_agent(
+                        "shop", "docs", "Check", folder=str(self.folder), harness="codex", preview=preview
+                    )
             with self.assertRaisesRegex(ValueError, says):
                 codex_worker.worker_command(self.home, ini, part, "", resume=self.sid)
         self.assertIsNone(self.herdr.snapshot().tab("shop", "docs"))
@@ -230,10 +247,38 @@ class CodexWorker(test_cos_mcp.Base):
         self.fake_worker(model="acme/model", effort="medium")
         manager = self.hub(self.home, self.opener)
         asked = {"harness": "codex", "model": "acme/model", "effort": "medium"}
-        plan = manager.open_agent("shop", "docs", "Check the docs", preview=True, **asked)
+        plan = manager.open_agent("shop", "docs", "Check the docs", folder=str(self.folder), preview=True, **asked)
         self.assertIn("effort: medium", plan)
         self.assertIn(f"{self.cli} (codex-cli 9.9)", plan)
-        self.assertIn("its id:", manager.open_agent("shop", "docs", "Check the docs", **asked))
+        self.assertIn("its id:", manager.open_agent("shop", "docs", "Check the docs", folder=str(self.folder), **asked))
+
+    def test_a_worker_never_starts_where_the_launcher_or_the_services_run(self):
+        ini = initiative.load(self.home, "shop")
+        manager = self.hub(self.home, "t1")
+        clone = self.home / "clone"
+        holder = self.home / "holder"
+        subprocess.run(["git", "-C", clone, "worktree", "add", "-q", holder, "-b", "feat/holder"], check=True)
+        (holder / "bin").mkdir()
+        launcher = holder / "bin/claude-shop"
+        launcher.write_text("#!/bin/sh\n")
+        launcher.chmod(0o755)
+        link = self.home / "claude-shop"
+        link.symlink_to(launcher)
+        note = ini.notes / "initiative.toml"
+        note.write_text(re.sub("^launcher.*$", f'launcher = "{link} --local"', note.read_text(), flags=re.MULTILINE))
+        for folder, says in (
+            ("", "is not a git worktree"),
+            (str(clone), "is not a git worktree"),
+            (str(self.home), "is not a git worktree"),
+            (str(holder), "bin/claude-shop is used outside a worker's sandbox"),
+        ):
+            for preview in (True, False):
+                with (
+                    self.subTest(folder, preview=preview),
+                    self.assertRaisesRegex(test_cos_mcp.cos_mcp.Refused, f"{says}.*git worktree add"),
+                ):
+                    manager.open_agent("shop", "docs", "Check", harness="codex", folder=folder, preview=preview)
+        self.assertIsNone(self.herdr.snapshot().tab("shop", "docs"))
 
     def test_unsuitable_choices_are_refused_in_preview_and_before_a_tab(self):
         manager = self.hub(self.home, "t1")
@@ -251,9 +296,11 @@ class CodexWorker(test_cos_mcp.Base):
                     patch.object(codex_cli.shutil, "which", return_value=cli),
                     self.assertRaisesRegex(test_cos_mcp.cos_mcp.Refused, reason),
                 ):
-                    manager.open_agent("shop", "docs", "Check", harness="codex", preview=preview, **fields)
+                    manager.open_agent(
+                        "shop", "docs", "Check", folder=str(self.folder), harness="codex", preview=preview, **fields
+                    )
         with self.assertRaisesRegex(test_cos_mcp.cos_mcp.Refused, "for Codex workers"):
-            manager.open_agent("shop", "docs", "Check", harness="claude", effort="medium")
+            manager.open_agent("shop", "docs", "Check", folder=str(self.folder), harness="claude", effort="medium")
         self.assertIsNone(self.herdr.snapshot().tab("shop", "docs"))
 
     def test_the_manager_can_name_the_cli(self):
@@ -271,14 +318,18 @@ class CodexWorker(test_cos_mcp.Base):
     def test_plans_are_side_effect_free_and_reject_flags(self):
         manager = self.hub(self.home, "t1")
         for name, via in (("pi", "Pi gate"), ("codex", "terminal"), ("claude", "Claude settings")):
-            plan = manager.open_agent("shop", "docs", "Check", harness=name, model="acme/model", preview=True)
+            plan = manager.open_agent(
+                "shop", "docs", "Check", folder=str(self.folder), harness=name, model="acme/model", preview=True
+            )
             self.assertIn(via, plan)
             self.assertIn("acme/model (override)", plan)
             self.assertIn("Resume with the same harness", plan)
             with self.assertRaisesRegex(test_cos_mcp.cos_mcp.Refused, "empty"):
-                manager.open_agent("shop", "docs", "  ", harness=name, model="acme/model", preview=True)
+                manager.open_agent(
+                    "shop", "docs", "  ", folder=str(self.folder), harness=name, model="acme/model", preview=True
+                )
             with self.assertRaisesRegex(test_cos_mcp.cos_mcp.Refused, "identifier"):
-                manager.open_agent("shop", "docs", "Check", harness=name, model="--other")
+                manager.open_agent("shop", "docs", "Check", folder=str(self.folder), harness=name, model="--other")
         self.assertIsNone(self.herdr.snapshot().tab("shop", "docs"))
 
     def test_im_and_scope(self):
@@ -287,12 +338,14 @@ class CodexWorker(test_cos_mcp.Base):
         im = self.hub(self.shop, self.opener)
         with self.assertRaises(test_cos_mcp.cos_mcp.Refused):
             im.open_agent("blog", "docs", "Check the docs", harness="codex")
-        self.assertIn("its id:", im.open_agent("shop", "docs", "Check the docs", harness="codex"))
+        self.assertIn(
+            "its id:", im.open_agent("shop", "docs", "Check the docs", folder=str(self.folder), harness="codex")
+        )
 
     def test_bare_shell_is_not_success(self):
         manager = self.hub(self.home, "t1")
         with self.assertRaisesRegex(test_cos_mcp.cos_mcp.Refused, "registration"):
-            manager.open_agent("shop", "docs", "Check the docs", harness="codex")
+            manager.open_agent("shop", "docs", "Check the docs", folder=str(self.folder), harness="codex")
 
     def test_missing_cli_leaves_the_space_unchanged(self):
         manager = self.hub(self.home, "t1")
@@ -300,7 +353,7 @@ class CodexWorker(test_cos_mcp.Base):
             patch.object(codex_cli.shutil, "which", return_value=None),
             self.assertRaisesRegex(test_cos_mcp.cos_mcp.Refused, "PATH"),
         ):
-            manager.open_agent("shop", "docs", "Check the docs", harness="codex")
+            manager.open_agent("shop", "docs", "Check the docs", folder=str(self.folder), harness="codex")
         self.assertIsNone(self.herdr.snapshot().tab("shop", "docs"))
 
     def test_wrong_launch_marker_and_child_threads_cannot_bind(self):
