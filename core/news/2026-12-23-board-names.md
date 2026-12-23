@@ -9,8 +9,8 @@ id, so an initiative manager that wrote to its own board by name was stopped at 
 `names` for the other two. A name that isn't exactly one of them, in capitals or not, still asks.
 
 `initiative_blocked` now wakes the manager as soon as it is sent, 15 to 20 minutes after the prompt came up.
-`initiative_silent` isn't sent for an initiative manager that rests while an item its initiative raised in the
-last day is open in Attention.
+`initiative_silent` isn't sent for an initiative manager that rests with nothing
+waiting for it; when something does, the line says what.
 
 **How to start (the manager), in this order:**
 1. Restart yourself: the watchdog is part of your hub, which runs the code from its start.
