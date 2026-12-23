@@ -16,11 +16,11 @@ import re
 BREAK = "@\u200b"
 ENCODED = re.compile(r"&#0*64;|&#x0*40;|&commat;", re.IGNORECASE)  # an @ all the same, once it is rendered
 MENTION = re.compile(r"(?<![A-Za-z0-9])@(?=\S)")  # after a letter or digit it is an email address
-# At the start of a line: inside a list or a quote, a fence can end before its closing line.
-FENCE = re.compile(r"(^```[\w+.-]*[ \t]*\n(?:.*\n)*?```+[ \t]*$)", re.MULTILINE)
+# Opens at the start of a line only: inside a list or a quote, a fence can end before its closing line.
+OPENS, CLOSES_FENCE = re.compile(r"```[\w+.-]*[ \t]*"), re.compile(r" {0,3}```+[ \t]*")
 SPAN = re.compile(r"(`[^`\n]+`)")
-# Escaped, doubled or left open, another kind of fence, HTML, or a table, which is cut at each | first.
-DOUBT = re.compile(r"`|~~~|<[A-Za-z/!?]")
+# Escaped, doubled or left open, in dollar signs (math), another kind of fence, or HTML. \0 stands for the code.
+DOUBT = re.compile(r"[\\$]\0|\0\$|\$\$|`|~~~|<[A-Za-z/!?]")
 MARKUP = re.compile(r"<!--(?:(?!<!--).)*?-->|</?[a-z][\w-]*(?:\s[^<>]*)?/?>|[\\*`]", re.IGNORECASE | re.DOTALL)
 CLOSES = re.compile(
     r"(?<![a-z0-9])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?![a-z0-9])[^a-z0-9]{0,20}(?:[^\]\n]{0,200}\]\(\W{0,3})?"
@@ -29,14 +29,29 @@ CLOSES = re.compile(
 )
 
 
+def _fences(text: str) -> list[str]:
+    """The text cut at its fenced blocks: what is outside and inside one, in turn."""
+    parts: list[list[str]] = [[]]
+    for line in re.split(r"(?<=\n)", text):
+        inside, bare = len(parts) % 2 == 0, line.rstrip("\n")
+        if not inside and OPENS.fullmatch(bare):
+            parts.append([line])
+            continue
+        parts[-1].append(line)
+        if inside and CLOSES_FENCE.fullmatch(bare):
+            parts.append([])
+    if len(parts) % 2 == 0:  # never closed: in doubt
+        parts[-2:] = [parts[-2] + parts[-1]]
+    return ["".join(part) for part in parts]
+
+
 def _pieces(text: str) -> list[str]:
     """The text cut into prose and code, in turn; whole when any of its code is in doubt."""
-    found = []
-    for n, piece in enumerate(FENCE.split(text)):
-        found += [piece] if n % 2 else SPAN.split(piece)
-    prose = "\0".join(found[::2])
-    rows = any("`" in line and "|" in line for line in FENCE.sub("", text).split("\n"))
-    return [text] if rows or "\\\0" in prose or DOUBT.search(prose) else found
+    blocks = _fences(text)
+    found = [piece for n, block in enumerate(blocks) for piece in ([block] if n % 2 else SPAN.split(block))]
+    # A table is cut at each | first, also inside code.
+    rows = any("`" in line and "|" in line for block in blocks[::2] for line in block.split("\n"))
+    return [text] if rows or DOUBT.search("\0".join(found[::2])) else found
 
 
 def quiet(text: str) -> str:

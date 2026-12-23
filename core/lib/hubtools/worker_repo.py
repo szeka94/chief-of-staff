@@ -38,7 +38,7 @@ FOLDER = "COS_WORKER_FOLDER"  # set by codex_worker.py for the worker's own hub
 LOG = ".signals/worker-refused.jsonl"  # in the initiative's notes
 PRS = ".signals/worker-prs.jsonl"  # beside it: each pull request opened here, and the text it was given last
 MARK = "*Written by a Codex worker (automatic).*\n\n"  # first: nothing in the text can hide it there
-TITLE = 256  # characters GitHub takes
+TITLE, BODY = 256, 65_536  # characters GitHub takes
 UNSENT = "review"  # its `tool` for a manager that was not told what to look at (core/sources/codex_unsent.py)
 OPEN_SAYS = (
     "Open your pushed branch's pull request into the project's usual base branch. When it is open already, this "
@@ -167,11 +167,18 @@ def _texts(title: str, body: str) -> dict[str, str]:
     """A pull request's title and body as they are sent: as data, so no text in it is a flag."""
     # A text read back from GitHub has the breaks and the mark it was given here.
     title, body = (quiet_text.unbroken(text) for text in (title.strip(), body.replace("\r\n", "\n")))
+    body = body.removeprefix(MARK)
     if not title or "\n" in title or len(title) > TITLE:
         raise NotAllowedError(f"give a one-line title of up to {TITLE} characters")
     if why := _hidden(title + body):
         raise NotAllowedError(f"this text can't go on a pull request: {why}")
-    return {"title": quiet_text.quiet(title), "body": MARK + quiet_text.quiet(body.removeprefix(MARK))}
+    texts = {"title": quiet_text.quiet(title), "body": MARK + quiet_text.quiet(body)}
+    if len(texts["title"]) > TITLE or len(texts["body"]) > BODY:
+        raise NotAllowedError(
+            f"this text is too long for GitHub ({TITLE} characters for a title, {BODY} for a body) once every @ in it "
+            "has a break, so that it names nobody: make it shorter, or use fewer @"
+        )
+    return texts
 
 
 def _print(row: Mapping[str, str | None]) -> str:

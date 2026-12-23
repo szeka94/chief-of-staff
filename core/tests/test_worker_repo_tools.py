@@ -184,6 +184,9 @@ class WorkerRepo(test_cos_mcp.Base):
         for title, body in (("a\nb", "b"), ("a" * 257, "b"), ("a", "b" * 60_001), ("a", "b\u202eb"), ("a\x1bb", "b")):
             with self.subTest(title[:9] + body[:9]), self.assertRaises(worker_repo.Refused):
                 self.call("open_pr", title=title, body=body)
+        for title, body in (("@a" * 128, "b"), ("a", "@a " * 19_000)):  # short enough until each @ has its break
+            with self.subTest(title[:9] + body[:9]), self.assertRaisesRegex(worker_repo.Refused, "too long for GitHub"):
+                self.call("open_pr", title=title, body=body)
         self.assertFalse(self.said.exists())
 
     def test_reads_stay_on_the_initiatives_repos(self):
