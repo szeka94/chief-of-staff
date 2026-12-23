@@ -213,7 +213,8 @@ class Rules(Base):
         a = self.hub(self.shop, "t3", agent=True, channel=False, opened_by="t6")
         self.assertEqual(
             [t["name"] for t in a.tools()],
-            ["send", "feedback_guide", "feedback", "list_agents", "raise", "answer", "attention", "progress"]
+            ["send", "feedback_guide", "feedback", "list_agents", "raise", "answer", "attention", "progress",
+             "review_guide"]
         )
         out = a.list_agents()
         self.assertIn("t1  manager", out)
@@ -698,7 +699,8 @@ class Protocol(Base):
         self.assertIn("restart", names(*self.server(self.shop, "t2")))
         self.assertEqual(
             names(*self.server(self.home, "t6", agent=True)),
-            ["send", "feedback_guide", "feedback", "list_agents", "raise", "answer", "attention", "progress"],
+            ["send", "feedback_guide", "feedback", "list_agents", "raise", "answer", "attention", "progress",
+             "review_guide"],
         )
 
     def test_a_push_is_a_channel_notification(self) -> None:

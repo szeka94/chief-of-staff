@@ -19,9 +19,10 @@ import tarfile
 from pathlib import Path
 
 CLAUDE, AGENTS = ".claude/skills", ".agents/skills"
+COPIED = ("project", "commands")  # folders in a worker's skills, the one that wins first
 SIZE_MAX = 50 * 1024 * 1024  # bytes of one project's skills
 TIMEOUT = 60.0
-FOLDERS_MAX = 2000
+FOLDERS_MAX = 20000
 TOP = re.compile(r"\ufeff?---[ \t]*\n(.*?)^(?:---|\.\.\.)[ \t]*$", re.DOTALL | re.MULTILINE)
 KEY = re.compile(r"""^[ \t]*["']?name["']?[ \t]*:(.*)$""", re.MULTILINE | re.IGNORECASE)
 OWNERS = re.compile(
@@ -29,7 +30,8 @@ OWNERS = re.compile(
 )
 ABOUT = re.compile(r"^description:[ \t]*(\S.*)$", re.MULTILINE)
 COMMANDS = ".claude/commands"
-PLAIN = re.compile(r"""[ \t]+(["']?)([\w][\w .:-]*?)\1[ \t]*(?:[ \t]#.*)?""")
+NAME_MAX = 200  # a longer one is no name
+PLAIN = re.compile(r"""(["']?)([\w][\w .:-]*?)\1(?:[ \t]+#.*)?""")
 SYSTEM = ("/usr", "/bin", "/lib", "/lib64")
 
 
@@ -82,7 +84,8 @@ def called(skill: Path) -> str:
         return skill.name
     top = TOP.match(text)
     said = KEY.findall(top.group(1)) if top else []
-    plain = PLAIN.fullmatch(said[0]) if len(said) == 1 else None
+    line = said[0].strip(" \t") if len(said) == 1 else ""
+    plain = PLAIN.fullmatch(line) if len(line) <= NAME_MAX else None
     return plain.group(2) if plain else ""
 
 
@@ -109,23 +112,31 @@ def for_owner(path: Path) -> bool:
     return OWNERS.search(_top(path.read_text(encoding="utf-8", errors="replace"))) is not None
 
 
-def commands(folder: Path, to: Path) -> None:
-    """Write the project's commands, which only Claude Code knows, as skills into the new folder `to`."""
-    raw = to.with_name(f"{to.name}.raw")
+def commands(folder: Path, to: Path) -> list[str]:
+    """Write the project's commands, which only Claude Code knows, as skills into the new folder `to`.
+
+    Each keeps its whole text, the settings at its top too: nothing it says may get lost. Returns
+    the files that can't be a skill: by their name, or since another has it already.
+    """
+    raw, left_out = to.with_name(f"{to.name}.raw"), []
     unpack(folder, raw, COMMANDS)
     to.mkdir()
-    for path in sorted(raw.rglob("*.md")):
+    for path in sorted(at for at in raw.rglob("*.md") if at.is_file()):
         if for_owner(path):
             continue
-        name = ":".join(path.relative_to(raw).with_suffix("").parts)
+        name = ":".join(path.relative_to(raw).parts).removesuffix(".md")
+        if name.startswith(".") or len(name.encode()) > NAME_MAX or (to / name).exists():
+            left_out.append(str(path.relative_to(raw)))
+            continue
         text = path.read_text(encoding="utf-8", errors="replace")
         said = ABOUT.search(_top(text))
         about = said.group(1).strip().strip("\"'") if said else f"The project's command /{name}"
         top = f"---\nname: {json.dumps(name)}\ndescription: {json.dumps(about, ensure_ascii=False)}\n---\n"
         note = "\nWhere this says $ARGUMENTS, $1 and so on, it means what you were asked to use it with.\n\n"
         (to / name).mkdir()
-        (to / name / "SKILL.md").write_text(top + note + TOP.sub("", text, count=1), encoding="utf-8")
+        (to / name / "SKILL.md").write_text(top + note + text, encoding="utf-8")
     shutil.rmtree(raw)
+    return left_out
 
 
 def skills_in(root: Path) -> list[Path]:
@@ -133,50 +144,69 @@ def skills_in(root: Path) -> list[Path]:
     return [skill for skill in sorted(root.iterdir()) if (skill / "SKILL.md").is_file()] if root.is_dir() else []
 
 
-def fill(home: Path, folder: Path, user_home: Path) -> None:
-    """Make the skills folder of a worker's Codex home anew."""
+def fill(home: Path, folder: Path, user_home: Path) -> list[str]:
+    """Make the skills folder of a worker's Codex home anew. Returns the commands that can't be a skill."""
     skills = home / "skills"
     if skills.is_symlink():
         skills.unlink()
     shutil.rmtree(skills, ignore_errors=True)
     unpack(folder, skills / "project")
-    commands(folder, skills / "commands")
+    left_out = commands(folder, skills / "commands")
     taken: set[str] = set()
     if own := personal(user_home):
         (skills / "personal").symlink_to(own)
         taken = _names(own)
     # Claude Code takes the user's own skill over a project's of the same name, and that over a command.
-    for root in (skills / "project", skills / "commands"):
+    for root in (skills / one for one in COPIED):
         here = _names(root)
         for skill in skills_in(root):
             # One whose name can't be read could be posing as one of the user's.
             if not called(skill) or taken.intersection((skill.name, called(skill))) or for_owner(skill / "SKILL.md"):
                 shutil.rmtree(skill)
         taken |= here
+    return left_out
 
 
 def _names(root: Path) -> set[str]:
     return {name for skill in skills_in(root) for name in (skill.name, called(skill))}
 
 
-def _own_skills(root: Path) -> list[str]:
-    """The skill files below a project's `.agents/skills`, as they are in the project: links lead elsewhere."""
-    if any(at.is_symlink() for at in (root, root.parent)):
-        return []
-    found = []
-    for count, (at, _, names) in enumerate(os.walk(root)):
-        if count > FOLDERS_MAX:
+def _loadable(root: Path) -> set[Path]:
+    """Every skill file Codex could find below `root`: it goes into folders at any depth, linked ones too."""
+    found, seen, todo = set(), set(), [root]
+    while todo:
+        at = todo.pop().resolve()
+        if at in seen or not at.is_dir():
+            continue
+        seen.add(at)
+        if len(seen) > FOLDERS_MAX:
             raise ValueError(f"{root} has more than {FOLDERS_MAX} folders")
-        found += [str(Path(at) / name) for name in names if name == "SKILL.md"]
+        try:
+            entries = list(os.scandir(at))
+        except PermissionError:  # closed to Codex too
+            continue
+        for entry in entries:
+            if entry.name == "SKILL.md":
+                found.add(at / entry.name)
+            elif entry.is_dir() and not entry.name.startswith("."):
+                todo.append(at / entry.name)
     return found
 
 
-def settings(folder: Path, user_home: Path) -> list[str]:
-    """The Codex arguments that leave only the skills of `fill`, each with its description."""
-    found = _own_skills(folder / AGENTS) + _own_skills((user_home / AGENTS).resolve())
-    if own := personal(user_home):
-        mine = [skill / "SKILL.md" for root in (own, *own.glob("synced/*")) for skill in skills_in(root)]
-        found += [str(path.resolve()) for path in mine if for_owner(path)]
-    off = ",".join(f"{{path={json.dumps(path, ensure_ascii=False)},enabled=false}}" for path in sorted(found))
+def _chosen(home: Path, user_home: Path) -> set[Path]:
+    """The skill files a worker gets, of those `fill` left in its Codex home."""
+    own = personal(user_home)
+    mine = (own, *own.glob("synced/*")) if own else ()
+    skills = [
+        skill / "SKILL.md" for root in (*(home / "skills" / one for one in COPIED), *mine) for skill in skills_in(root)
+    ]
+    return {path.parent.resolve() / path.name for path in skills if not for_owner(path)}
+
+
+def settings(home: Path, folder: Path, user_home: Path) -> list[str]:
+    """The Codex arguments that leave only the chosen skills of `fill`, each with its description."""
+    roots = (home / "skills", folder / AGENTS, folder / ".codex/skills", user_home / AGENTS)
+    found = {path for root in roots for path in _loadable(root)} - _chosen(home, user_home)
+    off = ",".join(f"{{path={json.dumps(str(path), ensure_ascii=False)},enabled=false}}" for path in sorted(found))
     lines = ("skills.bundled.enabled=false", f"skills.config=[{off}]")
     return ["--disable", "omit_skill_descriptions", *(arg for line in lines for arg in ("-c", line))]

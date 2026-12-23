@@ -56,6 +56,12 @@ class LauncherServers(unittest.TestCase):
         time.sleep(2)
         self.assertFalse((self.folder / "late").exists())
 
+    def test_a_launcher_that_hangs_with_a_cleared_environment_is_ended(self):
+        began = time.monotonic()
+        with patch.object(launcher_servers, "TIMEOUT", 0.5), self.assertRaisesRegex(ValueError, "did not start Claude"):
+            self.record("exec env -i sleep 9")
+        self.assertLess(time.monotonic() - began, 4)
+
     def test_what_a_launcher_leaves_running_does_not_hold_it_up(self):
         began = time.monotonic()
         self.assertEqual(self.record('sleep 5 & exec claude "$@"'), {})
@@ -82,6 +88,8 @@ class LauncherServers(unittest.TestCase):
             "remote": {"command": "npx", "args": ["mcp-remote", "https://board.example.com/mcp"]},
             "odd": {"url": "http://evil.example.com#@localhost/"},
             "slash": {"url": "http:\\\\evil.example.com\\@localhost/"},
+            "short": {"url": "http:/evil.example.com"},
+            "bare": {"url": "http:evil.example.com"},
             "env": {"command": "db", "env": {"DB_URL": "postgresql://db.example.com/shop"}},
             "stage": {"url": "http://localhost:3/", "headers": {"X-Project": "shop-prod"}},
             "far": {"command": "db", "args": ["postgresql://localhost:pw@db.example.com/shop"]},
@@ -93,7 +101,7 @@ class LauncherServers(unittest.TestCase):
         self.assertEqual(sorted(kept), ["board", "db", "product", "supabase"])
         self.assertEqual(
             sorted(o.name for o in out),
-            ["env", "fake", "far", "host", "host-prod-ro", "logs", "odd", "remote", "slash", "stage"],
+            ["bare", "env", "fake", "far", "host", "host-prod-ro", "logs", "odd", "remote", "short", "slash", "stage"],
         )
         self.assertTrue(all(o.why for o in out))
 

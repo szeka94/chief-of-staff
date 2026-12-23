@@ -11,8 +11,8 @@ SECRETS = [
     # key=value or key: value, for the usual secret-bearing names: keep the key, drop the value
     (
         re.compile(
-            r"(?i)\b([\w.-]*(?:passw(?:or)?d|passphrase|secret|token|api[_-]?key|credential|authorization|cookie)"
-            r"[\w.-]*[\"']?\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|\S+)"
+            r"(?i)((?:passw(?:or)?d|passphrase|secret|token|api[_-]?key|credential|authorization|cookie)"
+            r"[\w.-]{0,60}[\"']?\s{0,20}[:=]\s{0,20})(\"[^\"]*\"|'[^']*'|\S+)"
         ),
         r"\1<redacted>",
     ),
@@ -21,15 +21,23 @@ SECRETS = [
         re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.DOTALL),
         "<redacted private key>",
     ),
-    (re.compile(r"\b(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[\w-]{32,}"), "<redacted>"),  # long opaque strings
+    # the end of one whose beginning was cut off
+    (re.compile(r"\A(?:(?!-----BEGIN ).)*?-----END [A-Z ]*PRIVATE KEY-----", re.DOTALL), "<redacted private key>"),
 ]
+LONG = re.compile(r"[\w-]{32,}")
+
+
+def _opaque(found: re.Match[str]) -> str:
+    """A long string with both letters and digits is likely a key."""
+    word = found.group()
+    return "<redacted>" if re.search(r"\d", word) and re.search(r"[A-Za-z]", word) else word
 
 
 def redact(text: str) -> str:
     """The text with secret-looking values taken out."""
     for pattern, replacement in SECRETS:
         text = pattern.sub(replacement, text)
-    return text
+    return LONG.sub(_opaque, text)
 
 
 def last_lines(text: str, count: int) -> list[str]:

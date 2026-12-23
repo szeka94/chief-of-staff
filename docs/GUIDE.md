@@ -880,7 +880,8 @@ Seven hub tools do the rest, on the initiative's own repos only:
   migration-runner and publish files (`core/lib/watched_files.py` has the names). Whatever else runs,
   builds, configures or steers agents goes through (scripts, `package.json` beyond its dependencies,
   `Makefile`, git hooks, `CLAUDE.md`, skills): when the pull request opens, or gets a push later, its
-  initiative manager is told which files to look at before merging.
+  initiative manager is told which files to look at before merging, or gets a `codex_unsent` line when that
+  message failed. A new dependency on a path, an address or a git repository counts too.
 - `review_guide`: how to review its own change before the pull request (`.claude/skills/review-change`). Every
   worker has it, Claude's too.
 - `app_logs`: the last lines of the local app's logs, by the `logs` command a part has in `initiative.toml`.

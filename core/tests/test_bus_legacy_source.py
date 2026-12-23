@@ -61,7 +61,7 @@ class LegacySourceTest(unittest.TestCase):
 
     def test_every_shipped_source_matches_direct_poll(self):
         files = sorted((CORE / "sources").glob("*.py"))
-        self.assertEqual(len(files), 16)
+        self.assertEqual(len(files), 17)
         (self.shop / "initiative.toml").write_text(
             '[loops.shop]\ncheck = "/bin/sh -c \'echo running\'"\n', encoding="utf-8"
         )

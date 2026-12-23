@@ -38,6 +38,7 @@ from .catalog import ToolSpec
 from .specialist_launch import enabled
 
 CHECK_TIMEOUT = 20  # seconds a part's health or logs command may take
+KEPT = 65536  # bytes of its output, from the end
 STATUS_SPACE = (
     "For one initiative it also says what runs where in its Herdr spaces (its own, and a ticket run's or "
     "worktree's): one line per pane by tab, each agent's role, status and for how long ('needs you': "
@@ -200,7 +201,7 @@ def _run_check(place: Place, command: str, folder: Path, env: dict[str, str]) ->
         return None, ""
     except OSError as exc:
         return 127, str(exc)
-    return done.returncode, done.stdout[-65536:].decode("utf-8", errors="replace")
+    return done.returncode, done.stdout[-KEPT:].decode("utf-8", errors="replace")
 
 
 class _StatusReader(typing.Protocol):

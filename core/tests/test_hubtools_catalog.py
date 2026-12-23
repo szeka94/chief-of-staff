@@ -53,6 +53,7 @@ class CatalogTests(unittest.TestCase):
             names = [tool["name"] for tool in specs]
             self.assertEqual(names, [tool["name"] for tool in h.tools()])
             self.assertEqual(
-                names, ["send", "feedback_guide", "feedback", "list_agents", "raise", "answer", "attention"]
+                names,
+                ["send", "feedback_guide", "feedback", "list_agents", "raise", "answer", "attention", "review_guide"],
             )
             self.assertEqual(h.tools()[0]["handler"], h.send)

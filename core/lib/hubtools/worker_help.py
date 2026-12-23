@@ -12,7 +12,7 @@ from worker_git import NotAllowedError
 
 from .base import CODE, HubBase, _schema, _specs, _ToolEntry
 from .catalog import ToolSpec
-from .initiatives import _run_check
+from .initiatives import KEPT, _run_check
 from .worker_repo import FOLDER, guard
 
 LINES, LINES_MAX, WIDTH = 100, 400, 500
@@ -38,6 +38,8 @@ def app_logs(h: HubBase, part: str = "", lines: int = LINES) -> str:
     code, out = _run_check(h.place, chosen.logs, chosen.folder, chosen.env)
     if code is None:
         raise NotAllowedError(f"the logs command of {chosen.name} took too long")
+    if len(out.encode()) >= KEPT:  # cut at the front: half a line may be a value without its name
+        out = out.partition("\n")[2]
     found = shown_text.last_lines(out, max(1, min(lines, LINES_MAX)))
     shown = [f"> {line[:WIDTH]}" + (" [cut]" if len(line) > WIDTH else "") for line in found]
     ended = f" (its command ended with {code})" if code else ""
