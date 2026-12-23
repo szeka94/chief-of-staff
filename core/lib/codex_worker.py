@@ -14,6 +14,7 @@ import codex_access
 import codex_cli
 import codex_home
 import codex_place
+import codex_proxy
 import codex_record
 import codex_skills
 import launcher_servers
@@ -79,17 +80,17 @@ def _closed_note(closed: list[str]) -> str:
     )
 
 
-def _servers(ini: Initiative) -> str:
-    """The settings of the tool servers this initiative's Claude agents have, as far as its list allows.
+def _servers(ini: Initiative) -> dict[str, codex_proxy.Server]:
+    """The tool servers this initiative's Claude agents have, as far as its list allows.
 
     Without a list its launcher isn't asked: it may start things.
     """
-    tools = launcher_servers.allowed(ini.notes)
-    if not tools:
-        return ""
+    lists = launcher_servers.allowed(ini.notes)
+    if not any(one.names() for one in lists.values()):
+        return {}
     found = launcher_servers.record(shlex.split(ini.launcher), ini.folder, {**paths.machine()[0], **ini.env})
-    given, _ = launcher_servers.split(found, tools)
-    return launcher_servers.codex_settings(given, tools, ini.folder)
+    given, _ = launcher_servers.split(found, lists)
+    return launcher_servers.proxied(given, lists, ini.folder)
 
 
 def worker_command(

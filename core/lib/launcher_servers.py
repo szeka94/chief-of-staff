@@ -1,27 +1,29 @@
 """The tool servers an initiative's Claude launcher loads, and which of them a Codex worker may have.
 
 The launcher is the one source: it runs with a stand-in `claude` that only writes down what it was
-given, so no second list can fall behind. It runs in the initiative's own folder, never in a worker's
-worktree: some launchers read their list from the folder they run in, and a worker can edit that.
+given, so no second list can fall behind. It runs in the initiative's own folder, where no worker writes.
 
-What a worker may call is named, tool by tool, in the initiative's `codex-tools.toml`. A server or a
-tool that isn't there is refused, a new one included: neither a server's name nor what it says about
-its own tools is enough to go by.
+What a worker may call is in the initiative's `codex-tools.toml`: per server the environment it is, its
+exact address, and the tools by name. A server that isn't there, isn't local or dev, or is defined
+otherwise than when it was listed, is refused.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
-from urllib.parse import urlsplit
 
+import codex_proxy
+import paths
 import toml_lite
 
 Server = dict[str, Any]
@@ -31,6 +33,9 @@ RECORDED = "COS_RECORDED_SERVERS"
 TIMEOUT = 180.0  # a launcher may first start its own gateway
 LOCAL = {"127.0.0.1", "localhost", "::1"}
 PROD = re.compile(r"(?:^|[^a-z])(?:prod|production|live)(?:[^a-z]|$)", re.IGNORECASE)
+SITE = re.compile(r"[a-z][a-z0-9+.-]*://(?:[^/@\s]*@)?(\[[^\]]*\]|[^/:?#\s]*)", re.IGNORECASE)
+ENVIRONMENTS = ("local", "dev")
+KEYS = {"environment", "at", "tools", "checked"}
 STAND_IN = """#!{python}
 import json, os, sys
 args, found = sys.argv[1:], []
@@ -59,119 +64,122 @@ class LeftOut(NamedTuple):
 
 
 class Listed(NamedTuple):
-    """The tools of one server a Codex worker may call."""
+    """What the initiative's list says of one server."""
 
+    environment: str
+    at: str  # its address, or for one that runs a program the mark `where` gives
     tools: list[str]  # run when the server declares them reads
     checked: list[str]  # run whatever the server declares: a person read what they do
 
     def names(self) -> list[str]:
-        """All of them."""
+        """All its listed tools."""
         return [*self.tools, *self.checked]
+
+
+def where(server: Server) -> str:
+    """What to list as `at`: the address, or a mark of the program and its arguments (they may hold a password)."""
+    if "url" in server:
+        return str(server["url"])
+    program = json.dumps([server.get("command"), *server.get("args", [])])
+    return f"program:{hashlib.sha256(program.encode()).hexdigest()[:16]}"
 
 
 def record(launcher: Sequence[str], folder: Path, env: Mapping[str, str]) -> dict[str, Server]:
     """Run the launcher up to where it would start Claude, and return the servers it would load."""
     with tempfile.TemporaryDirectory(prefix="cos-servers-") as tmp:  # mode 700: the list may hold keys
-        stand_in, out = Path(tmp) / "claude", Path(tmp) / "servers.json"
+        stand_in, out, nobody = Path(tmp) / "claude", Path(tmp) / "servers.json", Path(tmp) / "signed-out"
         stand_in.write_text(STAND_IN.format(python=sys.executable, recorded=RECORDED), encoding="utf-8")
         stand_in.chmod(0o700)
+        nobody.mkdir()
         shown = {**env, "PATH": f"{tmp}{os.pathsep}{env.get('PATH', os.defpath)}", RECORDED: str(out)}
+        # A launcher that finds the real Claude all the same starts one without a sign-in, which ends.
+        shown["CLAUDE_CONFIG_DIR"] = str(nobody)
+        quiet = subprocess.DEVNULL  # not a pipe: what a launcher leaves running would hold it open
         try:
-            done = subprocess.run(
-                list(launcher),
-                cwd=folder,
-                env=shown,
-                stdin=subprocess.DEVNULL,
-                capture_output=True,
-                text=True,
-                timeout=TIMEOUT,
-                check=False,
+            process = subprocess.Popen(
+                list(launcher), cwd=folder, env=shown, stdin=quiet, stdout=quiet, stderr=quiet, start_new_session=True
             )
-        except (OSError, subprocess.TimeoutExpired) as exc:
+        except OSError as exc:
             raise ValueError(f"{launcher[0]} could not be asked for its tool servers: {type(exc).__name__}") from None
+        try:
+            code = process.wait(TIMEOUT)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+            raise ValueError(f"{launcher[0]} did not start Claude within {TIMEOUT:.0f} s") from None
         if not out.is_file():
-            # Its output may hold a key, so it is not repeated here.
-            raise ValueError(
-                f"{launcher[0]} ended ({done.returncode}) before it started Claude: run it by hand to see why"
-            )
+            raise ValueError(f"{launcher[0]} ended ({code}) before it started Claude: run it by hand to see why")
         found: dict[str, Server] = json.loads(out.read_text(encoding="utf-8"))
         return found
 
 
 def allowed(notes: Path) -> dict[str, Listed]:
-    """The tools a Codex worker may call, by server: `[servers.<name>]` with `tools` and `checked`, lists of names."""
+    """What the initiative's list says, by server. A mistake in it is an error, never a guess."""
     path = notes / LIST
     if not path.is_file():
         return {}
     servers = toml_lite.loads(path.read_text(encoding="utf-8")).get("servers", {})
     found: dict[str, Listed] = {}
     for name, entry in servers.items():
-        rows = entry if isinstance(entry, dict) else {}
-        lists = [rows.get("tools"), rows.get("checked", [])]
-        for tools in lists:
+        row = entry if isinstance(entry, dict) else {}
+        if unknown := row.keys() - KEYS:
+            raise ValueError(
+                f"{path}: [servers.{name}] has {', '.join(sorted(unknown))}: only {', '.join(sorted(KEYS))}"
+            )
+        one = Listed(row.get("environment", ""), row.get("at", ""), row.get("tools", ""), row.get("checked", []))
+        for tools in (one.tools, one.checked):
             if not isinstance(tools, list) or not all(isinstance(t, str) and TOOL.fullmatch(t) for t in tools):
                 raise ValueError(f"{path}: [servers.{name}] needs tools, a list of tool names (no patterns)")
-        if unknown := rows.keys() - {"tools", "checked"}:
-            raise ValueError(f"{path}: [servers.{name}] has {', '.join(sorted(unknown))}: only tools and checked count")
-        found[name] = Listed(*lists)
+        if one.names() and (one.environment not in ENVIRONMENTS or not one.at):
+            raise ValueError(
+                f"{path}: [servers.{name}] needs environment, one of {', '.join(ENVIRONMENTS)}, and at, its address"
+            )
+        found[name] = one
     return found
 
 
 def why_not(name: str, server: Server) -> str:
-    """Why an unattended worker doesn't get this server; empty when it does."""
+    """Why no unattended worker gets this server, whatever the list says; empty when one may."""
     words = [name, str(server.get("url", "")), str(server.get("command", "")), *map(str, server.get("args", []))]
     if any(PROD.search(word) for word in words):
         return "production: an unattended worker has nobody to check its calls"
-    if "url" in server and urlsplit(str(server["url"])).hostname not in LOCAL:
+    if any(site.strip("[]") not in LOCAL for word in words for site in SITE.findall(word)):
         return "a server on the internet, outside what an unattended worker may reach"
     if "url" not in server and not server.get("command"):
         return "neither a command nor an address"
     return ""
 
 
-def split(servers: Mapping[str, Server], tools: Mapping[str, Listed]) -> tuple[dict[str, Server], list[LeftOut]]:
-    """What a Codex worker gets, and what it doesn't on purpose."""
-    unlisted = f"no tool of it is listed in {LIST}"
-    whys = {
-        name: why_not(name, server) or ("" if name in tools and tools[name].names() else unlisted)
-        for name, server in servers.items()
-    }
+def split(servers: Mapping[str, Server], lists: Mapping[str, Listed]) -> tuple[dict[str, Server], list[LeftOut]]:
+    """What a Codex worker gets, and what it doesn't."""
+
+    def why(name: str, server: Server) -> str:
+        if refused := why_not(name, server):
+            return refused
+        if name not in lists or not lists[name].names():
+            return f"no tool of it is listed in {LIST}"
+        return "" if lists[name].at == where(server) else f"it is not at the address {LIST} has"
+
+    whys = {name: why(name, server) for name, server in servers.items()}
     return (
         {name: server for name, server in servers.items() if not whys[name]},
         [LeftOut(name, why) for name, why in whys.items() if why],
     )
 
 
-def codex_settings(servers: Mapping[str, Server], tools: Mapping[str, Listed] | None, folder: Path) -> str:
-    """The servers as Codex settings, for a file only the owner reads (never argv: they may hold keys).
+def proxied(servers: Mapping[str, Server], lists: Mapping[str, Listed], folder: Path) -> dict[str, codex_proxy.Server]:
+    """What the proxy of each server needs. A program runs in the initiative's own folder."""
+    return {
+        name: codex_proxy.Server(server, lists[name].tools, lists[name].checked, str(folder))
+        for name, server in servers.items()
+    }
 
-    A server that runs a program runs it in the initiative's own folder. Only its listed
-    tools exist for the worker, and of those only the checked ones and the ones that declare themselves reads run.
-    Without `tools` all of them show: for the check, which starts no worker.
-    """
 
-    def value(item: object) -> str:
-        if isinstance(item, dict):
-            return "{" + ",".join(f"{json.dumps(str(k))}={value(v)}" for k, v in item.items()) + "}"
-        if isinstance(item, list):
-            return "[" + ",".join(value(v) for v in item) + "]"
-        return json.dumps(str(item), ensure_ascii=False)
-
+def codex_settings(servers: Mapping[str, codex_proxy.Server], home: Path) -> str:
+    """The Codex settings that start a proxy for each server. The proxy alone decides what passes."""
     lines: list[str] = []
-    for name, server in servers.items():
-        lines += ["", f"[mcp_servers.{json.dumps(name)}]", 'default_tools_approval_mode = "writes"']
-        if tools is not None:
-            lines.append(f"enabled_tools = {value(tools[name].names())}")
-        if "url" in server:
-            lines.append(f"url = {value(server['url'])}")
-            if server.get("headers"):
-                lines.append(f"http_headers = {value(server['headers'])}")
-            continue
-        lines += [f"command = {value(server['command'])}", f"args = {value(list(server.get('args', [])))}"]
-        lines.append(f"cwd = {value(str(folder))}")
-        if server.get("env"):
-            lines.append(f"env = {value(server['env'])}")
-    checked = [(name, tool) for name in servers for tool in (tools[name].checked if tools else ())]
-    for name, tool in checked:
-        lines += ["", f"[mcp_servers.{json.dumps(name)}.tools.{json.dumps(tool)}]", 'approval_mode = "approve"']
+    for name in servers:
+        args = [str(paths.ROOT / "core/bin/codex-tools.py"), str(home), name]
+        lines += ["", f"[mcp_servers.{json.dumps(name)}]", f"command = {json.dumps(sys.executable)}"]
+        lines += [f"args = {json.dumps(args, ensure_ascii=False)}", 'default_tools_approval_mode = "approve"']
     return "\n".join(lines) + "\n" if lines else ""

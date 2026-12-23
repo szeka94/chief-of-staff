@@ -15,11 +15,11 @@ PAGES = 50
 
 
 class Loaded(NamedTuple):
-    """Skill files with their errors, and the tools of each server with whether each declares itself a read."""
+    """Skill files with their errors, and the tools of each server."""
 
     skills: list[Path]
     errors: dict[str, str]  # skill file -> why Codex refused it
-    servers: dict[str, dict[str, bool]]
+    servers: dict[str, list[str]]
 
 
 class _Server:
@@ -59,16 +59,13 @@ class _Server:
             return found
 
 
-def _servers(codex: _Server) -> dict[str, dict[str, bool]]:
-    found: dict[str, dict[str, bool]] = {}
+def _servers(codex: _Server) -> dict[str, list[str]]:
+    found: dict[str, list[str]] = {}
     cursor = None
     for _ in range(PAGES):
         page = codex.ask("mcpServerStatus/list", {"cursor": cursor} if cursor else {})
         for row in page["data"]:
-            tools = row.get("tools") or {}
-            found[row["name"]] = {
-                name: (tool.get("annotations") or {}).get("readOnlyHint") is True for name, tool in tools.items()
-            }
+            found[row["name"]] = sorted(row.get("tools") or {})
         cursor = page.get("nextCursor")
         if not cursor:
             break

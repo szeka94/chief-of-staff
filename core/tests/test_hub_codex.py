@@ -19,8 +19,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import agent_read
 import codex_cli
 import codex_home
+import codex_proxy
 import codex_worker
 import initiative
+import launcher_servers
 import test_cos_mcp
 
 CATALOG = {"models": [{"slug": "acme/model", "supported_reasoning_levels": [{"effort": "low"}, {"effort": "medium"}]}]}
@@ -207,12 +209,15 @@ class CodexWorker(test_cos_mcp.Base):
         with patch.object(codex_worker.launcher_servers, "record", return_value={"db": server}) as asked:
             codex_worker.worker_command(self.home, ini, part, "")
             asked.assert_not_called()
-            (ini.notes / "codex-tools.toml").write_text('[servers.db]\ntools = ["list_tables"]\n')
+            (ini.notes / "codex-tools.toml").write_text(
+                f'[servers.db]\nenvironment = "local"\nat = "{launcher_servers.where(server)}"\ntools = ["read"]\n'
+            )
             argv, task = codex_worker.worker_command(self.home, ini, part, "")
         self.assertNotIn("k-1", " ".join(argv) + task)
         home = next(Path(a.removeprefix("CODEX_HOME=")) for a in argv if a.startswith("CODEX_HOME="))
-        self.assertIn('enabled_tools = ["list_tables"]', (home / "config.toml").read_text())
-        self.assertIn("k-1", (home / "config.toml").read_text())
+        self.assertNotIn("k-1", (home / "config.toml").read_text())
+        self.assertIn("codex-tools.py", (home / "config.toml").read_text())
+        self.assertEqual(codex_proxy.read(home, "db").tools, ["read"])
 
     def test_model_reaches_native_cli_without_changing_approvals(self):
         self.opener = "t2"

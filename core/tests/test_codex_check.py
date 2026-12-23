@@ -20,6 +20,7 @@ import codex_parity
 import codex_ask
 import codex_check
 import launcher_servers
+from codex_check import Given
 from launcher_servers import Listed
 
 CODEX = """#!{python}
@@ -57,7 +58,7 @@ class Compared(unittest.TestCase):
         self.skill(".claude/skills/synced/account", "docs")
         ship, own = self.skill("codex/project", "ship"), self.home / ".claude/skills/own/SKILL.md"
         docs, extra = self.home / ".claude/skills/synced/account/docs/SKILL.md", self.skill("codex/project", "extra")
-        claude = codex_check.claude_skills(self.home / "repo", self.home)
+        claude = codex_check.claude_skills(self.home / "repo", self.home, self.home / "copy")
         self.assertEqual(sorted(claude), ["bad", "docs", "gone", "own", "ship"])
         errors = {str(self.home / "codex/project/bad/SKILL.md"): "no description"}
         fine, wrong = codex_check.skills(claude, codex_ask.Loaded([ship, own, docs, docs, extra], errors, {}))
@@ -74,33 +75,60 @@ class Compared(unittest.TestCase):
         _, wrong = codex_check.skills({"ship": claude["ship"]}, codex_ask.Loaded([ship], {}, {}))
         self.assertEqual(wrong, ["skills with other content in Codex: ship"])
 
+    def test_a_link_in_the_project_leads_nowhere(self):
+        secret = self.skill("elsewhere", "secret", "KEY")
+        skills = self.home / "repo/.claude/skills"
+        skills.mkdir(parents=True)
+        (skills / "ship").symlink_to(secret.parent)
+        self.assertEqual(codex_check.claude_skills(self.home / "repo", self.home, self.home / "copy"), {})
+
+    def test_a_name_adds_no_line(self):
+        _, wrong = codex_check.skills({"a\nWRONG: b": self.home}, codex_ask.Loaded([], {}, {}))
+        self.assertEqual(wrong, ["skills only Claude has: 'a\\nWRONG: b'"])
+
     def test_servers_by_what_the_list_says(self):
         local = {"url": "http://localhost:1/mcp"}
-        found = dict.fromkeys(("board", "db", "down", "new", "board-prod"), local)
-        tools = {
-            "board": Listed(["read", "write", "gone"], ["search"]),
-            "db": Listed([], []),
-            "down": Listed(["read"], []),
-            "old": Listed(["read"], []),
+        found = dict.fromkeys(("board", "db", "down", "new", "board-prod", "moved"), local)
+        at = local["url"]
+        lists = {
+            "board": Listed("local", at, ["read", "write", "gone", "lost"], ["search"]),
+            "db": Listed("", "", [], []),
+            "down": Listed("local", at, ["read"], []),
+            "old": Listed("local", at, ["read"], []),
+            "moved": Listed("local", "http://localhost:2/mcp", ["read"], []),
         }
-        offered = {"board": {"read": True, "write": False, "search": False, "other": False}, "down": {}}
+        read = {"annotations": {"readOnlyHint": True}}
+        offered = [{"name": "read", **read}, {"name": "lost", **read}, {"name": "write"}, {"name": "search"}]
+        given = {"board": Given(offered, ["read", "search", "extra"]), "down": Given([], [])}
         with unittest.mock.patch.object(codex_check, "_switched_off", return_value=False):
-            fine, wrong = codex_check.servers(found, tools, codex_ask.Loaded([], {}, offered))
-        self.assertIn("board: 2 of 4 tools, the ones its list names.", fine)
+            fine, wrong = codex_check.servers(found, lists, given)
+        self.assertIn("board (local): 3 of 4 tools, the ones its list names.", fine)
         self.assertTrue(any(line.startswith("db: left out on purpose") for line in fine))
         self.assertTrue(any(line.startswith("board-prod: left out on purpose, production") for line in fine))
-        self.assertEqual([line.split(":")[0] for line in wrong[1:]], ["board", "board", "down", "new"])
+        self.assertEqual([line.split(":")[0] for line in wrong[1:]], [*["board"] * 4, "down", "new", "moved"])
         said = "\n".join(wrong)
-        for part in ("lists old,", "doesn't have: gone", "checked): write", "did not start", "nobody decided"):
+        for part in (
+            "lists old,",
+            "doesn't have: gone",
+            "checked): write",
+            "doesn't load: lost",
+            "not listed: extra",
+            "did not start",
+            "nobody decided",
+            "refused, it is at 'http://localhost:1/mcp' now",
+        ):
             self.assertIn(part, said)
 
     def test_a_local_server_that_is_off_is_not_wrong(self):
+        def said(server: dict) -> tuple[list[str], list[str]]:
+            lists = {"db": Listed("local", launcher_servers.where(server), ["read"], [])}
+            return codex_check.servers({"db": server}, lists, {"db": Given([], [])})
+
         with socket.create_server(("127.0.0.1", 0)) as listening:
-            found = {"db": {"url": f"http://127.0.0.1:{listening.getsockname()[1]}/mcp"}}
-            tools, nothing = {"db": Listed(["read"], [])}, codex_ask.Loaded([], {}, {"db": {}})
-            self.assertIn("did not start", codex_check.servers(found, tools, nothing)[1][0])
-        self.assertEqual(codex_check.servers(found, tools, nothing), (["db: not running now, for Claude neither."], []))
-        self.assertIn("did not start", codex_check.servers({"db": {"command": "x"}}, tools, nothing)[1][0])
+            found = {"url": f"http://127.0.0.1:{listening.getsockname()[1]}/mcp"}
+            self.assertIn("did not start", said(found)[1][0])
+        self.assertEqual(said(found), (["db: not running now, for Claude neither."], []))
+        self.assertIn("did not start", said({"command": "x"})[1][0])
 
     def ask(self, **answers) -> codex_ask.Loaded:
         base = {"initialize": {}, "skills/list": {"data": []}, "mcpServerStatus/list": {"data": []}}
@@ -121,7 +149,7 @@ class Compared(unittest.TestCase):
         said = self.ask(**{"skills/list": {"data": [row]}, "mcpServerStatus/list": pages})
         self.assertEqual(said.skills, [Path("/a/ship/SKILL.md")])
         self.assertEqual(said.errors, {"/a/bad/SKILL.md": "no"})
-        self.assertEqual(said.servers, {"board": {"read": True, "write": False}, "db": {}})
+        self.assertEqual(said.servers, {"board": ["read", "write"], "db": []})
 
     def test_a_codex_that_does_not_answer_is_an_error(self):
         with self.assertRaisesRegex(ValueError, "refused skills/list"):

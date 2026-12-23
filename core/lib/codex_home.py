@@ -9,12 +9,17 @@ rename and archive any conversation in its home, and nothing turns them off.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
 import time
 import uuid
+from collections.abc import Mapping
 from pathlib import Path
+
+import codex_proxy
+import launcher_servers
 
 SHARED = ("auth.json", "auth.lock")
 HOME = ".local/state/cos/codex-worker"  # in it a folder per initiative, in that one per worker
@@ -74,16 +79,28 @@ def stores(user_home: Path) -> list[Path]:
     return [*sorted(kept), workers / "sessions", user_home / ".codex/sessions"]
 
 
+def _in_use() -> str:
+    """The environments of the owner's running processes: a worker's names its home."""
+    found = []
+    for path in Path("/proc").glob("[0-9]*/environ"):
+        with contextlib.suppress(OSError):  # not the owner's, or gone
+            found.append(path.read_bytes().decode(errors="replace"))
+    return "\n".join(found)
+
+
 def _tidy(homes: Path) -> None:
     """Take the skills and the settings (they may hold keys) out of homes long unused; a resume makes them anew."""
-    for config in homes.glob("*/config.toml"):
-        if time.time() - config.stat().st_mtime > UNUSED:
+    old = [c for c in homes.glob("*/config.toml") if time.time() - c.stat().st_mtime > UNUSED]
+    running = _in_use() if old else ""
+    for config in old:
+        if str(config.parent) not in running:
             shutil.rmtree(config.parent / "skills", ignore_errors=True)
-            config.unlink(missing_ok=True)
+            for name in (codex_proxy.FILE, config.name):
+                (config.parent / name).unlink(missing_ok=True)
 
 
-def prepare(user_home: Path, home: Path, servers: str = "") -> None:
-    """Make a worker's Codex home, or bring it back to what it should be. `servers` are its tool servers' settings."""
+def prepare(user_home: Path, home: Path, servers: Mapping[str, codex_proxy.Server] | None = None) -> None:
+    """Make a worker's Codex home, or bring it back to what it should be. `servers` are its tool servers."""
     own = user_home / ".codex"
     if not (own / "auth.json").is_file():
         raise ValueError("Codex has no saved sign-in (~/.codex/auth.json): run `codex login` once")
@@ -97,7 +114,9 @@ def prepare(user_home: Path, home: Path, servers: str = "") -> None:
     rules = home / "rules"
     if rules.is_symlink() or (rules.is_dir() and any(rules.iterdir())):
         raise ValueError(f"{rules} must be empty: its rules would run commands outside the workers' sandbox")
+    codex_proxy.write(home, servers or {})
+    settings = launcher_servers.codex_settings(servers or {}, home)
     fresh = home / f"config.toml.{os.getpid()}"
     fresh.touch(mode=0o600)
-    fresh.write_text(CONFIG + _defaults(own / "config.toml") + servers, encoding="utf-8")
+    fresh.write_text(CONFIG + _defaults(own / "config.toml") + settings, encoding="utf-8")
     fresh.replace(home / "config.toml")
