@@ -128,6 +128,7 @@ full    = ["apps", "agent"]      # the full stack also answers `services`' up, s
 [board]                          # its ticket board: what its agents may write with no prompt
 tools   = ["mcp__claude_ai_Plane_MCP__*"]   # the board connector's tools (Claude Code tool names, * patterns)
 project = "<the board's project id>"         # calls on this project are its own board
+names   = ["SHOP", "Web Shop"]               # its short and full name, when calls may carry those instead
 # project_arg = "project_id"                 # the argument that names the project (default)
 # action_arg  = "action"                     # the argument that names the action (default)
 

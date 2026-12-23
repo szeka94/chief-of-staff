@@ -5,6 +5,7 @@ The board is declared in the initiative's `initiative.toml`:
     [board]
     tools   = ["mcp__claude_ai_Plane_MCP__*"]   # the board connector's tools (shell-style patterns)
     project = "<the board's project id>"         # the id its calls carry in `project_arg`
+    names   = ["SHOP", "Web Shop"]              # its short name and full name, when calls may carry those instead
     # project_arg = "project_id"                 # the argument that names the project
     # action_arg  = "action"                     # the argument that names what a call does
 
@@ -31,7 +32,8 @@ import re
 from collections.abc import Mapping
 from typing import NamedTuple
 
-KEYS = ("tools", "project", "project_arg", "action_arg")
+TEXTS = ("project", "project_arg", "action_arg")
+KEYS = ("tools", "names", *TEXTS)
 REMOVES = re.compile(r"delete|remove|destroy|purge|trash")
 READS = re.compile(r"(list|retrieve|search|count|read|get)(_|$)")
 ALLOW, ASK, DENY = "allow", "ask", "deny"
@@ -44,6 +46,12 @@ class Board(NamedTuple):
     project: str
     project_arg: str = "project_id"
     action_arg: str = "action"
+    names: tuple[str, ...] = ()
+
+    def owns(self, project: object) -> bool:
+        """Whether a call's project is this board's: its id or one of its names, in any case."""
+        own = (self.project, *self.names)
+        return isinstance(project, str) and project.casefold() in {name.casefold() for name in own}
 
 
 class Decision(NamedTuple):
@@ -66,8 +74,12 @@ def parse(raw: object) -> tuple[Board | None, list[str]]:
         )
     elif not all(t.startswith("mcp__") for t in names):
         problems.append("board.tools: MCP tool names start with mcp__")
+    called = raw.get("names", [])
+    if not isinstance(called, list) or not all(isinstance(n, str) and n.strip() for n in called):
+        problems.append('board.names: a list of the project\'s other names on the board, e.g. ["SHOP", "Web Shop"]')
+        called = []
     values: dict[str, str] = {}
-    for key in KEYS[1:]:
+    for key in TEXTS:
         value = raw.get(key, Board._field_defaults.get(key, ""))
         if not isinstance(value, str) or not value.strip():
             problems.append(f"board.{key}: a non-empty string")
@@ -75,7 +87,9 @@ def parse(raw: object) -> tuple[Board | None, list[str]]:
             values[key] = value.strip()
     if problems:
         return None, problems
-    return Board(tuple(names), values["project"], values["project_arg"], values["action_arg"]), []
+    return Board(
+        tuple(names), values["project"], values["project_arg"], values["action_arg"], tuple(n.strip() for n in called)
+    ), []
 
 
 def decide(board: Board, initiative: str, tool: str, args: Mapping[str, object]) -> Decision | None:
@@ -88,7 +102,7 @@ def decide(board: Board, initiative: str, tool: str, args: Mapping[str, object])
     if REMOVES.search(verb.lower()):
         return Decision(ASK, f"{verb}: deletes on a board wait for the owner")
     project = args.get(board.project_arg)
-    if project == board.project:
+    if board.owns(project):
         return Decision(ALLOW, f"{verb} on {initiative}'s own board")
     blank = board.action_arg in args and not named
     if READS.match(verb.lower()) and not blank:

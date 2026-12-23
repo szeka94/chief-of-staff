@@ -33,6 +33,7 @@
 # [board]
 # tools   = ["mcp__claude_ai_Plane_MCP__*"]
 # project = "<the board's project id>"
+# names   = ["<its short name>", "<its full name>"]   # when the connector takes these instead of the id
 # project_arg = "project_id"         # the argument that names the project (default)
 # action_arg  = "action"             # the argument that names what a call does (default)
 

@@ -81,7 +81,8 @@ The manager's side. Sent by `core/sources/initiative_watchdog.py` (a core defaul
 initiative manager has written nothing (outbox and journal, or outgoing log messages, reports and
 journal in log mode) for `[instance] initiative_silent_after`
 seconds and its session isn't working (idle, waiting on a person, or gone), and again when it
-writes once more. `initiative_blocked`: its session has waited at a prompt for 15 minutes.
+writes once more. Not while its session rests and an item of its initiative is open in Attention.
+`initiative_blocked`: its session has waited at a prompt for 15 minutes; it wakes you at once.
 - **Do:** read its screen (`hc read <address>`): a permission prompt or a question is {{owner}}'s
   call; a dead session is started again as the first tab of the initiative's space. Until
   `initiative_back`, the initiative's signals are yours.

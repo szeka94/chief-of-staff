@@ -573,11 +573,12 @@ A project's own Claude Code settings can take the hub from a worker (`allowedMcp
 [board]
 tools   = ["mcp__claude_ai_Plane_MCP__*"]   # the board connector's tools, as Claude Code names them
 project = "<the board's project id>"
+names   = ["<its short name>", "<its full name>"]   # when the connector takes these instead of the id
 ```
 
 The home's settings run `core/bin/board-gate.py` as a PreToolUse hook on MCP calls, and
 `core/lib/board.py` decides. A call to one of those tools on this project is allowed with no
-prompt and no auto-mode review: work items, comments, states, cycles, modules, labels, links.
+prompt and no auto-mode review, whether the call names it by its id or one of `names` (in capitals or not): work items, comments, states, cycles, modules, labels, links.
 A delete (an action or tool that says delete, remove, destroy, purge or trash) asks the owner on any board. So does a
 write on another project, or one with no project (workspace-wide). A call with no arguments (made to load the tool), or with a blank action, can't do anything: it is refused
 with what to name, and nobody is asked. Everything else gets no decision
@@ -649,8 +650,10 @@ What happened, the evidence, the recommendation, links.
 **The watchdog.** `initiative_watchdog` sends `initiative_silent` when an initiative manager has
 written nothing (no outbox entry, no journal line) for `[instance] initiative_silent_after`
 seconds (default 2 h) and its session isn't working, and `initiative_back` when it writes again.
+One whose session rests while an item of its initiative is open in Attention isn't reported: the owner has
+that already, and the time counts again from when the last item closes.
 One that waits at a prompt gets nothing done until somebody answers there: after 15 minutes that is
-`initiative_blocked`, once per prompt.
+`initiative_blocked`, once per prompt, and it wakes the manager at once.
 
 **Old hub code.** After an update of the framework, `cos hub-check` asks an initiative manager to restart at a quiet
 moment: at most once a day, and a second time when it still runs the old code a day later. Another day later the

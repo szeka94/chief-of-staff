@@ -6,9 +6,11 @@ A default source, on the manager's side, for every initiative that has an initia
     initiative_silent  (important) it has written nothing (no outbox entry, no journal line) for
                        [instance] initiative_silent_after seconds (default 2 h), and its session
                        isn't working: idle, waiting on a person, or not running at all. Never
-                       for one that has not run yet
-    initiative_blocked (important) its session has waited at a prompt for BLOCKED_AFTER: nothing reaches it
-                       until somebody answers there
+                       for one that has not run yet, or that rests while an item of its
+                       initiative is open in Attention: the owner has that already, and the time
+                       counts again from when the last one closes
+    initiative_blocked (important, wakes at once) its session has waited at a prompt for BLOCKED_AFTER:
+                       nothing reaches it until somebody answers there
     initiative_back    (info) it has written again since
 
 How it tells:
@@ -44,6 +46,7 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional
 
+import attention
 import harness
 import instance
 import place
@@ -54,6 +57,7 @@ from watch import IMPORTANT, INFO, Signal, Source
 
 HC_TIMEOUT = 10
 BLOCKED_AFTER = 900.0  # seconds at a prompt
+RESTING = ("idle", "done")  # a session that finished its turn
 _STANDING = "specialist.parts"
 ENTRY = re.compile(r"(?m)^\s*(?:[-*]\s*)?\d{1,2}:\d{2}\s")   # a journal line: `HH:MM [tag] …`
 
@@ -143,7 +147,25 @@ def _blocked(name: str, mem: dict, terminal: dict | None, last: float) -> list[S
         "initiative_blocked",
         f"{name}'s initiative manager has waited at a prompt for {span(now - seen['since'])} ({address})",
         f"read its screen (hc read {address}): the prompt is the owner's to answer, so tell them what it asks; "
-        f"until it is back, {name}'s signals are yours", tag=name, level=IMPORTANT)]
+        f"until it is back, {name}'s signals are yours", tag=name, level=IMPORTANT, within=0)]
+
+
+def _asking(home: Path) -> set[str]:
+    """The initiatives with an open item in the owner's Attention list."""
+    try:
+        found = attention.items(attention.queue_dir(home))
+    except OSError:                                      # unreadable: then nobody counts as waiting
+        return set()
+    return {str(item["initiative"]) for item in found if item.get("initiative")}
+
+
+def _quiet_since(mem: dict, terminal: dict | None, last: float, *, asking: bool) -> float:
+    """When its silence began: when it last wrote, or last waited on the owner with its session up."""
+    if not terminal:
+        return last
+    if asking and terminal.get("status") in RESTING:
+        mem["asked"] = time.time()
+    return max(last, mem.get("asked", 0.0))
 
 
 def span(seconds: float) -> str:
@@ -169,6 +191,7 @@ class InitiativeWatchdog(Source):
         sessions = self.sessions()
         messages = latest_writes(inst.home, time.time) if instance.message_mode(inst.home) == "log" else None
         signals: List[Signal] = []
+        asking = _asking(inst.home)
         for name, folder in managers.items():
             mem = memory.setdefault(name, {})
             log_times = _log_times(folder, messages)
@@ -186,8 +209,7 @@ class InitiativeWatchdog(Source):
                     signals.append(Signal("initiative_back", f"{name}'s initiative manager is writing again",
                                           f"{name}'s signals are its own again", tag=name, level=INFO))
                 continue
-            quiet = now - last
-            if quiet < inst.silent_after:
+            if now - _quiet_since(mem, terminal, last, asking=name in asking) < inst.silent_after:
                 continue
             if terminal and terminal.get("status") == "working":
                 continue                                 # busy, not silent
@@ -199,7 +221,7 @@ class InitiativeWatchdog(Source):
                 address = terminal.get("address", "?")
                 state = f"session {terminal.get('status', 'unknown')} ({address})"
                 look = f"read its screen (hc read {address}): it may be waiting on a person"
-            never = "nothing written yet" if last == 0 else f"nothing written for {span(quiet)}"
+            never = "nothing written yet" if last == 0 else f"nothing written for {span(now - last)}"
             mem.update(silent=True, last=last)
             signals.append(Signal(
                 "initiative_silent", f"{name}'s initiative manager: {never}; {state} · {folder}",
