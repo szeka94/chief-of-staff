@@ -124,11 +124,12 @@ def split(servers: Mapping[str, Server], tools: Mapping[str, Sequence[str]]) -> 
     )
 
 
-def codex_settings(servers: Mapping[str, Server], tools: Mapping[str, Sequence[str]], folder: Path) -> str:
+def codex_settings(servers: Mapping[str, Server], tools: Mapping[str, Sequence[str]] | None, folder: Path) -> str:
     """The servers as Codex settings, for a file only the owner reads (never argv: they may hold keys).
 
     A server that runs a program runs it in the initiative's own folder. Only its listed
     tools exist for the worker, and of those only the ones that declare themselves reads run.
+    Without `tools` all of them show: for the check, which starts no worker.
     """
 
     def value(item: object) -> str:
@@ -141,7 +142,8 @@ def codex_settings(servers: Mapping[str, Server], tools: Mapping[str, Sequence[s
     lines: list[str] = []
     for name, server in servers.items():
         lines += ["", f"[mcp_servers.{json.dumps(name)}]", 'default_tools_approval_mode = "writes"']
-        lines.append(f"enabled_tools = {value(list(tools[name]))}")
+        if tools is not None:
+            lines.append(f"enabled_tools = {value(list(tools[name]))}")
         if "url" in server:
             lines.append(f"url = {value(server['url'])}")
             if server.get("headers"):
