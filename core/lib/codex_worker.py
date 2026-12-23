@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import json
 import re
+import shlex
 import uuid
 from pathlib import Path
 from typing import Protocol
@@ -13,7 +14,10 @@ import codex_access
 import codex_cli
 import codex_home
 import codex_place
+import codex_proxy
 import codex_record
+import codex_skills
+import launcher_servers
 import own_repos
 import paths
 import worker_git
@@ -36,7 +40,7 @@ class Session(Protocol):
         ...
 
 
-def _command(home: Path, part: Part, initiative: str, opener: str, binary: str) -> list[str]:
+def _command(home: Path, part: Part, initiative: str, opener: str, binary: str, codex: Path) -> list[str]:
     """Use the owner's login in the workers' own Codex home. Never inherit a manager role."""
     args = [str(paths.ROOT / "core/bin/cos-mcp.py"), "--home", str(home)]
     args.extend(["--agent", "--initiative", initiative])
@@ -59,7 +63,7 @@ def _command(home: Path, part: Part, initiative: str, opener: str, binary: str) 
         "env",
         *(f"{key}={value}" for key, value in part.env.items()),
         f"MANAGER_HOME={home}",
-        f"CODEX_HOME={codex_home.prepare(paths.machine()[1], initiative)}",
+        f"CODEX_HOME={codex}",
         binary,
         "--no-daemon",
         "-c",
@@ -76,6 +80,19 @@ def _closed_note(closed: list[str]) -> str:
     )
 
 
+def _servers(ini: Initiative) -> dict[str, codex_proxy.Server]:
+    """The tool servers this initiative's Claude agents have, as far as its list allows.
+
+    Without a list its launcher isn't asked: it may start things.
+    """
+    lists = launcher_servers.allowed(ini.notes)
+    if not any(one.names() for one in lists.values()):
+        return {}
+    found = launcher_servers.record(shlex.split(ini.launcher), ini.folder, {**paths.machine()[0], **ini.env})
+    given, _ = launcher_servers.split(found, lists)
+    return launcher_servers.proxied(given, lists, ini.folder)
+
+
 def worker_command(
     root: Path,
     ini: Initiative,
@@ -90,17 +107,23 @@ def worker_command(
     repo = worker_git.repo_name(part.folder.resolve(), paths.machine()[0], own_repos.load(root, ini.name))
     closed = own_repos.closed_to_codex(root, ini.name, repo)
     binary = codex_cli.check(root, wanted).binary
-    argv = _command(root, part, ini.name, opener, binary)
+    machine, user_home, *_ = paths.machine()
+    home = codex_home.new(user_home, ini.name)
+    if resume and (kept := codex_record.locate(user_home, str(part.folder), resume)):
+        own = codex_home.of_record(user_home, ini.name, kept)
+        if own is None:
+            raise ValueError("this worker is from an older Codex folder and can't be resumed: open a new one")
+        home = own
+    codex_home.prepare(user_home, home, _servers(ini))
+    codex_skills.fill(home, part.folder.resolve(), user_home)
+    argv = _command(root, part, ini.name, opener, binary, home)
     proxy = codex_cli.has_feature(binary, codex_access.PROXY)
     argv.extend(
         codex_access.settings(
-            ini.notes, part.folder, paths.machine()[1], part.env, machine=paths.machine()[0], proxy=proxy
+            codex_access.Place(ini.notes, part.folder, user_home, home), part.env, machine=machine, proxy=proxy
         )
     )
     if resume:
-        kept = codex_record.locate(paths.machine()[1], str(part.folder), resume)
-        if kept and not kept.is_relative_to(codex_home.store(paths.machine()[1], ini.name)):
-            raise ValueError("this worker is from an older Codex folder and can't be resumed: open a new one")
         return [*argv, "resume", resume], ""
     if wanted.model:
         argv.extend(["--model", wanted.model])
@@ -134,9 +157,9 @@ def _match(path: Path, folder: Path, marker: str) -> str:
 
 def find_session(home: Path, initiative: str, folder: Path, task: str) -> str:
     """Search recent rollouts by launch marker, never by folder alone."""
-    store = codex_home.store(home, initiative)
+    homes = home / codex_home.HOME / initiative
     marker = task.splitlines()[-1]
-    for path in sorted(store.glob("*/*/*/rollout-*.jsonl"), reverse=True)[:50]:
+    for path in sorted(homes.glob("*/sessions/*/*/*/rollout-*.jsonl"), key=lambda p: p.name, reverse=True)[:50]:
         with contextlib.suppress(OSError, ValueError, TypeError, KeyError, AttributeError):
             if sid := _match(path, folder, marker):
                 return sid

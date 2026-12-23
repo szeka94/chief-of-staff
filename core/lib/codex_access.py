@@ -17,7 +17,9 @@ import json
 import shutil
 from collections.abc import Mapping
 from pathlib import Path
+from typing import NamedTuple
 
+import codex_skills
 import worker_git
 
 PROFILE = "cos-worker"
@@ -62,6 +64,19 @@ CACHES = {
     "TMPDIR": "tmp",
 }
 
+
+class Place(NamedTuple):
+    """Where a worker is: its initiative's notes, its folder, the user's home, and its Codex home.
+
+    The Codex home is closed to it, but for the skills.
+    """
+
+    notes: Path
+    folder: Path
+    user_home: Path
+    home: Path
+
+
 BRIEF = (
     "You run unattended: nothing you do can ask for approval, and what you may not do fails. Git writes and "
     "GitHub are closed in your shell: use the cos tools changes (what a commit "
@@ -98,28 +113,28 @@ def _programs(user_home: Path, path: str | None) -> set[Path]:
     return {f for f in folders if f.is_relative_to(user_home) and len(f.relative_to(user_home).parts) > 1}
 
 
-def _files(notes: Path, folder: Path, user_home: Path, cache: Path, env: Mapping[str, str]) -> dict[str, str]:
+def _files(at: Place, folder: Path, cache: Path, env: Mapping[str, str]) -> dict[str, str]:
     """All a worker can reach. Its folder's git data is read-only, wherever it is."""
-    read = {Path(name) for name in SYSTEM} | {user_home / name for name in TOOLS}
-    read |= _programs(user_home, env.get("PATH")) | {notes.resolve() / "briefs", user_home / ".agents/skills"}
+    read = {Path(name) for name in SYSTEM} | {at.user_home / name for name in TOOLS}
+    read |= _programs(at.user_home, env.get("PATH")) | {at.notes.resolve() / "briefs", at.home / "skills"}
+    read |= {own} if (own := codex_skills.personal(at.user_home)) else set()
     read |= {folder / ".git", *(worker_git.git_dirs(folder, env) or ())}
-    write = (folder, notes.resolve() / "reports", cache)
+    write = (folder, at.notes.resolve() / "reports", cache)
     rules = {str(path): "write" for path in write}
     return {":minimal": "read"} | rules | {str(path): "read" for path in sorted(read) if path.exists()}
 
 
-def settings(
-    notes: Path, folder: Path, user_home: Path, env: Mapping[str, str], *, machine: Mapping[str, str], proxy: bool
-) -> list[str]:
-    """The Codex arguments for a worker in `folder`; `env` is what its shell gets, `machine` finds the tools.
+def settings(at: Place, env: Mapping[str, str], *, machine: Mapping[str, str], proxy: bool) -> list[str]:
+    """The Codex arguments for a worker; `env` is what its shell gets, `machine` finds the tools.
 
     Without the proxy feature it has no network.
     """
-    (notes.resolve() / "reports").mkdir(exist_ok=True)
-    cache = user_home / ".cache/cos/codex-worker" / notes.name / folder.name
+    folder = at.folder.resolve()
+    (at.notes.resolve() / "reports").mkdir(exist_ok=True)
+    cache = at.user_home / ".cache/cos/codex-worker" / at.notes.name / at.folder.name
     cache.mkdir(mode=0o700, parents=True, exist_ok=True)
     (cache / CACHES["TMPDIR"]).mkdir(exist_ok=True)
-    rules = _files(notes, folder.resolve(), user_home, cache.resolve(), machine)
+    rules = _files(at, folder, cache.resolve(), machine)
     caches = {name: str(cache / sub) for name, sub in CACHES.items()}
     sites = _table(dict.fromkeys(SITES, "allow"))
     network = f'{{enabled=true,mode="limited",domains={sites}}}' if proxy else "{enabled=false}"
@@ -130,9 +145,10 @@ def settings(
         'web_search="cached"',  # answers from an index; a live fetch could carry text out
         f"permissions.{PROFILE}={{filesystem={_table(rules)},network={network}}}",
         f"default_permissions={json.dumps(PROFILE)}",
-        f'projects={{{json.dumps(str(folder.resolve()), ensure_ascii=False)}={{trust_level="untrusted"}}}}',
+        f'projects={{{json.dumps(str(folder), ensure_ascii=False)}={{trust_level="untrusted"}}}}',
         f'shell_environment_policy={{inherit="core",set={_table({**env, **caches})}}}',
     ]
     features = ["--enable", PROXY] if proxy else []
     features.extend(arg for name in OFF for arg in ("--disable", name))
+    features.extend(codex_skills.settings(folder, at.user_home))
     return [*features, *(arg for line in lines for arg in ("-c", line))]

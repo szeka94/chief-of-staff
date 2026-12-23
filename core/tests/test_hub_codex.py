@@ -19,8 +19,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import agent_read
 import codex_cli
 import codex_home
+import codex_proxy
 import codex_worker
 import initiative
+import launcher_servers
 import test_cos_mcp
 
 CATALOG = {"models": [{"slug": "acme/model", "supported_reasoning_levels": [{"effort": "low"}, {"effort": "medium"}]}]}
@@ -77,7 +79,8 @@ class CodexWorker(test_cos_mcp.Base):
         (self.home / ".codex/auth.json").write_text("{}")
         self.sid = "01912345-1234-7123-8123-123456789abc"
         day = datetime.fromtimestamp((UUID(self.sid).int >> 80) / 1000, timezone.utc)
-        path = codex_home.store(self.home, "shop") / day.strftime("%Y/%m/%d")
+        self.kept = self.home / codex_home.HOME / "shop/one"
+        path = self.kept / "sessions" / day.strftime("%Y/%m/%d")
         path.mkdir(parents=True)
         self.path = path / f"rollout-test-{self.sid}.jsonl"
         clone, self.folder = self.home / "clone", self.home / "tree"
@@ -92,7 +95,8 @@ class CodexWorker(test_cos_mcp.Base):
         self.assertIn('"send"={approval_mode="approve"}', config)
         self.assertNotIn('"answer"', config)
         self.assertIn('approval_policy="never"', argv)
-        self.assertIn("CODEX_HOME=" + str(self.home / ".local/state/cos/codex-worker/shop"), argv)
+        homes = [a.removeprefix("CODEX_HOME=") for a in argv if a.startswith("CODEX_HOME=")]
+        self.assertEqual([Path(home).parent for home in homes], [self.home / codex_home.HOME / "shop"])
         self.assertIn(f'env={{COS_WORKER_FOLDER="{self.folder}"}}', config)
         self.assertNotIn("--add-dir", argv)
 
@@ -180,7 +184,7 @@ class CodexWorker(test_cos_mcp.Base):
         part.folder = self.folder
         head = {"type": "session_meta", "payload": {"id": self.sid, "cwd": str(self.folder)}}
         for store in (self.home / ".codex/sessions", self.home / codex_home.HOME / "sessions"):
-            old = store / self.path.relative_to(codex_home.store(self.home, "shop"))
+            old = store / self.path.relative_to(self.kept / "sessions")
             old.parent.mkdir(parents=True)
             old.write_text(json.dumps(head) + "\n")
             with self.subTest(store):
@@ -188,6 +192,32 @@ class CodexWorker(test_cos_mcp.Base):
                 with self.assertRaisesRegex(ValueError, "can't be resumed"):
                     codex_worker.worker_command(self.home, ini, part, "", resume=self.sid)
             old.unlink()
+
+    def test_a_resumed_worker_is_in_its_own_home_again(self):
+        ini, part = initiative.load(self.home, "shop"), initiative.Part("docs")
+        part.folder = self.folder
+        head = {"type": "session_meta", "payload": {"id": self.sid, "cwd": str(self.folder)}}
+        self.path.write_text(json.dumps(head) + "\n")
+        argv, _ = codex_worker.worker_command(self.home, ini, part, "", resume=self.sid)
+        self.assertIn(f"CODEX_HOME={self.kept}", argv)
+        self.assertNotIn(f"CODEX_HOME={self.kept}", codex_worker.worker_command(self.home, ini, part, "")[0])
+
+    def test_its_tool_servers_are_in_its_home_and_not_on_its_command_line(self):
+        ini, part = initiative.load(self.home, "shop"), initiative.Part("docs")
+        part.folder = self.folder
+        server = {"command": "db", "env": {"KEY": "k-1"}}
+        with patch.object(codex_worker.launcher_servers, "record", return_value={"db": server}) as asked:
+            codex_worker.worker_command(self.home, ini, part, "")
+            asked.assert_not_called()
+            (ini.notes / "codex-tools.toml").write_text(
+                f'[servers.db]\nenvironment = "local"\nat = "{launcher_servers.where(server)}"\ntools = ["read"]\n'
+            )
+            argv, task = codex_worker.worker_command(self.home, ini, part, "")
+        self.assertNotIn("k-1", " ".join(argv) + task)
+        home = next(Path(a.removeprefix("CODEX_HOME=")) for a in argv if a.startswith("CODEX_HOME="))
+        self.assertNotIn("k-1", (home / "config.toml").read_text())
+        self.assertIn("codex-tools.py", (home / "config.toml").read_text())
+        self.assertEqual(codex_proxy.read(home, "db").tools, ["read"])
 
     def test_model_reaches_native_cli_without_changing_approvals(self):
         self.opener = "t2"

@@ -6449,6 +6449,10 @@
    "every": 120
   },
   {
+   "name": "codex_parity",
+   "every": 600
+  },
+  {
    "name": "feedback_new",
    "every": 60
   },
