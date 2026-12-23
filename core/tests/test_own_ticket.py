@@ -45,7 +45,7 @@ ITEM = {
     "project_id": "p-1",
     "name": "Cart",
     "priority": "high",
-    "state": {"name": "Ready"},
+    "state": {"name": "Ready", "group": "unstarted"},
     "labels": [{"name": "web"}],
     "description_html": '<h2>Goal</h2><p>Sell <a href="https://x.y">it</a> &amp; ship</p><ul><li><p>one</p></li></ul>',
 }
@@ -163,13 +163,16 @@ class OwnTicket(test_cos_mcp.Base):
         with self.assertRaisesRegex(test_cos_mcp.cos_mcp.Refused, "the board refused, or could not be reached") as said:
             self.worker().call("ticket", {})
         self.assertNotIn("KEY-1", str(said.exception))
-        self.assertIn("KEY-1", next(self.home.glob("**/worker-refused.jsonl")).read_text())
+        log = next(self.home.glob("**/worker-refused.jsonl"))
+        self.assertIn("KEY-1", log.read_text())
+        self.assertEqual(log.stat().st_mode & 0o777, 0o600)
 
     def test_a_closed_ticket_stays_closed(self):
-        self.board_has({"state": {"name": "Done", "group": "completed"}}, [])
-        with self.assertRaisesRegex(test_cos_mcp.cos_mcp.Refused, 'SHOP-12 is closed ."Done".'):
-            self.worker().call("ticket", {"comment": "a", "state": "in_progress"})
-        self.assertEqual([args["action"] for _, args in self.calls()], ["retrieve_by_identifier"])
+        for state in ({"group": "completed"}, {"group": "Canceled"}, {}):
+            self.board_has({"state": {"name": "Done", **state}}, [])
+            with self.subTest(state), self.assertRaisesRegex(test_cos_mcp.cos_mcp.Refused, "SHOP-12 is not open"):
+                self.worker().call("ticket", {"comment": "a", "state": "in_progress"})
+        self.assertEqual({args["action"] for _, args in self.calls()}, {"retrieve_by_identifier"})
 
     def test_a_ticket_elsewhere_or_that_is_none_is_refused(self):
         way, env = self.way(), {"PATH": os.environ["PATH"]}

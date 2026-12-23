@@ -26,6 +26,7 @@ import mcp_ask
 NAME = re.compile(r"[A-Z][A-Z0-9]{0,15}-[1-9][0-9]{0,6}")
 KEPT, WAY = "ticket", "board.json"  # in the worker's Codex home: which ticket, and how to reach its board
 STATES = {"in_progress": "In Progress", "in_review": "In Review", "needs_info": "Needs Info"}
+OPEN = ("backlog", "unstarted", "started", "triage")  # the groups a board has for states that aren't the end
 COMMENTS, COMMENT_MAX = 50, 10_000
 BLOCKS = {"p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "li", "pre", "tr", "br", "ul", "ol", "table", "blockquote"}
 
@@ -169,9 +170,9 @@ class Ticket:
         self._own("workitem", "update", state=STATES[state])
 
     def may_move(self) -> None:
-        """Refuse to open again what somebody closed."""
-        if self.item["state"].get("group") in ("completed", "cancelled"):
-            raise ValueError(f"{self.item['identifier']} is closed ({_word(self.item['state']['name'])}), so it stays")
+        """Refuse to open again what somebody closed, or what isn't known to be open."""
+        if self.item["state"].get("group") not in OPEN:
+            raise ValueError(f"{self.item['identifier']} is not open: it stays {_word(self.item['state']['name'])}")
 
 
 @contextmanager

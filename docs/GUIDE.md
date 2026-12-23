@@ -821,7 +821,8 @@ name another one in `manager.toml` with `[codex] command = "/full/path/to/codex"
 model it doesn't offer or an effort that model doesn't have is refused before a tab opens, and in
 `preview`.
 A Codex worker needs a git worktree of its own as `folder` (`git worktree add <folder> -b feat/<name> <base>`).
-The initiative's own folder is refused: it holds what runs outside the sandbox, like the Claude launcher.
+It must be a worktree of one of the initiative's own clones, not inside another worktree, and hold nothing that an
+initiative runs outside the sandbox: a launcher, a service, a folder on PATH. The initiative's own folder does.
 After a Codex worker, run nothing in its worktree and open no other agent there: hooks, `.envrc`, `.mcp.json`,
 scripts, `node_modules` and `.venv` are what it left, and files git ignores never show in the pull request.
 Check its branch out in a fresh worktree instead.
@@ -841,8 +842,11 @@ error it reads. What it can reach decides, not a reviewer (`core/lib/codex_acces
   account apps and own MCP servers don't reach it, and neither do the project's own `.codex` settings.
 
 It has the skills a Claude worker has in the same folder: the project's `.claude/skills`, copied at each
-start, and your own. Of the tool servers the initiative's Claude launcher loads, it gets the tools that
-`codex-tools.toml` in the initiative's notes names. Workers can't read or change that file:
+start, and your own. The project's commands (`.claude/commands`) come as skills. What only you may start
+(`disable-model-invocation: true`) is left out, as Claude leaves it out by itself.
+
+Of the tool servers the initiative's Claude launcher loads, it gets the tools that `codex-tools.toml` in the
+initiative's notes names. Workers can't read or change that file:
 
 ```toml
 [servers.board]
@@ -856,6 +860,7 @@ tools = []                  # left out on purpose
 ```
 
 `at` is the server's exact address; for one that runs a program, the `program:…` mark that `preview` gives.
+Its variables and headers count too, as a mark.
 A server that is somewhere else than its list says is refused until you change the list. So check where a
 server really leads before you list it: a tunnel on a local port can end in production.
 
@@ -866,7 +871,8 @@ keys, are where the worker can't read them.
 Name a tool only after you read what it does. No SQL and no "run anything" tool: a worker has nobody to
 check its calls, and what a tool returns can end up in a pull request. A "read" can hold secrets too, like
 an app's environment on a deploy server. Servers for production (by name) and on the internet, also through a program's arguments, are never
-passed on. claude.ai connectors, Claude in Chrome and Claude Code plugins are Claude's only.
+passed on. Claude's only are claude.ai connectors, Claude in Chrome, Claude Code's own skills and plugins, and
+the project's workflows.
 
 `preview` and a daily check (`core/lib/codex_check.py`) compare the two: skills by name and content, and
 tools by the list. The initiative manager gets a `codex_parity` line for what is wrong, a server nobody

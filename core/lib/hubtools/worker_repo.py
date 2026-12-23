@@ -199,8 +199,10 @@ def log(h: HubBase, tool: str, why: str) -> None:
     row["folder"] = paths.machine()[0].get(FOLDER, "")  # what push_worker goes by
     path = ini_lib.load(h.manager_home, _initiative(h)).notes / LOG
     path.parent.mkdir(exist_ok=True)
-    with path.open("a", encoding="utf-8") as log:
-        log.write(json.dumps(row | {"tool": tool, "why": why}) + "\n")
+    path.touch(mode=0o600)
+    path.chmod(0o600)  # what a board or git said may hold a key
+    with path.open("a", encoding="utf-8") as out:
+        out.write(json.dumps(row | {"tool": tool, "why": why}) + "\n")
 
 
 def _refused(h: HubBase, tool: str, why: str) -> None:

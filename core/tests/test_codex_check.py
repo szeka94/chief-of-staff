@@ -62,7 +62,7 @@ class Compared(unittest.TestCase):
         self.assertEqual(sorted(claude), ["bad", "docs", "gone", "own", "ship"])
         errors = {str(self.home / "codex/project/bad/SKILL.md"): "no description"}
         fine, wrong = codex_check.skills(claude, codex_ask.Loaded([ship, own, docs, docs, extra], errors, {}))
-        self.assertEqual(fine, ["Skills: 3 the same as Claude Code."])
+        self.assertEqual(fine, ["Skills: 3 the same as Claude Code: docs, own, ship."])
         self.assertEqual(
             wrong,
             [
@@ -74,6 +74,18 @@ class Compared(unittest.TestCase):
         (ship.parent / "more.md").write_text("changed")
         _, wrong = codex_check.skills({"ship": claude["ship"]}, codex_ask.Loaded([ship], {}, {}))
         self.assertEqual(wrong, ["skills with other content in Codex: ship"])
+
+    def test_only_what_each_offers_by_itself_counts(self):
+        self.skill("repo/.claude/skills", "cut", "---\ndisable-model-invocation: true\n---\n")
+        self.skill("repo/.claude/skills", "show")
+        self.skill("repo/.claude/commands", "demo").rename(self.home / "repo/.claude/commands/demo.md")
+        claude = codex_check.claude_skills(self.home / "repo", self.home, self.home / "copy")
+        self.assertEqual(sorted(claude), ["demo", "show"])
+        shown = self.skill("codex/project", "show")
+        (shown.parent / "agents").mkdir()
+        (shown.parent / "agents/openai.yaml").write_text("policy:\n  allow_implicit_invocation: false\n")
+        _, wrong = codex_check.skills(claude, codex_ask.Loaded([shown], {}, {}))
+        self.assertEqual(wrong, ["skills only Claude has: demo, show"])
 
     def test_a_link_in_the_project_leads_nowhere(self):
         secret = self.skill("elsewhere", "secret", "KEY")

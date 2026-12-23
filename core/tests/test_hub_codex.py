@@ -90,6 +90,8 @@ class CodexWorker(test_cos_mcp.Base):
             ("-C", clone, "worktree", "add", "-q", self.folder, "-b", "feat/docs"),
         ):
             subprocess.run(["git", *map(str, args)], check=True)
+        note = self.shop / "initiative.toml"
+        note.write_text(re.sub("^folder.*$", f'folder = "{clone}"', note.read_text(), flags=re.MULTILINE))
 
     def check_access(self, argv, config):
         self.assertIn('"send"={approval_mode="approve"}', config)
@@ -282,33 +284,99 @@ class CodexWorker(test_cos_mcp.Base):
         self.assertIn(f"{self.cli} (codex-cli 9.9)", plan)
         self.assertIn("its id:", manager.open_agent("shop", "docs", "Check the docs", folder=str(self.folder), **asked))
 
-    def test_a_worker_never_starts_where_the_launcher_or_the_services_run(self):
-        ini = initiative.load(self.home, "shop")
+    def tree(self, clone: Path, folder: Path) -> Path:
+        name = f"feat/{folder.name}"
+        subprocess.run(["git", "-C", clone, "worktree", "add", "-q", folder, "-b", name], check=True)
+        return folder
+
+    def not_there(self, folder: Path | str, says: str) -> None:
         manager = self.hub(self.home, "t1")
-        clone = self.home / "clone"
-        holder = self.home / "holder"
-        subprocess.run(["git", "-C", clone, "worktree", "add", "-q", holder, "-b", "feat/holder"], check=True)
-        (holder / "bin").mkdir()
-        launcher = holder / "bin/claude-shop"
-        launcher.write_text("#!/bin/sh\n")
-        launcher.chmod(0o755)
-        link = self.home / "claude-shop"
-        link.symlink_to(launcher)
-        note = ini.notes / "initiative.toml"
-        note.write_text(re.sub("^launcher.*$", f'launcher = "{link} --local"', note.read_text(), flags=re.MULTILINE))
-        for folder, says in (
-            ("", "is not a git worktree"),
-            (str(clone), "is not a git worktree"),
-            (str(self.home), "is not a git worktree"),
-            (str(holder), "bin/claude-shop is used outside a worker's sandbox"),
-        ):
-            for preview in (True, False):
-                with (
-                    self.subTest(folder, preview=preview),
-                    self.assertRaisesRegex(test_cos_mcp.cos_mcp.Refused, f"{says}.*git worktree add"),
-                ):
-                    manager.open_agent("shop", "docs", "Check", harness="codex", folder=folder, preview=preview)
+        for preview in (True, False):
+            with (
+                self.subTest(folder, preview=preview),
+                self.assertRaisesRegex(test_cos_mcp.cos_mcp.Refused, f"{says}.*git worktree add"),
+            ):
+                manager.open_agent("shop", "docs", "Check", harness="codex", folder=str(folder), preview=preview)
         self.assertIsNone(self.herdr.snapshot().tab("shop", "docs"))
+
+    def test_a_worker_starts_only_in_a_worktree_of_its_own_initiative(self):
+        clone, other = self.home / "clone", self.home / "other"
+        for folder in ("", clone, self.home):
+            self.not_there(folder, "is not a git worktree")
+        subprocess.run(["git", "clone", "-q", clone, other], check=True)
+        self.not_there(self.tree(other, self.home / "theirs"), "is not a worktree of a clone of shop")
+        forged = self.folder / "forged"  # a worker made a clone and a worktree of it inside its folder
+        subprocess.run(["git", "clone", "-q", clone, forged], check=True)
+        self.not_there(self.tree(forged, self.folder / "made"), "is not a worktree of a clone of shop")
+        self.not_there(self.tree(clone, self.folder / "nested"), "are one inside the other")
+        self.not_there(self.folder, "are one inside the other")
+
+    def test_the_clones_in_its_folder_and_its_own_repos_beside_it_count(self):
+        clone = self.home / "clone"
+        inside, beside = clone / "app", self.home / "web"
+        for path in (inside, beside):
+            subprocess.run(["git", "clone", "-q", clone, path], check=True)
+        manager = self.hub(self.home, "t1")
+        for number, path in enumerate((inside, beside)):
+            tree = self.tree(path, self.home / f"tree-{number}")
+            if path == beside:
+                self.not_there(tree, "is not a worktree of a clone of shop")
+                (self.home / "bin").mkdir(exist_ok=True)
+                (self.home / "bin/projects.toml").write_text('[projects.shop]\nrepos = [{ name = "acme/web" }]\n')
+                subprocess.run(
+                    ["git", "-C", path, "remote", "set-url", "origin", "git@github.com:acme/web.git"], check=True
+                )
+            manager.open_agent("shop", "docs", "Check", harness="codex", folder=str(tree), preview=True)
+
+    def test_no_error_holds_a_variables_value(self):
+        note = self.shop / "initiative.toml"
+        text = note.read_text()
+        manager = self.hub(self.home, "t1")
+        note.write_text(f'env = {{ KEY = "{"k" * 300}" }}\n{text}')
+        manager.open_agent("shop", "docs", "Check", harness="codex", folder=str(self.folder), preview=True)
+        note.write_text(f'env = {{ KEY = "{self.folder}/k-1" }}\n{text}')
+        with self.assertRaisesRegex(test_cos_mcp.cos_mcp.Refused, "a variable of shop uses something") as said:
+            manager.open_agent("shop", "docs", "Check", harness="codex", folder=str(self.folder), preview=True)
+        self.assertNotIn("k-1", str(said.exception))
+        loop = self.home / "loop-k-2"
+        loop.symlink_to(loop)
+        note.write_text(f'env = {{ KEY = "{loop}" }}\n{text}')
+        with self.assertRaisesRegex(test_cos_mcp.cos_mcp.Refused, "can't be followed") as said:
+            manager.open_agent("shop", "docs", "Check", harness="codex", folder=str(self.folder), preview=True)
+        self.assertNotIn("k-2", str(said.exception))
+
+    def test_a_worker_never_starts_where_something_else_runs(self):
+        holder = self.tree(self.home / "clone", self.home / "holder")
+        program = holder / "bin/claude-shop"
+        program.parent.mkdir()
+        program.write_text("#!/bin/sh\n")
+        program.chmod(0o755)
+        middle, link = self.home / "middle", self.home / "claude-shop"
+        middle.symlink_to(program)
+        link.symlink_to(middle)
+        (holder / "again").symlink_to("/bin/sh")
+        through = self.home / "through"
+        through.symlink_to(holder / "again")
+        note, blog = self.shop / "initiative.toml", self.home / "initiatives/blog/initiative.toml"
+        text, theirs = note.read_text(), blog.read_text()
+        for line in (
+            f"{link} --local",
+            f"bash {program} --local",
+            f"env SETTINGS={holder}/s.json claude",
+            f"claude --settings={holder}/s.json",
+            f"{through} -l",
+        ):
+            note.write_text(re.sub("^launcher.*$", f'launcher = "{line}"', text, flags=re.MULTILINE))
+            self.not_there(holder, "outside a worker's sandbox")
+        note.write_text(text.replace('"npm start"', f'"cd {holder} && npm start"'))
+        self.not_there(holder, "outside a worker's sandbox")
+        note.write_text(text)
+        blog.write_text(f'{theirs}\nfolder = "{holder}/docs"\n')
+        self.not_there(holder, "outside a worker's sandbox")
+        blog.write_text(theirs)
+        with patch.dict(os.environ, PATH=f"{holder}/bin:{os.environ['PATH']}"):
+            self.not_there(holder, "outside a worker's sandbox")
+        self.hub(self.home, "t1").open_agent("shop", "docs", "Check", harness="codex", folder=str(holder), preview=True)
 
     def test_unsuitable_choices_are_refused_in_preview_and_before_a_tab(self):
         manager = self.hub(self.home, "t1")
