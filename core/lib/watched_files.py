@@ -15,7 +15,8 @@ from collections import Counter
 import toml_lite
 
 CI = (".github/", ".gitlab-ci", ".circleci/", "azure-pipelines", "bitbucket-pipelines", "jenkinsfile")
-DOCS = (".md", ".mdx")
+# Never held by name: documents and tests. A test that CI starts by its path is held for that.
+FREE = re.compile(r".*\.mdx?|(?:test_.*|.*_test)\.py|.*[._](?:test|spec)\.[cm]?[jt]sx?", re.DOTALL)
 SCRIPTS = (".sh", ".bash", ".zsh", ".ps1", ".cmd", ".bat", ".rb", ".pl")
 HELD_FOLDER = re.compile(
     r"deploy|dokploy|pulumi|terraform|cloudformation|kubernetes|ansible|fastlane"
@@ -49,7 +50,7 @@ def is_held(path: str) -> bool:
     """Whether a change to this file waits for the initiative manager."""
     path = path.casefold()
     *folders, name = path.split("/")
-    if path.startswith(CI) or name.endswith(DOCS):
+    if path.startswith(CI) or FREE.fullmatch(name):
         return path.startswith(CI)
     layer = folders[: folders.index("infrastructure")] if "infrastructure" in folders else ["src"]
     return bool(
