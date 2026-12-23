@@ -123,7 +123,7 @@ def isolate() -> Path:
     for key in [k for k in os.environ if _SESSION.match(k)]:
         del os.environ[key]
     for key, sub in (("HERDR_APP_HOME", "herdr-app"), ("XDG_STATE_HOME", "state"), ("XDG_RUNTIME_DIR", "run"),
-                     ("CLAUDE_CONFIG_DIR", "claude")):
+                     ("CLAUDE_CONFIG_DIR", "claude"), ("XDG_CONFIG_HOME", "config")):
         (sandbox / sub).mkdir()
         os.environ[key] = str(sandbox / sub)
     os.environ["SHELL"] = "/bin/false"  # login_path.py asks it for a PATH: never run the owner's shell files
