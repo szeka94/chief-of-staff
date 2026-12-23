@@ -15,7 +15,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import own_repos
@@ -85,9 +85,12 @@ def git_dirs(folder: Path, env: Mapping[str, str]) -> tuple[Path, Path] | None:
 class Tree:
     """The worker's folder: the top of a clone or of a linked worktree."""
 
-    def __init__(self, folder: Path, env: Mapping[str, str], repos: list[own_repos.Repo]) -> None:
-        """Refuse a folder whose git data is not its own."""
+    def __init__(
+        self, folder: Path, env: Mapping[str, str], repos: list[own_repos.Repo], closed: Sequence[str] = ()
+    ) -> None:
+        """Refuse a folder whose git data is not its own. A change to `closed` paths is never pushed."""
         self.folder, self.env, self.repos = folder.resolve(), clean_env(env), repos
+        self.closed = tuple(f"{path.strip('/')}/".casefold() for path in closed)
         dirs = git_dirs(self.folder, env)
         if dirs is None:
             raise NotAllowedError(f"{self.folder} is not the top of a git checkout")
@@ -239,6 +242,9 @@ class Tree:
         sha = self._run("rev-parse", "HEAD").strip()
         diff = ("diff", "--name-only", "--no-renames", "--no-ext-diff", "-z")
         changed = set(self._run(*diff, f"{base}...{sha}").split("\0"))
+        if shut := sorted(f for f in changed if f and f"{f}/".casefold().startswith(self.closed)):
+            names = ", ".join(shut[:10])
+            raise NotAllowedError(f"Codex workers may not change these files here, and nobody can approve it: {names}")
         guarded = self._guarded(base)
         return branch, repo, base, sha, sorted(f for f in changed if f and (f in guarded or CI.match(f)))
 

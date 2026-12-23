@@ -68,9 +68,10 @@ def _repos(h: HubBase) -> list[own_repos.Repo]:
     return own_repos.load(h.manager_home, h.initiative) if h.manager_home else []
 
 
-def _tree(h: HubBase) -> Tree:
+def _tree(h: HubBase, folder: Path | None = None) -> Tree:
     env = paths.machine()[0]
-    return Tree(Path(env[FOLDER]), env, _repos(h))
+    closed = own_repos.closed_to_codex(h.manager_home, h.initiative) if h.manager_home else []
+    return Tree(folder or Path(env[FOLDER]), env, _repos(h), closed)
 
 
 def commit(h: HubBase, message: str) -> str:
@@ -185,7 +186,7 @@ def _hidden(changes: str) -> str:
 
 def push_worker(h: HubBase, worker: str, approve: str = "") -> str:
     """Show an initiative manager what a worker's push was held for, then push the commit it approves."""
-    tree = Tree(_held_folder(h, worker), paths.machine()[0], _repos(h))
+    tree = _tree(h, _held_folder(h, worker))
     sha, changes = tree.held()
     if why := _hidden(changes):
         raise NotAllowedError(

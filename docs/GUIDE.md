@@ -835,6 +835,16 @@ manager's home:
 repos = [{ name = "acme/shop", bases = ["dev"], release = ["main"] }]
 ```
 
+To keep Codex workers out of an initiative, or away from some of its files, add one of these there. The
+hub then refuses to open (or resume) the worker, or refuses its push, and nobody can approve it. Use it
+where a pushed branch alone does something outward, like uploading a build. A mistake in these lines
+refuses the worker too.
+
+```toml
+codex = false
+codex_closed = ["app/"]    # from the repo's top; no patterns
+```
+
 A held CI or deploy change is its initiative manager's: `push_worker`, given the worker's id,
 shows it, then pushes exactly the commit approved. A change it can't show whole (too long, or with
 characters that don't show) can't be approved. Never run git by hand in a worker's folder or on a repository inside `reports/`: files

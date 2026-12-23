@@ -162,6 +162,16 @@ class WorkerRepo(test_cos_mcp.Base):
             with self.subTest(worker), self.assertRaisesRegex(Refused, "no push of a worker"):
                 self.manager_push("+evil", worker=worker)
 
+    def test_the_initiatives_codex_rule_holds_for_a_running_worker(self):
+        rules = self.home / "bin/projects.toml"
+        rules.write_text(rules.read_text() + "codex = false\n")
+        for name, args in (("commit", {"message": "a"}), ("push", {}), ("open_pr", {"title": "a", "body": "b"})):
+            with self.subTest(name), self.assertRaisesRegex(Refused, "Codex workers are off for shop"):
+                self.call(name, **args)
+        with self.assertRaisesRegex(Refused, "Codex workers are off for shop"):
+            self.manager_push("+a", worker="t9", approve="a" * 40)
+        self.assertEqual(self.went, [])
+
     def test_a_refusal_is_logged_and_reaches_the_initiative_manager(self):
         with self.assertRaisesRegex(Refused, "has been told"):
             self.call("github", what="pr", number=1, repo="acme/other")

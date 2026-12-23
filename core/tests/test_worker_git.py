@@ -179,6 +179,27 @@ class WorkerGit(unittest.TestCase):
         self.worker().commit("bytes")
         self.refused("is not text: scripts/check.sh", self.worker().held)
 
+    def test_closed_paths_are_never_pushed_nor_approved(self):
+        def worker():
+            return Tree(self.tree, self.env, SHOP, ["app", "ios/Shop.plist"])
+
+        for name in ("app/a.txt", "APP/b.txt", "app/.github/deploy.yml", "ios/Shop.plist", "app"):
+            path = self.tree / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("x")
+            worker().commit(name)
+            with self.subTest(name):
+                self.refused("nobody can approve it: " + name, worker().push)
+                self.refused("nobody can approve it", worker().push, self.git(self.tree, "rev-parse", "HEAD").strip())
+                self.refused("nobody can approve it", worker().held)
+            self.git(self.tree, "reset", "-q", "--hard", "HEAD~1")
+        for name in ("application/a.txt", "docs/app/a.txt", "ios/Shop.plist2"):
+            path = self.tree / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("x")
+        worker().commit("free")
+        worker().push()
+
     def test_other_branches_are_refused(self):
         for name in ("main", "staging", "release/1", "feature"):
             self.git(self.tree, "switch", "-q", "-c", name)
@@ -245,6 +266,25 @@ class OwnRepos(unittest.TestCase):
             )
             self.assertEqual(own_repos.load(home, "shop"), [("acme/shop", "dev"), ("acme/app", "")])
             self.assertEqual(own_repos.load(home, "blog"), [])
+
+    def test_what_is_closed_to_codex(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            self.assertEqual(own_repos.closed_to_codex(home, "shop"), [])
+            (home / "bin").mkdir()
+
+            def closed(rule: str) -> list[str]:
+                (home / own_repos.FILE).write_text(f"[projects.blog]\ncodex = false\n[projects.shop]\n{rule}\n")
+                return own_repos.closed_to_codex(home, "shop")
+
+            self.assertEqual(closed(""), [])
+            self.assertEqual(closed('codex = true\ncodex_closed = ["app/", ".github"]'), ["app/", ".github"])
+            with self.assertRaisesRegex(ValueError, "Codex workers are off for shop"):
+                closed("codex = false")
+            bad = ('codex = "off"', "codex = 0", 'codex_close = ["app"]', 'codex_closed = "app"', "codex_closed = [1]")
+            for rule in (*bad, *(f'codex_closed = ["{p}"]' for p in ("", "/app", "app/*", "a/../b"))):
+                with self.subTest(rule), self.assertRaisesRegex(ValueError, "takes codex = true or false"):
+                    closed(rule)
 
     def test_remotes(self):
         for url in (
