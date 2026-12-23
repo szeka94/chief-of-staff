@@ -33,6 +33,7 @@ TOOL = re.compile(r"[\w.-]{1,128}")
 RECORDED = "COS_RECORDED_SERVERS"
 TIMEOUT = 180.0  # a launcher may first start its own gateway
 LOCAL = {"127.0.0.1", "localhost", "::1"}
+WEB = re.compile(r"\b(?:https?|wss?):[/\\]*([^/\\?#\s]*)", re.IGNORECASE)  # also http:/host and http:host
 PROD = re.compile(r"(?:^|[^a-z])(?:prod|production|live)(?:[^a-z]|$)", re.IGNORECASE)
 SITE = re.compile(r"[a-z][a-z0-9+.-]*:[/\\]{2}([^/\\?#\s]*)", re.IGNORECASE)  # to where the address's path starts
 ENVIRONMENTS = ("local", "dev")
@@ -127,6 +128,8 @@ def record(launcher: Sequence[str], folder: Path, env: Mapping[str, str]) -> dic
             code = process.wait(TIMEOUT)
         except subprocess.TimeoutExpired:
             _end(str(out))
+            with contextlib.suppress(ProcessLookupError):  # one that cleared its environment
+                os.killpg(process.pid, signal.SIGKILL)
             process.wait()
             raise ValueError(f"{launcher[0]} did not start Claude within {TIMEOUT:.0f} s") from None
         if not out.is_file():
@@ -166,7 +169,7 @@ def why_not(name: str, server: Server) -> str:
     words += [str(text) for key in ("env", "headers") for pair in server.get(key, {}).items() for text in pair]
     if any(PROD.search(word) for word in words):
         return "production: an unattended worker has nobody to check its calls"
-    if any(_host(site).casefold() not in LOCAL for word in words for site in SITE.findall(word)):
+    if any(_host(site).casefold() not in LOCAL for word in words for site in (*SITE.findall(word), *WEB.findall(word))):
         return "a server on the internet, outside what an unattended worker may reach"
     if "url" not in server and not server.get("command"):
         return "neither a command nor an address"

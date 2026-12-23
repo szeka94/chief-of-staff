@@ -311,6 +311,40 @@ class CodexWorker(test_cos_mcp.Base):
         self.not_there(self.tree(clone, self.folder / "nested"), "are one inside the other")
         self.not_there(self.folder, "are one inside the other")
 
+    def test_the_clones_in_its_folder_and_its_own_repos_beside_it_count(self):
+        clone = self.home / "clone"
+        inside, beside = clone / "app", self.home / "web"
+        for path in (inside, beside):
+            subprocess.run(["git", "clone", "-q", clone, path], check=True)
+        manager = self.hub(self.home, "t1")
+        for number, path in enumerate((inside, beside)):
+            tree = self.tree(path, self.home / f"tree-{number}")
+            if path == beside:
+                self.not_there(tree, "is not a worktree of a clone of shop")
+                (self.home / "bin").mkdir(exist_ok=True)
+                (self.home / "bin/projects.toml").write_text('[projects.shop]\nrepos = [{ name = "acme/web" }]\n')
+                subprocess.run(
+                    ["git", "-C", path, "remote", "set-url", "origin", "git@github.com:acme/web.git"], check=True
+                )
+            manager.open_agent("shop", "docs", "Check", harness="codex", folder=str(tree), preview=True)
+
+    def test_no_error_holds_a_variables_value(self):
+        note = self.shop / "initiative.toml"
+        text = note.read_text()
+        manager = self.hub(self.home, "t1")
+        note.write_text(f'env = {{ KEY = "{"k" * 300}" }}\n{text}')
+        manager.open_agent("shop", "docs", "Check", harness="codex", folder=str(self.folder), preview=True)
+        note.write_text(f'env = {{ KEY = "{self.folder}/k-1" }}\n{text}')
+        with self.assertRaisesRegex(test_cos_mcp.cos_mcp.Refused, "a variable of shop uses something") as said:
+            manager.open_agent("shop", "docs", "Check", harness="codex", folder=str(self.folder), preview=True)
+        self.assertNotIn("k-1", str(said.exception))
+        loop = self.home / "loop-k-2"
+        loop.symlink_to(loop)
+        note.write_text(f'env = {{ KEY = "{loop}" }}\n{text}')
+        with self.assertRaisesRegex(test_cos_mcp.cos_mcp.Refused, "can't be followed") as said:
+            manager.open_agent("shop", "docs", "Check", harness="codex", folder=str(self.folder), preview=True)
+        self.assertNotIn("k-2", str(said.exception))
+
     def test_a_worker_never_starts_where_something_else_runs(self):
         holder = self.tree(self.home / "clone", self.home / "holder")
         program = holder / "bin/claude-shop"
@@ -333,15 +367,15 @@ class CodexWorker(test_cos_mcp.Base):
             f"{through} -l",
         ):
             note.write_text(re.sub("^launcher.*$", f'launcher = "{line}"', text, flags=re.MULTILINE))
-            self.not_there(holder, "is used outside a worker's sandbox")
+            self.not_there(holder, "outside a worker's sandbox")
         note.write_text(text.replace('"npm start"', f'"cd {holder} && npm start"'))
-        self.not_there(holder, "is used outside a worker's sandbox")
+        self.not_there(holder, "outside a worker's sandbox")
         note.write_text(text)
         blog.write_text(f'{theirs}\nfolder = "{holder}/docs"\n')
-        self.not_there(holder, "is used outside a worker's sandbox")
+        self.not_there(holder, "outside a worker's sandbox")
         blog.write_text(theirs)
         with patch.dict(os.environ, PATH=f"{holder}/bin:{os.environ['PATH']}"):
-            self.not_there(holder, "is used outside a worker's sandbox")
+            self.not_there(holder, "outside a worker's sandbox")
         self.hub(self.home, "t1").open_agent("shop", "docs", "Check", harness="codex", folder=str(holder), preview=True)
 
     def test_unsuitable_choices_are_refused_in_preview_and_before_a_tab(self):

@@ -24,7 +24,8 @@ TIMEOUT = 60.0
 FOLDERS_MAX = 2000
 TOP = re.compile(r"\ufeff?---[ \t]*\n(.*?)^(?:---|\.\.\.)[ \t]*$", re.DOTALL | re.MULTILINE)
 KEY = re.compile(r"""^[ \t]*["']?name["']?[ \t]*:(.*)$""", re.MULTILINE | re.IGNORECASE)
-PLAIN = re.compile(r"""[ \t]+(["']?)([\w][\w .:-]*?)\1[ \t]*(?:[ \t]#.*)?""")
+NAME_MAX = 200  # characters after `name:`; a longer line is no name
+PLAIN = re.compile(r"""(["']?)([\w][\w .:-]*?)\1(?:[ \t]+#.*)?""")
 SYSTEM = ("/usr", "/bin", "/lib", "/lib64")
 
 
@@ -77,7 +78,8 @@ def called(skill: Path) -> str:
         return skill.name
     top = TOP.match(text)
     said = KEY.findall(top.group(1)) if top else []
-    plain = PLAIN.fullmatch(said[0]) if len(said) == 1 else None
+    line = said[0].strip(" \t") if len(said) == 1 else ""
+    plain = PLAIN.fullmatch(line) if len(line) <= NAME_MAX else None
     return plain.group(2) if plain else ""
 
 

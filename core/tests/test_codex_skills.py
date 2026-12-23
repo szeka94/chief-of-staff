@@ -51,6 +51,7 @@ class Skills(unittest.TestCase):
             '"name": pm',
             "name : 'pm'",
             "name: pm # mine",
+            f"name: x{' ' * 60000}!",
             "name: ship\nname: pm",
             "{name: pm}",
             "name: >\n  pm",
