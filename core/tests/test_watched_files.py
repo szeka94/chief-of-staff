@@ -148,6 +148,7 @@ class Names(unittest.TestCase):
         ):
             self.assertFalse(w.is_infra(text), text)
         self.assertTrue(w.may_be_infra("chart/templates/_helpers.tpl"))
+        self.assertFalse(w.may_be_infra("src/pod.ts"))  # only a template's text counts, not a type with those names
 
     def test_a_script_named_like_a_dependency_field_is_shown(self):
         for name in ("dependencies", "version"):

@@ -1002,7 +1002,8 @@ request. Zero gives only the state for a record, or the screen without scrollbac
 
 A message to the manager or an initiative manager that isn't in a mailbox is also written in the
 manager's home (`.signals/undelivered/`) until it is delivered. After three minutes it becomes an
-`undelivered` signal for that manager, and `read_messages` shows it. An agent's hub is told its opener's
+`undelivered` signal for that manager, one line per sender, and `read_messages` shows it: as many as its limit, what
+is urgent first, then one of each sender in turn. An agent's hub is told its opener's
 queue folder (`--hub-dir`) and doesn't start when its own is another one.
 
 A mailbox entry written by hand (by a session without the hub) is delivered the same way, once.

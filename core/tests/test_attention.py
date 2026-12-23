@@ -635,7 +635,13 @@ class Resume(AttentionBase):
         self.assertEqual((out["space"], out["tab"]), ("shop", "resumed: pricing-page"))
         self.assertTrue(out["opened"])
         self.popen.assert_called_once()
+        self.assertNotIn("note", out)
         self.assertIn("already", self.resume()["error"])           # not twice
+
+    def test_a_resumed_one_whose_settings_take_the_hub_away_is_said(self) -> None:
+        self.herdr.dead.add(self.tab_id("review"))
+        with mock.patch.object(attention.claude_worker, "without_hub", return_value="\nIt probably has no hub"):
+            self.assertEqual(self.resume()["note"], "It probably has no hub")
 
     def test_without_a_session_it_says_so(self) -> None:
         with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": ""}):

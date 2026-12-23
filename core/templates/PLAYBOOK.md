@@ -108,11 +108,11 @@ raises no line.
 - **Reaches {{owner}}:** through `send` to the manager, when it needs them.
 
 ## undelivered (important)
-Sent by `core/sources/undelivered.py` (a core default, in both homes) for each message to this manager
-that was sent through the hub and hasn't reached its session after three minutes. Its sender was told
-only that it is queued.
-- **Do:** call `read_messages`, which shows it whole, and handle it like any message. More than one from
-  the same agent: something is wrong with its hub, so read it with `read_agent` and say so with `feedback`.
+Sent by `core/sources/undelivered.py` (a core default, in both homes) for each agent whose messages to this
+manager haven't reached its session after three minutes, with their number. The sender was told only
+that they are queued.
+- **Do:** call `read_messages`, which shows them whole, and handle them like any message. It says when more
+  wait: call it again. More than one from the same agent: something is wrong with its hub, so read it with `read_agent` and say so with `feedback`.
 - **Reaches {{owner}}:** only through what the message itself needs.
 
 ## feedback_new (important)

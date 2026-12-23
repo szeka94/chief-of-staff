@@ -233,6 +233,8 @@ class Agents(HubBase):
             address = self._resumed_terminal(ini, tab, record)
             if record["harness"] == "codex":
                 out += self._tell_when_idle(address)
+            elif record["harness"] == harness_lib.AGENT_NAMES["claude"]:
+                out += claude_worker.without_hub(folder, user_home, hub.SERVER)
         except HerdrError as exc:
             raise Refused(f"Herdr: {exc}") from None
         except (OSError, ValueError) as exc:

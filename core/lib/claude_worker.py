@@ -18,21 +18,44 @@ def _at(path: Path) -> Path:
     return path.parent.resolve() / path.name
 
 
+def _top(folder: Path) -> Path:
+    """The checkout this folder is in, or the folder itself."""
+    return next((at for at in (folder, *folder.parents) if (at / ".git").exists()), folder)
+
+
+def _same_anywhere(servers: Mapping[str, launcher_servers.Server], folder: Path) -> str:
+    """These servers as text, without where the launcher was started."""
+    text = json.dumps(servers, sort_keys=True, ensure_ascii=False)
+    for at in (folder, _top(folder)):
+        text = text.replace(json.dumps(str(at), ensure_ascii=False)[1:-1], "<here>")
+    return text
+
+
 def args(ini: Initiative, folder: Path, machine: Mapping[str, str]) -> list[str]:
     """The arguments that keep it to its own tool servers; none unless `worker_servers` is set.
 
     A launcher may take its list of servers from the folder it starts in. In a worktree the branch decides
-    what that file says, so then the worker doesn't start. The launcher is asked, since most are scripts.
+    what that file says, so then the worker doesn't start. The launcher is asked, since most are scripts: once
+    there, and once in the initiative's own folder, since it may pass on what the file says without its name.
     """
-    own = ini.worker_args()
-    if own and folder.resolve() != ini.folder.resolve():
-        named = launcher_servers.files(ini.launcher, folder, {**machine, **ini.env})
-        root = folder.resolve()  # a link there can be replaced, and one elsewhere can lead there
-        if inside := [path for path in named if any(p.is_relative_to(root) for p in (_at(path), path.resolve()))]:
-            raise ValueError(
-                f"worker_servers is set, but {ini.launcher} takes its tool servers from the worker's own folder "
-                f"({inside[0]}), where a branch can change them: let it name a file outside, or take the line out"
-            )
+    own, here, home = ini.worker_args(), folder.resolve(), ini.folder.resolve()
+    if not own or here == home:
+        return own
+    env = {**machine, **ini.env}
+    named, servers = launcher_servers.loaded(ini.launcher, here, env)
+    root = _top(here) if _top(here) != _top(home) else here
+    # A link in the worktree can be replaced, and one elsewhere can lead there.
+    inside = [path for path in named if any(p.is_relative_to(root) for p in (_at(path), path.resolve()))]
+    if inside:
+        raise ValueError(
+            f"worker_servers is set, but {ini.launcher} takes its tool servers from the worker's own checkout "
+            f"({inside[0]}), where a branch can change them: let it name a file outside, or take the line out"
+        )
+    if _same_anywhere(servers, here) != _same_anywhere(launcher_servers.loaded(ini.launcher, home, env)[1], home):
+        raise ValueError(
+            f"worker_servers is set, but {ini.launcher} loads other tool servers in {here} than in {home}, so a "
+            "branch may decide which: let it take them from one place, or take the line out"
+        )
     return own
 
 

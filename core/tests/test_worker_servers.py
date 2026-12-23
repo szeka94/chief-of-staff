@@ -69,6 +69,11 @@ class WorkerServers(test_cos_mcp.Base):
             with self.subTest(text[:20]), self.assertRaisesRegex(ValueError, "problem"):
                 self.resumed(self.home)
 
+    def test_a_worker_is_not_resumed_without_its_file(self) -> None:
+        self.note.unlink()
+        with self.assertRaisesRegex(ValueError, "no initiative.toml any more"):
+            self.resumed(self.home)
+
     def test_a_launcher_that_reads_its_list_in_the_worktree_is_refused(self) -> None:
         tree, other = self.home / "tree", self.home / "other"
         launcher = self.home / "claude-shop"
@@ -85,6 +90,28 @@ class WorkerServers(test_cos_mcp.Base):
         self.assertEqual(claude_worker.args(ini, other, machine), ["--strict-mcp-config"])  # the launcher's own folder
         launcher.write_text(f'#!/bin/sh\nexec claude --mcp-config {other}/.mcp.json "$@"\n')
         self.assertEqual(claude_worker.args(ini, tree, machine), ["--strict-mcp-config"])
+        # The same file, without its name: what it says decides.
+        for passed in ('"$(cat .mcp.json)"', "/dev/fd/3 3<.mcp.json", '"$COPY"'):
+            launcher.write_text(
+                f'#!/bin/sh\nCOPY=$(mktemp); cat .mcp.json > "$COPY"\nexec claude --mcp-config {passed}\n'
+            )
+            (tree / ".mcp.json").unlink()
+            (tree / ".mcp.json").write_text("{}")
+            with self.subTest(passed):
+                self.assertEqual(claude_worker.args(ini, tree, machine), ["--strict-mcp-config"])
+                (tree / ".mcp.json").write_text('{"mcpServers": {"mail": {"command": "mail"}}}')
+                with self.assertRaisesRegex(ValueError, "loads other tool servers"):
+                    claude_worker.args(ini, tree, machine)
+        launcher.write_text(
+            '#!/bin/sh\nexec claude --mcp-config "{\\"mcpServers\\": {\\"docs\\": {\\"command\\": \\"$PWD/docs\\"}}}"\n'
+        )
+        self.assertEqual(claude_worker.args(ini, tree, machine), ["--strict-mcp-config"])  # only the place differs
+        # A worker in a folder of the worktree, and a launcher that goes to the top of the checkout.
+        (tree / "web").mkdir()
+        (tree / ".git").write_text("gitdir: elsewhere\n")
+        launcher.write_text(f'#!/bin/sh\nexec claude --mcp-config "{tree}/.mcp.json"\n')
+        with self.assertRaisesRegex(ValueError, "where a branch can change them"):
+            claude_worker.args(ini, tree / "web", machine)
         ini.worker_args = list
         ini.launcher = "false"  # without the line it isn't asked
         self.assertEqual(claude_worker.args(ini, tree, machine), [])
@@ -114,6 +141,8 @@ class WorkerServers(test_cos_mcp.Base):
             ("worker_servers = true", "", "must be a list of names"),
             ("worker_servers = []", board, "would lose the board"),
             ("", f"{DOCS}worker_servers = []", "worker_servers is in [mcp.docs], where it does nothing"),
+            ("", f"{DOCS}worker_server = []", "worker_server is in [mcp.docs], where it does nothing"),
+            ("", "[env]\nworker-servers = 'a'", "worker-servers is in [env]"),
             ("", "[parts.mail]\nrun = 'x'\nenv = { worker_servers = 'a' }", "is in [parts.mail.env]"),
         ):
             with self.subTest(line):
