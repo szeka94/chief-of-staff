@@ -5,8 +5,11 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 import hub
 import own_repos
@@ -58,14 +61,18 @@ class WorkerRepo(test_cos_mcp.Base):
             self.assertEqual(worker_repo.specs(self.worker()), {})
 
     def test_the_pull_request_text_is_data_and_names_nobody(self):
-        said = self.call("open_pr", title="--base main", body="--head x\nthanks @ann, see `@types/node` a@b.co")
+        said = self.call(
+            "open_pr",
+            title="--base main",
+            body="--head x\nthanks @ann, see `@types/node` a@b.co\n```\nnpm i @acme/x\n```\n@bob",
+        )
         self.assertEqual(said, "opened https://github.com/acme/shop/pull/7 into dev")
         call, request = self.said.read_text().splitlines()[1:]
         self.assertEqual(call, "api repos/acme/shop/pulls --method POST --input -")
         sent = json.loads(request)
         self.assertEqual((sent["title"], sent["base"], sent["head"]), ("--base main", "dev", "feat/cart"))
         self.assertIn("@\u200bann", sent["body"])
-        self.assertIn("`@types/node` a@b.co", sent["body"])
+        self.assertIn("`@types/node` a@b.co\n```\nnpm i @acme/x\n```\n@\u200bbob", sent["body"])
 
     def test_reads_stay_on_the_initiatives_repos(self):
         self.call("github", what="prs", search="--web is:open")

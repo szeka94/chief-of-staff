@@ -32,7 +32,8 @@ if TYPE_CHECKING:
 FOLDER = "COS_WORKER_FOLDER"  # set by codex_worker.py for the worker's own hub
 LOG = ".signals/worker-refused.jsonl"  # in the initiative's notes
 LIMIT = 60_000  # characters of GitHub output a worker gets
-MENTION = re.compile(r"(?<![\w`/.])@(?=[A-Za-z0-9])")
+# Code is matched first and kept as it is: GitHub notifies nobody named in it.
+MENTION = re.compile(r"(```.*?```|`[^`\n]*`)|(?<![\w/.])@(?=[A-Za-z0-9])", re.DOTALL)
 READS: dict[str, tuple[str, ...]] = {
     "pr": ("pr", "view", "--json", "number,title,state,isDraft,headRefName,baseRefName,body,url,comments,reviews"),
     "pr_diff": ("pr", "diff"),
@@ -93,7 +94,10 @@ def open_pr(h: HubBase, title: str, body: str) -> str:
         return f"already open: {found[0]['url']}"
     # Sent as data, so no text in it is a flag; a name after @ would notify that person.
     texts = {"title": title.strip(), "body": body}
-    request = {k: MENTION.sub("@\u200b", v) for k, v in texts.items()} | {"head": branch, "base": repo.base}
+    request = {k: MENTION.sub(lambda m: m.group(1) or "@\u200b", v) for k, v in texts.items()} | {
+        "head": branch,
+        "base": repo.base,
+    }
     made = _gh(["api", f"repos/{repo.name}/pulls", "--method", "POST", "--input", "-"], text=json.dumps(request))
     return f"opened {json.loads(made)['html_url']} into {repo.base}"
 
