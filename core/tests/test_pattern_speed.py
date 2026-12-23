@@ -23,6 +23,7 @@ UNITS = (
     *("a", "A", "1", "_", "-", ".", "/", " ", "\t", "\n", "\r", "{", "[", "(", ",", ":", "=", '"', "'", "#", "<", "@"),
     *("\\", "\x1b[", "- ", "a.", "a-", "a1", "a1-", "a ", "a\n", " \n", "/a", '"a', "a=", "token=", "token", "name:"),
     *("-----BEGIN ", "-----END ", "---\n", "${", "\\x41", "\ufeff", "::", "--", "http:", "://a", ".md", "bearer "),
+    "```a\n",
 )
 USE = re.compile(r"\b([A-Za-z_]\w*)(?:\[\w+\])?\.(search|findall|finditer|sub|subn|split|match|fullmatch)\b")
 

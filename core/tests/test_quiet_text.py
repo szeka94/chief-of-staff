@@ -17,6 +17,7 @@ class QuietText(unittest.TestCase):
             "Run `npm i @acme/x`, then `@app.get` works",
             "```\nnpm i @acme/x\n```\nand `<div>` too",
             "```sh\n@ann ` ~~~ <pre>\n```\n",
+            "```\n@ann\n    ```\n@ann\n  ```\nIt costs $5",
             "mail a@b.co",
             "a @ b",
         ):
@@ -36,6 +37,10 @@ class QuietText(unittest.TestCase):
             "~~~\n```\n~~~\n@ann\n```",
             "- a\n  ```\n@ann\n  ```",
             "    ```\n\n@ann\n\n    ```",
+            "```\n ```\n@ann\n```",
+            "```\n   ````\n@ann\n```",
+            "$`@ann`$",
+            "$$\n`@ann`\n$$",
             "| a | b |\n|---|---|\n| `a | @ann` |",
             "<pre>\n`@ann`\n</pre>",
             "<pre>\n```\n@ann\n```\n</pre>",
