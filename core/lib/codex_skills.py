@@ -2,7 +2,7 @@
 
 Claude Code reads `.claude/skills` in the project and in the user's home; Codex reads `.agents/skills`
 in both, and `skills` in its own home. So a worker's Codex home gets the project's as a copy and the
-user's as a link, and what Codex finds by itself is switched off: a skill in both places would show
+user's as links, and what Codex finds by itself is switched off: a skill in both places would show
 twice, perhaps in an older version. Nothing is written in the project.
 """
 
@@ -87,6 +87,19 @@ def personal(user_home: Path) -> Path | None:
     return _real(user_home / CLAUDE)
 
 
+def shared(user_home: Path) -> list[Path]:
+    """The user's own skills a worker gets, each where it is in the user's folder: not those only the user starts."""
+    own = personal(user_home)
+    roots = (own, *sorted(own.glob("synced/*"))) if own else ()
+    return [skill for root in roots for skill in skills_in(root) if not for_owner(skill / "SKILL.md")]
+
+
+def readable(user_home: Path) -> set[Path]:
+    """The folders of those skills, where they really are. One that is kept elsewhere stays closed."""
+    own = personal(user_home)
+    return {at for skill in shared(user_home) if own and (at := skill.resolve()).is_relative_to(own) and at != own}
+
+
 def called(skill: Path) -> str:
     """What a skill calls itself: Codex goes by this, not by the folder. Empty when it isn't plainly one name."""
     text = (skill / "SKILL.md").read_text(encoding="utf-8", errors="replace").replace("\r", "\n")
@@ -165,8 +178,11 @@ def fill(home: Path, folder: Path, user_home: Path) -> list[str]:
     left_out = commands(folder, skills / "commands")
     taken: set[str] = set()
     if own := personal(user_home):
-        (skills / "personal").symlink_to(own)
         taken = _names(own)
+        for skill in shared(user_home):
+            link = skills / "personal" / skill.relative_to(own)
+            link.parent.mkdir(parents=True, exist_ok=True)
+            link.symlink_to(skill.resolve())
     # Claude Code takes the user's own skill over a project's of the same name, and that over a command.
     for root in (skills / one for one in COPIED):
         here = _names(root)
@@ -235,12 +251,8 @@ def _switched_off(paths: set[Path]) -> str:
 
 def _chosen(home: Path, user_home: Path) -> set[Path]:
     """The skill files a worker gets, of those `fill` left in its Codex home."""
-    own = personal(user_home)
-    mine = (own, *own.glob("synced/*")) if own else ()
-    skills = [
-        skill / "SKILL.md" for root in (*(home / "skills" / one for one in COPIED), *mine) for skill in skills_in(root)
-    ]
-    return {path.parent.resolve() / path.name for path in skills if not for_owner(path)}
+    copied = [skill for one in COPIED for skill in skills_in(home / "skills" / one)]
+    return {skill.resolve() / "SKILL.md" for skill in (*copied, *shared(user_home))}
 
 
 def settings(home: Path, folder: Path, user_home: Path) -> list[str]:

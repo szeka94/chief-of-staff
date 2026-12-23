@@ -33,8 +33,12 @@ class Skills(unittest.TestCase):
 
     def fill(self) -> dict[str, str]:
         codex_skills.fill(self.home, self.folder, self.user)
-        files = [p for top in (self.home / "skills").iterdir() for p in top.rglob("SKILL.md")]
+        walk = os.walk(self.home / "skills", followlinks=True)
+        files = [Path(folder) / "SKILL.md" for folder, _, names in walk if "SKILL.md" in names]
         return {str(p.relative_to(self.home / "skills")): p.read_text() for p in files}
+
+    def links(self) -> list[Path]:
+        return [path for path in (self.home / "skills").rglob("*") if path.is_symlink()]
 
     def test_the_projects_are_copied_and_the_users_linked(self):
         self.skill(self.folder / ".claude/skills", "ship", "project")
@@ -95,11 +99,17 @@ class Skills(unittest.TestCase):
         self.skill(self.folder / ".claude/skills", "talk", "x\ndisable-model-invocation: true\n")
         mine = self.skill(self.user / ".claude/skills", "commit", top.replace("cut", "commit"))
         self.skill(self.user / ".claude/skills", "pm")
+        synced = self.skill(self.user / ".claude/skills/synced/team", "ask")
         found = self.fill()
-        self.assertIn("project/talk/SKILL.md", found)
-        self.assertNotIn("project/cut/SKILL.md", found)
+        self.assertEqual(
+            set(found), {"project/talk/SKILL.md", "personal/pm/SKILL.md", "personal/synced/team/ask/SKILL.md"}
+        )
+        links = {str(p.relative_to(self.home / "skills/personal")): p.resolve() for p in self.links()}
+        pm = self.user / ".claude/skills/pm"
+        self.assertEqual(links, {"pm": pm, "synced/team/ask": synced.parent})
+        self.assertEqual(codex_skills.readable(self.user), {pm, synced.parent})
         said = " ".join(codex_skills.settings(self.home, self.folder, self.user))
-        self.assertIn(f'{{path="{mine}",enabled=false}}', said)
+        self.assertNotIn(str(mine), said)
         self.assertNotIn("/pm/", said)
 
     def test_a_link_gives_away_nothing_outside_the_folder(self):
