@@ -168,7 +168,21 @@ class WorkerRepo(test_cos_mcp.Base):
         for title, body in (("a", "Closes acme/other#5"), ("Fixes a/b#5", "b")):
             with self.subTest(title), self.assertRaisesRegex(Refused, "in another repository when this is merged"):
                 self.call("open_pr", title=title, body=body)
+        (self.tree / "a").write_text("a")
+        with self.assertRaisesRegex(Refused, "in another repository when this is merged"):
+            self.call("commit", message="Fixes a/b#5")
+        git = ["git", "-C", str(self.tree), "-c", "user.name=a", "-c", "user.email=a@example.com"]
+        for more in (["commit", "-qm", "a", "--allow-empty"], ["update-ref", "refs/remotes/origin/dev", "HEAD"]):
+            subprocess.run([*git, *more], check=True)
+        subprocess.run([*git, "commit", "-qm", "b\n\nFixes a/b#5", "--allow-empty"], check=True)
+        with self.assertRaisesRegex(Refused, "a commit message on this branch says 'Fixes a/b#5'"):
+            self.call("open_pr", title="a", body="b")
         self.assertNotIn("POST", self.said.read_text() if self.said.exists() else "")
+
+    def test_a_commit_needs_no_origin(self):
+        subprocess.run(["git", "-C", str(self.tree), "remote", "remove", "origin"], check=True)
+        with self.assertRaisesRegex(Refused, "nothing to commit"):
+            self.call("commit", message="Fixes a/b#5")
 
     def test_only_a_pull_request_opened_here_changes(self):
         said, calls = self.again(url="https://github.com/acme/shop/pull/3", number=3)

@@ -105,7 +105,8 @@ class WorkerServers(test_cos_mcp.Base):
         launcher.write_text(
             '#!/bin/sh\nexec claude --mcp-config "{\\"mcpServers\\": {\\"docs\\": {\\"command\\": \\"$PWD/docs\\"}}}"\n'
         )
-        self.assertEqual(claude_worker.args(ini, tree, machine), ["--strict-mcp-config"])  # only the place differs
+        with self.assertRaisesRegex(ValueError, "starts docs from the worker's own checkout"):
+            claude_worker.args(ini, tree, machine)
         # A worker in a folder of the worktree, and a launcher that goes to the top of the checkout.
         (tree / "web").mkdir()
         (tree / ".git").write_text("gitdir: elsewhere\n")
@@ -128,34 +129,59 @@ class WorkerServers(test_cos_mcp.Base):
         ini = SimpleNamespace(worker_args=lambda: ["--strict"], folder=main, launcher=str(launcher), env={})
         return claude_worker.args(ini, tree, {"PATH": os.environ["PATH"]})
 
+    def server(self, command: str, more: str = "") -> str:
+        where = {"main": self.home / "main", "tree": self.home / "main-tree"}
+        servers = f'{{"mcpServers": {{"s": {{"command": "{command}"{more}}}}}}}'
+        for name, folder in where.items():
+            servers = servers.replace(f"<{name}>", str(folder))
+        return servers
+
     def test_what_a_launcher_says_the_same_way_everywhere_is_fine(self) -> None:
-        main = self.home / "main"
         for command, more in (
-            (f"{main}/mcp/s.py", ""),
-            ("$PWD/mcp/s.py", ""),
-            (f"$PWD/s.py:{main}/s.py", ""),
+            ("<main>/mcp/s.py", ""),
+            ("s", ', "args": ["mcp", "--dir", "docs", "-m", "server"]'),
             ("s", ', "env": {"TOKEN": "$(head -c 24 /dev/urandom | base64)"}'),
-            ("s", ', "args": ["--port=$RANDOM$RANDOM", "--at", "$(mktemp -u)/s"]'),
+            ("s", f', "env": {{"KEY": "{"x" * 5000}", "NONE": ""}}, "args": []'),
+            ("s", ', "headers": {"Authorization": "Bearer $RANDOM$RANDOM"}'),
         ):
             with self.subTest(command + more):
-                self.assertEqual(
-                    self.started(f'{{"mcpServers": {{"s": {{"command": "{command}"{more}}}}}}}'), ["--strict"]
-                )
+                self.assertEqual(self.started(self.server(command, more)), ["--strict"])
 
-    def test_what_the_worktree_changes_is_not(self) -> None:
-        main, tree = self.home / "main", self.home / "main-tree"
+    def test_what_the_worktree_decides_is_not(self) -> None:
+        there = "$(test $PWD = <tree> && echo"
         for command, more in (
-            ("$(test $PWD = {tree} && echo {tree} || echo {main}/lib)/s.py", ""),
-            ("s", ', "args": ["$(test $PWD = {tree} && echo ../x || echo $RANDOM$RANDOM)/s"]'),
-            ("s", ', "args": ["$(test $PWD = {tree} && echo .. || echo $RANDOM$RANDOM)/s"]'),
-            ("s", ', "args": ["$RANDOM$RANDOM$(test $PWD = {tree} && echo /x)"]'),
-            ("s", ', "env": {{"A": "$RANDOM$RANDOM", "B": "$(test $PWD = {tree} && echo x)"}}'),
-            ("s", '$(test $PWD = {tree} && echo \', "cwd": "x"\')'),
+            (f"{there} x || echo <main>)/s.py", ""),
+            ("$RANDOM$RANDOM", ""),
+            ("s", ', "args": ["$RANDOM$RANDOM"]'),
+            ("s", ', "url": "http://127.0.0.1:$RANDOM$RANDOM/mcp"'),
+            ("s", f', "env": {{"A": "$RANDOM$RANDOM", "B": "{there} x)"}}'),
+            ("s", f', "env": {{"A": "{there} -- --require=x || echo $RANDOM$RANDOM)"}}'),
+            ("s", f', "env": {{"A": "{there} /usr || echo $RANDOM$RANDOM)"}}'),
         ):
-            where = {"main": main, "tree": tree}
-            servers = f'{{"mcpServers": {{"s": {{"command": "{command.format(**where)}"{more.format(**where)}}}}}}}'
             with self.subTest(command + more), self.assertRaisesRegex(ValueError, "loads other tool servers"):
-                self.started(servers)
+                self.started(self.server(command, more))
+
+    def test_a_program_in_the_worktree_is_not(self) -> None:
+        tree = self.home / "main-tree"
+        (tree / "mcp").mkdir(parents=True)
+        for name in ("mcp/s.py", "s.sh"):
+            (tree / name).touch()
+        (self.home / "link").symlink_to(tree)
+        for command, more in (
+            ("$PWD/mcp/s.py", ""),
+            ("<tree>/gone.py", ""),
+            ("<main>/../main-tree/mcp/s.py", ""),
+            (f"{self.home}/link/s.sh", ""),
+            ("./s.sh", ""),
+            ("sh", ', "args": ["s.sh"]'),
+            ("sh", ', "args": ["-c", "exec mcp/s.py"]'),
+            ("uv", ', "args": ["run", "--project=./mcp"]'),
+            ("python", ', "args": ["-m", "mcp.s"]'),
+            ("python", ', "args": ["-mmcp.s"]'),
+            ("s", ', "env": {"PYTHONPATH": "/x:$PWD"}'),
+        ):
+            with self.subTest(command + more), self.assertRaisesRegex(ValueError, "starts s from the worker's own"):
+                self.started(self.server(command, more))
 
     def test_settings_that_take_the_hub_away_are_said(self) -> None:
         settings = self.home / ".claude/settings.local.json"
