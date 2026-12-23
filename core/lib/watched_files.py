@@ -63,7 +63,7 @@ TABLES = re.compile(r"(?:project|tool/poetry(?:/group/[^/]+)?)?")
 # What a template says of itself, whatever its name: CloudFormation, and Kubernetes in any way YAML can write it.
 CLOUD = re.compile(r"AWSTemplateFormatVersion|\bAWS::\w+::\w+")
 KUBERNETES = [
-    re.compile(rf"""(?:^|[{{,])[\s\ufeff]*(?:-\s+)*["']?{key}["']?\s*:""", re.MULTILINE)
+    re.compile(rf"""(?:^|[{{,])[ \t\ufeff]*(?:-[ \t]+)*["']?{key}["']?\s*:""", re.MULTILINE)
     for key in ("apiVersion", "kind")
 ]
 ESCAPED = re.compile(r"\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4}))")

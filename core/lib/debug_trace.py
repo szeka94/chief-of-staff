@@ -60,14 +60,14 @@ _REDACTIONS = [
     (re.compile(r"(?i)\b(bearer|basic|token)\s+[A-Za-z0-9._~+/=-]{8,}"), r"\1 <redacted>"),
     (
         re.compile(
-            r"(?i)(--?[\w-]*(?:token|secret|passw\w*|api[-_]?key|apikey|credential\w*|cookie)[\w-]*)(=|\s+)"
+            r"(?i)(--?[\w-]{0,60}(?:token|secret|passw|api[-_]?key|credential|cookie)[\w-]{0,60})(=|\s+)"
             r"(\"[^\"]*\"|'[^']*'|\S+)"
         ),
         r"\1\2<redacted>",
     ),
     (
         re.compile(
-            r"(?i)(\"?[\w.-]*(?:token|secret|password|passwd|api[-_]?key|apikey|authorization|cookie)[\w.-]*\"?"
+            r"(?i)((?:token|secret|password|passwd|api[-_]?key|authorization|cookie)[\w.-]{0,60}\"?"
             r"\s*[:=]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;&|]+)"
         ),
         r"\1<redacted>",
