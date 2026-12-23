@@ -658,6 +658,9 @@ One that waits at a prompt gets nothing done until somebody answers there: after
 **Old hub code.** After an update of the framework, `cos hub-check` asks an initiative manager to restart at a quiet
 moment: at most once a day, and a second time when it still runs the old code a day later. Another day later the
 manager gets `hub_outdated`, once.
+Until it restarts, it skips a key in `initiative.toml` that only the installed release knows, and `open_agent` says
+so. A key no release knows is refused, and so is a new one that keeps something closed.
+
 The session comes from Herdr: the live Claude Code terminal that names the home among its program's
 arguments (`--add-dir <home>`; `hc ls --json`, then `hc get <t> --json`), and its status. Its
 folder can't tell it from its workers, which run in the initiative's folder too. Without Herdr,

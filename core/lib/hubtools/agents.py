@@ -58,6 +58,16 @@ def _first_message(task: str | None) -> str:
     return message
 
 
+def _skipped(ini: ini_lib.Initiative) -> str:
+    """The warning about lines of initiative.toml that came with a newer release than this hub runs."""
+    if not ini.skipped:
+        return ""
+    return (
+        f"\nWARNING: this hub is older than the installed release and skipped {', '.join(ini.skipped)} in "
+        "initiative.toml. Restart yourself at a quiet moment."
+    )
+
+
 class Agents(HubBase):
     """Operate only on agents the caller may manage."""
 
@@ -92,13 +102,14 @@ class Agents(HubBase):
         if resume is not None:
             if folder:
                 raise Refused("resume uses the recorded folder; omit folder")
-            return self._resume(ini, tab, resume, harness=harness, user_home=self.resume_user_home or Path.home())
+            said = self._resume(ini, tab, resume, harness=harness, user_home=self.resume_user_home or Path.home())
+            return said + _skipped(ini)
         task = _first_message(task)
         plan = self._plan(ini, harness, model, effort)
         self._ticket(ini, plan, ticket)
         if preview:
-            return self._preview(ini, plan, folder)
-        return self._open(ini, tab, task, folder=folder, plan=plan, ticket=ticket)
+            return self._preview(ini, plan, folder) + _skipped(ini)
+        return self._open(ini, tab, task, folder=folder, plan=plan, ticket=ticket) + _skipped(ini)
 
     def _ticket(self, ini: ini_lib.Initiative, plan: harness_lib.WorkerPlan, name: str) -> None:
         """Refuse, before a tab opens, a ticket the worker could not read."""
