@@ -835,8 +835,10 @@ The tab runs with the initiative's environment and a worker connection
 to the hub. A Codex worker runs unattended: nothing asks you, and what it may not do fails with an
 error it reads. What it can reach decides, not a reviewer (`core/lib/codex_access.py`):
 
-- It writes its folder, the initiative's `reports/` and a package cache of its own, with its `TMPDIR`.
-- It reads those, the initiative's `briefs/`, the system's programs and the language tools in your home
+- It writes its folder, `reports/<its folder's name>/` in the initiative's folder and a package cache of its
+  own, with its `TMPDIR`. While a command of it runs, its sandbox keeps an empty `.git`, `.agents`, `.codex` and
+  `.aws` in the first two: leave them, they go by themselves.
+- It reads those, the initiative's `briefs/` and `reports/`, the system's programs and the language tools in your home
   folder. Nothing else exists for it: no other project, no sign-in, no `/tmp`. Its git data is read-only.
 - It downloads from package sites (PyPI, npm), sends nothing there, and its commands reach nothing else, not
   even servers on this machine. That needs Codex's `network_proxy` feature; a CLI without it gives the

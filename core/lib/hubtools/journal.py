@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import time
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from functools import partial
@@ -15,6 +16,7 @@ from typing import Protocol, cast
 from .catalog import ToolSpec
 
 TAG = re.compile(r"[a-z0-9][a-z0-9_.-]*")
+WAITS, WAIT = 15, 0.2  # looks, and seconds between them, for a `.git` that a running sandbox put there
 SUBJECT = 72  # characters of the entry kept in the commit subject
 _HEADER = (
     "# Journal\n\nToday only; earlier days are in `archive/journal/YYYY-MM-DD.md`.\n"
@@ -58,6 +60,35 @@ def _others(session: _Session) -> list[Path]:
     return [p.resolve() for p in import_module("instance").initiative_managers(session.inst.home).values()]
 
 
+def _empty(git: Path) -> bool:
+    try:
+        return git.is_dir() and not git.is_symlink() and not any(git.iterdir())
+    except OSError:  # gone since, or closed
+        return not git.exists()
+
+
+def _no_repository(git: Path, raw: str) -> None:
+    """Refuse a file in a repository inside the home: git would run what its settings say.
+
+    An empty one is waited for and never passed over: a worker could fill it before the commit.
+    """
+    for _ in range(WAITS):
+        if not git.exists() or not _empty(git):
+            break
+        time.sleep(WAIT)
+    if not git.exists() and not git.is_symlink():
+        return
+    if _empty(git):
+        raise _refused(
+            f"{raw}: {git.parent} holds an empty .git. A Codex worker's sandbox puts one there while a command of the "
+            "worker runs, and takes it away after. Nothing was written: try again in a minute, and leave the folder be"
+        )
+    raise _refused(
+        f"{raw}: in a repository inside your home ({git.parent}), whose settings can run code. Nothing was written. "
+        "Don't delete or move its .git, it may be somebody's work: the owner decides what becomes of it"
+    )
+
+
 def _own_paths(session: _Session, files: Sequence[object]) -> list[Path]:
     home = session.inst.home.resolve()
     others = _others(session)
@@ -71,8 +102,8 @@ def _own_paths(session: _Session, files: Sequence[object]) -> list[Path]:
         if not resolved.is_relative_to(home) or ".git" in resolved.relative_to(home).parts:
             raise _refused(f"{raw}: not in your home ({home}): you commit only your own records")
         inside = [p for p in resolved.parents if p != home and p.is_relative_to(home)]
-        if any((p / ".git").exists() for p in inside):
-            raise _refused(f"{raw}: in a repository inside your home, whose settings can run code: remove its .git")
+        for git in (p / ".git" for p in inside):
+            _no_repository(git, raw)
         if resolved.is_dir():
             raise _refused(f"{raw}: a folder: name the files")
         owner = next((o for o in others if resolved.is_relative_to(o)), None)
