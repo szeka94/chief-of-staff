@@ -17,7 +17,7 @@ AGENT_NAMES = {"claude": "claude-code", "pi": "pi"}
 
 # Codex uses a native terminal for explicit worker requests. Claude and Pi
 # also support the legacy project-launcher wrapper and specialist jobs.
-CODEX_MAY = "Codex, plus commits in its worktree, reports and hub tools"  # codex_access.py
+CODEX_MAY = "Codex, plus reports and hub tools"  # codex_access.py
 WORKER_NAMES = {**AGENT_NAMES, "codex": "codex"}
 
 

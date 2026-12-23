@@ -803,15 +803,14 @@ name another one in `manager.toml` with `[codex] command = "/full/path/to/codex"
 model it doesn't offer or an effort that model doesn't have is refused before a tab opens, and in
 `preview`.
 The tab runs in the project folder with the initiative's environment and a worker connection
-to the hub. Its default model and approvals come from Codex, with three things opened so that
+to the hub. Its default model and approvals come from Codex, with two things opened so that
 routine work doesn't stop at a prompt:
 
 - the hub tools a worker uses (`core/lib/codex_access.py` lists them; `answer` still asks);
-- writing in the initiative's `reports/`;
-- commits in a linked git worktree on a grouped branch such as `feat/cart`: the clone's object store,
-  that worktree's git data and the `feat/` branches. The clone's hooks, config, `main` and checkout
-  stay closed, and so does a plain clone's `.git`. The files in the git data that say where the clone
-  and its settings are stay read-only, so a worker can't choose settings for your own git commands.
+- writing in the initiative's `reports/`.
+
+A commit in a linked git worktree asks. Its git data is in the main clone, and a worker that could
+write it could choose the settings of git commands you run there later.
 
 The network stays closed, so a push, a merge or any other outward command asks as before, and so do
 installs, tests against a local server and tool caches outside the folder. The project’s Claude launcher, Claude
