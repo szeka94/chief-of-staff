@@ -45,6 +45,24 @@ def cli(argv: list[str]) -> int:
     return shell.cli(argv, __file__, make_hub)
 
 
+def _session(args: argparse.Namespace, me: str) -> Hub:
+    """The session's hub, only when the agent that opened it reads the same message folder."""
+    h: Hub = Hub.session(
+        paths.home(explicit=Path(args.home).expanduser()).resolve(),
+        args.agent,
+        me=me,
+        channel=args.channel,
+        opened_by=args.opened_by,
+        initiative=args.initiative if args.agent else "",
+    )
+    if args.hub_dir and Path(args.hub_dir) != h.spool.root:
+        raise ValueError(
+            f"this hub's message folder is {h.spool.root}, and the one that opened it reads {args.hub_dir}: "
+            "a message would reach nobody. Its environment (XDG_RUNTIME_DIR, COS_HUB_DIR) is not the opener's"
+        )
+    return h
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run the hub on stdio or dispatch a shell command."""
     argv = sys.argv[1:] if argv is None else argv
@@ -71,6 +89,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--channel", action="store_true", help="the session listens on the channel")
     ap.add_argument("--agent", action="store_true", help="an agent opened through the hub")
     ap.add_argument("--opened-by", default="", help="the id of the agent that opened it")
+    ap.add_argument("--hub-dir", default="", help="the message folder of the hub that opened it")
     ap.add_argument(
         "--initiative",
         default="",
@@ -79,14 +98,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     me = os.environ.get("HC_TERMINAL_ID", "")
     try:
-        h = Hub.session(
-            paths.home(explicit=Path(args.home).expanduser()).resolve(),
-            args.agent,
-            me=me,
-            channel=args.channel,
-            opened_by=args.opened_by,
-            initiative=args.initiative if args.agent else "",
-        )
+        h = _session(args, me)
     except (OSError, ValueError) as exc:
         print(f"cos-mcp: {exc}", file=sys.stderr)
         return 1

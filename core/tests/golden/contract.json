@@ -6511,6 +6511,10 @@
   {
    "name": "recommend",
    "every": 3600
+  },
+  {
+   "name": "undelivered",
+   "every": 60
   }
  ],
  "FORK_LOCAL": "^(playbook\\.md|mission\\.md|state\\.md|journal\\.md|TODO\\.md|IDEAS\\.md|manager\\.toml|\\.claude/settings\\.json|(initiatives|reports|archive|briefings|sources|dispatchers|hub-tools|asks|attention|inbox|overrides|skills|launchers|policies|\\.signals)/)",
