@@ -19,16 +19,15 @@ from .worker_repo import FOLDER, guard
 LINES, LINES_MAX, WIDTH = 100, 400, 500
 # Real people's data, whatever the setting says: production by any usual name, staging and acceptance.
 NOT_LOCAL = re.compile(r"prod(?!uc(?!tion))|prd|(?<![a-z])(?:live|stag(?:e|ing)|stg|uat)(?![a-z])", re.IGNORECASE)
-# A command that reads another machine: by its program, by an option, or by an address.
+# A command that reads another machine: by its program, or by an option. Fetching isn't read closer: whether an
+# address is this machine depends on too much (a user part, a proxy, the options), and no local log needs it.
 OPTIONS = r"(?:\s+-[^\s|;&]+(?:[ \t]+[^-\s|;&][^\s|;&]*)?){0,8}?\s+"  # what stands before docker's own command
-HERE = r"(?:localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1\])(?![\w.-])"
 REMOTE = re.compile(
     r"(?<![\w-])(?:ssh|mosh|kubectl|helm|k9s|oc|gcloud|aws|az|heroku|flyctl|fly|vercel|doctl|railway)(?![\w-])"
-    rf"|(?<![\w-])docker(?:-compose)?{OPTIONS}(?:-H|-c\b|--host|--context)"
-    rf"|(?<![\w-])podman{OPTIONS}(?:-r\b|-c\b|--remote|--url|--connection)"
-    r"|(?<![\w-])journalctl\s(?:[^|;&\n]{0,200}\s)?(?:-H|--host)"
-    rf"|(?<![\w-])(?:curl|wget)(?![\w-])(?![^|;&\n]{{0,500}}(?:[\s\"'@]|//){HERE})"
-    rf"|://(?!(?:[^/\s@]{{0,200}}@)?{HERE})"
+    r"|(?<![\w-])(?:curl|wget|https?|xh|nc|ncat|netcat|socat|telnet)(?![\w-])|://|/dev/tcp/"
+    rf"|(?<![\w-])docker(?:-compose)?{OPTIONS}(?:-[A-Za-z]{{0,8}}[Hc]|--host|--context)"
+    rf"|(?<![\w-])podman{OPTIONS}(?:-[A-Za-z]{{0,8}}[rc]|--remote|--url|--connection)"
+    r"|(?<![\w-])journalctl\s(?:[^|;&\n]{0,200}\s)?(?:-[A-Za-z]{0,8}H|--host)"
 )
 ELSEWHERE = ("DOCKER_HOST", "DOCKER_CONTEXT", "KUBECONFIG")  # they send a local command to another machine
 SAYS = (
@@ -42,11 +41,18 @@ def _open_parts(ini: initiative.Initiative) -> dict[str, initiative.Part]:
     return {part.name: part for part in ini.parts.values() if part.logs and part.worker_logs}
 
 
-def _not_local(part: initiative.Part) -> bool:
+def _why_closed(part: initiative.Part) -> str:
+    """Why no worker reads this part's logs, whatever its setting says; empty when one may."""
     settings = [f"{key}={value}" for key, value in part.env.items()]  # the initiative's are among them
     said = (part.name, str(part.folder), part.run, part.up, part.stop, part.health, part.logs, *settings)
-    named = any(NOT_LOCAL.search(text) for text in said if text)
-    return named or REMOTE.search(part.logs) is not None or any(name in part.logs for name in ELSEWHERE)
+    if any(NOT_LOCAL.search(text) for text in said if text):
+        return "isn't only local, by its commands or settings"
+    if REMOTE.search(part.logs) or any(name in part.logs for name in ELSEWHERE):
+        return (
+            "has a logs command that fetches or can read another machine. Use docker, podman, journalctl, tail or "
+            "the project's own command, without a remote option or an address"
+        )
+    return ""
 
 
 def app_logs(h: HubBase, part: str = "", lines: int = LINES) -> str:
@@ -58,8 +64,8 @@ def app_logs(h: HubBase, part: str = "", lines: int = LINES) -> str:
     chosen = known.get(part or next(iter(known), ""))
     if chosen is None:
         raise NotAllowedError(f"no logs for {part!a}; open to workers: {', '.join(known) or 'none'}")
-    if _not_local(chosen):
-        raise NotAllowedError(f"{chosen.name} isn't only local, by its commands or settings: its logs stay closed")
+    if why := _why_closed(chosen):
+        raise NotAllowedError(f"its logs stay closed: {chosen.name} {why}")
     code, out = _run_check(h.place, chosen.logs, chosen.folder, chosen.env, ELSEWHERE)
     if code is None:
         raise NotAllowedError(f"the logs command of {chosen.name} took too long, or never stopped printing")

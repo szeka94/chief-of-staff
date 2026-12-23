@@ -89,9 +89,11 @@ class AppLogs(test_cos_mcp.Base):
             ("podman --remote logs a", ""),
             ("journalctl -u shop -H box", ""),
             ("curl -s box/logs", ""),
-            ("curl -s localhost.example.com/logs | cat", ""),
-            ("wget -qO- 'box/localhost'", ""),
-            ("shop logs http://127.example.com http://localhost:1", ""),
+            ("journalctl -fHbox", ""),
+            ("docker -DHtcp://box logs a", ""),
+            ("curl http://localhost@box/logs", ""),
+            ("/usr/bin/wget -qO- localhost:1", ""),
+            ("shop logs --from tcp://localhost:1", ""),
             ("docker -H box logs", ""),
             ("DOCKER_HOST=tcp://box docker logs", ""),
             ("kubectl logs", ""),
@@ -99,15 +101,16 @@ class AppLogs(test_cos_mcp.Base):
         ):
             with self.subTest(command + more):
                 self.logs(command, more)
-                with self.assertRaisesRegex(Refused, "isn't only local"):
+                with self.assertRaisesRegex(Refused, "its logs stay closed: api (?:isn't|has)"):
                     self.worker().call("app_logs", {})
         for command in (
             "docker exec api sh -c 'tail -n 5 /a'", "docker compose -f a.yml logs -n 5", "docker logs -n 5 a",
-            "podman logs a", "journalctl --user -u shop -n 5", "curl -s localhost:1/logs", "curl 'http://127.0.0.1:1'",
+            "podman logs a", "journalctl --user -u shop -n 5", "docker compose exec api cat /a",
+            "shop --logs agent -n 40 | tail -n 5",
         ):  # fmt: skip
             with self.subTest(command):
                 self.assertIsNone(app_logs.REMOTE.search(command))
-        said = "products reproduced, delivered docker logs x -n 5 http://localhost:1 http://me:x@127.0.0.1/a"
+        said = "products reproduced, delivered docker logs x -n 5"
         self.logs(f"echo {said}")
         self.assertIn("> products reproduced, delivered docker logs x -n 5", self.worker().call("app_logs", {}))
 
@@ -220,8 +223,11 @@ class Redaction(unittest.TestCase):
             "eyJaaaaaaaa",
             "eyJaaaaaaaa.a\n",
             "key 'a",
+            "\\n",
         ):
             shown_text.without_people(shown_text.redact(unit * (65536 // len(unit))))
+        for line in ("=" * 65536 + ".a", "a" * 65536 + ".", "\\n," * 22000, "aaaaaaaaaaaaaaaa." * 3800):
+            shown_text.redact(f"{line}\n-----END PRIVATE KEY-----")
         self.assertLess(time.monotonic() - began, 5)
 
 
