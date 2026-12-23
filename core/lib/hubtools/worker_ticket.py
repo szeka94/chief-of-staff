@@ -11,7 +11,7 @@ import paths
 
 from .base import HubBase, _schema, _specs
 from .catalog import ToolSpec
-from .worker_repo import guard
+from .worker_repo import guard, log
 
 HOME = "COS_WORKER_HOME"  # set by codex_worker.py for the hub of a worker opened with a ticket
 SAYS = (
@@ -24,7 +24,11 @@ SAYS = (
 def ticket(h: HubBase, comment: str = "", state: str = "") -> str:
     """Read the worker's ticket, or comment on it and move it."""
     env = paths.machine()[0]
-    return own_ticket.use(Path(env[HOME]), env, h.clock, comment, state)
+    try:
+        return own_ticket.use(Path(env[HOME]), env, h.clock, h.me, comment=comment, state=state)
+    except own_ticket.BoardError as exc:
+        log(h, "ticket", f"the board said: {exc.said}")  # for the initiative manager: it may hold a key
+        raise
 
 
 def specs(session: HubBase) -> dict[str, ToolSpec]:

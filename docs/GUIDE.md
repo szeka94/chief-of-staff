@@ -859,7 +859,8 @@ it with its comments, comment on it, and move it to In Progress, In Review or Ne
 delete and reach every ticket, so a worker never gets those. The hub calls them through the server the
 initiative's launcher loads and its `[board] tools` names (`mcp__<server>__*`), also one on the internet. Its
 address and keys stay in a file the worker can't read. Comments appear under the account that server signs in
-with, for everyone on the board. The ticket is looked up before a tab opens.
+with, for everyone on the board, and start with a line of the hub's that names the worker. What the board holds
+reaches the worker quoted. A closed ticket stays closed. The ticket is looked up before a tab opens.
 
 Five hub tools do the rest, on the initiative's own repos only:
 

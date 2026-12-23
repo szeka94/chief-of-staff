@@ -108,6 +108,8 @@ class Agents(HubBase):
         try:
             with own_ticket.ticket(own_ticket.way(ini, machine), name, machine, self.clock):
                 pass
+        except own_ticket.BoardError as exc:
+            raise Refused(f"{name}: {exc}: {exc.said}") from None
         except (OSError, ValueError) as exc:
             raise Refused(f"{name}: {exc}") from None
 
