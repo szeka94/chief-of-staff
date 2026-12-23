@@ -183,6 +183,23 @@ class CodexWorker(test_cos_mcp.Base):
         result = im.open_agent("shop", "docs", "Check the docs", harness="codex", model="acme/model")
         self.assertIn("its id:", result)
 
+    def test_an_initiative_can_be_closed_to_codex(self):
+        rules = self.home / "bin/projects.toml"
+        rules.parent.mkdir(exist_ok=True)
+        manager = self.hub(self.home, "t1")
+        ini, part = initiative.load(self.home, "shop"), initiative.Part("docs")
+        part.folder, part.task = self.folder, "Check"
+        for rule, says in (("codex = false", "Codex workers are off for shop"), ("codex = 1", "takes codex = true")):
+            rules.write_text(f"[projects.shop]\n{rule}\n")
+            for preview in (True, False):
+                with self.subTest(rule, preview=preview), self.assertRaisesRegex(test_cos_mcp.cos_mcp.Refused, says):
+                    manager.open_agent("shop", "docs", "Check", harness="codex", preview=preview)
+            with self.assertRaisesRegex(ValueError, says):
+                codex_worker.worker_command(self.home, ini, part, "", resume=self.sid)
+        self.assertIsNone(self.herdr.snapshot().tab("shop", "docs"))
+        rules.write_text('[projects.shop]\ncodex_closed = ["app/"]\n')
+        self.assertIn("is refused: app/.", codex_worker.worker_command(self.home, ini, part, "")[1])
+
     def test_effort_reaches_native_cli(self):
         self.opener = "t1"
         self.fake_worker(model="acme/model", effort="medium")

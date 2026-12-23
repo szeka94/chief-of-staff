@@ -11,9 +11,11 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
+import attention
 import hub
 import own_repos
 import test_cos_mcp
+from hubtools import attention_tools as worker_tools
 from hubtools import worker_repo
 from hubtools.base import Refused
 
@@ -98,6 +100,47 @@ class WorkerRepo(test_cos_mcp.Base):
         with patch.object(worker_repo, "_gh", return_value=json.dumps(rows)):
             self.assertEqual(json.loads(self.call("github", what="prs", search="cart order")), rows[:1])
 
+    def test_a_raised_copy_lives_as_long_as_its_item(self):
+        queue = attention.queue_dir(self.home)
+        kept = queue / attention.FILES / "shop"
+        fields = {"key": "page", "title": "Page?", "kind": "review", "about": "a", "decide": "b", "options": ["Yes"]}
+
+        def copies() -> list[str]:
+            return [f.read_text() for f in kept.iterdir()]
+
+        (self.tree / "a.md").write_text("one")
+        h = self.worker()
+        with patch.object(worker_tools.dispatch, "run", return_value=("", "")):
+            h.raise_item(**fields, file=str(self.tree / "a.md"))
+            self.assertEqual(copies(), ["one"])
+            (self.tree / "a.md").write_text("two")
+            h.raise_item(**fields, file=str(self.tree / "a.md"))
+            self.assertEqual(copies(), ["two"])
+            attention.raise_item(
+                queue, {**fields, "key": "other"}, {"initiative": "shop", "role": "agent", "raised_by": "t8"}
+            )
+            for refused in ({"key": "other"}, {"key": "Bad key"}, {"title": ""}):
+                with self.subTest(refused), self.assertRaises(Refused):
+                    h.raise_item(**{**fields, **refused}, file=str(self.tree / "a.md"))
+                self.assertEqual(copies(), ["two"])
+            with patch.object(worker_tools, "FILES_MAX", 5), self.assertRaisesRegex(Refused, "too many files"):
+                h.raise_item(**{**fields, "key": "more"}, file=str(self.tree / "a.md"))
+        item, body = attention.load(queue, "shop.page")
+        attention.close(
+            queue, item, body, attention.ANSWERED, {"choice": "Yes", "answers": {}, "note": ""}, "panel", "t2"
+        )
+        self.assertEqual(copies(), [])
+
+    def test_only_the_hubs_own_copies_are_deleted(self):
+        queue = attention.queue_dir(self.home)
+        (queue / attention.FILES / "shop").mkdir(parents=True)
+        for name in ("page.md", "files/loose.md", "files/shop/../../page.md", "files/../page.md"):
+            (queue / name).write_text("x")
+            attention.drop_copy(queue, str(queue / name))
+            with self.subTest(name):
+                self.assertTrue((queue / name).is_file())
+        attention.drop_copy(queue, "")
+
     def test_a_worker_raises_a_copy_of_its_own_file(self):
         (self.tree / "a.md").write_text("a")
         (self.home / "secret").write_text("s")
@@ -161,6 +204,16 @@ class WorkerRepo(test_cos_mcp.Base):
         for worker in (str(self.tree), "t8", "t9", ""):
             with self.subTest(worker), self.assertRaisesRegex(Refused, "no push of a worker"):
                 self.manager_push("+evil", worker=worker)
+
+    def test_the_initiatives_codex_rule_holds_for_a_running_worker(self):
+        rules = self.home / "bin/projects.toml"
+        rules.write_text(rules.read_text() + "codex = false\n")
+        for name, args in (("commit", {"message": "a"}), ("push", {}), ("open_pr", {"title": "a", "body": "b"})):
+            with self.subTest(name), self.assertRaisesRegex(Refused, "Codex workers are off for shop"):
+                self.call(name, **args)
+        with self.assertRaisesRegex(Refused, "Codex workers are off for shop"):
+            self.manager_push("+a", worker="t9", approve="a" * 40)
+        self.assertEqual(self.went, [])
 
     def test_a_refusal_is_logged_and_reaches_the_initiative_manager(self):
         with self.assertRaisesRegex(Refused, "has been told"):

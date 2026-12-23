@@ -17,7 +17,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import own_repos
@@ -49,6 +49,7 @@ SAFE = {
 TIMEOUT = 120.0
 SYSTEM = ("/usr", "/bin", "/lib", "/lib64")
 LFS = Path("/usr/bin/git-lfs")
+RULES = (".gitattributes", ".lfsconfig")  # what git runs on files, and where large files are uploaded
 IGNORES = "/ignores"  # where the owner's global ignore file is, inside
 BY_HAND = "Don't run git by hand in the folder: files there could run as you"
 
@@ -88,9 +89,12 @@ def git_dirs(folder: Path, env: Mapping[str, str]) -> tuple[Path, Path] | None:
 class Tree:
     """The worker's folder: the top of a clone or of a linked worktree."""
 
-    def __init__(self, folder: Path, env: Mapping[str, str], repos: list[own_repos.Repo]) -> None:
-        """Refuse a folder whose git data is not its own."""
+    def __init__(
+        self, folder: Path, env: Mapping[str, str], repos: list[own_repos.Repo], closed: Sequence[str] = ()
+    ) -> None:
+        """Refuse a folder whose git data is not its own. A change to `closed` paths is never pushed."""
         self.folder, self.env, self.repos = folder.resolve(), clean_env(env), repos
+        self.closed = tuple(f"{path.strip('/')}/".casefold() for path in closed)
         dirs = git_dirs(self.folder, env)
         if dirs is None:
             raise NotAllowedError(f"{self.folder} is not the top of a git checkout")
@@ -143,6 +147,7 @@ class Tree:
                 "filter.lfs.required": "true",
             }
         shown = {"PATH": "/usr/bin:/bin", "HOME": "/", "GIT_DIR": str(self.own), "GIT_WORK_TREE": str(self.folder)}
+        shown["GIT_ATTR_SOURCE"] = "HEAD"  # not a .gitattributes in the folder: an ignored one is never staged
         jail += [arg for key, value in shown.items() for arg in ("--setenv", key, value)]
         return self._git([*jail, "--chdir", str(self.folder), "--"], config, args, text, (0,), self.env)
 
@@ -192,8 +197,10 @@ class Tree:
     def _no_filtered(self) -> None:
         """Refuse what is staged when it needs a filter's program, or changes which files have one."""
         names = [n for n in self._inside("diff", "--cached", "--name-only", "--no-renames", "-z").split("\0") if n]
-        if rules := [n for n in names if n.rsplit("/", 1)[-1].casefold() == ".gitattributes"]:
-            raise NotAllowedError(f"{rules[0]} decides which programs git runs on files: undo your change to it")
+        if rules := [n for n in names if n.rsplit("/", 1)[-1].casefold() in RULES]:
+            raise NotAllowedError(
+                f"{rules[0]} decides what git runs on files or where it sends them: undo your change to it"
+            )
         kept = self._inside("diff", "--cached", "--name-only", "--no-renames", "--diff-filter=d", "-z")
         if not kept:
             return
@@ -211,11 +218,14 @@ class Tree:
         if not message.strip():
             raise NotAllowedError("give a commit message")
         self._no_nested()
-        self._inside("add", "-A", "--", ".")
         try:
+            self._inside("add", "-A", "--", ".")
             self._no_nested()
             self._no_filtered()
-        except NotAllowedError:
+        except UnicodeDecodeError:
+            self._inside("reset", "-q")
+            raise NotAllowedError("a file name is not UTF-8: rename the file") from None
+        except BaseException:
             self._inside("reset", "-q")
             raise
         if not self._inside("diff", "--cached", "--name-only", "--no-ext-diff"):
@@ -263,6 +273,9 @@ class Tree:
         sha = self._run("rev-parse", "HEAD").strip()
         diff = ("diff", "--name-only", "--no-renames", "--no-ext-diff", "-z")
         changed = set(self._run(*diff, f"{base}...{sha}").split("\0"))
+        if shut := sorted(f for f in changed if f and f"{f}/".casefold().startswith(self.closed)):
+            names = ", ".join(shut[:10])
+            raise NotAllowedError(f"Codex workers may not change these files here, and nobody can approve it: {names}")
         guarded = self._guarded(base)
         return branch, repo, base, sha, sorted(f for f in changed if f and (f in guarded or CI.match(f)))
 

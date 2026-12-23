@@ -23,7 +23,9 @@ from .base import S, HubBase, Refused, _ToolEntry, _schema, _specs
 from .catalog import ToolSpec
 from .relay import verified_raiser
 
+GRANT_FIELDS = ("action", "approves", "grant_minutes")
 FILE_MAX = 20 * 1024 * 1024  # bytes of a file a sandboxed worker may raise
+FILES_MAX = 200 * 1024 * 1024  # bytes of such files kept for one initiative's open items
 
 
 class AttentionTools(HubBase):
@@ -46,7 +48,7 @@ class AttentionTools(HubBase):
                 and any(rule == "Bash" or rule.startswith("Bash(") for rule in self.relay))
 
     def _exact_action(self, fields: dict, raiser: dict) -> dict:
-        given = {k: fields.pop(k) for k in ("action", "approves", "grant_minutes") if k in fields}
+        given = {k: fields.pop(k) for k in GRANT_FIELDS if k in fields}
         if not given:
             return {}
         if not self.offers_action_grants():
@@ -83,8 +85,10 @@ class AttentionTools(HubBase):
             raise Refused(f"file: {exc.strerror}") from None
         if len(data) > FILE_MAX:
             raise Refused(f"file: larger than {FILE_MAX // 1024 // 1024} MB")
-        kept = attention.queue_dir(self.manager_home) / "files"
+        kept = attention.queue_dir(self.manager_home) / attention.FILES / self.initiative
         kept.mkdir(parents=True, exist_ok=True)
+        if sum(f.stat().st_size for f in kept.iterdir()) + len(data) > FILES_MAX:
+            raise Refused("file: your initiative's open items hold too many files: raise it without one")
         copy = kept / f"{uuid.uuid4().hex[:12]}-{re.sub(r'[^A-Za-z0-9._-]', '_', real.name)[-80:]}"
         copy.write_bytes(data)
         return str(copy)
@@ -98,13 +102,17 @@ class AttentionTools(HubBase):
                   "opened_by": me.opened_by}
         home = self.manager_home or self.inst.home
         queue = attention.queue_dir(home)
+        given = fields.get("file")
         try:
-            attention.check({k: v for k, v in fields.items() if k not in ("action", "approves", "grant_minutes")})
-            fields["file"] = self._own_copy(fields.get("file"))
+            clean = attention.check({k: v for k, v in fields.items() if k not in GRANT_FIELDS})
+            attention.may_update(queue, attention.item_id(attention.scope_of(raiser), clean["key"]), raiser)
+            fields["file"] = self._own_copy(given)
             grant = self._exact_action(fields, raiser)
             folder = action_grants.folder_for(self.spool.root, home)
             item_id, new = attention.raise_item(queue, fields, raiser, grant_folder=folder, action_fields=grant)
         except ValueError as exc:
+            if fields.get("file") != given:
+                attention.drop_copy(queue, str(fields["file"]))
             raise Refused(str(exc)) from None
         if grant:
             return f"{'raised' if new else 'updated'} {item_id}: only the owner's click can grant the exact action."

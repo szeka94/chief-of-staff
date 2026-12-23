@@ -13,6 +13,7 @@ import codex_access
 import codex_cli
 import codex_home
 import codex_record
+import own_repos
 import paths
 import worker_git
 from herdr import Herdr
@@ -65,6 +66,15 @@ def _command(home: Path, part: Part, initiative: str, opener: str, binary: str) 
     ]
 
 
+def _closed_note(closed: list[str]) -> str:
+    if not closed:
+        return ""
+    return (
+        f"Closed to you, so a push that changes them is refused: {', '.join(closed)}. A ticket that needs them "
+        "goes back to your initiative manager. "
+    )
+
+
 def worker_command(
     root: Path,
     ini: Initiative,
@@ -79,6 +89,7 @@ def worker_command(
         part.folder.resolve() == ini.notes.resolve() and (ini.notes / "manager.toml").is_file()
     ):
         raise ValueError("choose a project folder outside the manager home")
+    closed = own_repos.closed_to_codex(root, ini.name)
     binary = codex_cli.check(root, wanted).binary
     argv = _command(root, part, ini.name, opener, binary)
     proxy = codex_cli.has_feature(binary, codex_access.PROXY)
@@ -98,7 +109,7 @@ def worker_command(
         argv.extend(["-c", f"model_reasoning_effort={json.dumps(wanted.effort)}"])
     task = (
         f"You are a worker for {ini.name} in Herdr. Use the cos MCP tools to report back. {codex_access.BRIEF} "
-        f"{part.task}\nHerdr launch ID: {uuid.uuid4().hex}"
+        f"{_closed_note(closed)}{part.task}\nHerdr launch ID: {uuid.uuid4().hex}"
     )
     return argv, task
 

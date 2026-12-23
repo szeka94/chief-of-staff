@@ -821,7 +821,7 @@ Four hub tools do what a ticket needs beyond that, on the initiative's own repos
 
 - `commit`: everything changed in its folder, on a `feat/…` or `fix/…` branch. Git hooks and filters
   don't run. Refused: a repository with submodules, a changed file that goes through a filter (a large
-  file in LFS), and a change to `.gitattributes`. It needs `bwrap` (bubblewrap): git
+  file in LFS), and a change to `.gitattributes` or `.lfsconfig`. It needs `bwrap` (bubblewrap): git
   runs where only the worker's folder and its git data exist, so a file can't become a link to a secret.
 - `push`: that branch, never forced, no tags. A change to CI files, to scripts CI runs or to anything
   named "deploy" is refused.
@@ -836,6 +836,16 @@ manager's home:
 repos = [{ name = "acme/shop", bases = ["dev"], release = ["main"] }]
 ```
 
+To keep Codex workers out of an initiative, or away from some of its files, add one of these there. The
+hub then refuses to open (or resume) the worker, or refuses its push, and nobody can approve it. Use it
+where a pushed branch alone does something outward, like uploading a build. A mistake in these lines
+refuses the worker too.
+
+```toml
+codex = false
+codex_closed = ["app/"]    # from the repo's top; no patterns
+```
+
 A held CI or deploy change is its initiative manager's: `push_worker`, given the worker's id,
 shows it, then pushes exactly the commit approved. A change it can't show whole (too long, or with
 characters that don't show) can't be approved. Never run git by hand in a worker's folder or on a repository inside `reports/`: files
@@ -847,7 +857,7 @@ kinds, like `answer`: a worker's text never reads as yours.
 
 In Attention a worker updates only an item it raised itself (its initiative manager may update any of
 the initiative's). A file an unattended worker raises is copied when it raises it: you see what it
-raised then, and a new version needs a new `raise`.
+raised then, and a new version needs a new `raise`. The copy goes when the item is updated or answered.
 
 Every refusal by these tools is kept in the initiative's `.signals/worker-refused.jsonl` and sent to
 its initiative manager, and whoever opened the worker gets a message when it stops working. The
