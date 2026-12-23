@@ -810,7 +810,8 @@ routine work doesn't stop at a prompt:
 - writing in the initiative's `reports/`;
 - commits in a linked git worktree on a grouped branch such as `feat/cart`: the clone's object store,
   that worktree's git data and the `feat/` branches. The clone's hooks, config, `main` and checkout
-  stay closed, and so does a plain clone's `.git`.
+  stay closed, and so does a plain clone's `.git`. The files in the git data that say where the clone
+  and its settings are stay read-only, so a worker can't choose settings for your own git commands.
 
 The network stays closed, so a push, a merge or any other outward command asks as before, and so do
 installs, tests against a local server and tool caches outside the folder. The project’s Claude launcher, Claude

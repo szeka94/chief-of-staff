@@ -50,8 +50,10 @@ class CodexWorker(test_cos_mcp.Base):
     def check_access(self, argv, config):
         self.assertIn('"send"={approval_mode="approve"}', config)
         self.assertNotIn('"answer"', config)
-        opened = [argv[i + 1] for i, a in enumerate(argv) if a == "--add-dir"]
-        self.assertEqual(opened, [str((self.shop / "reports").resolve())])
+        self.assertIn('default_permissions="cos-worker"', argv)
+        profile = next(a for a in argv if a.startswith("permissions.cos-worker="))
+        reports = (self.shop / "reports").resolve()
+        self.assertEqual(profile, f'permissions.cos-worker={{extends=":workspace",filesystem={{"{reports}"="write"}}}}')
 
     def fake_worker(self, model=None, effort=None):
         ui = self.herdr

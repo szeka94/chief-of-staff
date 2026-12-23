@@ -5,6 +5,10 @@ outside: a commit in a linked git worktree (git keeps its data in the main clone
 brief asks for (it goes to the initiative's notes). Both are opened here, folder by folder. Never
 opened: the clone's hooks and config, its checkout, other groups of branches, and the network, so a
 push, a merge or anything else outward still asks.
+
+Inside the opened folders, the files that tell git where to look stay read-only. A worker that could
+rewrite `commondir` would choose the settings of the next git command run there outside its sandbox,
+and git settings name programs to run.
 """
 
 from __future__ import annotations
@@ -24,6 +28,14 @@ HUB_TOOLS = (
     "feedback",
 )
 
+PROFILE = "cos-worker"
+# In a worktree's git data: where the clone, the worktree and the worktree's own settings are.
+POINTERS = ("commondir", "gitdir", "config.worktree")
+
+# The owner's git may record conflict resolutions (rerere) in the clone, which is closed: the commit
+# would be made and still end in an error. Codex filters the environment, so its own setting says it.
+GIT_ENV = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "rerere.enabled", "GIT_CONFIG_VALUE_0": "false"}
+
 
 def hub_tools() -> str:
     """The MCP server settings that let these hub tools run without a prompt, as TOML."""
@@ -38,8 +50,8 @@ def _read(path: Path, prefix: str) -> str:
     return said.removeprefix(prefix) if said.startswith(prefix) else ""
 
 
-def _commit_folders(folder: Path) -> list[Path]:
-    """The parts of the main clone's .git that a commit on this worktree's branch writes.
+def _commit_folders(folder: Path) -> tuple[list[Path], list[Path]]:
+    """What a commit on this worktree's branch writes in the main clone's .git, and what stays read-only there.
 
     Nothing for a plain clone, a detached head, or a branch without a group (`main`): its folder
     holds every branch. The worker can write its worktree's git data, so what is read there never
@@ -49,18 +61,25 @@ def _commit_folders(folder: Path) -> list[Path]:
     data = Path(said).resolve() if Path(said).is_absolute() else folder / said
     group = Path(_read(data / "HEAD", "ref: refs/heads/")).parent
     if not said or data.parent.name != "worktrees" or group.is_absolute() or not group.parts or ".." in group.parts:
-        return []
+        return [], []
     common = data.parent.parent
     folders = [common / "objects", data, common / "refs/heads" / group, common / "logs/refs/heads" / group]
     if any(path.resolve() != path for path in folders):
-        return []
+        return [], []
     for path in folders[2:]:  # packing the branches removes their folder
         path.mkdir(parents=True, exist_ok=True)
-    return folders
+    return folders, [*(data / name for name in POINTERS), common / "objects/info"]
 
 
-def folders(notes: Path, folder: Path) -> list[Path]:
-    """The folders a worker in `folder` may write besides its own; making those that are missing."""
+def permissions(notes: Path, folder: Path) -> list[str]:
+    """The Codex settings for a worker in `folder`: what it may write besides its own folder."""
     reports = notes.resolve() / "reports"
     reports.mkdir(exist_ok=True)
-    return [reports.resolve(), *_commit_folders(folder.resolve())]
+    opened, locked = _commit_folders(folder.resolve())
+    rules = {str(path): "write" for path in [reports.resolve(), *opened]} | {str(path): "read" for path in locked}
+    table = ",".join(f"{json.dumps(path, ensure_ascii=False)}={json.dumps(rule)}" for path, rule in rules.items())
+    profile = f'permissions.{PROFILE}={{extends=":workspace",filesystem={{{table}}}}}'
+    settings = [profile, f"default_permissions={json.dumps(PROFILE)}"]
+    if opened:
+        settings.extend(f"shell_environment_policy.set.{key}={json.dumps(value)}" for key, value in GIT_ENV.items())
+    return [arg for setting in settings for arg in ("-c", setting)]

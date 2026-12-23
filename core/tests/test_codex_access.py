@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -42,10 +43,16 @@ class CodexAccess(unittest.TestCase):
         git(self.clone, "worktree", "add", "-q", str(self.tree), "-b", "feat/cart")
 
     def beyond_reports(self, folder: Path) -> list[Path]:
-        first, *rest = codex_access.folders(self.notes, folder)
+        first, *rest = [path for path, rule in self.rules(folder).items() if rule == "write"]
         self.assertEqual(first, self.notes / "reports")
         self.assertTrue(first.is_dir())
         return rest
+
+    def rules(self, folder: Path) -> dict[Path, str]:
+        _, profile, _, default, *_ = codex_access.permissions(self.notes, folder)
+        self.assertEqual(default, 'default_permissions="cos-worker"')
+        table = profile.partition("filesystem={")[2].removesuffix("}}")
+        return {Path(json.loads(p)): json.loads(r) for p, r in (e.rsplit("=", 1) for e in table.split(","))}
 
     def test_a_commit_writes_only_in_the_opened_folders(self):
         git(self.clone, "pack-refs", "--all")
@@ -73,6 +80,18 @@ class CodexAccess(unittest.TestCase):
         )
         for name in closed:
             self.assertFalse(any(folder in (self.dot / name).parents for folder in opened), name)
+
+    def test_what_tells_git_where_to_look_is_read_only(self):
+        locked = {path for path, rule in self.rules(self.tree).items() if rule == "read"}
+        data = self.dot / "worktrees/tree"
+        pointers = {data / "commondir", data / "gitdir", data / "config.worktree"}
+        self.assertEqual(locked, pointers | {self.dot / "objects/info"})
+        self.assertNotIn("read", self.rules(self.clone).values())
+
+    def test_a_commit_does_not_record_resolutions_in_the_closed_clone(self):
+        setting = 'shell_environment_policy.set.GIT_CONFIG_KEY_0="rerere.enabled"'
+        self.assertIn(setting, codex_access.permissions(self.notes, self.tree))
+        self.assertNotIn(setting, codex_access.permissions(self.notes, self.clone))
 
     def test_nothing_of_git_is_opened_without_a_grouped_branch(self):
         self.assertEqual(self.beyond_reports(self.clone), [])

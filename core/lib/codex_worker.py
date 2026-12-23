@@ -70,8 +70,7 @@ def worker_command(
     ):
         raise ValueError("choose a project folder outside the manager home")
     argv = _command(root, part, ini.name, opener, codex_cli.check(root, wanted).binary)
-    for path in codex_access.folders(ini.notes, part.folder):
-        argv.extend(["--add-dir", str(path)])
+    argv.extend(codex_access.permissions(ini.notes, part.folder))
     if resume:
         return [*argv, "resume", resume], ""
     if wanted.model:
