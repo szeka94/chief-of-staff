@@ -811,8 +811,9 @@ error it reads. What it can reach decides, not a reviewer (`core/lib/codex_acces
   Codex's `network_proxy` feature; a CLI without it gives the worker no network at all. For tests that
   need Postgres it can run a throwaway one from npm inside its sandbox.
 - It can't read your sign-ins (SSH, GitHub, Codex, cloud), or write git data.
-- It has a Codex home of its own (`~/.local/state/cos/codex-worker`) that shares only your sign-in, your
-  default model and the conversations. Your "always allow" commands, plugins, account apps and MCP
+- It has a Codex home of its own (`~/.local/state/cos/codex-worker`) that shares only your sign-in and
+  your default model. Workers' conversations are kept there, apart from yours, and one from before
+  this can be read but not resumed. Your "always allow" commands, plugins, account apps and MCP
   servers don't reach it, and neither do the project's own `.codex` settings.
 
 Four hub tools do what a ticket needs beyond that, on the initiative's own repos only:

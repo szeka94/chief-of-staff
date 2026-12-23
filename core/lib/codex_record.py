@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from uuid import UUID
 
+import codex_home
+
 NAME = re.compile(r"[A-Za-z0-9_.:-]{1,120}")
 MARKER = re.compile(r"\nHerdr launch ID: [0-9a-f]{32}\Z")
 UUID_VERSION = 7
@@ -43,9 +45,8 @@ def locate(home: Path, cwd: str, session: str) -> Path | None:
         if str(ident) != session or ident.version != UUID_VERSION:
             return None
         day = datetime.fromtimestamp((ident.int >> 80) / SECOND, timezone.utc)
-        store = home / ".codex/sessions"
-        for offset in (0, -1, 1):
-            folder = store / (day + timedelta(days=offset)).strftime("%Y/%m/%d")
+        days = [(day + timedelta(days=offset)).strftime("%Y/%m/%d") for offset in (0, -1, 1)]
+        for folder in (store / name for store in codex_home.stores(home) for name in days):
             for path in folder.glob(f"rollout-*-{session}.jsonl"):
                 if path.resolve() == path and path.is_file():
                     # Opened without following a link, and only kept when it is still a plain file.

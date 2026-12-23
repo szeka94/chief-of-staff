@@ -76,7 +76,7 @@ class ProxyFeature(unittest.TestCase):
 
 
 class WorkersHome(Base):
-    def test_it_shares_the_sign_in_and_conversations_only(self):
+    def test_it_shares_the_sign_in_only(self):
         own = self.home / ".codex"
         (own / "rules").mkdir()
         (own / "rules/default.rules").write_text('prefix_rule(pattern=["./run"], decision="allow")')
@@ -84,7 +84,7 @@ class WorkersHome(Base):
             'model = "m-1"\nsandbox_mode = "danger-full-access"\n[mcp_servers.x]\nmodel = "no"\n'
         )
         home = codex_home.prepare(self.home)
-        self.assertEqual(sorted(p.name for p in home.iterdir()), ["auth.json", "auth.lock", "config.toml", "sessions"])
+        self.assertEqual(sorted(p.name for p in home.iterdir()), ["auth.json", "auth.lock", "config.toml"])
         self.assertEqual((home / "auth.json").readlink(), own / "auth.json")
         said = [line for line in (home / "config.toml").read_text().splitlines() if not line.startswith("#")]
         self.assertEqual(said, ['model = "m-1"'])
@@ -96,6 +96,13 @@ class WorkersHome(Base):
         codex_home.prepare(self.home)
         (home / "rules/default.rules").write_text("")
         with self.assertRaisesRegex(ValueError, "must be empty"):
+            codex_home.prepare(self.home)
+
+    def test_the_owners_conversations_stay_out_of_it(self):
+        home = codex_home.prepare(self.home)
+        (self.home / ".codex/sessions").mkdir()
+        (home / "sessions").symlink_to(self.home / ".codex/sessions")
+        with self.assertRaisesRegex(ValueError, "is a link"):
             codex_home.prepare(self.home)
 
     def test_a_copied_sign_in_or_none_stops_the_start(self):

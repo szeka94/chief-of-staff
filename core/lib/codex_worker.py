@@ -79,6 +79,9 @@ def worker_command(
     proxy = codex_cli.has_feature(binary, codex_access.PROXY)
     argv.extend(codex_access.settings(ini.notes, part.folder, paths.machine()[1], part.env, proxy=proxy))
     if resume:
+        kept = codex_record.locate(paths.machine()[1], str(part.folder), resume)
+        if kept and not kept.is_relative_to(codex_home.stores(paths.machine()[1])[0]):
+            raise ValueError("this worker is from before workers ran unattended and can't be resumed: open a new one")
         return [*argv, "resume", resume], ""
     if wanted.model:
         argv.extend(["--model", wanted.model])
@@ -112,7 +115,7 @@ def _match(path: Path, folder: Path, marker: str) -> str:
 
 def find_session(home: Path, folder: Path, task: str) -> str:
     """Search recent rollouts by launch marker, never by folder alone."""
-    store = home / ".codex/sessions"
+    store = codex_home.stores(home)[0]
     marker = task.splitlines()[-1]
     for path in sorted(store.glob("*/*/*/rollout-*.jsonl"), reverse=True)[:50]:
         with contextlib.suppress(OSError, ValueError, TypeError, KeyError, AttributeError):

@@ -15,7 +15,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
 import agent_read
 import codex_cli
+import codex_home
 import codex_worker
+import initiative
 import test_cos_mcp
 
 CATALOG = {"models": [{"slug": "acme/model", "supported_reasoning_levels": [{"effort": "low"}, {"effort": "medium"}]}]}
@@ -69,7 +71,7 @@ class CodexWorker(test_cos_mcp.Base):
         (self.home / ".codex/auth.json").write_text("{}")
         self.sid = "01912345-1234-7123-8123-123456789abc"
         day = datetime.fromtimestamp((UUID(self.sid).int >> 80) / 1000, timezone.utc)
-        path = self.home / ".codex/sessions" / day.strftime("%Y/%m/%d")
+        path = codex_home.stores(self.home)[0] / day.strftime("%Y/%m/%d")
         path.mkdir(parents=True)
         self.path = path / f"rollout-test-{self.sid}.jsonl"
 
@@ -159,6 +161,17 @@ class CodexWorker(test_cos_mcp.Base):
         self.assertIsNone(agent_read.record_path(self.home, "codex", "/other", self.sid))
         self.assertIn(self.sid, manager.close_agent(tid))
         self.assertIn("Resumed session", manager.open_agent("shop", "docs", resume=self.sid, harness="codex"))
+
+    def test_a_worker_from_the_owners_home_is_read_but_not_resumed(self):
+        old = codex_home.stores(self.home)[1] / self.path.relative_to(codex_home.stores(self.home)[0])
+        old.parent.mkdir(parents=True)
+        head = {"type": "session_meta", "payload": {"id": self.sid, "cwd": str(self.folder)}}
+        old.write_text(json.dumps(head) + "\n")
+        self.assertEqual(agent_read.record_path(self.home, "codex", str(self.folder), self.sid), old)
+        ini, part = initiative.load(self.home, "shop"), initiative.Part("docs")
+        part.folder = self.folder
+        with self.assertRaisesRegex(ValueError, "can't be resumed"):
+            codex_worker.worker_command(self.home, ini, part, "", resume=self.sid)
 
     def test_model_reaches_native_cli_without_changing_approvals(self):
         self.opener = "t2"
