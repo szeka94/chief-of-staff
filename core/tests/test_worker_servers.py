@@ -140,6 +140,8 @@ class WorkerServers(test_cos_mcp.Base):
         for command, more in (
             ("<main>/mcp/s.py", ""),
             ("s", ', "args": ["mcp", "--dir", "docs", "-m", "server"]'),
+            ("s", ', "args": ["mcp"], "env": {"PATH": "/usr/bin:/bin", "NODE_PATH": "/usr/lib/node"}'),
+            ("python", ', "args": ["-m", "installed.server", "--from", "docs"]'),
             ("s", ', "env": {"TOKEN": "$(head -c 24 /dev/urandom | base64)"}'),
             ("s", f', "env": {{"KEY": "{"x" * 5000}", "NONE": ""}}, "args": []'),
             ("s", ', "headers": {"Authorization": "Bearer $RANDOM$RANDOM"}'),
@@ -164,7 +166,9 @@ class WorkerServers(test_cos_mcp.Base):
     def test_a_program_in_the_worktree_is_not(self) -> None:
         tree = self.home / "main-tree"
         (tree / "mcp").mkdir(parents=True)
-        for name in ("mcp/s.py", "s.sh"):
+        for folder in ("pkg", "web", "src"):
+            (tree / folder).mkdir()
+        for name in ("mcp/s.py", "s.sh", "server.js", "web/index.js", "app.py"):
             (tree / name).touch()
         (self.home / "link").symlink_to(tree)
         for command, more in (
@@ -178,6 +182,16 @@ class WorkerServers(test_cos_mcp.Base):
             ("uv", ', "args": ["run", "--project=./mcp"]'),
             ("python", ', "args": ["-m", "mcp.s"]'),
             ("python", ', "args": ["-mmcp.s"]'),
+            ("python", ', "args": ["-m", "pkg"]'),
+            ("python", ', "args": ["-um", "app"]'),
+            ("python3 -m pkg.server", ""),
+            ("sh", ', "args": ["-c", "python -m src.server"]'),
+            ("sh", ', "args": ["-c", "exec \\$PWD/s.sh"]'),
+            ("sh", ', "args": ["\\${PWD}/s.sh"]'),
+            ("node", ', "args": ["./server"]'),
+            ("node", ', "args": ["web"]'),
+            ("s", ', "env": {"PYTHONPATH": "src"}'),
+            ("s", ', "env": {"NODE_PATH": "/x:"}'),
             ("s", ', "env": {"PYTHONPATH": "/x:$PWD"}'),
         ):
             with self.subTest(command + more), self.assertRaisesRegex(ValueError, "starts s from the worker's own"):

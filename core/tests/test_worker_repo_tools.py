@@ -177,7 +177,33 @@ class WorkerRepo(test_cos_mcp.Base):
         subprocess.run([*git, "commit", "-qm", "b\n\nFixes a/b#5", "--allow-empty"], check=True)
         with self.assertRaisesRegex(Refused, "a commit message on this branch says 'Fixes a/b#5'"):
             self.call("open_pr", title="a", body="b")
+        (self.home / "said").write_bytes(b"caf\xe9\n\nFixes a/b#6")
+        subprocess.run([*git, "commit", "-q", "--allow-empty", "-F", str(self.home / "said")], check=True)
+        with self.assertRaisesRegex(Refused, "says 'Fixes a/b#6'"):
+            self.call("open_pr", title="a", body="b")
         self.assertNotIn("POST", self.said.read_text() if self.said.exists() else "")
+
+    def test_what_others_wrote_in_a_commit_stops_no_pull_request(self):
+        git = ["git", "-C", str(self.tree), "-c", "user.name=a", "-c", "user.email=a@example.com"]
+        for args in (
+            "commit -qm a --allow-empty",
+            "update-ref refs/remotes/origin/dev HEAD",
+            "switch -qc theirs",
+            "commit -qm Fixes_a/b#5 --allow-empty",
+            "switch -q feat/cart",
+            "commit -qm b --allow-empty",
+            "merge -q --no-ff -m m theirs",  # merged in, with no branch on GitHub known here
+            "commit -qm Fixes_a/b#6 --allow-empty",
+            "update-ref refs/remotes/origin/feat/other HEAD",  # cut from another branch
+            "commit -qm c --allow-empty",
+            "update-ref refs/remotes/origin/feat/cart HEAD",
+        ):
+            subprocess.run([*git, *(word.replace("_", " ") for word in args.split())], check=True)
+        with self.outgoing():
+            self.assertIn("opened https://", self.call("open_pr", title="a", body="b"))
+        subprocess.run([*git, "update-ref", "-d", "refs/remotes/origin/feat/other"], check=True)
+        with self.outgoing(), self.assertRaisesRegex(Refused, "says 'Fixes a/b#6'"):
+            self.call("open_pr", title="a", body="b")
 
     def test_a_commit_needs_no_origin(self):
         subprocess.run(["git", "-C", str(self.tree), "remote", "remove", "origin"], check=True)

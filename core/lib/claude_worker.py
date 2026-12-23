@@ -18,6 +18,11 @@ HUB_PROGRAM = "cos-mcp.py"
 WORD = string.ascii_letters + string.digits + "_"
 MADE = frozenset(WORD + "-+=.~/")  # what a value made at each start is written with, like a token
 Leaves = dict[tuple[str, ...], str]
+SPLIT = re.compile(r"[\s=:,;\"'()|&<>]+")
+MODULE = re.compile(r"(?<!\S)[\"']?-[bBdEiIOPqsSuvx]{0,5}m\s*[\"']?(\w+)")  # python -m server.main, the first of its names
+ENDINGS = (".py", ".js", ".mjs", ".cjs", ".ts", ".sh")  # what `node ./server` finds without it
+STARTS = ("__main__.py", "package.json", "index.js", "index.mjs", "index.cjs", "index.ts")
+SEARCHED = ("PATH", "PYTHONPATH", "PYTHONHOME", "NODE_PATH", "LD_LIBRARY_PATH", "LD_PRELOAD")
 
 
 def _at(path: Path) -> Path:
@@ -48,24 +53,35 @@ def _mode(path: str) -> int:
         return 0
 
 
-def _runs_here(at: tuple[str, ...], text: str, here: Path, root: Path) -> bool:
-    """Whether this value of a server leads into the worker's checkout `root`, where a branch writes the files.
-
-    A server starts in the worker's folder, so a file named without its whole path is one there. What a program
-    looks up in that folder by itself, as `npx` does, can't be seen from here.
-    """
-    if text.startswith("\0"):  # no text at all
+def _supplies(word: str, here: Path, root: Path) -> bool:
+    """Whether a program that is given this word finds a file of the worker's checkout `root` by it."""
+    path = os.path.realpath(here / word)
+    if not Path(path).is_relative_to(root):
         return False
-    words = [text, *re.split(r"[\s=:,;]+", text)]
-    if at[1:2] == ("args",):  # python -m server, or -mserver
-        words += [text.removeprefix("-m").replace(".", "/"), text.removeprefix("-m").replace(".", "/") + ".py"]
-    for word in filter(None, words):
-        path = os.path.realpath(here / word)
-        # A bare word is often a command that a folder shares its name with.
-        folder = stat.S_ISDIR(_mode(path)) and re.search(r"[./]", word)
-        if (Path(word).is_absolute() or stat.S_ISREG(_mode(path)) or folder) and Path(path).is_relative_to(root):
-            return True
-    return False
+    if Path(word).is_absolute() or any(stat.S_ISREG(_mode(path + ending)) for ending in ("", *ENDINGS)):
+        return True
+    # A bare word is often a command that a folder shares its name with: then only a folder that can be run counts.
+    runs = re.search(r"[./]", word) or any(_mode(f"{path}/{name}") for name in STARTS)
+    return stat.S_ISDIR(_mode(path)) and bool(runs)
+
+
+def _runs_here(server: launcher_servers.Server, here: Path, root: Path) -> bool:
+    """Whether a server leads into the worker's checkout `root`, where a branch writes the files.
+
+    It starts in the worker's folder, so a file or a module named without its whole path is one there. What a
+    program looks up in that folder by itself, as `npx` does, can't be seen from here.
+    """
+    texts = [
+        text.replace("${PWD}", "$PWD").replace("$PWD", str(here)) for _, text in _leaves(server) if text[:1] != "\0"
+    ]
+    if any(_supplies(word, here, root) for text in texts for word in filter(None, (text, *SPLIT.split(text)))):
+        return True
+    line = " ".join(str(text) for text in (server.get("command", ""), *server.get("args", ())))
+    if any(_mode(str(here / name)) or _mode(str(here / f"{name}.py")) for name in MODULE.findall(line)):
+        return True
+    env = server.get("env") or {}
+    # A place to look for code that isn't a whole path, or is empty, is below the worker's folder.
+    return any(not Path(part).is_absolute() for name in SEARCHED if name in env for part in str(env[name]).split(":"))
 
 
 def _fits(said: str, first: str, again: str) -> bool:
@@ -123,7 +139,7 @@ def args(ini: Initiative, folder: Path, machine: Mapping[str, str]) -> list[str]
             f"({inside[0]}), where a branch can change them: let it name a file outside, or take the line out"
         )
     said = dict(_leaves(servers))
-    if runs := [at[0] for at, text in said.items() if _runs_here(at, text, here, root)]:
+    if runs := [name for name, server in servers.items() if _runs_here(server, here, root)]:
         raise ValueError(
             f"worker_servers is set, but {ini.launcher} starts {runs[0]} from the worker's own checkout, where a "
             "branch can change what it runs: let it name the main checkout's file, or take the line out"

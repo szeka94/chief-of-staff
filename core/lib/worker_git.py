@@ -283,11 +283,12 @@ class Tree:
         return self._origin()[1]
 
     def messages(self, base: str) -> str:
-        """What the branch's own commits say, since `base` as the last push saw it."""
+        """What the branch's own commits say: none that came with a merge, or that another branch on GitHub has."""
+        others = ("--not", f"refs/remotes/origin/{base}", f"--exclude=origin/{self.branch()}", "--remotes")
         try:
-            return self._run("log", "--format=%B", f"refs/remotes/origin/{base}..HEAD", ok=(0, 128))
-        except UnicodeDecodeError:  # not the worker's: its messages are always UTF-8
-            return ""
+            return self._run("log", "--format=%B", "--first-parent", "--no-merges", "HEAD", *others, ok=(0, 128))
+        except UnicodeDecodeError as exc:
+            return exc.object.decode(errors="replace")
 
     def _ci_files(self, base: str) -> tuple[set[str], set[str]]:
         """The base's CI and deploy files with the scripts they start, and what else is named along the way.
