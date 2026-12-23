@@ -1,0 +1,140 @@
+"""The boards the owner approved: a changed one asks, and what is claimed twice is named."""
+
+from __future__ import annotations
+
+import io
+import sys
+from argparse import ArgumentParser
+from pathlib import Path
+from unittest import main
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+
+import board
+import boards
+import test_board
+from checks import boards_approved
+from commands import board as command
+from watch import load_sources
+
+CORE = Path(__file__).resolve().parents[1]
+
+
+class ElsewhereTests(test_board.unittest.TestCase):
+    named = test_board.BOARD._replace(names=("SHOP", "Web Shop"))
+
+    def said(self, tool: str, found: board.Board | None = None, **args: object) -> str:
+        call = {"project_id": "SHOP", **args}
+        answer = board.decide(found or self.named, "shop", f"mcp__plane__{tool}", call)
+        assert answer is not None
+        return answer.decision
+
+    def test_another_projects_number_on_its_own_project_asks(self) -> None:
+        for tool, args in (
+            ("workitem", {"action": "update", "workitem_id": "BLOG-12"}),
+            ("workitem", {"action": "update", "workitem_id": "SHOP-1", "parent": "blog-12"}),
+            ("workitem", {"action": "bulk_update", "update_items": [{"id": "x", "parent": "BLOG-1"}]}),
+            ("workitem_relation", {"action": "create", "workitem_id": "SHOP-1", "workitem_ids": ["SHOP-2", "BLOG-1"]}),
+            ("cycle", {"action": "manage_workitems", "cycle_id": "Sprint-24", "add_ids": "SHOP-1 BLOG-12"}),
+            ("module", {"action": "manage_workitems", "remove_ids": '["BLOG-12"]'}),
+            ("intake", {"action": "update", "duplicate_to": "BLOG-3"}),
+            ("initiative", {"action": "update", "project_ids": "SHOP,BLOG"}),
+            ("project", {"action": "create", "name": "New", "identifier": "NEW"}),
+            ("create_project", {"name": "New"}),
+        ):
+            with self.subTest(tool, args=args):
+                self.assertEqual(self.said(tool, **args), "ask")
+
+    def test_its_own_numbers_ids_names_and_text_do_not(self) -> None:
+        ident = "46ce02a4-8862-45c9-8b6e-62da9e56a31c"
+        for tool, args in (
+            ("workitem", {"action": "update", "workitem_id": "shop-12", "parent": None}),
+            ("workitem", {"action": "update", "workitem_id": ident, "description_html": "see BLOG-12, UTF-8"}),
+            ("workitem", {"action": "create", "name": "BLOG-12", "cycle_id": "Sprint-24", "labels": ["P-1"]}),
+            ("cycle", {"action": "manage_workitems", "add_ids": f"SHOP-1,{ident}"}),
+            ("workitem", {"action": "retrieve", "workitem_id": "BLOG-12"}),
+            ("project", {"action": "update", "description": "New"}),
+            ("initiative", {"action": "update", "project_ids": "Web Shop, SHOP"}),
+        ):
+            with self.subTest(tool, args=args):
+                self.assertEqual(self.said(tool, **args), "allow")
+        bare = {"action": "update", "project_id": test_board.SHOP, "workitem_id": "SHOP-1"}
+        self.assertEqual(self.said("workitem", test_board.BOARD, **bare), "allow")  # no names: can't be told
+
+    def test_only_the_letters_a_to_z_lose_their_capitals(self) -> None:
+        self.assertEqual(self.said("workitem", action="update", project_id="sHoP"), "allow")
+        for other in ("\u017fHOP", "\uff33HOP"):
+            self.assertEqual(self.said("workitem", action="update", project_id=other), "ask")
+
+
+class ApprovedTests(test_board.HomeCase):
+    def names(self, *names: str, initiative: str = "shop", project: str = test_board.SHOP) -> None:
+        folder = self.home / "initiatives" / initiative
+        folder.mkdir(exist_ok=True)
+        (folder / "initiative.toml").write_text(
+            f'folder = "{self.repo}"\n[parts.agent]\nlauncher = "sh"\n[board]\ntools = ["mcp__plane__*"]\n'
+            f'project = "{project}"\nnames = {list(names)}\n'
+        )
+
+    def write(self, project: str = test_board.SHOP) -> str:
+        return self.answer(self.ini, self.repo, "update", project)
+
+    def test_a_changed_board_gives_nothing_until_it_is_approved(self) -> None:
+        self.names("SHOP")
+        self.assertEqual(self.write(), "allow")  # no record yet: as before
+        boards.approve(self.home)
+        self.assertEqual((self.write("SHOP"), boards.problems(self.home)), ("allow", {}))
+        self.names("BLOG", "SHOP")
+        self.assertEqual((self.write("BLOG"), self.write("SHOP")), ("ask", "ask"))
+        (line,) = boards_approved.problems(self.home)
+        self.assertTrue(line.startswith(f"{self.ini / 'initiative.toml'}: "), line)
+        self.assertIn("changed since it was approved: now names ['BLOG', 'SHOP']", line)
+        self.names("SHOP", initiative="new", project="p-new")
+        self.assertIn("never approved", " ".join(boards.problems(self.home)["new"]))
+        boards.approve(self.home)
+        self.assertEqual(self.write("BLOG"), "allow")
+        for broken in ("{", "[]"):
+            (self.home / boards.FILE).write_text(broken)
+            self.assertEqual(self.write(), "ask")
+
+    def test_what_two_claim_is_named_for_both(self) -> None:
+        self.names("SHOP")
+        self.names("shop", initiative="blog", project="p-blog")
+        found = boards.problems(self.home)
+        self.assertEqual(found["shop"], ["[board] claims 'shop', and so does blog"])
+        self.assertEqual(found["blog"], ["[board] claims 'shop', and so does shop"])
+        self.assertEqual(self.run_command("approve")[0], 1)
+
+    def run_command(self, *args: str, tty: bool = True, typed: str = "\n") -> tuple[int, str]:
+        out, stdin = io.StringIO(), io.StringIO(typed)
+        with patch.object(stdin, "isatty", lambda: tty), patch.object(sys, "stdin", stdin):
+            parser = ArgumentParser()
+            command.arguments(parser)
+            code = command.run(parser.parse_args(args), CORE.parent, self.home, out, err=out)
+        return code, out.getvalue()
+
+    def test_only_enter_in_a_terminal_approves(self) -> None:
+        self.names("SHOP")
+        self.assertIn("SHOP", self.run_command()[1])
+        self.assertEqual(self.run_command("approve", tty=False)[0], 1)
+        self.assertIn("Left as it was", self.run_command("approve", typed="")[1])
+        self.assertIsNone(boards.approved(self.home))
+        self.assertIn("Approved.", self.run_command("approve")[1])
+        self.assertEqual(boards.problems(self.home), {})
+
+    def test_the_daily_line(self) -> None:
+        source = next(one for one in load_sources(CORE / "sources") if one.name == "board_claims")
+        source.home = self.home
+        self.names("SHOP")
+        self.assertEqual([(s.level, s.tag) for s in source.poll({})], [("info", "")])
+        boards.approve(self.home)
+        self.assertEqual(source.poll({}), [])
+        self.names("SHOP", "BLOG")
+        self.assertEqual([(s.level, s.tag) for s in source.poll({})], [("important", "shop")])
+        source.home = self.ini
+        self.assertEqual(source.poll({}), [])
+
+
+if __name__ == "__main__":
+    main()

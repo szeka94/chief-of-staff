@@ -47,7 +47,7 @@ PACKAGE_LAYERS: dict[str, dict[str, str]] = {
     },
     "chat": {"__init__": "model", "blocks": "model", "settings": "store", "commands/_discovery": "service"},
     "checks": {
-        "_discovery": "service", "loop_config": "logic", "machine": "logic", "signals_bus": "logic",
+        "_discovery": "service", "boards_approved": "logic", "loop_config": "logic", "machine": "logic", "signals_bus": "logic",
         "winddown": "logic",
     },
     "commands": {"_discovery": "service"},

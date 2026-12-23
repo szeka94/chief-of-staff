@@ -31,6 +31,7 @@ ROOT = Path(__file__).resolve().parents[1].parent
 sys.path.insert(0, str(ROOT / "core" / "lib"))
 
 import board
+import boards
 import initiative
 import instance
 import paths
@@ -98,6 +99,8 @@ def answer(home: Path, call: dict) -> dict | None:
     decision = board.decide(ini.board, ini.name, tool, args)
     if decision is None:
         return None
+    if decision.decision == board.ALLOW and (why := boards.unapproved(ini.notes.parent.parent, ini.name, ini.board)):
+        decision = board.Decision(board.ASK, why)
     return {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",

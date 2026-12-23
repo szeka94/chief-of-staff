@@ -209,6 +209,13 @@ with `[stop]` are intended stops, not outages. The source never starts or stops 
   blocker that needs help to the manager. For `loop_back`, record the recovery in the briefing.
 - **Reaches {{owner}}:** through the manager, only when they must act.
 
+## board_claims (important, info when nothing was ever approved)
+The manager's side, once a day until it is put right. An initiative's `[board]` isn't the one {{owner}} approved, or it
+claims a project id or name that another initiative claims too. Writes on a changed board ask {{owner}} meanwhile.
+- **Do:** find out who changed it and why. Put it back, or hand {{owner}} `cos board approve` (the
+  `command-for-owner` skill) and say what is new.
+- **Reaches {{owner}}:** when a change is wanted, with that command; otherwise in the briefing.
+
 <!-- Copy this block for each kind:
 
 ## <kind> (<level>)

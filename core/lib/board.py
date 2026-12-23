@@ -18,7 +18,8 @@ and asks `decide()` instead:
 - a delete (an action, or an action-less tool's name, that says delete, remove, destroy, purge or
   trash) asks the owner, on any board;
 - any other call on this initiative's project is allowed, reads and writes alike;
-- a write on another project, or one with no project (workspace-wide), asks;
+- a write on another project, or one with no project (workspace-wide), asks; so does one on its own that names
+  another project's work item (`BLOG-12`) or project, and creating a project;
 - a read elsewhere, and every tool that isn't the board's, gets no decision: the session's own
   rules and mode decide, as before.
 
@@ -29,14 +30,28 @@ from __future__ import annotations
 
 import fnmatch
 import re
-from collections.abc import Mapping
+import string
+from collections.abc import Iterator, Mapping
 from typing import NamedTuple
 
 TEXTS = ("project", "project_arg", "action_arg")
 KEYS = ("tools", "names", *TEXTS)
 REMOVES = re.compile(r"delete|remove|destroy|purge|trash")
 READS = re.compile(r"(list|retrieve|search|count|read|get)(_|$)")
+# The arguments that name work items; a cycle or a label may be called "Sprint-24" too.
+ITEMS = frozenset(
+    {"workitem_id", "workitem_ids", "workitem_identifier", "related_workitem_id", "parent", "duplicate_to"}
+    | {"add_ids", "remove_ids", "link_ids", "unlink_ids"}
+)
+NUMBER = re.compile(r"([A-Za-z][A-Za-z0-9_]{0,40})-[0-9]{1,9}")
+SEPARATOR = re.compile(r"[,;\[\]\"']")
+_LOWER = str.maketrans(string.ascii_uppercase, string.ascii_lowercase)
 ALLOW, ASK, DENY = "allow", "ask", "deny"
+
+
+def fold(name: str) -> str:
+    """The name without its capitals: A to Z only, so no other letter passes for one of them."""
+    return name.translate(_LOWER)
 
 
 class Board(NamedTuple):
@@ -51,7 +66,7 @@ class Board(NamedTuple):
     def owns(self, project: object) -> bool:
         """Whether a call's project is this board's: its id or one of its names, in any case."""
         own = (self.project, *self.names)
-        return isinstance(project, str) and project.casefold() in {name.casefold() for name in own}
+        return isinstance(project, str) and fold(project) in {fold(name) for name in own}
 
 
 class Decision(NamedTuple):
@@ -92,6 +107,34 @@ def parse(raw: object) -> tuple[Board | None, list[str]]:
     ), []
 
 
+def _named(args: object, keys: frozenset[str]) -> Iterator[str]:
+    """The names in these arguments, also in the rows of a bulk call; a text may list several."""
+    if isinstance(args, list):
+        for row in args:
+            yield from _named(row, keys)
+    elif isinstance(args, Mapping):
+        for key, value in args.items():
+            if key not in keys:
+                yield from _named(value, keys)
+                continue
+            for one in value if isinstance(value, list) else [value]:
+                parts = SEPARATOR.split(one if isinstance(one, str) else "")
+                yield from filter(None, map(str.strip, parts))
+
+
+def _elsewhere(board: Board, tool: str, verb: str, args: Mapping[str, object]) -> str:
+    """What a write on its own project does beyond it; empty for nothing that shows."""
+    if verb.lower() == "create_project" or (verb.lower() == "create" and tool.rsplit("__", 1)[-1] == "project"):
+        return "creates a project"
+    for word in _named(args, frozenset({f"{board.project_arg}s"})):
+        if not board.owns(word):
+            return f"names another project ({word})"
+    if not board.names:  # then its own numbers can't be told from others
+        return ""
+    numbers = [(word, NUMBER.fullmatch(word)) for name in _named(args, ITEMS) for word in name.split()]
+    return next((f"names another project's {word}" for word, hit in numbers if hit and not board.owns(hit[1])), "")
+
+
 def decide(board: Board, initiative: str, tool: str, args: Mapping[str, object]) -> Decision | None:
     """What the hook answers for one call; None when it has no opinion."""
     if not tool.startswith("mcp__") or not any(fnmatch.fnmatchcase(tool, p) for p in board.tools):
@@ -102,10 +145,13 @@ def decide(board: Board, initiative: str, tool: str, args: Mapping[str, object])
     if REMOVES.search(verb.lower()):
         return Decision(ASK, f"{verb}: deletes on a board wait for the owner")
     project = args.get(board.project_arg)
+    reads = READS.match(verb.lower())
     if board.owns(project):
-        return Decision(ALLOW, f"{verb} on {initiative}'s own board")
+        why = "" if reads else _elsewhere(board, tool, verb, args)
+        own = f"{verb} on {initiative}'s own board"
+        return Decision(ASK, f"{own} {why}: that is the owner's to allow") if why else Decision(ALLOW, own)
     blank = board.action_arg in args and not named
-    if READS.match(verb.lower()) and not blank:
+    if reads and not blank:
         return None
     if blank or not args:
         why = (
@@ -113,8 +159,6 @@ def decide(board: Board, initiative: str, tool: str, args: Mapping[str, object])
             f"and {board.project_arg} ({initiative}'s is {board.project}). To load a tool, use ToolSearch, not a call"
         )
         return Decision(DENY, why)
-    if project:
-        why = f"{verb} on another board ({board.project_arg} {project}): only {initiative}'s is its own"
-    else:
-        why = f"{verb} with no {board.project_arg}: not on {initiative}'s board, so the owner decides"
-    return Decision(ASK, why)
+    where = f"on another board ({board.project_arg} {project}): only {initiative}'s is its own"
+    nowhere = f"with no {board.project_arg}: not on {initiative}'s board, so the owner decides"
+    return Decision(ASK, f"{verb} {where if project else nowhere}")
