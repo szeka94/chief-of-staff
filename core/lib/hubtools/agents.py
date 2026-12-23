@@ -133,6 +133,9 @@ class Agents(HubBase):
             raise Refused(str(exc)) from None
 
     def _preview(self, ini: ini_lib.Initiative, plan: harness_lib.WorkerPlan, folder: str) -> str:
+        if plan.choice.name == "claude" and ini.worker_servers is not None:
+            more = "".join(f", {name}" for name in ini.worker_servers)
+            return f"{plan.describe()} Tool servers: its launcher's, the hub{more}; no others."
         if plan.choice.name != "codex":
             return plan.describe()
         try:
@@ -172,9 +175,9 @@ class Agents(HubBase):
             except (OSError, ValueError, HerdrError) as exc:
                 raise Refused(str(exc)) from None
             return f"{ini.name}: Codex worker running (tab {tab}){self._tell_when_idle(address)}\nits id: {address}"
-        part.launcher = " ".join([ini.launcher] + [shlex.quote(a) for a in
-                                                   hub.claude_args(
-                                                       self._record_home(), opened_by=self.me, at=self.place)])
+        own = ini.worker_args() if choice.name == "claude" else []
+        part.launcher = " ".join([ini.launcher] + [shlex.quote(a) for a in own + hub.claude_args(
+            self._record_home(), opened_by=self.me, at=self.place)])
         if choice.name == "claude" and choice.model:
             part.launcher += " --model " + shlex.quote(choice.model)
         out = cast("Initiatives", self).cos(lambda c: 0 if c.start_tab(

@@ -544,6 +544,24 @@ the last thing in its turn. It comes back on the same conversation (section 13).
 **Git.** The folder is inside the manager's repo. The initiative manager commits only paths inside
 its own folder, each staged by name; the manager never commits its files for it.
 
+**Its workers' tool servers.** A Claude worker loads every tool server Claude Code finds: the launcher's,
+but also your own and your claude.ai connectors, so your mail and other projects' chats too. One line at the
+top of `initiative.toml` keeps it to its own:
+
+```toml
+worker_servers = ["docs"]   # these [mcp.<name>] servers beside the launcher's and the hub; [] for none more
+
+[mcp.docs]
+url = "https://docs.example.com/mcp"
+type = "http"
+```
+
+Without the line nothing changes. It counts for workers opened or resumed through the hub, not for managers,
+your own sessions, or agents a ticket loop starts itself. The project's `.mcp.json` and plugins' servers are
+left out too, unless the launcher names them. A board that is a claude.ai connector would be lost, so
+`cos check` refuses the line until the launcher loads a server for it. A preview of `open_agent` says what a
+worker gets.
+
 **Its board.** An initiative that keeps tickets on a board declares it in `initiative.toml`:
 
 ```toml

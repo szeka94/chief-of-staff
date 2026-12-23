@@ -1505,14 +1505,17 @@ def resume_argv(home: Path, item: dict, *, harness_override: Optional[str] = Non
     if not folder.is_dir():
         raise ValueError(f"{folder}, where it ran, isn't a folder any more")
     hub_home = Path(item["hub_home"]) if item.get("hub_home") else None
+    inst = instance.load(home)
+    choice = harness.resolve(inst, ini, target, override=harness_override)
     argv = shlex.split(launcher) + ["--resume", item["session"]]
+    if ini is not None and item.get("role") == hub.AGENT and choice.name == "claude":
+        argv += ini.worker_args()
     if hub_home is not None:
         argv += hub.claude_args(hub_home, opened_by=(item.get("opened_by") or "")
                                 if item.get("role") == hub.AGENT else None)
     if env:
         argv = ["env"] + [f"{k}={v}" for k, v in env.items()] + argv
-    inst = instance.load(home)
-    return harness.wrap(argv, harness.resolve(inst, ini, target, override=harness_override), ini_name), folder
+    return harness.wrap(argv, choice, ini_name), folder
 
 
 def resume(home: Path, queue: Path, id: str, herdr, sleep=time.sleep, clock=time.monotonic) -> dict:
