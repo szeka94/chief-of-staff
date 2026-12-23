@@ -24,6 +24,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple
 
+import bounded
 import codex_proxy
 import paths
 import toml_lite
@@ -103,14 +104,6 @@ def _host(site: str) -> str:
     return host[1:].split("]", 1)[0] if host.startswith("[") else host.split(":", 1)[0]
 
 
-def _end(mark: str) -> None:
-    """End every process with this mark in its environment: a launcher's children may have left its group."""
-    for path in Path("/proc").glob("[0-9]*/environ"):
-        with contextlib.suppress(OSError):  # not the owner's, or gone
-            if f"{RECORDED}={mark}\0".encode() in path.read_bytes():
-                os.kill(int(path.parent.name), signal.SIGKILL)
-
-
 def record(launcher: Sequence[str], folder: Path, env: Mapping[str, str]) -> dict[str, Server]:
     """The servers a launcher started there would load."""
     servers: dict[str, Server] = _run(launcher, folder, env)["servers"]
@@ -143,7 +136,7 @@ def _run(launcher: Sequence[str], folder: Path, env: Mapping[str, str]) -> dict[
         try:
             code = process.wait(TIMEOUT)
         except subprocess.TimeoutExpired:
-            _end(str(out))
+            bounded.end_marked(RECORDED, str(out))
             with contextlib.suppress(ProcessLookupError):  # one that cleared its environment
                 os.killpg(process.pid, signal.SIGKILL)
             process.wait()

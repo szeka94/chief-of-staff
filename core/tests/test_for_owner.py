@@ -33,8 +33,8 @@ LOADER.exec_module(for_owner)
 
 class PureTest(unittest.TestCase):
     def test_redact_keeps_the_key_and_drops_the_value(self) -> None:
-        text = ("token=abc123  Password: hunter2  Authorization: Bearer abc.def  "
-                "https://user:pw@example.com  ghp_0123456789abcdefghijklmnopqrstuvwxyz")
+        text = ("token=abc123  Password: hunter2  https://user:pw@example.com  "
+                "ghp_0123456789abcdefghijklmnopqrstuvwxyz  Authorization: Bearer abc.def")
         out = for_owner.redact(text)
         for secret in ("abc123", "hunter2", "abc.def", "user:pw", "ghp_0123"):
             self.assertNotIn(secret, out)
@@ -177,7 +177,8 @@ class PaneTest(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.home = Path(self.tmp.name)
         (self.home / "core" / "lib").mkdir(parents=True)
-        (self.home / "core/lib/watch.py").write_text((ROOT / "core/lib/watch.py").read_text())
+        for name in ("watch.py", "shown_text.py"):
+            (self.home / "core/lib" / name).write_text((ROOT / "core/lib" / name).read_text())
 
     def tearDown(self) -> None:
         self.tmp.cleanup()
@@ -285,7 +286,7 @@ class InitiativePaneTest(unittest.TestCase):
         root = Path(self.tmp.name).resolve()
         self.manager, self.repo = root / "manager", root / "shop"
         self.home = self.manager / "initiatives" / "shop"
-        for rel in ("core/lib/watch.py", "core/bin/for-owner.py", "core/lib/paths.py"):
+        for rel in ("core/lib/watch.py", "core/bin/for-owner.py", "core/lib/paths.py", "core/lib/shown_text.py"):
             (self.manager / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / rel, self.manager / rel)
         self.home.mkdir(parents=True)

@@ -35,10 +35,11 @@ COMMANDS = ".claude/commands"
 NAME_MAX = 200  # a longer one is no name
 PLAIN = re.compile(r"""(["']?)([\w][\w .:-]*?)\1(?:[ \t]+#.*)?""")
 SYSTEM = ("/usr", "/bin", "/lib", "/lib64")
-PRIVATE = (".claude", ".codex", ".ssh", ".gnupg", ".aws", ".config", ".local")
+PRIVATE = (".claude", ".codex", ".ssh", ".gnupg", ".aws", ".kube", ".config", ".config/gh", ".local")
+GLOB = re.compile(r"[\[*?]")  # Codex takes a path with one for a pattern, and opens no pattern
 SECRET = re.compile(
-    r"\.env(?:\..*)?|[^.].*\.(?:env|pem|key|p12|pfx|jks|kdbx)|id_(?:rsa|dsa|ecdsa|ed25519)|\.ssh|\.gnupg|\.aws"
-    r"|\.(?:netrc|npmrc|pypirc|pgpass|git-credentials)|\.?credentials(?:\.json)?|auth\.json",
+    r"\.env(?:rc|\.(?!example$|sample$|template$).*)?|[^.].*\.(?:env|pem|key|p12|pfx|jks|kdbx)(?:\.(?:old|bak))?|id_(?:rsa|dsa|ecdsa|ed25519)|\.ssh|\.gnupg|\.aws"
+    r"|\.(?:netrc|npmrc|pypirc|pgpass|git-credentials)|\.?credentials(?:\.json)?|secrets?\.(?:json|ya?ml|toml)|auth\.json",
     re.IGNORECASE,
 )
 
@@ -102,7 +103,7 @@ def _chosen_and_not(user_home: Path) -> tuple[list[Path], list[Path]]:
     """The user's own skills for agents, each where it is in the user's folder, and those a worker can't have.
 
     Whoever reads a skill reads every skill inside it. So it stays out when one of them is only the user's to
-    start, or can't be read to find that out.
+    start, or can't be read to find that out. So does one Codex can't open, for its folder's name.
     """
     own = personal(user_home)
     roots = (own, *sorted(own.glob("synced/*"))) if own else ()
@@ -112,7 +113,8 @@ def _chosen_and_not(user_home: Path) -> tuple[list[Path], list[Path]]:
         try:
             if for_owner(skill / "SKILL.md"):
                 continue
-            fine = not any(map(for_owner, _inside(skill.resolve())))
+            real = skill.resolve()
+            fine = not GLOB.search(str(real)) and not any(map(for_owner, _inside(real)))
         except OSError:
             fine = False
         (chosen if fine else left_out).append(skill)

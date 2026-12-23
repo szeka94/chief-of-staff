@@ -52,6 +52,7 @@ HUB_TOOLS = (
     "feedback_guide",
     "feedback",
     "ticket",
+    "app_logs",
     "review_guide",
     "changes",
     "commit",
@@ -140,7 +141,8 @@ def _files(at: Place, folder: Path, cache: Path, env: Mapping[str, str]) -> dict
     read |= _programs(at.user_home, env.get("PATH")) | {at.notes.resolve() / "briefs", at.home / "skills"}
     skills = codex_skills.readable(at.user_home)
     read |= skills
-    closed = {str(path) for skill in skills for path in codex_skills.secrets(skill)}
+    # Here Codex reads a pattern, so a name that looks like one is written out.
+    closed = {codex_skills.GLOB.sub(r"[\g<0>]", str(path)) for skill in skills for path in codex_skills.secrets(skill)}
     read |= {folder / ".git", *(worker_git.git_dirs(folder, env) or ())}
     read |= {own_reports(at).parent}
     write = (folder, own_reports(at), cache)

@@ -271,11 +271,22 @@ class Skills(unittest.TestCase):
         self.assertEqual(left_out, ["folder", "gone", "loop", "shut", "top"])
         codex_skills.settings(self.home, self.folder, self.user)
 
+    def test_a_skill_whose_folder_codex_takes_for_a_pattern_is_left_out(self):
+        own = self.user / ".claude/skills"
+        for name in ("plain", "a[b]", "a*", "a?"):
+            self.skill(own, name)
+        self.skill(self.user / "notes [old]", "far")
+        (own / "far").symlink_to(self.user / "notes [old]/far")
+        self.assertEqual(list(self.fill()), ["personal/plain/SKILL.md"])
+        self.assertEqual([skill.name for skill in codex_skills.mixed(self.user)], ["a*", "a?", "a[b]", "far"])
+        self.assertEqual(codex_skills.readable(self.user), {own / "plain"})
+
     def test_keys_in_a_skill_stay_closed(self):
         skill = self.skill(self.user / ".claude/skills", "pdf").parent
         (skill / "sub/.ssh").mkdir(parents=True)
-        names = (".env", ".env.local", "sub/shop.env", "sub/ID_RSA", "sub/a.pem", ".npmrc", "sub/.ssh/config")
-        for name in (*names, "keys.md", "env.py", "sub/key"):
+        names = (".env", ".env.local", ".envrc", "secrets.json", "sub/a.pem.old", "sub/shop.env")
+        names = (*names, "sub/ID_RSA", "sub/a.pem", ".npmrc", "sub/.ssh/config")
+        for name in (*names, "keys.md", "env.py", "sub/key", ".env.example"):
             (skill / name).touch()
         (skill / "b.key").symlink_to("a")
         want = {skill / name for name in names[:-1]} | {skill / "sub/.ssh"}

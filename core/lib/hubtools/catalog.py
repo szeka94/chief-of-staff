@@ -55,6 +55,7 @@ ORDER = (
     "new_initiative",
     "progress",
     "ticket",
+    "app_logs",
     "review_guide",
     "changes",
     "commit",
