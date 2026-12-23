@@ -16,6 +16,7 @@ import shlex
 import shutil
 import subprocess
 import tarfile
+from collections import Counter
 from pathlib import Path
 
 CLAUDE, AGENTS = ".claude/skills", ".agents/skills"
@@ -23,6 +24,7 @@ COPIED = ("project", "commands")  # folders in a worker's skills, the one that w
 SIZE_MAX = 50 * 1024 * 1024  # bytes of one project's skills
 TIMEOUT = 60.0
 FOLDERS_MAX = 20000
+SETTING_MAX = 120_000  # bytes; Linux takes no longer argument than 128 KiB
 TOP = re.compile(r"\ufeff?---[ \t]*\n(.*?)^(?:---|\.\.\.)[ \t]*$", re.DOTALL | re.MULTILINE)
 KEY = re.compile(r"""^[ \t]*["']?name["']?[ \t]*:(.*)$""", re.MULTILINE | re.IGNORECASE)
 OWNERS = re.compile(
@@ -173,24 +175,46 @@ def _names(root: Path) -> set[str]:
 
 def _loadable(root: Path) -> set[Path]:
     """Every skill file Codex could find below `root`: it goes into folders at any depth, linked ones too."""
-    found, seen, todo = set(), set(), [root]
+    found, seen = set(), set()
+    todo = [(root, root)]  # a folder, and the entry right in `root` it was reached through
+    below: Counter[Path] = Counter()
     while todo:
-        at = todo.pop().resolve()
+        folder, top = todo.pop()
+        at = folder.resolve()
         if at in seen or not at.is_dir():
             continue
         seen.add(at)
+        below[top] += 1
         if len(seen) > FOLDERS_MAX:
-            raise ValueError(f"{root} has more than {FOLDERS_MAX} folders")
+            raise ValueError(f"{str(below.most_common(1)[0][0])!a} leads to too many folders to look for skills in")
         try:
             entries = list(os.scandir(at))
         except PermissionError:  # closed to Codex too
             continue
         for entry in entries:
-            if entry.name == "SKILL.md":
+            if entry.is_dir():  # also one called SKILL.md
+                if not entry.name.startswith("."):
+                    todo.append((at / entry.name, root / entry.name if folder == root else top))
+            elif entry.name == "SKILL.md":
                 found.add(at / entry.name)
-            elif entry.is_dir() and not entry.name.startswith("."):
-                todo.append(at / entry.name)
     return found
+
+
+def _switched_off(paths: set[Path]) -> str:
+    """The setting that turns these skills off; a mistake names the one that can't be."""
+    tables = []
+    for path in sorted(paths):
+        text = json.dumps(str(path), ensure_ascii=False).replace("\x7f", "\\u007f")  # TOML takes no bare DEL
+        try:
+            text.encode()
+        except UnicodeEncodeError:
+            raise ValueError(f"{str(path)!a} has a name that isn't UTF-8, so it can't be switched off") from None
+        tables.append(f"{{path={text},enabled=false}}")
+    said = f"skills.config=[{','.join(tables)}]"
+    if len(said.encode()) > SETTING_MAX:
+        folder, count = Counter(path.parent.parent for path in paths).most_common(1)[0]
+        raise ValueError(f"{len(paths)} skills would have to be switched off, too many: {count} are in {str(folder)!a}")
+    return said
 
 
 def _chosen(home: Path, user_home: Path) -> set[Path]:
@@ -207,6 +231,5 @@ def settings(home: Path, folder: Path, user_home: Path) -> list[str]:
     """The Codex arguments that leave only the chosen skills of `fill`, each with its description."""
     roots = (home / "skills", folder / AGENTS, folder / ".codex/skills", user_home / AGENTS)
     found = {path for root in roots for path in _loadable(root)} - _chosen(home, user_home)
-    off = ",".join(f"{{path={json.dumps(str(path), ensure_ascii=False)},enabled=false}}" for path in sorted(found))
-    lines = ("skills.bundled.enabled=false", f"skills.config=[{off}]")
+    lines = ("skills.bundled.enabled=false", _switched_off(found))
     return ["--disable", "omit_skill_descriptions", *(arg for line in lines for arg in ("-c", line))]

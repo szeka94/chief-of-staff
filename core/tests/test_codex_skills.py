@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
 import sys
 import tempfile
 import unittest
@@ -147,6 +149,33 @@ class Skills(unittest.TestCase):
         self.skill(self.folder / ".claude/skills/ok", "sub", "---\nname: pm\n---\nx")
         nested.append(self.home / "skills/project/ok/sub/SKILL.md")
         self.assertEqual(self.off(), sorted(map(str, nested)))
+
+    def test_a_folder_called_like_a_skill_file_is_gone_into(self):
+        path = self.skill(self.folder / ".agents/skills/x/SKILL.md", "y", "---\nname: pm\n---\nx")
+        self.assertEqual(self.off(), [str(path)])
+
+    def test_what_stops_a_start_is_named(self):
+        skills = self.folder / ".agents/skills"
+        self.assertEqual(self.off(), [])
+        self.skill(skills, "a\x7fb")
+        self.assertIn("a\\u007fb", self.off()[0])
+        odd = self.skill(skills, os.fsdecode(b"bad\xff"))
+        with self.assertRaisesRegex(ValueError, r"bad\\udcff.*isn't UTF-8"):
+            self.off()
+        shutil.rmtree(odd.parent)
+        with (
+            unittest.mock.patch.object(codex_skills, "SETTING_MAX", 10),
+            self.assertRaisesRegex(ValueError, "1 are in"),
+        ):
+            self.off()
+        for number in range(4):
+            (self.user / f"big/{number}").mkdir(parents=True)
+        (skills / "link").symlink_to(self.user / "big")
+        with (
+            unittest.mock.patch.object(codex_skills, "FOLDERS_MAX", 5),
+            self.assertRaisesRegex(ValueError, "skills/link' leads to too many"),
+        ):
+            self.off()
 
     def test_one_skill_in_two_places_stays_on(self):
         mine = self.skill(self.user / ".claude/skills", "pm")
