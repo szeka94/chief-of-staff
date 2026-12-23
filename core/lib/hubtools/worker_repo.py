@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 
 FOLDER = "COS_WORKER_FOLDER"  # set by codex_worker.py for the worker's own hub
 LOG = ".signals/worker-refused.jsonl"  # in the initiative's notes
+NAMES = 30  # files named in one message
 LIMIT = 60_000  # characters of GitHub output a worker gets
 # Code is matched first and kept as it is: GitHub notifies nobody named in it.
 MENTION = re.compile(r"(```.*?```|`[^`\n]*`)|(?<![\w/.])@(?=[A-Za-z0-9])", re.DOTALL)
@@ -79,9 +80,46 @@ def commit(h: HubBase, message: str) -> str:
     return "committed " + _tree(h).commit(message)
 
 
+def _open_url(repo: str, branch: str) -> str:
+    """The branch's open pull request, or empty."""
+    rows = json.loads(_gh(["pr", "list", "--repo", repo, "--head", branch, "--state", "open", "--json", "url"]))
+    return str(rows[0]["url"]) if rows else ""
+
+
+def _named(files: list[str]) -> str:
+    more = f" and {len(files) - NAMES} more" if len(files) > NAMES else ""
+    return f"{', '.join(files[:NAMES])}{more}. They were not held, so look there before you merge."
+
+
+def _show_mentioned(h: HubBase, tree: Tree, url: str) -> str:
+    """Tell the initiative manager which files of this pull request CI's scripts name: they are not held.
+
+    What was opened or pushed stays so whatever fails here: the worker is told instead of refused.
+    """
+    try:
+        files = tree.outgoing().mentioned
+        if not files:
+            return ""
+        text = f"{url} changes files that CI scripts mention or that are about deploying: {_named(files)}"
+        cast("Messages", h).send(h.initiative, text, "review", "look at these files before you merge")
+    except (NotAllowedError, OSError, ValueError, Refused, HerdrError) as exc:
+        return (
+            f". Your initiative manager could not be told which of its files CI scripts mention ({exc}): send it "
+            "the pull request and say so"
+        )
+    return ""
+
+
 def push(h: HubBase) -> str:
     """Push the worker's own branch."""
-    branch, repo, sha = _tree(h).push()
+    tree = _tree(h)
+    branch, repo, sha = tree.push()
+    try:
+        url = _open_url(repo.name, branch)
+    except (NotAllowedError, ValueError):
+        url = f"{repo.name}, {branch}"  # not known to be without one: say it once too often
+    if url:
+        return f"pushed {sha[:9]} to {branch} in {repo.name}{_show_mentioned(h, tree, url)}"
     return f"pushed {sha[:9]} to {branch} in {repo.name}. Open its pull request with open_pr"
 
 
@@ -93,9 +131,8 @@ def open_pr(h: HubBase, title: str, body: str) -> str:
     branch, repo = tree.branch(), tree.repo()
     if not repo.base:
         raise NotAllowedError(f"no base branch is set for {repo.name} in bin/projects.toml")
-    rows = _gh(["pr", "list", "--repo", repo.name, "--head", branch, "--state", "open", "--json", "url"])
-    if found := json.loads(rows):
-        return f"already open: {found[0]['url']}"
+    if url := _open_url(repo.name, branch):
+        return f"already open: {url}"
     # Sent as data, so no text in it is a flag; a name after @ would notify that person.
     texts = {"title": title.strip(), "body": body}
     request = {k: MENTION.sub(lambda m: m.group(1) or "@\u200b", v) for k, v in texts.items()} | {
@@ -103,7 +140,8 @@ def open_pr(h: HubBase, title: str, body: str) -> str:
         "base": repo.base,
     }
     made = _gh(["api", f"repos/{repo.name}/pulls", "--method", "POST", "--input", "-"], text=json.dumps(request))
-    return f"opened {json.loads(made)['html_url']} into {repo.base}"
+    url = json.loads(made)["html_url"]
+    return f"opened {url} into {repo.base}{_show_mentioned(h, tree, url)}"
 
 
 def github(h: HubBase, what: str, number: int = 0, search: str = "", repo: str = "") -> str:
@@ -199,8 +237,10 @@ def push_worker(h: HubBase, worker: str, approve: str = "") -> str:
         return f"{changes}\n\nThis runs in CI or deploys. To push it: approve = {sha}"
     if approve != sha:
         raise NotAllowedError(f"the worker's commit is now {sha}, not the one approved: look again")
+    files = tree.outgoing().mentioned
     branch, repo, sha = tree.push(approved=approve)
-    return f"pushed {sha[:9]} to {branch} in {repo.name}"
+    also = f". It also changes files that CI scripts mention: {_named(files)}" if files else ""
+    return f"pushed {sha[:9]} to {branch} in {repo.name}{also}"
 
 
 def _manager_specs(session: HubBase) -> dict[str, ToolSpec]:

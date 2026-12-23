@@ -19,12 +19,32 @@ import subprocess
 import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import NamedTuple
 
 import own_repos
 
 BRANCH = re.compile(r"(?:feat|fix)/[A-Za-z0-9][\w.-]*(?:/[\w.-]+)*")
 SCRIPT = re.compile(r"[\w.-]+(?:/[\w.-]+)*\.(?:sh|bash|py|js|cjs|mjs|ts|rb|pl)\b")
-CI = re.compile(r"\.github/|\.gitlab-ci|\.circleci/|(?:.*/)?[^/]*deploy", re.IGNORECASE)
+SHELL = (".sh", ".bash")
+# Held whatever names them: CI, then deploy, infrastructure, release, migration and publish files, not documents.
+CI = re.compile(
+    r"""
+    \.github/ | \.gitlab-ci | \.circleci/ | (?:azure|bitbucket)-pipelines | jenkinsfile
+    | (?!.*\.mdx?\Z) (?:
+        (?:[^/]+/)? (?:releases?|infra|infrastructure|terraform|pulumi|docker|dokploy|k8s|kubernetes|helm|ansible
+            |fastlane)/
+        | (?:.*/)? (?:
+            [^/]*deploy | [^/]*dockerfile | \.dockerignore\Z | (?:docker-)?compose[^/]*\.ya?ml\Z
+            | pulumi[^/]*\.ya?ml\Z | [^/]*\.tf(?:vars)?\Z
+            | (?:scripts?|bin|tools|ci)/(?:.*/)?[^/]*(?:release|publish|migrat)
+            | alembic\.ini\Z | (?:alembic|migrations)/env\.py\Z | supabase/config\.toml\Z
+            | \.npmrc\Z | \.pypirc\Z | \.releaserc | release\.config\. | \.goreleaser
+            | \.changeset/config\.json\Z | eas\.json\Z
+            | (?:vercel|fly|netlify|wrangler|railway|render|codemagic)\.(?:jsonc?|toml|ya?ml)\Z | procfile\Z
+        )
+    )""",
+    re.IGNORECASE | re.VERBOSE | re.DOTALL,
+)
 KEEP = (
     "PATH",
     "HOME",
@@ -84,6 +104,17 @@ def git_dirs(folder: Path, env: Mapping[str, str]) -> tuple[Path, Path] | None:
     back = own / "gitdir"
     mine = own == dot if dot.is_dir() else back.is_file() and Path(back.read_text().strip()) == dot
     return (own, common) if mine else None
+
+
+class Outgoing(NamedTuple):
+    """What a push would send, and the changed files in it that CI or a deploy uses."""
+
+    branch: str
+    repo: own_repos.Repo
+    base: str
+    sha: str
+    held: list[str]
+    mentioned: list[str]
 
 
 class Tree:
@@ -247,21 +278,31 @@ class Tree:
         """The initiative's repo this checkout pushes to."""
         return self._origin()[1]
 
-    def _guarded(self, base: str) -> set[str]:
-        """The files CI runs, from the base branch: its workflows, and the scripts they name in turn."""
+    def _ci_files(self, base: str) -> tuple[set[str], set[str]]:
+        """The base's CI and deploy files with the scripts they start, and what else is named along the way.
+
+        A name in a workflow or a shell script is mostly a command. Elsewhere it is mostly an import or
+        a comment, so what follows from it isn't held, only shown to whoever reviews the change.
+        """
         files = set(self._run("ls-tree", "-r", "--name-only", "-z", base).split("\0")) - {""}
-        found = {f for f in files if CI.match(f)}
-        queue = [f for f in found if f.startswith(".github/")]
+        held = {f for f in files if CI.match(f)}
+        started = held | self._named(base, files, SHELL)
+        return started, self._named(base, files, ("",)) - started
+
+    def _named(self, base: str, files: set[str], follow: tuple[str, ...]) -> set[str]:
+        """What the workflows name, on through the named files whose ending is in `follow`."""
+        found: set[str] = set()
+        queue = [f for f in files if f.startswith(".github/")]
         while queue:
             text = self._run("show", f"{base}:{queue.pop()}")
             named = {n.removeprefix("./") for n in SCRIPT.findall(text)}
             new = {f for f in files if f in named or any(f.endswith("/" + n) for n in named if "/" in n)} - found
             found |= new
-            queue.extend(new)
+            queue.extend(f for f in new if f.endswith(follow))
         return found
 
-    def _outgoing(self) -> tuple[str, own_repos.Repo, str, str, list[str]]:
-        """The branch, its repo, the base's commit, the branch's, and the CI or deploy files it changes."""
+    def outgoing(self) -> Outgoing:
+        """Read what a push would send, against the base as it is on GitHub now."""
         branch, (url, repo) = self.branch(), self._origin()
         if not repo.base:
             raise NotAllowedError(f"no base branch is set for {repo.name} in bin/projects.toml")
@@ -272,19 +313,21 @@ class Tree:
         self._run("update-ref", tracked, base)
         sha = self._run("rev-parse", "HEAD").strip()
         diff = ("diff", "--name-only", "--no-renames", "--no-ext-diff", "-z")
-        changed = set(self._run(*diff, f"{base}...{sha}").split("\0"))
-        if shut := sorted(f for f in changed if f and f"{f}/".casefold().startswith(self.closed)):
+        changed = set(self._run(*diff, f"{base}...{sha}").split("\0")) - {""}
+        if shut := sorted(f for f in changed if f"{f}/".casefold().startswith(self.closed)):
             names = ", ".join(shut[:10])
             raise NotAllowedError(f"Codex workers may not change these files here, and nobody can approve it: {names}")
-        guarded = self._guarded(base)
-        return branch, repo, base, sha, sorted(f for f in changed if f and (f in guarded or CI.match(f)))
+        started, named = self._ci_files(base)
+        held = {f for f in changed if f in started or CI.match(f)}
+        mentioned = {f for f in changed - held if f in named or "deploy" in f.casefold()}
+        return Outgoing(branch, repo, base, sha, sorted(held), sorted(mentioned))
 
     def push(self, approved: str = "") -> tuple[str, own_repos.Repo, str]:
         """Push the branch as it is committed: never forced, no tags.
 
         A change to CI or deploy files goes only as the commit its initiative manager `approved`.
         """
-        branch, repo, _, sha, held = self._outgoing()
+        branch, repo, _, sha, held, _ = self.outgoing()
         if held and approved != sha:
             names = ", ".join(held[:10])
             raise NotAllowedError(
@@ -296,7 +339,7 @@ class Tree:
 
     def held(self) -> tuple[str, str]:
         """The commit a push would send, and its changes to CI and deploy files."""
-        _, _, base, sha, held = self._outgoing()
+        _, _, base, sha, held, _ = self.outgoing()
         diff = (
             "diff",
             "--text",

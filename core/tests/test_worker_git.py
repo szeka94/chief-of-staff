@@ -285,7 +285,12 @@ class WorkerGit(unittest.TestCase):
         self.assertNotIn("tags", self.remote())
 
     def test_what_ci_runs_goes_to_the_initiative_manager(self):
-        names = (".github/workflows/new.yml", "scripts/check.sh", "scripts/deep.py", "ops/deploy-shop.txt")
+        names = (
+            *(".github/workflows/new.yml", "scripts/check.sh", "scripts/deep.py", "ops/deploy-shop.txt"),
+            *("api/Dockerfile", "docker-compose.dev.yml", "infra/main.py", "ops/terraform/a.tf", "Pulumi.prod.yaml"),
+            *("scripts/release.mjs", "bin/migrate.py", "api/migrations/env.py", "supabase/config.toml", ".npmrc"),
+            *("a\nb/Dockerfile", "app/vercel.json"),
+        )
         for name in names:
             path = self.tree / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -298,6 +303,37 @@ class WorkerGit(unittest.TestCase):
             self.assertEqual(path.read_text() if path.exists() else None, old)
         (self.tree / "scripts/free.py").write_text("x = 1\n")
         self.worker().commit("free")
+        self.worker().push()
+
+    def test_what_ci_scripts_only_mention_goes_through_and_is_named(self):
+        for name, text in {
+            ".github/workflows/ci.yml": "run: bash scripts/release.sh\nrun: python3 scripts/first.py\n",
+            "scripts/release.sh": "node scripts/started.mjs\n",
+            "scripts/started.mjs": "",
+            "scripts/first.py": "# like app/second.py\n",
+            "app/second.py": "# see app/third.py\n",
+            "app/third.py": "",
+        }.items():
+            path = self.clone / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text)
+        self.git(self.clone, "add", ".")
+        self.git(self.clone, "commit", "-q", "-m", "scripts")
+        self.git(self.clone, "push", "-q", "origin", "dev")
+        self.git(self.tree, "merge", "-q", "dev")
+        for name in ("scripts/first.py", "scripts/started.mjs"):
+            (self.tree / name).write_text("new\n")
+            self.worker().commit(name)
+            with self.subTest(name):
+                self.refused(name, self.worker().push)
+            self.git(self.tree, "reset", "-q", "--hard", "HEAD~1")
+        free = ("app/second.py", "app/third.py", "docs/deployment.md", "db/migrations/1.sql")
+        for name in (*free, "app/services/infrastructure/a.py", "package.json"):
+            (self.tree / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.tree / name).write_text("new\n")
+        self.worker().commit("free")
+        out = self.worker().outgoing()
+        self.assertEqual((out.held, out.mentioned), ([], ["app/second.py", "app/third.py", "docs/deployment.md"]))
         self.worker().push()
 
     def test_only_the_initiatives_own_repos(self):

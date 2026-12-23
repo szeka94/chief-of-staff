@@ -18,6 +18,7 @@ import test_cos_mcp
 from hubtools import attention_tools as worker_tools
 from hubtools import worker_repo
 from hubtools.base import Refused
+from worker_git import NotAllowedError, Outgoing
 
 
 class WorkerRepo(test_cos_mcp.Base):
@@ -64,12 +65,47 @@ class WorkerRepo(test_cos_mcp.Base):
             del os.environ[worker_repo.FOLDER]
             self.assertEqual(worker_repo.specs(self.worker()), {})
 
-    def test_the_pull_request_text_is_data_and_names_nobody(self):
-        said = self.call(
-            "open_pr",
-            title="--base main",
-            body="--head x\nthanks @ann, see `@types/node` a@b.co\n```\nnpm i @acme/x\n```\n@bob",
+    def outgoing(self, *mentioned):
+        out = Outgoing("feat/cart", own_repos.Repo("acme/shop", "dev"), "b" * 40, "a" * 40, [], list(mentioned))
+        return patch.object(worker_repo.Tree, "outgoing", return_value=out)
+
+    def test_its_manager_is_told_what_ci_scripts_mention(self):
+        with self.outgoing():
+            self.assertEqual(self.call("open_pr", title="a", body="b")[-4:], " dev")
+        self.assertEqual(self.sent, [])
+        with self.outgoing(*(f"app/{n}.py" for n in range(32))):
+            self.call("open_pr", title="a", body="b")
+        ((to, text, kind, _),) = self.sent
+        self.assertEqual((to, kind), ("shop", "review"))
+        self.assertIn("https://github.com/acme/shop/pull/7 changes files that CI scripts mention", text)
+        self.assertIn("app/29.py and 2 more", text)
+
+    def test_a_later_push_tells_too(self):
+        url = "https://github.com/acme/shop/pull/7"
+        went = patch.object(
+            worker_repo.Tree, "push", return_value=("feat/cart", own_repos.Repo("acme/shop", "dev"), "a" * 40)
         )
+        for found, told in (("", 0), (url, 1), (NotAllowedError("gh: offline"), 1)):
+            self.sent.clear()
+            gh = patch.object(worker_repo, "_open_url", side_effect=[found])
+            with self.subTest(str(found)), went, gh, self.outgoing("app/a.py"):
+                self.assertIn("pushed aaaaaaaaa to feat/cart", self.call("push"))
+                self.assertEqual(len(self.sent), told)
+
+    def test_what_went_out_is_never_reported_as_refused(self):
+        with patch.object(worker_repo.Tree, "outgoing", side_effect=NotAllowedError("git fetch failed")):
+            said = self.call("open_pr", title="a", body="b")
+        self.assertIn(
+            "opened https://github.com/acme/shop/pull/7 into dev. Your initiative manager could not be told", said
+        )
+
+    def test_the_pull_request_text_is_data_and_names_nobody(self):
+        with self.outgoing():
+            said = self.call(
+                "open_pr",
+                title="--base main",
+                body="--head x\nthanks @ann, see `@types/node` a@b.co\n```\nnpm i @acme/x\n```\n@bob",
+            )
         self.assertEqual(said, "opened https://github.com/acme/shop/pull/7 into dev")
         call, request = self.said.read_text().splitlines()[1:]
         self.assertEqual(call, "api repos/acme/shop/pulls --method POST --input -")
@@ -170,6 +206,7 @@ class WorkerRepo(test_cos_mcp.Base):
         sha, repo = "a" * 40, own_repos.Repo("acme/shop", "dev")
         with (
             patch.object(worker_repo.Tree, "held", return_value=(sha, changes)),
+            self.outgoing("app/a.py"),
             patch.object(
                 worker_repo.Tree, "push", side_effect=lambda **k: self.went.append(k) or ("feat/cart", repo, sha)
             ),
@@ -189,7 +226,10 @@ class WorkerRepo(test_cos_mcp.Base):
         with self.assertRaisesRegex(Refused, "look again"):
             self.manager_push("+evil", worker="t9", approve="b" * 40)
         self.assertEqual(self.went, [])
-        self.assertIn("pushed aaaaaaaaa", self.manager_push("+evil", worker="t9", approve=sha))
+        said = self.manager_push("+evil", worker="t9", approve=sha)
+        self.assertIn(
+            "pushed aaaaaaaaa to feat/cart in acme/shop. It also changes files that CI scripts mention: app/a.py", said
+        )
         self.assertEqual(self.went, [{"approved": sha}])
         for hidden in ("a\0b", "a\rb", "a\x1b[8mb", "a\u202eb", "a\u200bb", "a\u2028b", "+pad\n" * 12_001):
             for args in ({}, {"approve": sha}):
