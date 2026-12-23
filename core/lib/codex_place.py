@@ -125,6 +125,10 @@ def check(root: Path, ini: Initiative, folder: Path, env: Mapping[str, str]) -> 
         # Another worker may write there, and could put a link in this one's place.
         if folder.is_relative_to(other) or other.is_relative_to(folder):
             raise ValueError(f"{folder} and the worktree {other} are one inside the other: {HOW}")
+    try:
+        worker_git.Tree(folder, env, []).branch()
+    except worker_git.NotAllowedError as exc:  # else its first commit is refused, with the work done
+        raise ValueError(f"{folder}: {exc}. Rename it (git branch -m feat/<name>), or {HOW}") from None
     for use in _run_outside(root, ini, env):
         if _is_in(use, folder):
             raise ValueError(f"{use.by} uses something in {folder}, outside a worker's sandbox: {HOW}")

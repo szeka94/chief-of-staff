@@ -396,6 +396,11 @@ class CodexWorker(test_cos_mcp.Base):
         self.not_there(self.tree(clone, self.folder / "nested"), "are one inside the other")
         self.not_there(self.folder, "are one inside the other")
 
+    def test_a_worktree_on_a_branch_it_cannot_commit_to_is_refused_at_the_start(self):
+        for change in (("branch", "-m", "docs/shop-12"), ("checkout", "-q", "--detach")):
+            subprocess.run(["git", "-C", self.folder, *change], check=True)
+            self.not_there(self.folder, "only a feat/ or fix/ branch is a worker's own")
+
     def test_the_clones_in_its_folder_and_its_own_repos_beside_it_count(self):
         clone = self.home / "clone"
         inside, beside = clone / "app", self.home / "web"
