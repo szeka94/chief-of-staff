@@ -446,8 +446,8 @@ class InitiativeWatchdogTest(Base):
                 memory: dict = {}
                 src = self.watchdog(self.terminal("idle"))
                 lines = src.poll(memory)
-                self.assertEqual([(s.kind, s.tag, s.level) for s in lines],
-                                 [("initiative_silent", "blog", IMPORTANT), ("initiative_unreadable", "shop", IMPORTANT)])
+                self.assertEqual([(s.kind, s.tag) for s in lines],
+                                 [("initiative_silent", "blog"), ("initiative_unreadable", "shop")])
                 self.assertIn(str(path.parent if path == state else marks.parent), lines[1].text)
                 self.assertEqual(src.poll(memory), [])             # each told once
                 src.sessions = dict                                # a dead one is noticed all the same

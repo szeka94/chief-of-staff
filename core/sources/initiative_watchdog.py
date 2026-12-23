@@ -44,8 +44,9 @@ import os
 import re
 import subprocess
 import time
+import typing
 from pathlib import Path
-from typing import Dict, List, NamedTuple, Optional
+from typing import Dict, List, Optional
 
 import harness
 import instance
@@ -200,7 +201,7 @@ def span(seconds: float) -> str:
     return f"{minutes // 60} h {minutes % 60:02d} min" if minutes >= 60 else f"{minutes} min"
 
 
-class _Look(NamedTuple):
+class _Look(typing.NamedTuple):
     """One initiative manager, as this round finds it."""
 
     inst: instance.Instance
