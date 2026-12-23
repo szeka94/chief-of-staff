@@ -817,14 +817,19 @@ error it reads. What it can reach decides, not a reviewer (`core/lib/codex_acces
   this can be read but not resumed. Your "always allow" commands, plugins, account apps and MCP
   servers don't reach it, and neither do the project's own `.codex` settings.
 
-Four hub tools do what a ticket needs beyond that, on the initiative's own repos only:
+Five hub tools do what a ticket needs beyond that, on the initiative's own repos only:
 
+- `changes`: what a commit would take. `git status` in its shell can stop at a large file.
 - `commit`: everything changed in its folder, on a `feat/…` or `fix/…` branch. Git hooks and filters
   don't run. Refused: a repository with submodules, a changed file that goes through a filter (a large
   file in LFS), and a change to `.gitattributes` or `.lfsconfig`. It needs `bwrap` (bubblewrap): git
   runs where only the worker's folder and its git data exist, so a file can't become a link to a secret.
-- `push`: that branch, never forced, no tags. A change to CI files, to scripts CI runs or to anything
-  named "deploy" is refused.
+- `push`: that branch, never forced, no tags. Refused: a change to CI files or to a script they or
+  their shell scripts name, and to deploy, infrastructure (Docker, Terraform, Pulumi), release,
+  migration-runner and publish files (`core/lib/watched_files.py` has the names). Whatever else runs,
+  builds, configures or steers agents goes through (scripts, `package.json` beyond its dependencies,
+  `Makefile`, git hooks, `CLAUDE.md`, skills): when the pull request opens, or gets a push later, its
+  initiative manager is told which files to look at before merging.
 - `open_pr`: into the base branch. An `@name` in the text notifies nobody.
 - `github`: read pull requests, checks, issues and CI runs. A search can't leave the repo.
 

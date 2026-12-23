@@ -263,6 +263,7 @@
    "notify_when",
    "decide_permission",
    "progress",
+   "push_worker",
    "usage"
   ],
   "tools": [

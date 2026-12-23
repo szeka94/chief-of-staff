@@ -19,12 +19,14 @@ import subprocess
 import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import NamedTuple
 
 import own_repos
+import watched_files
 
 BRANCH = re.compile(r"(?:feat|fix)/[A-Za-z0-9][\w.-]*(?:/[\w.-]+)*")
 SCRIPT = re.compile(r"[\w.-]+(?:/[\w.-]+)*\.(?:sh|bash|py|js|cjs|mjs|ts|rb|pl)\b")
-CI = re.compile(r"\.github/|\.gitlab-ci|\.circleci/|(?:.*/)?[^/]*deploy", re.IGNORECASE)
+SHELL = (".sh", ".bash")
 KEEP = (
     "PATH",
     "HOME",
@@ -43,13 +45,16 @@ SAFE = {
     "gc.auto": "0",
     "maintenance.auto": "false",
     "submodule.recurse": "false",
+    "diff.ignoreSubmodules": "all",  # else git runs in a submodule, by the settings the submodule has
     "push.followTags": "false",
     "protocol.ext.allow": "never",
 }
 TIMEOUT = 120.0
 SYSTEM = ("/usr", "/bin", "/lib", "/lib64")
+WRITES = ("add", "reset", "commit")  # the only commands on the worker's folder that may write git data
 LFS = Path("/usr/bin/git-lfs")
 RULES = (".gitattributes", ".lfsconfig")  # what git runs on files, and where large files are uploaded
+SCRATCH = "/scratch"  # a folder in memory, inside
 IGNORES = "/ignores"  # where the owner's global ignore file is, inside
 BY_HAND = "Don't run git by hand in the folder: files there could run as you"
 
@@ -64,7 +69,8 @@ def clean_env(env: Mapping[str, str]) -> dict[str, str]:
         {k: env[k] for k in KEEP if k in env}
         | {"GIT_TERMINAL_PROMPT": "0", "GH_PROMPT_DISABLED": "1"}
         | {
-            "GIT_NO_LAZY_FETCH": "1"  # a missing object is an error, never a download with the checkout's settings
+            "GIT_NO_LAZY_FETCH": "1",  # a missing object is an error, never a download with the checkout's settings
+            "GIT_NO_REPLACE_OBJECTS": "1",  # every commit is read as it is pushed
         }
     )
 
@@ -84,6 +90,18 @@ def git_dirs(folder: Path, env: Mapping[str, str]) -> tuple[Path, Path] | None:
     back = own / "gitdir"
     mine = own == dot if dot.is_dir() else back.is_file() and Path(back.read_text().strip()) == dot
     return (own, common) if mine else None
+
+
+class Outgoing(NamedTuple):
+    """What a push would send, the changed files that wait for a manager, and those a reviewer is shown."""
+
+    branch: str
+    repo: own_repos.Repo
+    base: str
+    sha: str
+    held: list[str]
+    shown: list[str]
+    named: list[str]  # those of `shown` a message always names
 
 
 class Tree:
@@ -134,7 +152,8 @@ class Tree:
         jail = [bwrap, "--unshare-all", "--die-with-parent", "--new-session", "--clearenv"]
         jail += [arg for path in SYSTEM for arg in ("--ro-bind-try", path, path)]
         jail += ["--dev", "/dev", "--ro-bind", str(self.folder), str(self.folder)]
-        jail += ["--bind", str(self.common), str(self.common)]
+        # git-lfs keeps a copy of what it reads: where nothing may be written, in memory.
+        jail += [*(["--bind"] if args[0] in WRITES else ["--tmpfs", SCRATCH, "--ro-bind"]), *[str(self.common)] * 2]
         said = self._run("config", "--type=path", "--get", "core.excludesFile", ok=(0, 1)).strip()
         ignores = Path(said or Path(self.env.get("HOME", "/")) / ".config/git/ignore")
         if ignores.is_file():
@@ -145,7 +164,7 @@ class Tree:
                 "filter.lfs.clean": "git-lfs clean -- %f",
                 "filter.lfs.process": "git-lfs filter-process",
                 "filter.lfs.required": "true",
-            }
+            } | ({} if args[0] in WRITES else {"lfs.storage": SCRATCH})
         shown = {"PATH": "/usr/bin:/bin", "HOME": "/", "GIT_DIR": str(self.own), "GIT_WORK_TREE": str(self.folder)}
         shown["GIT_ATTR_SOURCE"] = "HEAD"  # not a .gitattributes in the folder: an ignored one is never staged
         jail += [arg for key, value in shown.items() for arg in ("--setenv", key, value)]
@@ -192,14 +211,14 @@ class Tree:
             e.split("\t", 1)[1] for e in self._inside("ls-files", "-s", "-z").split("\0") if e.startswith("160000 ")
         ]
         if links:
-            raise NotAllowedError(f"{links[0]} is a repository inside this one: delete it, then commit again")
+            raise NotAllowedError(f"{links[0]!a} is a repository inside this one: delete it, then commit again")
 
     def _no_filtered(self) -> None:
         """Refuse what is staged when it needs a filter's program, or changes which files have one."""
         names = [n for n in self._inside("diff", "--cached", "--name-only", "--no-renames", "-z").split("\0") if n]
         if rules := [n for n in names if n.rsplit("/", 1)[-1].casefold() in RULES]:
             raise NotAllowedError(
-                f"{rules[0]} decides what git runs on files or where it sends them: undo your change to it"
+                f"{rules[0]!a} decides what git runs on files or where it sends them: undo your change to it"
             )
         kept = self._inside("diff", "--cached", "--name-only", "--no-renames", "--diff-filter=d", "-z")
         if not kept:
@@ -209,8 +228,14 @@ class Tree:
         if filtered:
             raise NotAllowedError(
                 f"these changed files go through a git filter (like LFS), which a Codex worker can't push: "
-                f"{', '.join(filtered[:10])}. Undo the change to them, or hand it to your initiative manager"
+                f"{watched_files.listed(filtered)}. Undo the change to them, or hand it to your initiative manager"
             )
+
+    def changes(self) -> str:
+        """Every changed and new file, one a line, with a name that could be read as two quoted."""
+        self._no_nested()
+        only = ("--untracked-files=all", "--no-renames", "--ignore-submodules=all")
+        return self._inside("status", "--short", *only) or "nothing changed"
 
     def commit(self, message: str) -> str:
         """Commit everything changed in the folder, without hooks."""
@@ -247,21 +272,56 @@ class Tree:
         """The initiative's repo this checkout pushes to."""
         return self._origin()[1]
 
-    def _guarded(self, base: str) -> set[str]:
-        """The files CI runs, from the base branch: its workflows, and the scripts they name in turn."""
+    def _ci_files(self, base: str) -> tuple[set[str], set[str]]:
+        """The base's CI and deploy files with the scripts they start, and what else is named along the way.
+
+        A name in a workflow or a shell script is mostly a command. Elsewhere it is mostly an import or
+        a comment, so what follows from it isn't held, only shown to whoever reviews the change.
+        """
         files = set(self._run("ls-tree", "-r", "--name-only", "-z", base).split("\0")) - {""}
-        found = {f for f in files if CI.match(f)}
-        queue = [f for f in found if f.startswith(".github/")]
+        held = {f for f in files if watched_files.is_held(f)}
+        started = held | self._named(base, files, SHELL)
+        return started, self._named(base, files, ("",)) - started
+
+    def _named(self, base: str, files: set[str], follow: tuple[str, ...]) -> set[str]:
+        """What the workflows name, on through the named files whose ending is in `follow`."""
+        found: set[str] = set()
+        queue = [f for f in files if f.startswith(".github/")]
         while queue:
             text = self._run("show", f"{base}:{queue.pop()}")
             named = {n.removeprefix("./") for n in SCRIPT.findall(text)}
             new = {f for f in files if f in named or any(f.endswith("/" + n) for n in named if "/" in n)} - found
             found |= new
-            queue.extend(new)
+            queue.extend(f for f in new if f.endswith(follow))
         return found
 
-    def _outgoing(self) -> tuple[str, own_repos.Repo, str, str, list[str]]:
-        """The branch, its repo, the base's commit, the branch's, and the CI or deploy files it changes."""
+    def pushed(self) -> Outgoing:
+        """What the branch on GitHub changes, whatever was committed here since."""
+        (url, _), known = self._origin(), self._run("rev-parse", "HEAD").strip()
+        fetch = ("fetch", "-q", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", url)
+        return self.outgoing(self._online(known, *fetch, f"+refs/heads/{self.branch()}:refs/got"))
+
+    def _texts(self, base: str, sha: str, name: str) -> tuple[str, str]:
+        """A changed file before and after; empty where it isn't there or isn't text."""
+
+        def text(at: str) -> str:
+            try:
+                return self._run("show", f"{at}:{name}", ok=(0, 128))
+            except UnicodeDecodeError:
+                return ""
+
+        return text(base), text(sha)
+
+    def _is_infra(self, base: str, sha: str, name: str) -> bool:
+        return watched_files.may_be_infra(name) and any(map(watched_files.INFRA.search, self._texts(base, sha, name)))
+
+    def _is_shown(self, base: str, sha: str, name: str) -> bool:
+        return watched_files.is_shown(name) and not watched_files.only_dependencies(name, *self._texts(base, sha, name))
+
+    def outgoing(self, sha: str = "") -> Outgoing:
+        """Read what a push of `sha`, or of what is committed, sends, against the base on GitHub now."""
+        if (self.common / "info/grafts").exists() or (self.common / "shallow").exists():
+            raise NotAllowedError("this checkout hides part of its history (grafts, or a shallow clone)")
         branch, (url, repo) = self.branch(), self._origin()
         if not repo.base:
             raise NotAllowedError(f"no base branch is set for {repo.name} in bin/projects.toml")
@@ -270,25 +330,33 @@ class Tree:
         fetch = ("fetch", "-q", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", url)
         base = self._online(known, *fetch, f"+refs/heads/{repo.base}:refs/got")
         self._run("update-ref", tracked, base)
-        sha = self._run("rev-parse", "HEAD").strip()
+        sha = sha or self._run("rev-parse", "HEAD").strip()
         diff = ("diff", "--name-only", "--no-renames", "--no-ext-diff", "-z")
-        changed = set(self._run(*diff, f"{base}...{sha}").split("\0"))
-        if shut := sorted(f for f in changed if f and f"{f}/".casefold().startswith(self.closed)):
-            names = ", ".join(shut[:10])
-            raise NotAllowedError(f"Codex workers may not change these files here, and nobody can approve it: {names}")
-        guarded = self._guarded(base)
-        return branch, repo, base, sha, sorted(f for f in changed if f and (f in guarded or CI.match(f)))
+        changed = set(self._run(*diff, f"{base}...{sha}").split("\0")) - {""}
+        if shut := sorted(f for f in changed if f"{f}/".casefold().startswith(self.closed)):
+            raise NotAllowedError(
+                "Codex workers may not change these files here, and nobody can approve it: "
+                f"{watched_files.listed(shut)}"
+            )
+        started, named = self._ci_files(base)
+        fork = self._run("merge-base", base, sha).strip()
+        held = {f for f in changed if f in started or watched_files.is_held(f) or self._is_infra(fork, sha, f)}
+        shown = sorted(f for f in changed - held if f in named or self._is_shown(fork, sha, f))
+        always = [f for f in shown if f in named or watched_files.steers(f)]
+        if watched_files.too_many(shown, always):
+            held, shown, always = held.union(shown), [], []
+        return Outgoing(branch, repo, base, sha, sorted(held), shown, always)
 
     def push(self, approved: str = "") -> tuple[str, own_repos.Repo, str]:
         """Push the branch as it is committed: never forced, no tags.
 
         A change to CI or deploy files goes only as the commit its initiative manager `approved`.
         """
-        branch, repo, _, sha, held = self._outgoing()
+        branch, repo, _, sha, held, *_ = self.outgoing()
         if held and approved != sha:
-            names = ", ".join(held[:10])
             raise NotAllowedError(
-                f"these files run in CI or deploy, so your initiative manager pushes them (push_worker): {names}"
+                "these files run in CI or deploy, so your initiative manager pushes them (push_worker): "
+                f"{watched_files.listed(held)}"
             )
         url = self._origin()[0]
         self._online("", "push", "-q", "--no-verify", "--no-recurse-submodules", url, f"{sha}:refs/heads/{branch}")
@@ -296,7 +364,7 @@ class Tree:
 
     def held(self) -> tuple[str, str]:
         """The commit a push would send, and its changes to CI and deploy files."""
-        _, _, base, sha, held = self._outgoing()
+        _, _, base, sha, held, *_ = self.outgoing()
         diff = (
             "diff",
             "--text",
@@ -310,4 +378,4 @@ class Tree:
         try:
             return sha, self._run(*diff, *(f":(literal,top){name}" for name in held)) if held else ""
         except UnicodeDecodeError:
-            raise NotAllowedError(f"a change to CI or deploy files is not text: {', '.join(held)}") from None
+            raise NotAllowedError(f"a change to CI or deploy files is not text: {watched_files.listed(held)}") from None

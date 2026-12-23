@@ -2606,6 +2606,25 @@
    }
   },
   {
+   "name": "push_worker",
+   "description": "Push a Codex worker's branch when its own push was refused for CI or deploy files. worker is its id, from the hub's message. Without approve it shows those changes and the commit; with approve set to that commit it pushes exactly it. A change that can't be shown whole can't be approved. Never run git by hand in a worker's folder.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "worker": {
+      "type": "string"
+     },
+     "approve": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "worker"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
    "name": "usage",
    "description": "Tokens and API-equivalent cost by initiative, then by agent role (manager, initiative manager, ticket worker, ad-hoc agent, specialist, subagent, background), from the agents' own logs: input, output, cache write and cache read tokens, the models, the cost and its share of the total, and the top sessions (tab, ticket or job, length). Then what is expensive: the biggest sessions, cost per ticket for loop workers, and outliers by the rule it states. The cost is what the tokens would cost at the Claude API's list prices, not a bill: the owner is on a subscription. A model without a price shows its tokens and \"price unknown\". The manager sees every initiative; an initiative manager its own.",
    "inputSchema": {
@@ -4406,6 +4425,25 @@
    }
   },
   {
+   "name": "push_worker",
+   "description": "Push a Codex worker's branch when its own push was refused for CI or deploy files. worker is its id, from the hub's message. Without approve it shows those changes and the commit; with approve set to that commit it pushes exactly it. A change that can't be shown whole can't be approved. Never run git by hand in a worker's folder.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "worker": {
+      "type": "string"
+     },
+     "approve": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "worker"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
    "name": "usage",
    "description": "Tokens and API-equivalent cost by initiative, then by agent role (manager, initiative manager, ticket worker, ad-hoc agent, specialist, subagent, background), from the agents' own logs: input, output, cache write and cache read tokens, the models, the cost and its share of the total, and the top sessions (tab, ticket or job, length). Then what is expensive: the biggest sessions, cost per ticket for loop workers, and outliers by the rule it states. The cost is what the tokens would cost at the Claude API's list prices, not a bill: the owner is on a subscription. A model without a price shows its tokens and \"price unknown\". The manager sees every initiative; an initiative manager its own.",
    "inputSchema": {
@@ -5236,6 +5274,25 @@
    }
   },
   {
+   "name": "push_worker",
+   "description": "Push a Codex worker's branch when its own push was refused for CI or deploy files. worker is its id, from the hub's message. Without approve it shows those changes and the commit; with approve set to that commit it pushes exactly it. A change that can't be shown whole can't be approved. Never run git by hand in a worker's folder.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "worker": {
+      "type": "string"
+     },
+     "approve": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "worker"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
    "name": "usage",
    "description": "Tokens and API-equivalent cost by initiative, then by agent role (manager, initiative manager, ticket worker, ad-hoc agent, specialist, subagent, background), from the agents' own logs: input, output, cache write and cache read tokens, the models, the cost and its share of the total, and the top sessions (tab, ticket or job, length). Then what is expensive: the biggest sessions, cost per ticket for loop workers, and outliers by the rule it states. The cost is what the tokens would cost at the Claude API's list prices, not a bill: the owner is on a subscription. A model without a price shows its tokens and \"price unknown\". The manager sees every initiative; an initiative manager its own.",
    "inputSchema": {
@@ -6045,6 +6102,25 @@
      }
     },
     "required": [],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "push_worker",
+   "description": "Push a Codex worker's branch when its own push was refused for CI or deploy files. worker is its id, from the hub's message. Without approve it shows those changes and the commit; with approve set to that commit it pushes exactly it. A change that can't be shown whole can't be approved. Never run git by hand in a worker's folder.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {
+     "worker": {
+      "type": "string"
+     },
+     "approve": {
+      "type": "string"
+     }
+    },
+    "required": [
+     "worker"
+    ],
     "additionalProperties": false
    }
   },
