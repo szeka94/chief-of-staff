@@ -1,0 +1,125 @@
+"""A Claude worker keeps to the tool servers of its initiative, when the initiative says so."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
+
+import attention
+import claude_worker
+import hub
+import initiative
+import test_cos_mcp
+
+DOCS = '[mcp.docs]\ntype = "http"\nurl = "https://docs.example.com/mcp"\n'
+
+
+class WorkerServers(test_cos_mcp.Base):
+    def setUp(self) -> None:
+        super().setUp()
+        self.note = self.shop / "initiative.toml"
+        self.text = self.note.read_text()
+
+    def opened(self, line: str) -> list[str]:
+        """The command of a worker opened with this line on top of the initiative's file."""
+        self.note.write_text(f"{line}\n{self.text}\n{DOCS}")
+        self.hub(self.home, "t1").open_agent("shop", f"tab-{len(self.herdr.calls)}", "Check")
+        return [args for command, args in self.herdr.calls if command == "tab.new"][-1]["argv"]
+
+    def test_without_the_line_nothing_changes(self) -> None:
+        self.assertNotIn("--strict-mcp-config", self.opened(""))
+
+    def test_a_worker_gets_the_launchers_the_hub_and_the_named_ones(self) -> None:
+        argv = self.opened("worker_servers = []")
+        self.assertIn("--strict-mcp-config", argv)
+        servers = [json.loads(a.partition("=")[2])["mcpServers"] for a in argv if a.startswith("--mcp-config=")]
+        self.assertEqual([list(one) for one in servers], [["cos"]])
+        argv = self.opened('worker_servers = ["docs"]')
+        servers = [json.loads(a.partition("=")[2])["mcpServers"] for a in argv if a.startswith("--mcp-config=")]
+        self.assertEqual([list(one) for one in servers], [["docs"], ["cos"]])
+        self.assertEqual(servers[0]["docs"]["url"], "https://docs.example.com/mcp")
+        said = self.hub(self.home, "t1").open_agent("shop", "other", "Check", preview=True)
+        self.assertIn("the hub, docs; no others", said)
+
+    def test_a_resumed_worker_keeps_them_and_a_manager_never_has_them(self) -> None:
+        self.note.write_text(f"worker_servers = []\n{self.text}")
+        item = {
+            "session": "s",
+            "initiative": "shop",
+            "folder": str(initiative.load(self.home, "shop").folder),
+            "hub_home": str(self.home),
+        }
+        for role, kept in ((hub.AGENT, True), (hub.INITIATIVE_MANAGER, False)):
+            argv, _ = attention.resume_argv(self.home, {**item, "role": role})
+            self.assertEqual("--strict-mcp-config" in argv, kept, role)
+
+    def resumed(self, folder: Path) -> list[str]:
+        item = {"session": "s", "initiative": "shop", "folder": str(folder), "hub_home": str(self.home)}
+        return attention.resume_argv(self.home, item)[0]
+
+    def test_a_worker_is_not_resumed_on_a_broken_file(self) -> None:
+        for text in (f"worker_server = []\n{self.text}", f"worker_servers = []\n{self.text}\n[["):
+            self.note.write_text(text)
+            with self.subTest(text[:20]), self.assertRaisesRegex(ValueError, "problem"):
+                self.resumed(self.home)
+
+    def test_a_launcher_that_reads_its_list_in_the_worktree_is_refused(self) -> None:
+        tree, other = self.home / "tree", self.home / "other"
+        launcher = self.home / "claude-shop"
+        launcher.write_text('#!/bin/sh\nexec claude --mcp-config "$PWD/.mcp.json" "$@"\n')
+        launcher.chmod(0o755)
+        ini = SimpleNamespace(worker_args=lambda: ["--strict-mcp-config"], folder=other, launcher=str(launcher), env={})
+        for folder in (tree, other):
+            folder.mkdir()
+        (other / ".mcp.json").write_text("{}")
+        (tree / ".mcp.json").symlink_to(other / ".mcp.json")
+        machine = {"PATH": os.environ["PATH"]}
+        with self.assertRaisesRegex(ValueError, "where a branch can change them"):
+            claude_worker.args(ini, tree, machine)
+        self.assertEqual(claude_worker.args(ini, other, machine), ["--strict-mcp-config"])  # the launcher's own folder
+        launcher.write_text(f'#!/bin/sh\nexec claude --mcp-config {other}/.mcp.json "$@"\n')
+        self.assertEqual(claude_worker.args(ini, tree, machine), ["--strict-mcp-config"])
+        ini.worker_args = list
+        ini.launcher = "false"  # without the line it isn't asked
+        self.assertEqual(claude_worker.args(ini, tree, machine), [])
+
+    def test_settings_that_take_the_hub_away_are_said(self) -> None:
+        settings = self.home / ".claude/settings.local.json"
+        settings.parent.mkdir(exist_ok=True)
+        for text, gone in (
+            ({"allowedMcpServers": []}, True),
+            ({"allowedMcpServers": [{"serverName": "docs"}]}, True),
+            ({"deniedMcpServers": [{"serverName": "cos"}]}, True),
+            ({"deniedMcpServers": [{"serverCommand": ["python3", "/x/cos-mcp.py"]}]}, True),
+            ({"allowedMcpServers": [{"serverName": "cos"}], "deniedMcpServers": [{"serverName": "docs"}]}, False),
+            ({}, False),
+            ([], False),
+        ):
+            with self.subTest(text):
+                settings.write_text(json.dumps(text))
+                self.assertEqual(
+                    "probably has no hub" in claude_worker.without_hub(self.home, self.home / "u", hub.SERVER), gone
+                )
+
+    def test_a_mistake_is_said(self) -> None:
+        board = '[board]\ntools = ["mcp__claude_ai_Board__*"]\nproject = "p"\n'
+        for line, more, said in (
+            ('worker_servers = ["mail"]', "", "no server 'mail'"),
+            ("worker_servers = true", "", "must be a list of names"),
+            ("worker_servers = []", board, "would lose the board"),
+            ("", f"{DOCS}worker_servers = []", "worker_servers is in [mcp.docs], where it does nothing"),
+            ("", "[parts.mail]\nrun = 'x'\nenv = { worker_servers = 'a' }", "is in [parts.mail.env]"),
+        ):
+            with self.subTest(line):
+                self.note.write_text(f"{line}\n{self.text}\n{more}")
+                self.assertIn(said, " ".join(initiative.load(self.home, "shop").problems))
+
+
+if __name__ == "__main__":
+    unittest.main()

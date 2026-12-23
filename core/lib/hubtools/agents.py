@@ -11,6 +11,7 @@ import agent_read
 import agent_record
 import attention
 import callbacks
+import claude_worker
 import codex_check
 import codex_cli
 import codex_place
@@ -133,6 +134,9 @@ class Agents(HubBase):
             raise Refused(str(exc)) from None
 
     def _preview(self, ini: ini_lib.Initiative, plan: harness_lib.WorkerPlan, folder: str) -> str:
+        if plan.choice.name == "claude" and ini.worker_servers is not None:
+            more = "".join(f", {name}" for name in ini.worker_servers)
+            return f"{plan.describe()} Tool servers: its launcher's, the hub{more}; no others."
         if plan.choice.name != "codex":
             return plan.describe()
         try:
@@ -172,9 +176,12 @@ class Agents(HubBase):
             except (OSError, ValueError, HerdrError) as exc:
                 raise Refused(str(exc)) from None
             return f"{ini.name}: Codex worker running (tab {tab}){self._tell_when_idle(address)}\nits id: {address}"
-        part.launcher = " ".join([ini.launcher] + [shlex.quote(a) for a in
-                                                   hub.claude_args(
-                                                       self._record_home(), opened_by=self.me, at=self.place)])
+        try:
+            own = claude_worker.args(ini, part.folder, paths.machine()[0]) if choice.name == "claude" else []
+        except ValueError as exc:
+            raise Refused(str(exc)) from None
+        part.launcher = " ".join([ini.launcher] + [shlex.quote(a) for a in own + hub.claude_args(
+            self._record_home(), opened_by=self.me, at=self.place)])
         if choice.name == "claude" and choice.model:
             part.launcher += " --model " + shlex.quote(choice.model)
         out = cast("Initiatives", self).cos(lambda c: 0 if c.start_tab(
@@ -184,7 +191,8 @@ class Agents(HubBase):
         if not live:
             return out
         address = live[0]["terminal"]
-        return f"{out}\nits id: {address}{self._real_folder(after.live[address], part.folder, choice.name)}"
+        note = claude_worker.without_hub(part.folder, paths.machine()[1], hub.SERVER) if choice.name == "claude" else ""
+        return f"{out}\nits id: {address}{self._real_folder(after.live[address], part.folder, choice.name)}{note}"
 
     def _tell_when_idle(self, address: str) -> str:
         """An unattended worker that stops is never a silent end: its opener hears of it."""
