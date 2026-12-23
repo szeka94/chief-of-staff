@@ -67,7 +67,9 @@ BRIEF = (
     "are reachable, for downloads. Of the home folder you see your own folder, your initiative's briefs and "
     "reports, and the language tools; /tmp and /dev/shm are closed, so use $TMPDIR. For tests that need Postgres, "
     "install the npm package @embedded-postgres/linux-x64 and run it on 127.0.0.1 in the same command as the tests, "
-    "with dynamic_shared_memory_type=mmap and no unix socket. When something you need is refused, don't look for a "
+    "with dynamic_shared_memory_type=mmap and no unix socket. A test that calls its own server on 127.0.0.1 needs "
+    "NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost in front of its command. "
+    "When something you need is refused, don't look for a "
     "way round: finish what you can, then send your initiative manager what is missing and the exact error."
 )
 
