@@ -466,6 +466,13 @@ def check(fields: dict) -> dict:
     return out
 
 
+def drop_copy(queue: Path, file: str) -> None:
+    """Delete a worker's raised file, when it is a copy the hub made (attention_tools.py)."""
+    path = Path(file or "/")
+    if path.parent.parent == queue / FILES and ".." not in path.parts and path.is_file():
+        path.unlink()
+
+
 def scope_of(raiser: dict) -> str:
     return raiser.get("initiative") or ("manager" if raiser.get("role") == "manager" else "other")
 
@@ -479,14 +486,14 @@ def raise_item(queue: Path, fields: dict, raiser: dict,
     still names the raiser to its initiative manager, and Discuss finds both."""
     if grant_folder is not None and (action_fields or grant_folder.is_dir()):
         clean = check(fields)
-        _may_update(queue, item_id(scope_of(raiser), clean["key"]), raiser)     # before its grant goes
+        may_update(queue, item_id(scope_of(raiser), clean["key"]), raiser)     # before its grant goes
         with action_grants.locked(grant_folder):
             action_grants.revoke(grant_folder, item_id(scope_of(raiser), clean["key"]))
             return _write_raised(queue, fields, raiser, now, action_fields=action_fields)
     return _write_raised(queue, fields, raiser, now)
 
 
-def _may_update(queue: Path, ident: str, raiser: dict) -> None:
+def may_update(queue: Path, ident: str, raiser: dict) -> None:
     """Refuse a worker that would replace an open item it didn't raise.
 
     The owner's click would then answer other words than its raiser wrote. Managers may; so may the
@@ -511,7 +518,7 @@ def _write_raised(queue: Path, fields: dict, raiser: dict, now: datetime.datetim
     clean = check(fields)
     body = clean.pop("body")
     id = item_id(scope_of(raiser), clean["key"])
-    _may_update(queue, id, raiser)
+    may_update(queue, id, raiser)
     path = path_of(queue, id)
     stamp = now_iso(now)
     created, new, old = stamp, True, {}
@@ -531,6 +538,8 @@ def _write_raised(queue: Path, fields: dict, raiser: dict, now: datetime.datetim
     if action_fields:
         item.update(action_fields, action_revision=uuid.uuid4().hex)
     write(path, item, body)
+    if old.get("file") != item.get("file"):
+        drop_copy(queue, old.get("file") or "")
     return id, new
 
 
@@ -700,6 +709,7 @@ def close(queue: Path, item: dict, body: str, status: str, answer: dict, via: st
         dest = queue / CLOSED / f"{item['id']}-{stamp:%Y%m%d-%H%M%S}-{n}.md"
     write(dest, rec, body)
     Path(item["path"]).unlink()
+    drop_copy(queue, item.get("file") or "")
     return dest
 
 
@@ -718,6 +728,7 @@ def close(queue: Path, item: dict, body: str, status: str, answer: dict, via: st
 
 MANAGER_ROLE, IM_ROLE = "manager", "initiative-manager"     # hub.MANAGER, hub.INITIATIVE_MANAGER
 SKILL = "attention-answer"
+FILES = "files"             # in the queue: copies of what unattended workers raised, by initiative
 
 
 def manager_for(home: Path, item: dict) -> Tuple[str, str]:

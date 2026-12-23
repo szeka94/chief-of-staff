@@ -11,9 +11,11 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
+import attention
 import hub
 import own_repos
 import test_cos_mcp
+from hubtools import attention_tools as worker_tools
 from hubtools import worker_repo
 from hubtools.base import Refused
 
@@ -97,6 +99,47 @@ class WorkerRepo(test_cos_mcp.Base):
         rows = [{"url": f"https://github.com/{name}/pull/1"} for name in ("Acme/Shop", "other/x", "acme/shopper")]
         with patch.object(worker_repo, "_gh", return_value=json.dumps(rows)):
             self.assertEqual(json.loads(self.call("github", what="prs", search="cart order")), rows[:1])
+
+    def test_a_raised_copy_lives_as_long_as_its_item(self):
+        queue = attention.queue_dir(self.home)
+        kept = queue / attention.FILES / "shop"
+        fields = {"key": "page", "title": "Page?", "kind": "review", "about": "a", "decide": "b", "options": ["Yes"]}
+
+        def copies() -> list[str]:
+            return [f.read_text() for f in kept.iterdir()]
+
+        (self.tree / "a.md").write_text("one")
+        h = self.worker()
+        with patch.object(worker_tools.dispatch, "run", return_value=("", "")):
+            h.raise_item(**fields, file=str(self.tree / "a.md"))
+            self.assertEqual(copies(), ["one"])
+            (self.tree / "a.md").write_text("two")
+            h.raise_item(**fields, file=str(self.tree / "a.md"))
+            self.assertEqual(copies(), ["two"])
+            attention.raise_item(
+                queue, {**fields, "key": "other"}, {"initiative": "shop", "role": "agent", "raised_by": "t8"}
+            )
+            for refused in ({"key": "other"}, {"key": "Bad key"}, {"title": ""}):
+                with self.subTest(refused), self.assertRaises(Refused):
+                    h.raise_item(**{**fields, **refused}, file=str(self.tree / "a.md"))
+                self.assertEqual(copies(), ["two"])
+            with patch.object(worker_tools, "FILES_MAX", 5), self.assertRaisesRegex(Refused, "too many files"):
+                h.raise_item(**{**fields, "key": "more"}, file=str(self.tree / "a.md"))
+        item, body = attention.load(queue, "shop.page")
+        attention.close(
+            queue, item, body, attention.ANSWERED, {"choice": "Yes", "answers": {}, "note": ""}, "panel", "t2"
+        )
+        self.assertEqual(copies(), [])
+
+    def test_only_the_hubs_own_copies_are_deleted(self):
+        queue = attention.queue_dir(self.home)
+        (queue / attention.FILES / "shop").mkdir(parents=True)
+        for name in ("page.md", "files/loose.md", "files/shop/../../page.md", "files/../page.md"):
+            (queue / name).write_text("x")
+            attention.drop_copy(queue, str(queue / name))
+            with self.subTest(name):
+                self.assertTrue((queue / name).is_file())
+        attention.drop_copy(queue, "")
 
     def test_a_worker_raises_a_copy_of_its_own_file(self):
         (self.tree / "a.md").write_text("a")

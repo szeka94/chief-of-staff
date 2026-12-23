@@ -857,7 +857,7 @@ kinds, like `answer`: a worker's text never reads as yours.
 
 In Attention a worker updates only an item it raised itself (its initiative manager may update any of
 the initiative's). A file an unattended worker raises is copied when it raises it: you see what it
-raised then, and a new version needs a new `raise`.
+raised then, and a new version needs a new `raise`. The copy goes when the item is updated or answered.
 
 Every refusal by these tools is kept in the initiative's `.signals/worker-refused.jsonl` and sent to
 its initiative manager, and whoever opened the worker gets a message when it stops working. The
