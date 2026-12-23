@@ -926,7 +926,8 @@ Seven hub tools do the rest, on the initiative's own repos only:
 - `open_pr`: into the base branch. An `@name` in the text notifies nobody, and its first line says that a Codex
   worker wrote it. Called again, it replaces the title and text and nothing else, unless somebody else has
   changed them since: then theirs stay, and the worker is told. An edit in the second between its last look and
-  its write is lost. Words that would close something in another repository are refused, in a commit too.
+  its write is lost. Words that would close something in another repository are refused (`Closes other/repo#5`):
+  in the text, in a new commit's message, and in those of the commits already on the branch.
 - `github`: read pull requests, checks, issues and CI runs. A search can't leave the repo.
 
 There is no merge tool. The repos and their base branches come from `bin/projects.toml` in the
