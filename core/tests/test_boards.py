@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import sys
+import time
 from argparse import ArgumentParser
 from pathlib import Path
 from unittest import main
@@ -123,17 +124,27 @@ class ApprovedTests(test_board.HomeCase):
         self.assertIn("Approved.", self.run_command("approve")[1])
         self.assertEqual(boards.problems(self.home), {})
 
-    def test_the_daily_line(self) -> None:
+    def test_the_line_comes_at_once_and_then_daily(self) -> None:
         source = next(one for one in load_sources(CORE / "sources") if one.name == "board_claims")
-        source.home = self.home
+        source.home, memory, now = self.home, {}, time.time()
+
+        def said(minutes: float) -> list[tuple[str, str]]:
+            with patch("time.time", return_value=now + minutes * 60):
+                return [(one.level, one.tag) for one in source.poll(memory)]
+
         self.names("SHOP")
-        self.assertEqual([(s.level, s.tag) for s in source.poll({})], [("info", "")])
+        self.assertEqual((said(0), said(5)), ([("info", "")], []))
         boards.approve(self.home)
-        self.assertEqual(source.poll({}), [])
+        self.assertEqual((said(10), said(15)), ([("important", "")], []))  # the owner's own approval shows too
         self.names("SHOP", "BLOG")
-        self.assertEqual([(s.level, s.tag) for s in source.poll({})], [("important", "shop")])
+        self.assertEqual((said(20), said(25)), ([("important", "shop")], []))
+        self.assertEqual((said(1500), said(1505)), ([("important", "shop")], []))  # a day later
+        boards.approve(self.home)  # by an agent, say: its [board] is fine now, and the file isn't
+        self.assertEqual((said(1510), said(1515)), ([("important", "")], []))
+        (self.home / boards.FILE).unlink()
+        self.assertEqual((said(1520), said(1525)), ([("important", ""), ("info", "")], []))
         source.home = self.ini
-        self.assertEqual(source.poll({}), [])
+        self.assertEqual(said(9000), [])
 
 
 if __name__ == "__main__":

@@ -1,13 +1,16 @@
-"""Name the boards that are claimed twice or changed since the owner approved them, once a day.
+"""Name the boards that are claimed twice or changed since the owner approved them.
 
-A default source, on the manager's side (core/lib/boards.py). Until it is put right, writes there ask the owner.
+A default source, on the manager's side (core/lib/boards.py). What is new is said within minutes, and what stays wrong
+again every day. Until it is put right, writes on a changed board ask the owner.
 
     board_claims  (important) one line for each initiative whose [board] isn't the approved one, or that claims what
-                  another one claims too; and one when no board was ever approved
+                  another one claims too; and one when the approval file itself changed, whoever wrote it. Info when
+                  no board was ever approved
 """
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import boards
@@ -17,22 +20,45 @@ from watch import IMPORTANT, INFO, Signal, Source
 ACT = "ask who changed it and why; put it back, or let the owner approve it (cos board approve)"
 
 
-class BoardClaims(Source):
-    """Repeat what is wrong every day until it isn't."""
+APPROVED = "if the owner didn't just approve them, an agent wrote the file: restore it, and find out which"
+DAY = 86400.0
 
-    every = 86400
+
+def _record(home: Path) -> str:
+    """The approval file as it is; empty for none."""
+    path = home / boards.FILE
+    return path.read_text(encoding="utf-8", errors="replace") if path.exists() else ""
+
+
+class BoardClaims(Source):
+    """Say what is new at once, and repeat what is wrong every day until it isn't."""
+
+    every = 300
     home: Path | None = None
 
-    def poll(self, _memory: dict) -> list:
-        """Compare the initiatives' files with the approved record."""
+    def poll(self, memory: dict) -> list:
+        """Compare the initiatives' files with the approved record, and the record with the last look."""
         inst = instance.load(self.home)
         if inst.kind != "manager":
             return []
-        lines = [
-            Signal("board_claims", "; ".join(why), ACT, tag=name, level=IMPORTANT)
-            for name, why in sorted(boards.problems(inst.home).items())
+        now, record = time.time(), _record(inst.home)
+        lines = []
+        if memory.setdefault("record", record) != record:
+            memory["record"] = record
+            what = f"the approved boards ({boards.FILE}) changed" if record else f"{boards.FILE} is gone"
+            lines.append(Signal("board_claims", what, APPROVED, level=IMPORTANT))
+        said = {} if now - memory.get("at", 0.0) >= DAY else memory["said"]
+        if not said:
+            memory["at"] = now
+        wrong = {name: "; ".join(why) for name, why in sorted(boards.problems(inst.home).items())}
+        lines += [
+            Signal("board_claims", why, ACT, tag=name, level=IMPORTANT)
+            for name, why in wrong.items()
+            if said.get(name) != why
         ]
-        if not (inst.home / boards.FILE).exists() and boards.current(inst.home):
-            said = "no ticket board was approved by the owner yet, so a changed [board] is allowed unasked"
-            lines.append(Signal("board_claims", said, "hand the owner `cos board approve`", level=INFO))
+        if not record and boards.current(inst.home):
+            wrong[""] = "no ticket board was approved by the owner yet, so a changed [board] is allowed unasked"
+            if said.get("") != wrong[""]:
+                lines.append(Signal("board_claims", wrong[""], "hand the owner `cos board approve`", level=INFO))
+        memory["said"] = wrong
         return lines

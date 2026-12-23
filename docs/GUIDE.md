@@ -600,7 +600,8 @@ it.
 **The approved boards.** An agent can edit its `initiative.toml`, so a changed `[board]` gives it nothing by itself.
 `cos board approve`, in a terminal, lists every board and keeps them in `boards.json` in the manager's home when the
 owner presses Enter. From then on a write is allowed only while the table is the approved one, and asks otherwise.
-`cos check` and a daily `board_claims` line name a changed board, and an id or name that two initiatives claim. Until
+`cos check` and a `board_claims` line (within minutes, then daily) name a changed board, an id or name that two
+initiatives claim, and a change of `boards.json` itself, whoever made it. Until
 the first approval nothing is compared. `cos board` shows where things stand.
 
 On its own project a write still asks when it names another project's work item (`BLOG-12`) or project, and creating a
