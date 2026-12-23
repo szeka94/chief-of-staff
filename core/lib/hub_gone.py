@@ -12,10 +12,13 @@ restarted at a quiet moment rather than on a failure: its terminal's `cos.code.s
 matches the checkout, and it refuses whatever needs code it hadn't loaded (core/lib/code_stamp.py).
 
 Who hears about it: an initiative manager can restart itself (`cos restart <initiative> manager`),
-so it is told, through the hub, once per update or outage; nothing reaches the owner for a hub
-updated under it, and a gone hub reaches the owner only when it is still gone ESCALATE after the
-initiative manager was told (12-21: one item per hub flooded the owner). Only the manager's own hub
-needs the owner (/mcp, then reconnect cos, in its tab): one item, closed once its hub is back.
+so it is told, through the hub, once per outage. For an update it is asked at most once in ASK_AGAIN, and
+never again while it hasn't restarted: 12-23, twelve installs asked an idle one to restart ten times. What
+can't wait says so in its news note (`restart: true`), and a tool that is refused says how to fix it.
+Nothing reaches the owner for a hub updated under it, and a gone hub reaches the owner only when it is
+still gone ESCALATE after the initiative manager was told (12-21: one item per hub flooded the owner).
+Only the manager's own hub needs the owner (/mcp, then reconnect cos, in its tab): one item, closed
+once its hub is back.
 
 Nothing is restarted here: only the session can restart or reconnect its own MCP server.
 """
@@ -36,11 +39,13 @@ import initiative as ini_lib
 import manager_lifecycle as lifecycle
 from herdr import Herdr, Snapshot
 
+ASKED = "asked:"  # in TOLD, before an initiative's name: its last request to restart for an update
 KEY = "hub-gone"  # one item per agent: its scope (initiative or manager) and this key
 SOURCE = "hub-check"
 UPDATED = "the framework was updated"
 RECHECK = 3.0  # seconds: a hub that a reconnect is replacing is back by then
 ESCALATE = datetime.timedelta(minutes=5)  # an initiative manager told its hub is gone, still gone: the owner
+ASK_AGAIN = datetime.timedelta(days=1)  # between two requests to restart for an update
 TOLD = "hub-check.json"  # beside the spool: whom it told, about what, since when
 
 
@@ -54,12 +59,11 @@ class Gone:
     tab: str
     why: str
     updated: bool = False  # its hub runs, from code that changed under it
-    stamp: str = ""  # updated: the checkout's code_stamp now, so a later update tells it again
 
     @property
     def key(self) -> str:
-        """What it is told about once: this outage (whatever its why becomes), or this update."""
-        return f"{self.terminal}:updated:{self.stamp}" if self.updated else f"{self.terminal}:gone"
+        """What it is told about once: this outage (whatever its why becomes), or updates since it started."""
+        return f"{self.terminal}:{'updated' if self.updated else 'gone'}"
 
     @property
     def label(self) -> str:
@@ -138,9 +142,7 @@ def find(
         found = {}
         for name, space, tab in places:
             for address, why in hubless(snap, labels, space, tab, is_alive, stamp):
-                updated = why.startswith(UPDATED)
-                now = stamp(labels.get(address, {}).get(hub.CODE_LABEL, "")) if updated else ""
-                found[address] = Gone(name, address, space, tab, why, updated, now)
+                found[address] = Gone(name, address, space, tab, why, why.startswith(UPDATED))
         return found
 
     first = look()
@@ -230,6 +232,7 @@ def _message(gone: Gone) -> dict[str, str]:
             f"The cos framework was updated under your hub ({gone.why}). What it loaded still works; "
             "a tool or signal that needs new code is refused until it restarts. At a quiet moment: "
             f"journal, then run {restart} from your shell as the last thing in your turn. "
+            "You are asked at most once a day; a news note says so when a change can't wait. "
             "Nothing was raised to the owner."
         )
     else:
@@ -258,25 +261,34 @@ def _save_told(path: Path, told: dict[str, dict[str, str]]) -> None:
     tmp.replace(path)
 
 
+def _since(entry: dict[str, str]) -> datetime.datetime:
+    return datetime.datetime.fromisoformat(entry["since"])
+
+
 def _tell(gone: list[Gone], spool: hub.Spool, now: datetime.datetime, out: Outcome) -> set[str]:
-    """Tell each initiative manager without a working hub, once per key.
+    """Tell each initiative manager without a working hub, once per key, and of an update not twice in ASK_AGAIN.
 
     Returns the initiatives whose gone hub has outlasted ESCALATE since they were told.
     """
     path = spool.root / TOLD
-    before, told = _load_told(path), {}
+    before = _load_told(path)
+    # When each was last asked to restart for an update: kept over its restart, unlike the rest.
+    told = {k: v for k, v in before.items() if k.startswith(ASKED) and _since(v) > now - ASK_AGAIN}
     late = set()
     for g in gone:
         if not g.initiative:
             continue
         entry = before.get(g.terminal, {})
-        if entry.get("key") != g.key:
+        if not entry.get("key", "").startswith(g.key):  # an older release wrote more after it
+            if g.updated and ASKED + g.initiative in told:
+                continue
             spool.put(g.terminal, _message(g))
             out.told.append(g)
             entry = {"key": g.key, "initiative": g.initiative, "since": now.isoformat(timespec="seconds")}
-        told[g.terminal] = entry  # a terminal whose hub is back drops out: its next update is told again
-        since = datetime.datetime.fromisoformat(entry["since"])
-        if not g.updated and now - since >= ESCALATE:
+            if g.updated:
+                told[ASKED + g.initiative] = entry
+        told[g.terminal] = entry  # a terminal whose hub is back drops out
+        if not g.updated and now - _since(entry) >= ESCALATE:
             late.add(g.initiative)
     if told != before:
         _save_told(path, told)

@@ -51,6 +51,7 @@ HUB_TOOLS = (
     "feedback_guide",
     "feedback",
     "ticket",
+    "review_guide",
     "changes",
     "commit",
     "push",
@@ -82,7 +83,8 @@ class Place(NamedTuple):
 BRIEF = (
     "You run unattended: nothing you do can ask for approval, and what you may not do fails. Git writes and "
     "GitHub are closed in your shell: use the cos tools changes (what a commit "
-    "would take), commit, push, open_pr and github. Only package sites "
+    "would take), commit, push, open_pr and github. Before open_pr, load review_guide and do what it says. "
+    "Only package sites "
     "are reachable, for downloads. Of the home folder you see your own folder, your initiative's briefs and "
     "reports, and the language tools; /tmp and /dev/shm are closed, so use $TMPDIR. Unix sockets are closed too: run "
     "a TypeScript file with node --import tsx, not with the tsx command. For tests that need Postgres, "

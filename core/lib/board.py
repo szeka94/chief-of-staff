@@ -12,6 +12,8 @@ A connector that puts several actions in one tool (`workitem` with create, updat
 be split by a Claude Code permission rule, so `core/bin/board-gate.py` runs as a PreToolUse hook
 and asks `decide()` instead:
 
+- a call that says neither what to do nor on which project is refused: it can't do anything, so nobody is
+  asked (12-23: an empty call, made to load the tool, kept an initiative manager waiting at a prompt for an hour);
 - a delete (an action, or an action-less tool's name, that says delete, remove, destroy, purge or
   trash) asks the owner, on any board;
 - any other call on this initiative's project is allowed, reads and writes alike;
@@ -32,7 +34,9 @@ from typing import NamedTuple
 KEYS = ("tools", "project", "project_arg", "action_arg")
 REMOVES = re.compile(r"delete|remove|destroy|purge|trash")
 READS = re.compile(r"(list|retrieve|search|count|read|get)(_|$)")
-ALLOW, ASK = "allow", "ask"
+# A tool for one thing says it in its name (create_issue). Any other one needs an action, or does nothing.
+WRITES = re.compile(r"add|archive|assign|close|create|edit|link|log|move|post|put|save|send|set|start|update|write")
+ALLOW, ASK, DENY = "allow", "ask", "deny"
 
 
 class Board(NamedTuple):
@@ -47,7 +51,7 @@ class Board(NamedTuple):
 class Decision(NamedTuple):
     """The hook's answer for one call, and why."""
 
-    decision: str  # ALLOW or ASK
+    decision: str  # ALLOW, ASK or DENY
     reason: str
 
 
@@ -81,7 +85,8 @@ def decide(board: Board, initiative: str, tool: str, args: Mapping[str, object])
     if not tool.startswith("mcp__") or not any(fnmatch.fnmatchcase(tool, p) for p in board.tools):
         return None
     action = args.get(board.action_arg)
-    verb = action if isinstance(action, str) and action else tool.rsplit("__", 1)[-1]
+    named = isinstance(action, str) and bool(action.strip())
+    verb = str(action) if named else tool.rsplit("__", 1)[-1]
     if REMOVES.search(verb.lower()):
         return Decision(ASK, f"{verb}: deletes on a board wait for the owner")
     project = args.get(board.project_arg)
@@ -89,6 +94,14 @@ def decide(board: Board, initiative: str, tool: str, args: Mapping[str, object])
         return Decision(ALLOW, f"{verb} on {initiative}'s own board")
     if READS.match(verb.lower()):
         return None
-    if not project:
-        return Decision(ASK, f"{verb} with no {board.project_arg}: not on {initiative}'s board, so the owner decides")
-    return Decision(ASK, f"{verb} on another board ({board.project_arg} {project}): only {initiative}'s is its own")
+    if project:
+        why = f"{verb} on another board ({board.project_arg} {project}): only {initiative}'s is its own"
+    elif named or (args and WRITES.match(verb.lower())):
+        why = f"{verb} with no {board.project_arg}: not on {initiative}'s board, so the owner decides"
+    else:
+        why = (
+            f"this call says nothing to do, so it was not made and the owner was not asked. Name {board.action_arg} "
+            f"and {board.project_arg} ({initiative}'s is {board.project}). To load a tool, use ToolSearch, not a call"
+        )
+        return Decision(DENY, why)
+    return Decision(ASK, why)
