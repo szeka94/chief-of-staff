@@ -8,6 +8,7 @@ import uuid
 from pathlib import Path
 from typing import Protocol
 
+import codex_access
 import codex_cli
 import codex_record
 import paths
@@ -31,7 +32,7 @@ class Session(Protocol):
 
 
 def _command(home: Path, part: Part, initiative: str, opener: str, binary: str) -> list[str]:
-    """Use the installed CLI's normal login, model and approvals. Never inherit a manager role."""
+    """Use the installed CLI's normal login and model. Never inherit a manager role."""
     args = [str(paths.ROOT / "core/bin/cos-mcp.py"), "--home", str(home)]
     args.extend(["--agent", "--initiative", initiative])
     if opener:
@@ -39,7 +40,9 @@ def _command(home: Path, part: Part, initiative: str, opener: str, binary: str) 
     config = (
         'mcp_servers.cos={command="python3",args='
         + json.dumps(args, ensure_ascii=False)
-        + ',env_vars=["HC_TERMINAL_ID","MANAGER_HOME","COS_HUB_DIR","HC_SESSION","HERDR_APP_HOME"],required=true}'
+        + ',env_vars=["HC_TERMINAL_ID","MANAGER_HOME","COS_HUB_DIR","HC_SESSION","HERDR_APP_HOME"],required=true,tools='
+        + codex_access.hub_tools()
+        + "}"
     )
     return [
         "env",
@@ -67,6 +70,8 @@ def worker_command(
     ):
         raise ValueError("choose a project folder outside the manager home")
     argv = _command(root, part, ini.name, opener, codex_cli.check(root, wanted).binary)
+    for path in codex_access.folders(ini.notes, part.folder):
+        argv.extend(["--add-dir", str(path)])
     if resume:
         return [*argv, "resume", resume], ""
     if wanted.model:

@@ -17,6 +17,7 @@ AGENT_NAMES = {"claude": "claude-code", "pi": "pi"}
 
 # Codex uses a native terminal for explicit worker requests. Claude and Pi
 # also support the legacy project-launcher wrapper and specialist jobs.
+CODEX_MAY = "Codex, plus commits in its worktree, reports and hub tools"  # codex_access.py
 WORKER_NAMES = {**AGENT_NAMES, "codex": "codex"}
 
 
@@ -152,7 +153,7 @@ def worker_plan(
     if not isinstance(model, str) or (model and not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._+/:@-]{0,199}", model)):
         raise ValueError("model must be one model identifier")
     if override == "codex":
-        return WorkerPlan(Choice("codex", "agent", model), "terminal", "Codex", "rollout marker", "override", effort)
+        return WorkerPlan(Choice("codex", "agent", model), "terminal", CODEX_MAY, "rollout marker", "override", effort)
     if effort:
         raise ValueError('effort is for Codex workers (harness "codex")')
     choice = resolve(instance, initiative, "agent", override=override, model_override=model)
