@@ -19,6 +19,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "core" / "lib"))
 
+import attention
 import instance  # noqa: E402
 import secret  # noqa: E402
 import toml_lite  # noqa: E402
@@ -236,6 +237,7 @@ class InitiativeWatchdogTest(Base):
             (signal,) = src.poll(memory)
         self.assertEqual((signal.kind, signal.tag, signal.level), ("initiative_blocked", "shop", IMPORTANT))
         self.assertIn("at a prompt for 16 min (t4)", signal.text)
+        self.assertEqual(signal.wait, 0)                           # it has waited long enough already
         with mock.patch("time.time", return_value=now + 9000):
             self.assertEqual(src.poll(memory), [])                 # once, and not as silent too
         entry(self.shop / "outbox", "day.md", "report", age=0)
@@ -243,6 +245,40 @@ class InitiativeWatchdogTest(Base):
         self.assertEqual([s.kind for s in src.poll(memory)], ["initiative_back"])
         src.sessions = lambda: self.terminal("blocked")            # another prompt counts from its own start
         self.assertEqual(src.poll(memory), [])
+
+    def raised(self, queue: Path, initiative: str) -> None:
+        fields = {"kind": "question", "key": "colour", "title": "Which colour?", "about": "The shop", "decide": "Blue?"}
+        attention.raise_item(queue, fields, {"role": "initiative-manager", "initiative": initiative})
+
+    def test_one_that_waits_on_the_owner_is_not_silent(self) -> None:
+        self.quiet_for(3 * 3600)
+        queue = attention.queue_dir(self.manager)
+        self.raised(queue, "shop")
+        now, memory = time.time(), {}
+        for hours, status, told in ((0, "idle", []), (5, "done", []), (6, "working", [])):
+            with self.subTest(status), mock.patch("time.time", return_value=now + hours * 3600):
+                self.assertEqual(self.watchdog(self.terminal(status)).poll(memory), told)
+        for sessions in ({}, None):                                # it can't answer: told as before
+            self.assertEqual([s.kind for s in self.watchdog(sessions).poll({})], ["initiative_silent"])
+        for item in queue.glob("*.md"):
+            item.unlink()                                          # answered: it has its time to write again
+        for hours, told in ((5.5, []), (6.5, ["initiative_silent"])):
+            with self.subTest(hours), mock.patch("time.time", return_value=now + hours * 3600):
+                self.assertEqual([s.kind for s in self.watchdog(self.terminal("idle")).poll(memory)], told)
+
+    def test_an_item_older_than_a_day_does_not_hide_it(self) -> None:
+        self.quiet_for(3 * 3600)
+        self.raised(attention.queue_dir(self.manager), "shop")
+        now, memory = time.time(), {}
+        for hours, told in ((0, []), (23, []), (24.5, ["initiative_silent"])):
+            with self.subTest(hours), mock.patch("time.time", return_value=now + hours * 3600):
+                self.assertEqual([s.kind for s in self.watchdog(self.terminal("idle")).poll(memory)], told)
+
+    def test_another_initiatives_item_does_not_keep_it_quiet(self) -> None:
+        self.quiet_for(3 * 3600)
+        self.raised(attention.queue_dir(self.manager), "blog")
+        signals = self.watchdog(self.terminal("idle")).poll({})
+        self.assertEqual([s.kind for s in signals], ["initiative_silent"])
 
     def test_a_prompt_after_a_time_without_a_session_counts_from_its_own_start(self) -> None:
         self.quiet_for(60)

@@ -43,6 +43,20 @@ class DecideTests(unittest.TestCase):
             decide("mcp__plane__cycle", action="manage_workitems", project_id=SHOP, remove_ids="x"), "allow"
         )
 
+    def test_its_short_and_full_name_are_its_own_too(self) -> None:
+        named = BOARD._replace(names=("SHOP", "Web Shop"))
+        for project, said in (
+            *((own, "allow") for own in (SHOP, "SHOP", "shop", "Web Shop", "WEB SHOP", SHOP.upper())),
+            *((other, "ask") for other in ("BLOG", "SHOP2", "SHO", "SHOP ", "Web", "shop web", "SHOP-12", "*", "", 1)),
+            (["SHOP"], "ask"),
+        ):
+            with self.subTest(project):
+                call = {"action": "update", "project_id": project}
+                self.assertEqual(board.decide(named, "shop", TOOL, call).decision, said)
+        self.assertEqual(decide(TOOL, action="update", project_id="SHOP"), "ask")  # not registered: another board
+        call = {"action": "delete", "project_id": "SHOP"}
+        self.assertEqual(board.decide(named, "shop", TOOL, call).decision, "ask")
+
     def test_deletes_ask_on_every_board(self) -> None:
         for action in ("delete", "bulk_delete", "delete_definition"):
             self.assertEqual(decide(TOOL, action=action, project_id=SHOP), "ask", action)
@@ -94,6 +108,8 @@ class ParseTests(unittest.TestCase):
     def test_a_good_table(self) -> None:
         found, problems = board.parse({"tools": ["mcp__plane__*"], "project": SHOP})
         self.assertEqual((found, problems), (BOARD, []))
+        found, problems = board.parse({"tools": ["mcp__plane__*"], "project": SHOP, "names": ["SHOP", " Web Shop "]})
+        self.assertEqual((found, problems), (BOARD._replace(names=("SHOP", "Web Shop")), []))
 
     def test_mistakes_are_named(self) -> None:
         for raw, word in (
@@ -101,6 +117,8 @@ class ParseTests(unittest.TestCase):
             ({"project": SHOP}, "board.tools"),
             ({"tools": ["Bash"], "project": SHOP}, "mcp__"),
             ({"tools": ["mcp__plane__*"]}, "board.project"),
+            ({"tools": ["mcp__plane__*"], "project": SHOP, "names": "SHOP"}, "board.names"),
+            ({"tools": ["mcp__plane__*"], "project": SHOP, "names": ["SHOP", ""]}, "board.names"),
             ({"tools": ["mcp__plane__*"], "project": SHOP, "team": "x"}, "unknown key"),
         ):
             found, problems = board.parse(raw)
