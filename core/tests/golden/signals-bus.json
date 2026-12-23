@@ -357,7 +357,8 @@
    "raise",
    "answer",
    "attention",
-   "progress"
+   "progress",
+   "review_guide"
   ],
   "tools": []
  }

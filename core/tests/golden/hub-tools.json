@@ -2977,6 +2977,16 @@
     ],
     "additionalProperties": false
    }
+  },
+  {
+   "name": "review_guide",
+   "description": "How to review your own change. Load it before you open a pull request, and do what it says.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+   }
   }
  ],
  "ticket_agent": [
@@ -3612,6 +3622,16 @@
      "state",
      "summary"
     ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "review_guide",
+   "description": "How to review your own change. Load it before you open a pull request, and do what it says.",
+   "inputSchema": {
+    "type": "object",
+    "properties": {},
+    "required": [],
     "additionalProperties": false
    }
   }
