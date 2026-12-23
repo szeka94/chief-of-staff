@@ -104,10 +104,10 @@ def _open_url(repo: str, branch: str) -> str:
     return str(rows[0]["url"]) if rows else ""
 
 
-def _look(files: list[str]) -> str:
+def _look(out: worker_git.Outgoing) -> str:
     return (
         "changes files that run, build or configure something, that CI scripts mention, or that steer agents: "
-        f"{watched_files.listed(files)}. They were not held, so look there before you merge."
+        f"{watched_files.listed(out.shown, out.named)}. They were not held, so look there before you merge."
     )
 
 
@@ -118,9 +118,9 @@ def _show(h: HubBase, tree: Tree, url: str) -> str:
     and the worker is asked to pass it on.
     """
     try:
-        files = tree.pushed().shown
-        if files:
-            cast("Messages", h).send(_initiative(h), f"{url} {_look(files)}", "review", "look at these files first")
+        out = tree.pushed()
+        if out.shown:
+            cast("Messages", h).send(_initiative(h), f"{url} {_look(out)}", "review", "look at these files first")
     except (NotAllowedError, OSError, ValueError, Refused, HerdrError) as exc:
         with contextlib.suppress(OSError):
             _log(h, "review", f"{url}: its manager was not told what to look at: {exc}")
@@ -264,9 +264,9 @@ def push_worker(h: HubBase, worker: str, approve: str = "") -> str:
         return f"{changes}\n\nThis runs in CI or deploys. To push it: approve = {sha}"
     if approve != sha:
         raise NotAllowedError(f"the worker's commit is now {sha}, not the one approved: look again")
-    files = tree.outgoing().shown
+    out = tree.outgoing()
     branch, repo, sha = tree.push(approved=approve)
-    also = f". It also {_look(files)}" if files else ""
+    also = f". It also {_look(out)}" if out.shown else ""
     return f"pushed {sha[:9]} to {branch} in {repo.name}{also}"
 
 
