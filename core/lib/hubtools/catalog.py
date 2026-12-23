@@ -54,6 +54,10 @@ ORDER = (
     "decide_permission",
     "new_initiative",
     "progress",
+    "commit",
+    "push",
+    "open_pr",
+    "github",
     "usage",
 )
 

@@ -803,18 +803,38 @@ name another one in `manager.toml` with `[codex] command = "/full/path/to/codex"
 model it doesn't offer or an effort that model doesn't have is refused before a tab opens, and in
 `preview`.
 The tab runs in the project folder with the initiative's environment and a worker connection
-to the hub. Its default model and approvals come from Codex, with two things opened so that
-routine work doesn't stop at a prompt:
+to the hub. A Codex worker runs unattended: nothing asks you, and what it may not do fails with an
+error it reads. What it can reach decides, not a reviewer (`core/lib/codex_access.py`):
 
-- the hub tools a worker uses (`core/lib/codex_access.py` lists them; `answer` still asks);
-- writing in the initiative's `reports/`.
+- It writes its folder, the initiative's `reports/` and a package cache of its own.
+- It reaches package sites (PyPI, npm) and nothing else, not even servers on this machine. That needs
+  Codex's `network_proxy` feature; a CLI without it gives the worker no network at all. For tests that
+  need Postgres it can run a throwaway one from npm inside its sandbox.
+- It can't read your sign-ins (SSH, GitHub, Codex, cloud), or write git data.
+- It has a Codex home of its own (`~/.local/state/cos/codex-worker`) that shares only your sign-in, your
+  default model and the conversations. Your "always allow" commands, plugins, account apps and MCP
+  servers don't reach it, and neither do the project's own `.codex` settings.
 
-A commit in a linked git worktree asks. Its git data is in the main clone, and a worker that could
-write it could choose the settings of git commands you run there later.
+Four hub tools do what a ticket needs beyond that, on the initiative's own repos only:
 
-The network stays closed, so a push, a merge or any other outward command asks as before, and so do
-installs, tests against a local server and tool caches outside the folder. The project’s Claude launcher, Claude
-hooks and pi policy do not run. Answer folder trust questions in the terminal.
+- `commit`: everything changed in its folder, on a `feat/…` or `fix/…` branch. Git hooks and filters
+  don't run; a repository with submodules or filters is refused.
+- `push`: that branch, never forced, no tags. A change to CI files, to scripts CI runs or to anything
+  named "deploy" is refused.
+- `open_pr`: into the base branch. An `@name` in the text notifies nobody.
+- `github`: read pull requests, checks, issues and CI runs.
+
+There is no merge tool. The repos and their base branches come from `bin/projects.toml` in the
+manager's home:
+
+```toml
+[projects.shop]
+repos = [{ name = "acme/shop", bases = ["dev"], release = ["main"] }]
+```
+
+Every refusal by these tools is kept in the initiative's `.signals/worker-refused.jsonl` and sent to
+its initiative manager, and whoever opened the worker gets a message when it stops working. The
+project's Claude launcher, Claude hooks and pi policy do not run.
 
 For a new ordinary worker, add `"preview":true` to the same call to see the harness, model
 or launcher default, transport, permission system and session binding without opening a tab.

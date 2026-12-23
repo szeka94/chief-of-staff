@@ -41,6 +41,8 @@ class CodexWorker(test_cos_mcp.Base):
         binary = patch.object(codex_cli.shutil, "which", return_value=self.cli)
         binary.start()
         self.addCleanup(binary.stop)
+        (self.home / ".codex").mkdir()
+        (self.home / ".codex/auth.json").write_text("{}")
         self.sid = "01912345-1234-7123-8123-123456789abc"
         day = datetime.fromtimestamp((UUID(self.sid).int >> 80) / 1000, timezone.utc)
         path = self.home / ".codex/sessions" / day.strftime("%Y/%m/%d")
@@ -50,8 +52,10 @@ class CodexWorker(test_cos_mcp.Base):
     def check_access(self, argv, config):
         self.assertIn('"send"={approval_mode="approve"}', config)
         self.assertNotIn('"answer"', config)
-        opened = [argv[i + 1] for i, a in enumerate(argv) if a == "--add-dir"]
-        self.assertEqual(opened, [str((self.shop / "reports").resolve())])
+        self.assertIn('approval_policy="never"', argv)
+        self.assertIn("CODEX_HOME=" + str(self.home / ".local/state/cos/codex-worker"), argv)
+        self.assertIn(f'env={{COS_WORKER_FOLDER="{self.folder.resolve()}"}}', config)
+        self.assertNotIn("--add-dir", argv)
 
     def fake_worker(self, model=None, effort=None):
         ui = self.herdr
@@ -121,6 +125,8 @@ class CodexWorker(test_cos_mcp.Base):
         manager = self.hub(self.home, self.opener)
         result = manager.open_agent("shop", "docs", "Check the docs", harness="codex")
         tid = result.split("its id: ")[-1]
+        self.assertIn("You get a message when it stops working", result)
+        self.assertEqual([(w.when, w.target) for w in manager.waits.waits.values()], [("agent_idle", tid)])
         self.assertEqual(self.herdr.labels[tid]["cos.session"], self.sid)
         text = manager.read_agent(tid)
         self.assertIn("Assistant: Done", text)

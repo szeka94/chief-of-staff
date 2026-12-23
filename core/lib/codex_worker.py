@@ -10,6 +10,7 @@ from typing import Protocol
 
 import codex_access
 import codex_cli
+import codex_home
 import codex_record
 import paths
 from herdr import Herdr
@@ -32,7 +33,7 @@ class Session(Protocol):
 
 
 def _command(home: Path, part: Part, initiative: str, opener: str, binary: str) -> list[str]:
-    """Use the installed CLI's normal login and model. Never inherit a manager role."""
+    """Use the owner's login in the workers' own Codex home. Never inherit a manager role."""
     args = [str(paths.ROOT / "core/bin/cos-mcp.py"), "--home", str(home)]
     args.extend(["--agent", "--initiative", initiative])
     if opener:
@@ -40,7 +41,9 @@ def _command(home: Path, part: Part, initiative: str, opener: str, binary: str) 
     config = (
         'mcp_servers.cos={command="python3",args='
         + json.dumps(args, ensure_ascii=False)
-        + ',env_vars=["HC_TERMINAL_ID","MANAGER_HOME","COS_HUB_DIR","HC_SESSION","HERDR_APP_HOME"],required=true,tools='
+        + ',env_vars=["HC_TERMINAL_ID","MANAGER_HOME","COS_HUB_DIR","HC_SESSION","HERDR_APP_HOME"],required=true,env='
+        + f"{{COS_WORKER_FOLDER={json.dumps(str(part.folder.resolve()), ensure_ascii=False)}}}"
+        + ",tools="
         + codex_access.hub_tools()
         + "}"
     )
@@ -48,6 +51,7 @@ def _command(home: Path, part: Part, initiative: str, opener: str, binary: str) 
         "env",
         *(f"{key}={value}" for key, value in part.env.items()),
         f"MANAGER_HOME={home}",
+        f"CODEX_HOME={codex_home.prepare(paths.machine()[1])}",
         binary,
         "--no-daemon",
         "-c",
@@ -69,9 +73,10 @@ def worker_command(
         part.folder.resolve() == ini.notes.resolve() and (ini.notes / "manager.toml").is_file()
     ):
         raise ValueError("choose a project folder outside the manager home")
-    argv = _command(root, part, ini.name, opener, codex_cli.check(root, wanted).binary)
-    for path in codex_access.folders(ini.notes):
-        argv.extend(["--add-dir", str(path)])
+    binary = codex_cli.check(root, wanted).binary
+    argv = _command(root, part, ini.name, opener, binary)
+    proxy = codex_cli.has_feature(binary, codex_access.PROXY)
+    argv.extend(codex_access.settings(ini.notes, part.folder, paths.machine()[1], part.env, proxy=proxy))
     if resume:
         return [*argv, "resume", resume], ""
     if wanted.model:
@@ -79,7 +84,7 @@ def worker_command(
     if wanted.effort:
         argv.extend(["-c", f"model_reasoning_effort={json.dumps(wanted.effort)}"])
     task = (
-        f"You are a worker for {ini.name} in Herdr. Use the cos MCP tools to report back. "
+        f"You are a worker for {ini.name} in Herdr. Use the cos MCP tools to report back. {codex_access.BRIEF} "
         f"{part.task}\nHerdr launch ID: {uuid.uuid4().hex}"
     )
     return argv, task
