@@ -81,6 +81,8 @@ SHOWN = [
 ]
 FREE = [
     "README.md",
+    "data_migrations/tests/test_runner.py",
+    "infra/logs.test.ts",
     "docs/guide.md",
     "app/cart.py",
     "src/release_notes.py",
