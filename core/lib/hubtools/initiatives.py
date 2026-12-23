@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import io
 import os
+import signal
 import subprocess
 import tempfile
 import typing
+from contextlib import suppress
 from functools import partial
 from pathlib import Path
 from typing import Callable, List, Optional
@@ -38,6 +40,7 @@ from .catalog import ToolSpec
 from .specialist_launch import enabled
 
 CHECK_TIMEOUT = 20  # seconds a part's health or logs command may take
+KEPT = 65536  # bytes of its output, from the end
 STATUS_SPACE = (
     "For one initiative it also says what runs where in its Herdr spaces (its own, and a ticket run's or "
     "worktree's): one line per pane by tab, each agent's role, status and for how long ('needs you': "
@@ -192,15 +195,20 @@ def _read_tab(herdr: Herdr, terminal: str, lines: int) -> str:
 def _run_check(place: Place, command: str, folder: Path, env: dict[str, str]) -> tuple[int | None, str]:
     """Run one of the initiative's read-only checks; its output, stdout and stderr together."""
     try:
-        done = subprocess.run(["/bin/sh", "-c", command], cwd=str(folder),
-                              env=clean_env(login_path.part_env(env, os.environ), at=place),
-                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              timeout=CHECK_TIMEOUT, check=False)
-    except subprocess.TimeoutExpired:
-        return None, ""
+        shell = subprocess.Popen(["/bin/sh", "-c", command], cwd=str(folder),
+                                 env=clean_env(login_path.part_env(env, os.environ), at=place),
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                 start_new_session=True)
     except OSError as exc:
         return 127, str(exc)
-    return done.returncode, done.stdout[-65536:].decode("utf-8", errors="replace")
+    with shell:
+        try:
+            out, _ = shell.communicate(timeout=CHECK_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            with suppress(ProcessLookupError):
+                os.killpg(shell.pid, signal.SIGKILL)  # what it started too
+            return None, ""
+    return shell.returncode, out[-KEPT:].decode("utf-8", errors="replace")
 
 
 class _StatusReader(typing.Protocol):

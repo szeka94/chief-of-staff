@@ -51,6 +51,7 @@ HUB_TOOLS = (
     "feedback_guide",
     "feedback",
     "ticket",
+    "app_logs",
     "review_guide",
     "changes",
     "commit",

@@ -53,7 +53,8 @@ WAIT = 60                      # default seconds `up` may take after `run`
 NAME = re.compile(r"[A-Za-z0-9_-]+")
 TOP_KEYS = ("folder", "repos", "space", "space_by", "launcher", "env", "parts", "profiles", "mcp",
             "harness", "model", "view", "board", "loops")
-COMMAND_KEYS = ("run", "up", "stop", "wait", "tab", "folder", "env", "needs", "health", "logs")
+COMMAND_KEYS = ("run", "up", "stop", "wait", "tab", "folder", "env", "needs", "health", "logs",
+                "worker_logs")
 AGENT_KEYS = ("launcher", "prompt", "task", "mcp", "tab", "folder", "env", "needs", "resume", "off", "harness",
               "model")
 
@@ -69,6 +70,7 @@ class Part:
         self.kind = "agent"                 # command | agent
         self.run = self.up = self.stop = ""
         self.health = self.logs = ""         # read-only checks the hub's status runs on request
+        self.worker_logs = False            # a Codex worker may read what `logs` prints (hubtools/app_logs.py)
         self.wait = WAIT
         self.launcher = ""
         self.harness = self.model = None
@@ -203,6 +205,10 @@ def _looks(part: Part, raw: object, ini: Initiative) -> Part:
     """A command part's read-only health and logs commands (validated with the other keys)."""
     if part.kind == "command" and isinstance(raw, dict):
         part.health, part.logs = (_string(raw, k, f"parts.{part.name}", ini) for k in ("health", "logs"))
+        part.worker_logs = _flag(raw, "worker_logs", f"parts.{part.name}", ini, "true: a Codex worker may read its "
+                                 "logs; only for the local stack", default=False)
+        if part.worker_logs and not part.logs:
+            ini.problem(f"parts.{part.name}.worker_logs needs a logs command")
     return part
 
 
