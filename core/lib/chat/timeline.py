@@ -31,7 +31,7 @@ HUB_TOOLS = {
     "pi": {"cos_send": "send", "cos_show": "show"},
 }
 CHANNEL = re.compile(r"<channel\b([^>]*)>\n?(.*?)\n?(?:</channel>|\Z)", re.DOTALL)
-ATTRIBUTE = re.compile(r'([A-Za-z_][\w.-]*)="([^"]*)"')
+ATTRIBUTE = re.compile(r'(?<![\w.-])([A-Za-z_][\w.-]*)="([^"]*)"')
 HEAD = re.compile(r"(?P<kind>\S+) from (?P<sender>\S+)(?: \(.*?\))?(?:: (?P<title>.*))?")
 ANSWER_HINT = re.compile(r"\n\nAnswer, if it needs one: [^\n]*\Z")
 # Claude Code's own messages between sessions of one team (its SendMessage and Agent tools), not the

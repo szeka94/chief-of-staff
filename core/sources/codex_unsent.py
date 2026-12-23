@@ -18,6 +18,11 @@ from watch import IMPORTANT, Signal, Source
 ACT = "read the whole change yourself before you merge it"
 
 
+def _plain(text: str) -> str:
+    """The text with what doesn't show, or turns the rest round, written out."""
+    return "".join(c if c.isprintable() else ascii(c)[1:-1] for c in text)
+
+
 class CodexUnsent(Source):
     """Say each one once."""
 
@@ -35,7 +40,7 @@ class CodexUnsent(Source):
         memory["seen"] = len(lines)
         rows = [json.loads(line) for line in lines[seen if seen <= len(lines) else 0 :]]
         return [
-            Signal("codex_unsent", f"{row['agent']}: {row['why']}", ACT, level=IMPORTANT)
+            Signal("codex_unsent", _plain(f"{row['agent']}: {row['why']}"), ACT, level=IMPORTANT)
             for row in rows
             if row["tool"] == worker_repo.UNSENT
         ]
