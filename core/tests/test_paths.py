@@ -34,7 +34,7 @@ class PathsTest(unittest.TestCase):
             self.assertEqual(paths.ROOT, Path(__file__).resolve().parents[2])
 
     def test_clone_marker_and_package_pointer(self) -> None:
-        """A worktree is a clone, and neither layout reads a pointer yet."""
+        """A worktree is a clone: a pointer to a home that doesn't run on it changes nothing."""
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             marker = root / ".git"
@@ -47,3 +47,25 @@ class PathsTest(unittest.TestCase):
             self.assertEqual(paths.kind(root), "package")
             with self.assertRaisesRegex(paths.NoHome, "no install found"):
                 paths.home(called=root / "core/bin/ask.py", env={}, root=root, pointer=pointer)
+
+    def test_a_script_called_in_the_installed_code_finds_its_manager(self) -> None:
+        """The install's code folder is not a home, unless it is a manager itself."""
+        with tempfile.TemporaryDirectory() as folder:
+            root, shop, other = (Path(folder).resolve() / name for name in ("root", "shop", "other"))
+            for clone in (root, other):
+                (clone / "core/bin").mkdir(parents=True)
+                (clone / ".git").mkdir()
+            (shop / ".cos").mkdir(parents=True)
+            (shop / ".cos/root").symlink_to(root)
+            (shop / "core").symlink_to(".cos/root/core")
+            pointer = Path(folder) / "chief-of-staff/home"
+            pointer.parent.mkdir()
+            pointer.write_text(f"{shop}\n", encoding="utf-8")
+            env = {"XDG_CONFIG_HOME": folder}
+            self.assertEqual(paths.home(called=root / "core/bin/cos-mcp.py", env=env, root=root), shop)
+            self.assertEqual(paths.home(called=other / "core/bin/cos-mcp.py", env=env, root=other), other)
+            (root / "manager.toml").touch()
+            self.assertEqual(paths.home(env=env, root=root), root)
+            (root / "manager.toml").unlink()
+            pointer.unlink()
+            self.assertEqual(paths.home(env=env, root=root), root)
