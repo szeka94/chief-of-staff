@@ -35,6 +35,12 @@ COMMANDS = ".claude/commands"
 NAME_MAX = 200  # a longer one is no name
 PLAIN = re.compile(r"""(["']?)([\w][\w .:-]*?)\1(?:[ \t]+#.*)?""")
 SYSTEM = ("/usr", "/bin", "/lib", "/lib64")
+PRIVATE = (".claude", ".codex", ".ssh", ".gnupg", ".aws", ".config", ".local")
+SECRET = re.compile(
+    r"\.env(?:\..*)?|[^.].*\.(?:env|pem|key|p12|pfx|jks|kdbx)|id_(?:rsa|dsa|ecdsa|ed25519)|\.ssh|\.gnupg|\.aws"
+    r"|\.(?:netrc|npmrc|pypirc|pgpass|git-credentials)|\.?credentials(?:\.json)?|auth\.json",
+    re.IGNORECASE,
+)
 
 
 def _real(path: Path) -> Path | None:
@@ -87,37 +93,70 @@ def personal(user_home: Path) -> Path | None:
     return _real(user_home / CLAUDE)
 
 
-def _for_agents(user_home: Path) -> list[Path]:
-    """The user's own skills, each where it is in the user's folder: not those only the user starts."""
+def _inside(skill: Path) -> list[Path]:
+    """Everything called SKILL.md in there, also a link that leads nowhere."""
+    return [Path(at, "SKILL.md") for at, folders, files in os.walk(skill) if "SKILL.md" in (*folders, *files)]
+
+
+def _chosen_and_not(user_home: Path) -> tuple[list[Path], list[Path]]:
+    """The user's own skills for agents, each where it is in the user's folder, and those a worker can't have.
+
+    Whoever reads a skill reads every skill inside it. So it stays out when one of them is only the user's to
+    start, or can't be read to find that out.
+    """
     own = personal(user_home)
     roots = (own, *sorted(own.glob("synced/*"))) if own else ()
-    return [skill for root in roots for skill in skills_in(root) if not for_owner(skill / "SKILL.md")]
+    chosen: list[Path] = []
+    left_out: list[Path] = []
+    for skill in (skill for root in roots for skill in skills_in(root)):
+        try:
+            if for_owner(skill / "SKILL.md"):
+                continue
+            fine = not any(map(for_owner, _inside(skill.resolve())))
+        except OSError:
+            fine = False
+        (chosen if fine else left_out).append(skill)
+    return chosen, left_out
 
 
 def mixed(user_home: Path) -> list[Path]:
-    """Of those, the ones that hold another skill that only the user starts: whoever reads the one reads both."""
-    return [skill for skill in _for_agents(user_home) if any(map(for_owner, skill.resolve().rglob("SKILL.md")))]
+    """The user's own skills a worker doesn't get for what is inside them."""
+    return _chosen_and_not(user_home)[1]
 
 
 def shared(user_home: Path) -> list[Path]:
     """The user's own skills a worker gets."""
-    without = mixed(user_home)
-    return [skill for skill in _for_agents(user_home) if skill not in without]
+    return _chosen_and_not(user_home)[0]
 
 
 def readable(user_home: Path) -> set[Path]:
     """The folders of those skills, where they really are: the user may keep one elsewhere, and link it.
 
-    What such a folder links to outside itself stays closed, and so does one that holds the user's home or skills.
+    What such a folder links to outside itself stays closed, and so does one that holds the user's home, skills
+    or settings.
     """
-    own, home = personal(user_home), user_home.resolve()
+    if (own := personal(user_home)) is None:
+        return set()
+    kept = [own, user_home.resolve(), *(at for name in PRIVATE if (at := _real(user_home / name)))]
     real = {skill.resolve() for skill in shared(user_home)}
-    return {at for at in real if own and not own.is_relative_to(at) and not home.is_relative_to(at)}
+    return {at for at in real if not any(one.is_relative_to(at) for one in kept)}
+
+
+def secrets(folder: Path) -> set[Path]:
+    """The files and folders in there that by their name hold passwords or keys."""
+    found: set[Path] = set()
+    for at, folders, files in os.walk(folder):
+        found |= {Path(at, name) for name in (*folders, *files) if SECRET.fullmatch(name)}
+        folders[:] = [name for name in folders if not SECRET.fullmatch(name)]
+    return {path for path in found if not path.is_symlink()}  # where a link leads has its own name
 
 
 def called(skill: Path) -> str:
     """What a skill calls itself: Codex goes by this, not by the folder. Empty when it isn't plainly one name."""
-    text = (skill / "SKILL.md").read_text(encoding="utf-8", errors="replace").replace("\r", "\n")
+    try:
+        text = (skill / "SKILL.md").read_text(encoding="utf-8", errors="replace").replace("\r", "\n")
+    except OSError:
+        return ""
     if not text.lstrip("\ufeff").startswith("---"):
         return skill.name
     top = TOP.match(text)
@@ -178,9 +217,16 @@ def commands(folder: Path, to: Path) -> list[str]:
     return left_out
 
 
+def _is_skill(folder: Path) -> bool:
+    try:
+        return (folder / "SKILL.md").is_file()
+    except OSError:  # closed to its own user
+        return False
+
+
 def skills_in(root: Path) -> list[Path]:
     """The skills right in this folder."""
-    return [skill for skill in sorted(root.iterdir()) if (skill / "SKILL.md").is_file()] if root.is_dir() else []
+    return [skill for skill in sorted(root.iterdir()) if _is_skill(skill)] if root.is_dir() else []
 
 
 def fill(home: Path, folder: Path, user_home: Path) -> list[str]:

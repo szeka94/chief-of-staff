@@ -84,7 +84,12 @@ def claude_skills(folder: Path, user_home: Path, scratch: Path) -> dict[str, Pat
     # `synced` holds the claude.ai account's skills, a folder per account (Claude shows them as anthropic-skills:…).
     roots = (*sorted(own.glob("synced/*")), scratch / "commands", scratch / "skills", own)
     found = {skill.name: skill for root in roots for skill in codex_skills.skills_in(root)}
-    return {name: skill for name, skill in found.items() if not codex_skills.for_owner(skill / "SKILL.md")}
+    left_out = {skill.resolve() for skill in codex_skills.mixed(user_home)}
+    return {
+        name: skill
+        for name, skill in found.items()
+        if skill.resolve() not in left_out and not codex_skills.for_owner(skill / "SKILL.md")
+    }
 
 
 def _offers(path: Path) -> bool:
@@ -221,7 +226,11 @@ def check(root: Path, ini: initiative.Initiative, folder: Path, clock: Callable[
         [line for fine, _ in compared for line in fine] + [ONLY_CLAUDE],
         [line for _, wrong in compared for line in wrong]
         + ([f"commands whose name can't be a skill's: {_names(left_out)}"] if left_out else [])
-        + ([f"skills left out, as one inside is only yours to start: {_names(mixed)}"] if mixed else []),
+        + (
+            [f"skills left out, as one inside is only yours to start or can't be read: {_names(mixed)}"]
+            if mixed
+            else []
+        ),
         {name: sorted(tool["name"] for tool in tools) for name, tools in offered.items()},
     )
 

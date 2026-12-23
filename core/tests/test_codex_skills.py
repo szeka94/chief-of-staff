@@ -234,7 +234,11 @@ class Skills(unittest.TestCase):
         self.skill(own, "near")
         (own / "pdf").symlink_to(self.user / "notes/skills/pdf")
         self.assertEqual(codex_skills.readable(self.user), {own / "near", self.user / "notes/skills/pdf"})
-        for top in (self.user, self.user.parent, own):  # a link to a folder with everything in it opens none of it
+        settings = self.user / "dotfiles/.config"
+        settings.mkdir(parents=True)
+        (self.user / ".config").symlink_to(settings)
+        # A link to a folder with everything in it opens none of it.
+        for top in (self.user, self.user.parent, own, own.parent, settings.parent):
             (top / "SKILL.md").write_text("x")
             (own / "all").unlink(missing_ok=True)
             (own / "all").symlink_to(top)
@@ -249,6 +253,33 @@ class Skills(unittest.TestCase):
         self.assertEqual(list(self.fill()), ["personal/plain/SKILL.md"])
         self.assertEqual([skill.name for skill in codex_skills.mixed(self.user)], ["outer"])
         self.assertEqual(codex_skills.readable(self.user), {own / "plain"})
+
+    def test_a_skill_with_one_inside_that_cannot_be_read_is_left_out(self):
+        own = self.user / ".claude/skills"
+        for name in ("plain", "gone", "loop", "folder", "shut", "top"):
+            self.skill(own, name)
+        for name, to in (("gone", "nowhere"), ("loop", "SKILL.md")):
+            (own / name / "in").mkdir()
+            (own / name / "in/SKILL.md").symlink_to(to)
+        (own / "folder/in/SKILL.md").mkdir(parents=True)
+        for path in (self.skill(own / "shut", "in"), own / "top/SKILL.md"):
+            path.chmod(0)
+        self.skill(own, "dark").parent.chmod(0)  # not seen as a skill at all
+        self.addCleanup((own / "dark").chmod, 0o700)
+        self.assertEqual(list(self.fill()), ["personal/plain/SKILL.md"])
+        left_out = [skill.name for skill in codex_skills.mixed(self.user)]
+        self.assertEqual(left_out, ["folder", "gone", "loop", "shut", "top"])
+        codex_skills.settings(self.home, self.folder, self.user)
+
+    def test_keys_in_a_skill_stay_closed(self):
+        skill = self.skill(self.user / ".claude/skills", "pdf").parent
+        (skill / "sub/.ssh").mkdir(parents=True)
+        names = (".env", ".env.local", "sub/shop.env", "sub/ID_RSA", "sub/a.pem", ".npmrc", "sub/.ssh/config")
+        for name in (*names, "keys.md", "env.py", "sub/key"):
+            (skill / name).touch()
+        (skill / "b.key").symlink_to("a")
+        want = {skill / name for name in names[:-1]} | {skill / "sub/.ssh"}
+        self.assertEqual(codex_skills.secrets(skill), want)
 
     def test_a_link_to_itself_leads_nowhere(self):
         for place in (self.folder / ".agents/skills", self.folder / ".claude/skills", self.user / ".claude/skills"):
