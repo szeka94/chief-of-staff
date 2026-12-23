@@ -87,17 +87,32 @@ def personal(user_home: Path) -> Path | None:
     return _real(user_home / CLAUDE)
 
 
-def shared(user_home: Path) -> list[Path]:
-    """The user's own skills a worker gets, each where it is in the user's folder: not those only the user starts."""
+def _for_agents(user_home: Path) -> list[Path]:
+    """The user's own skills, each where it is in the user's folder: not those only the user starts."""
     own = personal(user_home)
     roots = (own, *sorted(own.glob("synced/*"))) if own else ()
     return [skill for root in roots for skill in skills_in(root) if not for_owner(skill / "SKILL.md")]
 
 
+def mixed(user_home: Path) -> list[Path]:
+    """Of those, the ones that hold another skill that only the user starts: whoever reads the one reads both."""
+    return [skill for skill in _for_agents(user_home) if any(map(for_owner, skill.resolve().rglob("SKILL.md")))]
+
+
+def shared(user_home: Path) -> list[Path]:
+    """The user's own skills a worker gets."""
+    without = mixed(user_home)
+    return [skill for skill in _for_agents(user_home) if skill not in without]
+
+
 def readable(user_home: Path) -> set[Path]:
-    """The folders of those skills, where they really are. One that is kept elsewhere stays closed."""
-    own = personal(user_home)
-    return {at for skill in shared(user_home) if own and (at := skill.resolve()).is_relative_to(own) and at != own}
+    """The folders of those skills, where they really are: the user may keep one elsewhere, and link it.
+
+    What such a folder links to outside itself stays closed, and so does one that holds the user's home or skills.
+    """
+    own, home = personal(user_home), user_home.resolve()
+    real = {skill.resolve() for skill in shared(user_home)}
+    return {at for at in real if own and not own.is_relative_to(at) and not home.is_relative_to(at)}
 
 
 def called(skill: Path) -> str:
@@ -148,8 +163,8 @@ def commands(folder: Path, to: Path) -> list[str]:
         if for_owner(path):
             continue
         name = ":".join(path.relative_to(raw).parts).removesuffix(".md")
-        said = os.fsencode(name).decode(errors="replace")  # it may hold bytes that are no text
-        if said != name or name.startswith(".") or len(name.encode()) > NAME_MAX or (to / name).exists():
+        plain = PLAIN.fullmatch(json.dumps(name))  # as `called` reads it back: without that, `fill` drops it
+        if not plain or name.startswith(".") or len(name.encode()) > NAME_MAX or (to / name).exists():
             left_out.append(os.fsencode(path.relative_to(raw)).decode(errors="replace"))
             continue
         text = path.read_text(encoding="utf-8", errors="replace")

@@ -204,6 +204,7 @@ def check(root: Path, ini: initiative.Initiative, folder: Path, clock: Callable[
     try:
         codex_home.prepare(user_home, home, behind)
         left_out = codex_skills.fill(home, folder, user_home)
+        mixed = [skill.name for skill in codex_skills.mixed(user_home)]
         place = codex_access.Place(ini.notes, folder, user_home, home)
         settings = codex_access.settings(
             place, ini.env, machine=machine, proxy=codex_cli.has_feature(binary, codex_access.PROXY)
@@ -219,7 +220,8 @@ def check(root: Path, ini: initiative.Initiative, folder: Path, clock: Callable[
     return Report(
         [line for fine, _ in compared for line in fine] + [ONLY_CLAUDE],
         [line for _, wrong in compared for line in wrong]
-        + ([f"commands whose name can't be a skill's: {_names(left_out)}"] if left_out else []),
+        + ([f"commands whose name can't be a skill's: {_names(left_out)}"] if left_out else [])
+        + ([f"skills left out, as one inside is only yours to start: {_names(mixed)}"] if mixed else []),
         {name: sorted(tool["name"] for tool in tools) for name, tools in offered.items()},
     )
 
