@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import io
 import os
-import subprocess
 import tempfile
 import typing
+from collections.abc import Collection
 from functools import partial
 from pathlib import Path
 from typing import Callable, List, Optional
 
+import bounded
 import initiative as ini_lib
 import login_path
 import managed_reload
@@ -38,6 +39,8 @@ from .catalog import ToolSpec
 from .specialist_launch import enabled
 
 CHECK_TIMEOUT = 20  # seconds a part's health or logs command may take
+KEPT = 65536  # bytes of its output, from the end
+MOST = 32 * 1024 * 1024  # bytes it may print before it is ended
 STATUS_SPACE = (
     "For one initiative it also says what runs where in its Herdr spaces (its own, and a ticket run's or "
     "worktree's): one line per pane by tab, each agent's role, status and for how long ('needs you': "
@@ -189,18 +192,16 @@ def _read_tab(herdr: Herdr, terminal: str, lines: int) -> str:
         raise RuntimeError(str(exc)) from None
 
 
-def _run_check(place: Place, command: str, folder: Path, env: dict[str, str]) -> tuple[int | None, str]:
+def _run_check(place: Place, command: str, folder: Path, env: dict[str, str],
+               without: Collection[str] = ()) -> tuple[int | None, str]:
     """Run one of the initiative's read-only checks; its output, stdout and stderr together."""
+    shown = clean_env(login_path.part_env(env, os.environ), at=place)
+    shown = {name: value for name, value in shown.items() if name not in without}
     try:
-        done = subprocess.run(["/bin/sh", "-c", command], cwd=str(folder),
-                              env=clean_env(login_path.part_env(env, os.environ), at=place),
-                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              timeout=CHECK_TIMEOUT, check=False)
-    except subprocess.TimeoutExpired:
-        return None, ""
+        code, out = bounded.output(command, folder, shown, timeout=CHECK_TIMEOUT, keep=KEPT, most=MOST)
     except OSError as exc:
         return 127, str(exc)
-    return done.returncode, done.stdout[-65536:].decode("utf-8", errors="replace")
+    return code, out.decode("utf-8", errors="replace")
 
 
 class _StatusReader(typing.Protocol):

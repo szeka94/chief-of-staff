@@ -222,15 +222,12 @@ def check(root: Path, ini: initiative.Initiative, folder: Path, clock: Callable[
         )
     finally:
         shutil.rmtree(home, ignore_errors=True)
+    why = "one inside is only yours to start or can't be read, or the path has a [, * or ?"
     return Report(
         [line for fine, _ in compared for line in fine] + [ONLY_CLAUDE],
         [line for _, wrong in compared for line in wrong]
         + ([f"commands whose name can't be a skill's: {_names(left_out)}"] if left_out else [])
-        + (
-            [f"skills left out, as one inside is only yours to start or can't be read: {_names(mixed)}"]
-            if mixed
-            else []
-        ),
+        + ([f"skills left out ({why}): {_names(mixed)}"] if mixed else []),
         {name: sorted(tool["name"] for tool in tools) for name, tools in offered.items()},
     )
 

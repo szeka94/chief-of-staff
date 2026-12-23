@@ -900,7 +900,7 @@ address and keys stay in a file the worker can't read. Comments appear under the
 with, for everyone on the board, and start with a line of the hub's that names the worker. What the board holds
 reaches the worker quoted. A closed ticket stays closed. The ticket is looked up before a tab opens.
 
-Six hub tools do the rest, on the initiative's own repos only:
+Seven hub tools do the rest, on the initiative's own repos only:
 
 - `changes`: what a commit would take. `git status` in its shell can stop at a large file.
 - `commit`: everything changed in its folder, on a `feat/…` or `fix/…` branch. Git hooks and filters
@@ -916,6 +916,13 @@ Six hub tools do the rest, on the initiative's own repos only:
   message failed. A new dependency on a path, an address or a git repository counts too.
 - `review_guide`: how to review its own change before the pull request (`.claude/skills/review-change`). Every
   worker has it, Claude's too.
+- `app_logs`: the last lines of the local app's logs. A part of the stack opens them with `worker_logs = true`
+  beside its `logs` command in `initiative.toml`; without that the worker has no such tool. **Only for the
+  local stack, with made-up data:** a worker can push what it reads, and logs hold what customers wrote. A part
+  whose name, folder, commands or settings say production or staging, or whose `logs` command reads another
+  machine (`ssh`, `kubectl`, `docker -H`, an address), stays closed whatever the setting says. Lines come
+  quoted, without what looks like a secret, an email address or a phone number; that is a safety net, not a
+  proof. It is the main checkout's app, not one with the worker's change.
 - `open_pr`: into the base branch. An `@name` in the text notifies nobody, and its first line says that a Codex
   worker wrote it. Called again, it replaces the title and text and nothing else, unless somebody else has
   changed them since: then theirs stay, and the worker is told. An edit in the second between its last look and
