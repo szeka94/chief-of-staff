@@ -58,8 +58,13 @@ DEPENDENCIES = {
     *("dependencies", "devDependencies", "peerDependencies", "optionalDependencies", "version"),
     *("optional-dependencies", "dependency-groups"),
 }
-# What a template says of itself, whatever its name: CloudFormation, and Kubernetes at the top level.
-INFRA = re.compile(r"AWSTemplateFormatVersion|\bAWS::\w+::\w+|^apiVersion:.*\n(?:.*\n)?kind:", re.MULTILINE)
+# What a template says of itself, whatever its name: CloudFormation, and Kubernetes at the top level or in JSON.
+CLOUD = re.compile(r"AWSTemplateFormatVersion|\bAWS::\w+::\w+")
+KUBERNETES = [
+    re.compile(rf"""^(?:- )?["']?{key}["']?\s*:|["']{key}["']\s*:""", re.MULTILINE) for key in ("apiVersion", "kind")
+]
+ESCAPED = re.compile(r"\\(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4}))")
+SOURCE = re.compile(r"[/:]")  # in a dependency's version: a path, an address or another package, not a number
 STEERS = re.compile(r"(?:claude|agents|gemini|skill).*\.md|\.cursorrules|\.?mcp.*\.json")
 STEERS_FOLDER = {".claude", ".agents", ".codex", ".cursor", ".pi", "skills"}
 NAMES = 30  # files or folders named in one message
@@ -77,7 +82,7 @@ def is_held(path: str) -> bool:
         or HELD_NAME.match(name)
         or not APP_CODE.intersection(layer)
         or (any("migration" in folder for folder in folders) and ("runner" in name or name == "env.py"))
-        or (OPS_FOLDER.intersection(folders) and OPS_WORD.search(name))
+        or (OPS_FOLDER.intersection(folders) and (OPS_WORD.search(name) or HELD_FOLDER.search(name)))
         or re.fullmatch(r"supabase/config\.toml|database/.*\.ya?ml|(?:.*/)?\.changeset/[^/]*", path, re.DOTALL)
     )
 
@@ -98,27 +103,43 @@ def steers(path: str) -> bool:
 
 def may_be_infra(path: str) -> bool:
     """Whether this kind of file can be an infrastructure template: only its text says."""
-    return path.casefold().endswith((".yaml", ".yml", ".json", ".template"))
+    return path.casefold().endswith((".yaml", ".yml", ".json", ".template", ".tpl"))
 
 
-def _settings(name: str, text: str) -> object:
+def is_infra(text: str) -> bool:
+    """Whether a template's text describes infrastructure, also when it hides that behind escapes."""
+    text = ESCAPED.sub(lambda found: chr(int(found[1] or found[2], 16)), text)
+    return "\0" in text or bool(CLOUD.search(text)) or all(key.search(text) for key in KUBERNETES)
+
+
+def _settings(value: object) -> object:
     """A package file without its dependencies and version."""
+    if isinstance(value, dict):
+        return {k: _settings(v) for k, v in value.items() if k not in DEPENDENCIES}
+    return value
 
-    def rest(value: object) -> object:
-        if isinstance(value, dict):
-            return {k: rest(v) for k, v in value.items() if k not in DEPENDENCIES}
-        return value
 
-    return rest(json.loads(text) if name.endswith(".json") else toml_lite.loads(text))
+def _sources(value: object, *, inside: bool = False) -> set[str]:
+    """The dependencies that come from somewhere else than the package site under their own name."""
+    if isinstance(value, dict):
+        found = {f"{k}={v}" for k, v in value.items() if inside and k in ("path", "git", "url", "file", "source")}
+        return found.union(*(_sources(v, inside=inside or k in DEPENDENCIES) for k, v in value.items()))
+    if isinstance(value, list):
+        return set().union(*(_sources(v, inside=inside) for v in value))
+    return {value} if inside and isinstance(value, str) and SOURCE.search(value) else set()
 
 
 def only_dependencies(path: str, before: str, after: str) -> bool:
-    """Whether a change to package.json or pyproject.toml touches nothing but dependencies and the version."""
+    """Whether a change to package.json or pyproject.toml touches nothing but dependencies and the version.
+
+    A new dependency on a path, an address or a git repository is not one of those.
+    """
     name = path.rsplit("/", 1)[-1]
     if name not in ("package.json", "pyproject.toml") or not before or not after:
         return False
     try:
-        return _settings(name, before) == _settings(name, after)
+        old, new = (json.loads(t) if name.endswith(".json") else toml_lite.loads(t) for t in (before, after))
+        return _settings(old) == _settings(new) and _sources(new) <= _sources(old)
     except (ValueError, RecursionError):
         return False
 

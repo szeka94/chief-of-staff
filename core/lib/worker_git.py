@@ -173,6 +173,7 @@ class Tree:
                 "filter.lfs.process": "git-lfs filter-process",
                 "filter.lfs.required": "true",
             } | ({} if args[0] in WRITES else {"lfs.storage": SCRATCH})
+        config["core.quotePath"] = "true"  # so a name that is not UTF-8 comes escaped, whatever the repository sets
         shown = {"PATH": "/usr/bin:/bin", "HOME": "/", "GIT_DIR": str(self.own), "GIT_WORK_TREE": str(self.folder)}
         shown["GIT_ATTR_SOURCE"] = "HEAD"  # not a .gitattributes in the folder: an ignored one is never staged
         jail += [arg for key, value in shown.items() for arg in ("--setenv", key, value)]
@@ -310,18 +311,18 @@ class Tree:
         return self.outgoing(self._online(known, *fetch, f"+refs/heads/{self.branch()}:refs/got"))
 
     def _texts(self, base: str, sha: str, name: str) -> tuple[str, str]:
-        """A changed file before and after; empty where it isn't there or isn't text."""
+        """A changed file before and after; empty where it isn't there, a zero byte where it isn't text."""
 
         def text(at: str) -> str:
             try:
                 return self._run("show", f"{at}:{name}", ok=(0, 128))
             except UnicodeDecodeError:
-                return ""
+                return "\0"
 
         return text(base), text(sha)
 
     def _is_infra(self, base: str, sha: str, name: str) -> bool:
-        return watched_files.may_be_infra(name) and any(map(watched_files.INFRA.search, self._texts(base, sha, name)))
+        return watched_files.may_be_infra(name) and any(map(watched_files.is_infra, self._texts(base, sha, name)))
 
     def _is_shown(self, base: str, sha: str, name: str) -> bool:
         return watched_files.is_shown(name) and not watched_files.only_dependencies(name, *self._texts(base, sha, name))
