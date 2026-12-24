@@ -10,6 +10,7 @@ from typing import TextIO
 
 import hub
 import instance
+import login_path
 import owner_command
 from herdr import Herdr, HerdrError, Snapshot
 
@@ -107,6 +108,15 @@ def open_pane(
     return _verify(herdr, caller, source, terminal, pane, sleep)
 
 
+def _why(gone: owner_command.Missing) -> str:
+    if gone.unrunnable:
+        return f"`{gone.word}` exists but is not executable (a folder, or a file without the x permission)."
+    return (
+        f"`{gone.word}` is not found, on your PATH or the owner's login PATH (their aliases and shell "
+        "functions don't work here). Give its full path, or install it first."
+    )
+
+
 def request(
     home: Path,
     command: str,
@@ -121,15 +131,14 @@ def request(
     A command whose program can't be found gets no pane: the owner's Enter would be wasted.
     """
     path = owner_command.search_path(env)
+    if not login_path.read(env):
+        stderr.write("for-owner: the owner's login shell gave no PATH: the command gets yours alone.\n")
     gone = owner_command.missing(command, path)
     if gone and gone.sure:
-        stderr.write(
-            f"for-owner: no pane opened: `{gone.word}` is not found, on your PATH or the owner's login PATH "
-            "(their aliases and shell functions don't work here). Give its full path, or install it first.\n"
-        )
+        stderr.write(f"for-owner: no pane opened: {_why(gone)}\n")
         return 1
     if gone:
-        stderr.write(f"for-owner: `{gone.word}` is not found now: fine only if an earlier step installs it.\n")
+        stderr.write(f"for-owner: `{gone.word}` can't run now: fine only if an earlier step installs it.\n")
     try:
         at = instance.place_for(home)
         caller = at.terminal(env.get("HC_TERMINAL_ID", ""), env)

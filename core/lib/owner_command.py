@@ -11,6 +11,7 @@ subshell, a loop, a relative path, a changed PATH) is let through, never refused
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shlex
@@ -30,6 +31,7 @@ OPAQUE = {
 WRAPPERS = {"command", "exec", "env", "nohup", "time", "!"}  # the program is the next word
 PUNCTUATION = ";&|()<>\n"
 QUOTED = re.compile(r"\\.|'[^']*'|\"(?:[^\"\\]|\\.)*\"", re.DOTALL)
+EXPANSION = re.compile(r"\$[({']|`")  # its quotes nest, or pair, in ways QUOTED doesn't follow
 HIDDEN = str.maketrans(dict.fromkeys(PUNCTUATION, "\ue000"))  # punctuation in quotes splits nothing
 ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\+?=")
 NAME = re.compile(r"\[|[\w@%+:.,/~-]+")  # a word bash takes as it is written
@@ -40,6 +42,11 @@ class Missing(NamedTuple):
 
     word: str
     sure: bool  # False: another program runs before it and may bring it
+
+    @property
+    def unrunnable(self) -> bool:
+        """It is a path to something that exists, but not a program that may be run."""
+        return "/" in self.word and Path(self.word).expanduser().exists()
 
 
 def search_path(env: Mapping[str, str]) -> str:
@@ -79,16 +86,20 @@ def _kind(word: str, path: str) -> str:
 
 
 def _tokens(command: str) -> list[str]:
-    """The line's words and punctuation, quotes removed; none when its quotes can't be paired."""
-    if "$'" in command:
-        return []
-    plain = QUOTED.sub(lambda quoted: quoted[0].translate(HIDDEN), command.replace("\\\n", ""))
+    """The line's words and punctuation, quotes removed, up to an expansion or a quote that never closes.
+
+    A word cut short by an expansion ends in "`", so that it isn't read as a whole one.
+    """
+    command = command.replace("\\\n", "")
+    if cut := EXPANSION.search(command):
+        command = command[: cut.start()] + "`"
+    plain = QUOTED.sub(lambda quoted: quoted[0].translate(HIDDEN), command)
     lexer = shlex.shlex(plain, posix=True, punctuation_chars=PUNCTUATION)
     lexer.whitespace, lexer.whitespace_split, lexer.commenters = " \t\r", True, ""
-    try:
-        return list(lexer)
-    except ValueError:
-        return []
+    tokens: list[str] = []
+    with contextlib.suppress(ValueError):  # a quote left open: the words before it still count
+        tokens.extend(lexer)
+    return tokens
 
 
 def _programs(command: str) -> Iterator[str]:
@@ -101,7 +112,7 @@ def _programs(command: str) -> Iterator[str]:
                 return
             if not set(token) & set("<>"):
                 at_start, wrapped = True, False
-        elif token.startswith(("PATH=", "PATH+=", "#")) or "`" in token or "${" in token:
+        elif token.startswith(("PATH=", "PATH+=", "#")) or "`" in token:
             return
         elif at_start and not ASSIGNMENT.match(token):
             if token in OPAQUE or token.isdigit() or "(" in following or (wrapped and token.startswith("-")):

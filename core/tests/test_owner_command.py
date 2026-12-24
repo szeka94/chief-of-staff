@@ -73,6 +73,18 @@ class OwnerCommand(unittest.TestCase):
     def test_without_an_answer_from_the_shell_the_openers_path_is_kept(self) -> None:
         self.env["SHELL"] = "/nonexistent"
         self.assertEqual(owner_command.search_path(self.env), self.env["PATH"])
+        status, err, _ = self.request("only-agent")
+        self.assertEqual(status, 0)
+        self.assertIn("login shell gave no PATH", err)
+
+    def test_a_path_that_exists_but_cannot_run_is_not_called_missing(self) -> None:
+        (self.tmp / "notes.txt").write_text("x")
+        for word in (f"{self.tmp}/notes.txt", str(self.tmp)):
+            with self.subTest(word=word):
+                status, err, opened = self.request(f"{word} login")
+                self.assertEqual(status, 1)
+                self.assertIn("exists but is not executable", err)
+                opened.assert_not_called()
 
     def test_a_program_nobody_has_opens_no_pane_and_is_named(self) -> None:
         status, err, opened = self.request("cd /tmp && nosuch-tool auth login")
@@ -83,7 +95,7 @@ class OwnerCommand(unittest.TestCase):
     def test_a_program_an_earlier_step_may_install_opens_with_a_warning(self) -> None:
         status, err, opened = self.request("only-agent && nosuch-tool login")
         self.assertEqual(status, 0)
-        self.assertIn("`nosuch-tool` is not found now", err)
+        self.assertIn("`nosuch-tool` can't run now", err)
         opened.assert_called_once()
 
     def test_the_program_is_found_behind_builtins_assignments_and_wrappers(self) -> None:
@@ -98,6 +110,8 @@ class OwnerCommand(unittest.TestCase):
             "read -r a && nosuch $a",
             "echo a | nosuch",
             "echo a \\\n b\nnosuch",
+            'nosuch "$(cat file)"',
+            "nosuch 'unclosed",
             "echo ';' && nosuch",
         ):
             with self.subTest(command=command):
@@ -119,6 +133,9 @@ class OwnerCommand(unittest.TestCase):
             "(nosuch)",
             "command -v nosuch || true",
             "echo `ls; nosuch`",
+            "nosuch$(date)",
+            'T="$(jq -r ".a | keys | length" f.json)" git push',
+            'echo "${A:-"b; nosuch"}"',
             "echo ${a//;/ nosuch}",
             "cat <<E\nnosuch\nE",
             "ls # it's fine; nosuch",
