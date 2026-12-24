@@ -20,6 +20,9 @@ python3 "${MANAGER_HOME:-$PWD}/core/bin/for-owner.py" \
 - Tell the owner to press Enter only after the helper prints the verified space, tab, pane and
   terminal IDs. Keep those IDs for follow-up. If verification fails, inspect the reported
   terminal before retrying, since Herdr may already have created a pane.
+- The command runs with the owner's login PATH, then yours, so it finds the programs both of you
+  find. When a program it names is on neither, the helper opens no pane and says which word: give
+  its full path. Their aliases and shell functions don't work here.
 - One command per pane. For several steps, chain them with `&&` so one Enter does it.
 - Tell them in one line: "the pane in <manager tab> has <what it does>. Press Enter to run it". Say what
   you'll check afterwards. Don't ask them to tell you when it's done: you'll hear.

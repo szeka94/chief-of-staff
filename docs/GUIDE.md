@@ -277,8 +277,9 @@ others are mapped to their CLIs and less tested.
   here, `initiatives/<i>/`, never in the manager home (once installed, anything started there is a
   manager).
 - A command only the owner can run (a login, sudo) goes in a pane beside the manager that shows it
-  and runs it when they press Enter: the `command-for-owner` skill. How it went comes back to
-  the manager as an `owner_command` signal.
+  and runs it when they press Enter: the `command-for-owner` skill. It runs with the owner's login
+  PATH plus the manager's own, and a command whose program is on neither opens no pane. How it went
+  comes back to the manager as an `owner_command` signal.
 
 ## 8. Signals
 
