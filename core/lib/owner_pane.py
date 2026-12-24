@@ -10,6 +10,7 @@ from typing import TextIO
 
 import hub
 import instance
+import owner_command
 from herdr import Herdr, HerdrError, Snapshot
 
 
@@ -67,9 +68,13 @@ def open_pane(
     caller: str,
     command: str,
     *,
+    path: str,
     sleep: Callable[[float], None],
 ) -> dict[str, str]:
-    """Split the caller's registered manager pane and verify the resulting placement."""
+    """Split the caller's registered manager pane and verify the resulting placement.
+
+    The command runs with `path` as its PATH: a new pane has Herdr's, not the caller's.
+    """
     if not caller:
         raise HerdrError("open this handoff from the requesting manager's Herdr terminal")
     before = herdr.snapshot()
@@ -84,7 +89,10 @@ def open_pane(
         {
             "pane": source[2],
             "direction": "down",
-            "argv": [sys.executable, str(home / "core/bin/for-owner.py"), "--home", str(home), command],
+            "argv": [
+                *("/usr/bin/env", f"PATH={path}"),
+                *(sys.executable, str(home / "core/bin/for-owner.py"), "--home", str(home), command),
+            ],
         },
     )
     terminal, pane = result.get("terminal"), result.get("pane")
@@ -108,11 +116,24 @@ def request(
     *,
     sleep: Callable[[float], None],
 ) -> int:
-    """Write a verified pane receipt for the caller without running the owner's command."""
+    """Write a verified pane receipt for the caller without running the owner's command.
+
+    A command whose program can't be found gets no pane: the owner's Enter would be wasted.
+    """
+    path = owner_command.search_path(env)
+    gone = owner_command.missing(command, path)
+    if gone and gone.sure:
+        stderr.write(
+            f"for-owner: no pane opened: `{gone.word}` is not found, on your PATH or the owner's login PATH "
+            "(their aliases and shell functions don't work here). Give its full path, or install it first.\n"
+        )
+        return 1
+    if gone:
+        stderr.write(f"for-owner: `{gone.word}` is not found now: fine only if an earlier step installs it.\n")
     try:
         at = instance.place_for(home)
         caller = at.terminal(env.get("HC_TERMINAL_ID", ""), env)
-        receipt = open_pane(Herdr(at), home, caller, command, sleep=sleep)
+        receipt = open_pane(Herdr(at), home, caller, command, path=path, sleep=sleep)
         stdout.write(json.dumps(receipt) + "\n")
     except (HerdrError, OSError, ValueError) as exc:
         stderr.write(f"for-owner: {exc}\n")

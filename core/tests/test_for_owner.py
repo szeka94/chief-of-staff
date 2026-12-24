@@ -97,7 +97,8 @@ class OpenPaneTest(unittest.TestCase):
         return result
 
     def open(self):
-        return open_pane(self.herdr, self.home, "t1", "printf harmless", sleep=lambda _: None)
+        return open_pane(self.herdr, self.home, "t1", "printf harmless", path="/tools:/usr/bin",
+                         sleep=lambda _: None)
 
     def test_portfolio_and_initiative_handoffs_ignore_focus_in_another_space(self) -> None:
         for role in ("manager", "initiative-manager"):
@@ -112,7 +113,8 @@ class OpenPaneTest(unittest.TestCase):
                                                "pane": "p-owner", "terminal": "t3"})
                 self.assertEqual(self.herdr.do.call_args.args, (
                     "pane.split", {"direction": "down", "pane": "p-manager",
-                                   "argv": [sys.executable, str(self.home / "core/bin/for-owner.py"),
+                                   "argv": ["/usr/bin/env", "PATH=/tools:/usr/bin", sys.executable,
+                                            str(self.home / "core/bin/for-owner.py"),
                                             "--home", str(self.home), "printf harmless"]},
                 ))
                 self.assertEqual(len(self.focus["terminals"]), 1)
