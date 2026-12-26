@@ -18,6 +18,7 @@ import attention
 import flat_toml
 import hub
 import instance
+import still_open
 from chat import dock as chat_dock
 from herdr import AT_REST, Herdr, HerdrError, Snapshot
 from initiative import MANAGER, Initiative
@@ -265,6 +266,8 @@ def _clean_space(cos: Command, space: dict[str, Any], ini: Initiative, keep: set
             cos.say(f"{label}: left a protected tab")
         elif snap.working(tab) and not force:
             cos.say(f"{label}: left a working tab (--force closes it)")
+        elif still_open.stays(cos.herdr, snap, tab):
+            cos.say(f"{label}: left open: something of the owner's is in it")
         else:
             cos.herdr.do("tab.close", {"id": tab["id"], "confirmed": True})
             cos.say(f"{label}: closed leftover tab")

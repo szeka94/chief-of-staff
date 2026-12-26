@@ -59,6 +59,7 @@ class FakeHerdr:
         self.cwd = {}                # terminal → its working folder (hc ls reports it)
         self.shell = set()           # tab ids whose program exited back to the tab's shell
         self.statuses = {}           # terminal → its status, over working/idle ("blocked": on a prompt)
+        self.owners = {}             # terminal → the command its owner pane (for-owner.py) holds
         self.running = {}            # terminal → what its shell runs in front (hc get's foreground)
         self.since = {}              # terminal → since when (ms) it has had its status (hc get's status_ms)
         self.unnamed = set()         # space ids nobody named: called after their first tab's folder
@@ -70,7 +71,7 @@ class FakeHerdr:
     def _tab(self, name, argv=None):
         self.n += 1
         return {"id": f"tb{self.n}", "name": name, "argv": argv,
-                "terminals": [{"terminal": f"t{self.n}", "status": None}]}
+                "terminals": [{"terminal": f"t{self.n}", "pane": f"pt{self.n}", "status": None}]}
 
     def add_space(self, name, *tabs, folder=None):
         self.spaces.append({"id": f"sp-{name}", "name": name, "folder": folder,
@@ -93,6 +94,8 @@ class FakeHerdr:
                         agent = "claude-code" if t.get("argv") and t["id"] not in self.shell else "zsh"
                         live[term["terminal"]] = {"address": term["terminal"], "state": "live",
                                                   "cwd": self.cwd.get(term["terminal"]), "agent": agent}
+        for address in self.owners.keys() & live.keys():
+            live[address]["agent"] = "env"      # as hc names that pane
         return Snapshot(json.loads(json.dumps(self.spaces)), live)
 
     def do(self, command, args):
@@ -113,13 +116,20 @@ class FakeHerdr:
             self.unnamed.discard(args["id"])
         elif command == "space.close":
             self.spaces = [s for s in self.spaces if s["id"] != args["id"]]
-        elif command == "tab.move":
-            for s in self.spaces:
-                tab = next((t for t in s["tabs"] if t["id"] == args["id"]), None)
-                if tab:
+        elif command in ("tab.move", "pane.close", "tab.rename"):
+            self._in_tabs(command, args)
+        return {"ok": True}
+
+    def _in_tabs(self, command, args):
+        for s in self.spaces:
+            for tab in list(s["tabs"]):
+                if command == "pane.close":
+                    tab["terminals"] = [one for one in tab["terminals"] if one.get("pane") != args["pane"]]
+                elif tab["id"] == args["id"] and command == "tab.rename":
+                    tab["name"] = args["name"]
+                elif tab["id"] == args["id"]:
                     s["tabs"].remove(tab)
                     s["tabs"].insert(args["index"] - 1, tab)
-        return {"ok": True}
 
     def read(self, address, lines=0):
         return self.screens.get(address, "")
@@ -151,6 +161,10 @@ class FakeHerdr:
 
     def get(self, address):
         running = self.running.get(address, "")
+        if address in self.owners:               # that pane is its terminal's own process
+            argv = ["/usr/bin/python3", "/x/core/bin/for-owner.py", "--home", "/x", self.owners[address]]
+            return {"labels": self.labels_of(address), "pid": 1,
+                    "foreground": {"pid": 1, "name": "python3", "argv": argv}}
         return {"labels": self.labels_of(address), "pid": 1, "status_ms": self.since.get(address),
                 "foreground": {"pid": 2 if running else 1, "name": running or "zsh",
                                "argv": [running or "zsh"]}}

@@ -58,6 +58,13 @@ cos spaces [--json]     which initiative each Herdr space belongs to (the window
   Herdr's or cos's over to the new terminal. When no other tab has them, a stand-in tab
   (`restarting`) holds them until the new one runs; if it never does, the stand-in stays and cos says
   so. The managed reload (`[reload] enabled`) doesn't do this yet.
+- **What else runs in the tab stays open** (`core/lib/still_open.py`). The owner's command pane
+  (`for-owner.py`) sits in the manager's tab and may wait there for hours. When a pane beside the part's own
+  runs something, `restart`, `stop` and `run` close only the part's pane and call the tab
+  `<name> · still open`: nothing moves, and the next start makes its own tab. cos says what stayed, and a
+  restarted manager gets a `still_open` line in its own signal watch. Shells at their prompt go with the tab.
+  A wind-down's sweep and the closing of a stack's space leave such a tab, and any tab where a
+  command waits for the owner, `--force` or not. Managed reload refuses a tab that holds more than its agent.
 - **One start of a part at a time.** `run` and `restart` take the part's start lock
   (`<hub dir>/starting/<i>.<part>.lock`) before they look and open a tab: a second start waits for
   the first, then finds it running ("already running; to restart it: cos restart <i>") instead of
