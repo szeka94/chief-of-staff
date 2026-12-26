@@ -62,6 +62,7 @@ import space_merge
 import space_names
 import space_status
 import stack_space
+import still_open
 import tab_labels
 import views
 import views.chats as views_chats
@@ -443,7 +444,7 @@ class Cos:
         label = f"{ini.name} {part.name}"
         snap = space_names.settled(self.herdr, ini.space, snap)
         if (old := snap.tab(ini.space, part.tab)) is not None:  # its program ended: the tab is ours
-            self.herdr.do("tab.close", {"id": old["id"], "confirmed": True})
+            self.close_tab(snap, old, label)
             snap = self.herdr.snapshot()          # its space is gone too if that was its last tab
         home = ini.notes if part.name == ini_lib.MANAGER else self.home
         spec = {"name": part.tab, "folder": str(part.folder), "focus": False}
@@ -711,10 +712,29 @@ class Cos:
     def close_for_restart(self, snap: Snapshot, tab: dict, role: str, home: Path, label: str) -> None:
         """Close the manager's tab; its agent's open waits go to the session the restart opens."""
         closed = lifecycle.agent_terminals(snap, snap.live_terminals(tab))
-        self.herdr.do("tab.close", {"id": tab["id"], "confirmed": True})
-        self.say(f"{label}: closed tab {tab.get('name', '')}")
+        if kept := self.close_tab(snap, tab, label):
+            self.tell_still_open(home, tab["name"], kept, label)
+        else:
+            self.say(f"{label}: closed tab {tab.get('name', '')}")
         if closed:
             lifecycle.hand_over_waits(self.say, instance.hub_dir(self.place), closed[0]["terminal"], role, home, label)
+
+    def close_tab(self, snap: Snapshot, tab: dict, label: str) -> list[str]:
+        """Close a part's tab; what else runs in it stays open, under another name, and is said and returned."""
+        kept = still_open.close(self.herdr, snap, tab)
+        if kept:
+            self.say(f"{label}: left open in tab {tab['name']}{still_open.MARK}: {', '.join(kept)}")
+        return kept
+
+    def tell_still_open(self, home: Path, tab: str, kept: list[str], label: str) -> None:
+        """Tell the restarted session: what it said about "the pane beside me" is no longer true."""
+        try:
+            watch.drop(home / ".signals", watch.Signal(
+                "still_open", f"your restart left tab {tab}{still_open.MARK} open, with {', '.join(kept)}",
+                "nothing to open again; where you told the owner to look beside you (an Attention item, "
+                "chat), name that tab", within=0))
+        except (OSError, ValueError) as exc:
+            self.say(f"{label}: could NOT tell its signal watch what stayed open: {exc}")
 
     def restart_from_inside(self, name: str | None, words: list[str], ini: Initiative, part: Part,
                             session: str, term: str) -> int:
@@ -967,8 +987,8 @@ class Cos:
         if snap.working(tab) and not force:
             self.say(f"{label}: its agent is working in tab {part.tab}; left it (--force closes it)")
             return False
-        self.herdr.do("tab.close", {"id": tab["id"], "confirmed": True})
-        self.say(f"{label}: stopped (closed tab {part.tab})")
+        kept = self.close_tab(snap, tab, label)
+        self.say(f"{label}: stopped" + ("" if kept else f" (closed tab {part.tab})"))
         return True
 
     # --- check -----------------------------------------------------------------------------

@@ -190,6 +190,13 @@ Every item goes to {{owner}} meanwhile (nothing is lost); said once until the pr
 - **Reaches {{owner}}:** in the briefing, in one line, if they chose that dispatcher: it is off
   until fixed, and their items come to them meanwhile.
 
+## still_open (important, wakes at once)
+Dropped by `cos restart` into the restarted session's own watch when something else ran in its old tab,
+usually the pane with a command for {{owner}}. That tab stays open as `<name> · still open`.
+- **Do:** open nothing again: the command still waits there. Where you told {{owner}} to look beside
+  you (an Attention item, chat), name that tab. Its result comes as `owner_command`, as before.
+- **Reaches {{owner}}:** only through that corrected item.
+
 ## restart_failed (important)
 Dropped by `cos restart` (`core/bin/cos.py`) when the tab it restarted runs no Claude Code a minute
 later, neither on its conversation nor started afresh: an initiative manager (tagged with its

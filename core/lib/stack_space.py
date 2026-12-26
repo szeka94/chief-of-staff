@@ -11,6 +11,7 @@ from typing import Any
 
 import attention
 import harness
+import still_open
 from herdr import Herdr, Snapshot
 from initiative import Initiative, Part
 
@@ -50,6 +51,8 @@ def in_use(herdr: Herdr, snap: Snapshot, space: dict[str, Any]) -> str:
                 return f"an agent runs in tab {where} ({address})"
             if labels.get("attention.tab") or labels.get(attention.RESUMED):
                 return f"Discuss put {address} in tab {where}"
+            if still_open.for_owner(herdr.get(address)):
+                return f"a command for the owner is in tab {where} ({address})"
             running = herdr.busy(address)
             if running:
                 return f"{running} runs in tab {where} ({address})"

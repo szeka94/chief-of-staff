@@ -27,6 +27,8 @@ python3 "${MANAGER_HOME:-$PWD}/core/bin/for-owner.py" \
 - Tell them in one line: "the pane in <manager tab> has <what it does>. Press Enter to run it". Say what
   you'll check afterwards. Don't ask them to tell you when it's done: you'll hear.
 - The hub queues the result as an owner command signal.
+- `cos restart` and `cos stop` leave a waiting pane open, in a tab called `<your tab> · still open`. After
+  a restart a `still_open` signal names it: point the owner there, and don't open the command again.
 - Never put a secret's value in the command or in chat. Commands read secrets themselves: a
   prompt, a password manager, a file.
 
