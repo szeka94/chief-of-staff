@@ -878,6 +878,8 @@ error it reads. What it can reach decides, not a reviewer (`core/lib/codex_acces
   sign-in and your default model. Its conversations are kept there, apart from yours and from other
   workers'. One from before this can be read but not resumed. Your "always allow" commands, plugins,
   account apps and own MCP servers don't reach it, and neither do the project's own `.codex` settings.
+- Of the hub's tools it sees only those it may use. `show` isn't one: it sends its manager the path of a
+  finished report, and the manager shows you what you should see.
 
 It has the skills a Claude worker has in the same folder: the project's `.claude/skills`, copied at each
 start, and your own. The project's commands (`.claude/commands`) come as skills. What only you may start

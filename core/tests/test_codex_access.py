@@ -42,6 +42,10 @@ class Access(Base):
         self.assertIn('approval_policy="never"', self.settings())
         self.assertNotIn("answer", codex_access.hub_tools())
 
+    def test_a_report_goes_to_the_manager_who_shows_it(self):
+        self.assertNotIn("show", codex_access.HUB_TOOLS)
+        self.assertIn("send your initiative manager its path", codex_access.BRIEF)
+
     def test_without_the_proxy_there_is_no_network(self):
         self.assertIn("network={enabled=false}", self.profile(proxy=False))
         self.assertNotIn("--enable", self.settings(proxy=False))

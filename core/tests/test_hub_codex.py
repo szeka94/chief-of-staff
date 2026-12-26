@@ -113,6 +113,9 @@ class CodexWorker(test_cos_mcp.Base):
         server = tomllib.loads(config.removeprefix("mcp_servers."))["cos"]
         places = {key: os.environ[key] for key in ("XDG_RUNTIME_DIR", "XDG_STATE_HOME")}
         self.assertEqual(server["env"], places | {"COS_WORKER_FOLDER": str(self.folder)})
+        # A tool it sees and can't have approved is one it tries and fails with.
+        self.assertEqual(server["enabled_tools"], list(server["tools"]))
+        self.assertNotIn("show", server["enabled_tools"])
         self.assertNotIn("--add-dir", argv)
 
     def fake_worker(self, model=None, effort=None):
