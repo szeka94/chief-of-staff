@@ -204,9 +204,16 @@ class Refuse(test_cos_mcp.Base):
         second.register()
         self.assertEqual(second.refused, "t2")
         self.assertNotIn("cos.role", self.herdr.labels_of("t3"))
-        self.assertIn(("terminal.kill", {"terminal": "t3"}), self.herdr.calls)
+        self.assertIn(("pane.close", {"pane": "pt3"}), self.herdr.calls)
         self.assertEqual(list((self.home / "attention").glob("*.md")), [])  # nothing for the owner
         self.assertEqual(self.herdr.labels_of("t2")["cos.pid"], ALIVE)  # the first runs on
+
+    def test_one_with_no_pane_is_ended_by_its_terminal(self) -> None:
+        for tab in (t for s in self.herdr.spaces for t in s["tabs"]):
+            for term in tab["terminals"]:
+                del term["pane"]
+        self.hub(self.shop, "t3").register()
+        self.assertIn(("terminal.kill", {"terminal": "t3"}), self.herdr.calls)
 
     def test_one_that_cannot_be_closed_goes_to_the_owner(self) -> None:
         real = self.herdr.do
