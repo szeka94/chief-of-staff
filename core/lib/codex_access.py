@@ -41,7 +41,8 @@ SYSTEM = ("/usr", "/bin", "/sbin", "/lib", "/lib64", "/opt", "/etc")
 # Where language tools keep their programs, below the user's home; none of these holds a sign-in.
 TOOLS = (".pyenv/versions", ".pyenv/shims", ".pyenv/bin", ".pyenv/libexec", ".pyenv/version", ".nvm/versions")
 PROGRAMS = ("python3", "node", "npm", "uv", "uvx", "pnpm", "bun", "deno", "go", "cargo")
-# `answer` is left out: it records a decision as the owner's.
+# `answer` is left out: it records a decision as the owner's. So is `show`: the worker's manager decides
+# which of its reports the owner sees.
 HUB_TOOLS = (
     "send",
     "list_agents",
@@ -93,14 +94,19 @@ BRIEF = (
     "install the npm package @embedded-postgres/linux-x64 and run it on 127.0.0.1 in the same command as the tests, "
     "with dynamic_shared_memory_type=mmap and no unix socket. A test that calls its own server on 127.0.0.1 needs "
     "NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost in front of its command. "
+    "When a report is done, send your initiative manager its path: it shows the owner what they should see. "
     "When something you need is refused, don't look for a "
     "way round: finish what you can, then send your initiative manager what is missing and the exact error."
 )
 
 
 def hub_tools() -> str:
-    """The MCP server settings that let these hub tools run without a prompt, as TOML."""
-    return "{" + ",".join(f'{json.dumps(name)}={{approval_mode="approve"}}' for name in HUB_TOOLS) + "}"
+    """The MCP server settings that show a worker these hub tools only and run them without a prompt, as TOML.
+
+    Any other tool would need an approval nobody gives. A worker that sees one tries it and fails.
+    """
+    approved = ",".join(f'{json.dumps(name)}={{approval_mode="approve"}}' for name in HUB_TOOLS)
+    return f"enabled_tools={json.dumps(HUB_TOOLS)},tools={{{approved}}}"
 
 
 def _table(values: dict[str, str]) -> str:

@@ -64,7 +64,7 @@ def _command(home: Path, part: Part, initiative: str, opener: str, binary: str, 
         + json.dumps(args, ensure_ascii=False)
         + ',env_vars=["HC_TERMINAL_ID","MANAGER_HOME","COS_HUB_DIR","HC_SESSION","HERDR_APP_HOME"],required=true,env='
         + f"{{{env}}}"
-        + ",tools="
+        + ","
         + codex_access.hub_tools()
         + "}"
     )
