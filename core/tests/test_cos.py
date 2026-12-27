@@ -1269,6 +1269,20 @@ class Restart(StackBase):
             self.assertEqual(self.cos.restart("shop", []), 0)            # this test holds it: not killed
         self.assertIn("isn't a signal watch; left it", self.output())
 
+    def test_a_lock_its_old_hub_drops_while_exiting_is_not_reported(self) -> None:
+        # its hub holds the lock until it has ended, and by then ps shows no command line for it
+        state = self.home / "initiatives" / "shop" / ".signals"
+        state.mkdir()
+        import fcntl
+        with open(state / "watch.lock", "a+") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            fh.write("999999999\n")
+            fh.flush()
+            real = self.cos.sleep
+            self.cos.sleep = lambda s: (fcntl.flock(fh, fcntl.LOCK_UN), real(s))
+            self.cos.end_old_watch(self.home / "initiatives" / "shop", "shop manager")
+        self.assertNotIn("isn't a signal watch", self.output())
+
     def test_a_working_one_needs_force(self) -> None:
         self.herdr.working.add("manager")
         self.assertEqual(self.cos.restart("shop", []), 1)
