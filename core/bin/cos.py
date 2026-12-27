@@ -87,6 +87,7 @@ FIRST_TIMEOUT = 30       # seconds cos keeps moving it back to the front
 IDLE_WAIT = 300          # seconds `restart --when-idle` waits for the agent's turn to end
 IDLE_SETTLE = 2          # polls in a row the agent must be seen not working
 CLAUDE_WAIT = lifecycle.CLAUDE_WAIT       # seconds a restarted tab has to run Claude Code (hc ls: its agent)
+LOCK_WAIT = 5            # seconds a closed session's hub has to let go of its home's signal lock
 CLAUDE = harness.AGENT_NAMES["claude"]   # what hc calls a terminal running Claude Code; a shell is "zsh", "bash"…
 SCREEN_LINES = 3         # the tab's last lines a failed restart reports
 RESUMED = ("cos restart: this session was closed and opened again on the same conversation, so it "
@@ -862,30 +863,25 @@ class Cos:
         """A signal watch the closed session left running still holds its home's lock: the new
         session's watch would exit 3, and the old one's lines would go nowhere. Only that session
         runs its home's watch, so end the old classic watch. It saved its queue before it waited.
-        Leave a hub watch or the bus service alone."""
+        Leave a hub watch or the bus service alone. The closed session's hub holds the lock until it
+        has ended, and while it exits ps no longer shows what it was: wait for that one."""
         lock = home / ".signals" / "watch.lock"
         if not lock.is_file():
             return
-        with open(lock, "a+") as fh:
-            try:
-                fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                return                            # nobody holds it: the old watch ended with its session
-            except OSError:
-                pass
-            fh.seek(0)
-            pid = fh.read().strip()
-        if expected_pid is not None and pid != expected_pid:
-            return
-        try:
-            args = subprocess.run(["ps", "-o", "args=", "-p", pid], capture_output=True, text=True,
-                                  timeout=10).stdout if pid.isdigit() else ""
-        except (OSError, subprocess.TimeoutExpired):
-            args = ""
-        if re.search(r"(?:^|[/\s])cos-(?:mcp|bus)\.py(?:\s|$)", args):
-            return
-        if "signals.py" not in args:
-            self.say(f"{label}: something holds {lock} that isn't a signal watch; left it")
-            return
+        deadline = self.clock() + LOCK_WAIT
+        while True:
+            pid = _lock_holder(lock)
+            if pid is None or (expected_pid is not None and pid != expected_pid):
+                return                            # free: the old watch ended with its session
+            args = _command_line(pid)
+            if re.search(r"(?:^|[/\s])cos-(?:mcp|bus)\.py(?:\s|$)", args):
+                return
+            if "signals.py" in args:
+                break
+            if self.clock() >= deadline:
+                self.say(f"{label}: something holds {lock} that isn't a signal watch; left it")
+                return
+            self.sleep(self.poll)
         try:
             os.kill(int(pid), signal.SIGTERM)
             self.say(f"{label}: ended the signal watch its old session left running (pid {pid})")
@@ -1158,6 +1154,28 @@ def detach(cmd: list[str], env: dict, log: Path) -> int:
         out.flush()
         return subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                                 start_new_session=True, close_fds=True).pid
+
+
+def _lock_holder(lock: Path) -> str | None:
+    """The pid written in a lock file another process holds; None when nobody holds it."""
+    with lock.open("a+") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            fh.seek(0)
+            return fh.read().strip()
+    return None
+
+
+def _command_line(pid: str) -> str:
+    """What a process runs, as ps shows it: "" when it is gone or ps can't say."""
+    if not pid.isdigit():
+        return ""
+    try:
+        return subprocess.run(["ps", "-o", "args=", "-p", pid], capture_output=True, text=True, timeout=10,
+                              check=False).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
 
 
 def manager_home(home: Path) -> Path:

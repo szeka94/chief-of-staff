@@ -153,3 +153,28 @@ class StillOpen(test_cos.StackBase):
         self.herdr.running[self.pane] = "claude"
         self.assertEqual(self.cos.stop("shop", ["manager"], force=True), 0)
         self.assertEqual(self.at(KEPT), [self.pane])
+
+    def restored_shell(self, role: str = "initiative-manager") -> str:
+        """A shell Herdr brought back after a reboot, first in the tab, with its dead session's labels."""
+        self.herdr.labels[self.pane] = {"cos": "1", "cos.role": role, "cos.session": "s-old", "cos.pid": "999999999"}
+        self.tab["terminals"].reverse()
+        self.tab["terminals"][1]["app"] = "claude-code"  # the live one, as the layout names it
+        return self.pane
+
+    def test_a_restart_closes_the_live_manager_not_a_shell_left_from_before_a_reboot(self) -> None:
+        self.restored_shell()
+        self.herdr.running[self.im] = "claude"
+        self.assertEqual(self.cos.restart("shop", ["manager"], session="s-1"), 0, self.output())
+        self.assertEqual(self.herdr.tabs("shop"), ["manager", "term"])  # no "still open" beside it
+        self.assertNotIn(self.im, self.at("manager"))
+        self.assertEqual(self.herdr.tab_argv("shop", "manager")[-1], "--resume=s-1")
+        self.assertEqual(self.told(), [])
+
+    def test_it_closes_the_live_manager_before_its_hub_registers_too(self) -> None:
+        self.restored_shell()
+        self.herdr.running[self.im] = "claude"
+        self.herdr.running[self.pane] = "vim"  # the owner uses the old shell
+        self.herdr.labels[self.im] = {}
+        self.assertEqual(self.cos.restart("shop", ["manager"], session="s-1"), 0, self.output())
+        self.assertEqual(self.at(KEPT), [self.pane])
+        self.assertNotIn(self.im, self.at("manager"))

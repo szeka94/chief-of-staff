@@ -14,6 +14,7 @@ from typing import Any
 
 import harness
 from herdr import Herdr, HerdrError, Snapshot, at_prompt
+from hub_spool import pid_alive
 from shown_text import redact
 
 MARK = " · still open"  # the end of such a tab's name
@@ -40,15 +41,27 @@ def _described(herdr: Herdr, terms: list[dict[str, Any]]) -> dict[str, dict[str,
     return found
 
 
+def _hub_runs(got: dict[str, Any]) -> bool:
+    """Whether the hub that labelled this terminal still runs in it.
+
+    After a reboot Herdr brings a terminal back as a shell with the labels of the session it lost, and
+    the manager starts again beside it: the labels alone don't say which of the two is the manager.
+    """
+    labels = got.get("labels") or {}
+    pid = str(labels.get("cos.pid") or "")
+    return bool(labels.get("cos.role")) and not at_prompt(got) and (not pid.isdigit() or pid_alive(int(pid)))
+
+
 def _own(terms: list[dict[str, Any]], got: dict[str, dict[str, Any]]) -> dict[str, Any] | None:
-    """The terminal the tab was opened for: the one with the hub, else an agent's, else the first."""
+    """The terminal the tab was opened for: where its hub runs, else an agent's, a hub's old one, the first."""
     labels = {address: one.get("labels") or {} for address, one in got.items()}
     # One with `attention.tab` is another tab's agent: the owner is discussing an item with it here.
     mine = [t for t in terms if not labels[t["terminal"]].get("attention.tab")]
-    hubs = [t for t in mine if labels[t["terminal"]].get("cos.role")]
+    hubs = [t for t in mine if _hub_runs(got[t["terminal"]])]
     agents = [t for t in mine if harness.is_agent(t.get("app"))]
+    labelled = [t for t in mine if labels[t["terminal"]].get("cos.role")]
     others = [t for t in mine if not for_owner(got[t["terminal"]])]
-    return next(iter([*hubs, *agents, *others]), None)
+    return next(iter([*hubs, *agents, *labelled, *others]), None)
 
 
 def _said(address: str, got: dict[str, Any]) -> str:
