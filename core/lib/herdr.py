@@ -326,6 +326,11 @@ TRUST_PROMPT = "Is this a project you created or one you trust?"
 ADD_DIR_PROMPT = "Adding a new directory:"   # Claude Code asks before an untrusted --add-dir folder
 
 
+def shows(screen: str, text: str) -> bool:
+    """Whether a terminal's screen holds the text, also when a narrow pane wrapped it over lines."""
+    return "".join(text.split()) in "".join(screen.split())
+
+
 def pass_channels_warning(herdr, address: str, timeout: float, sleep, clock, poll: float = 1.0) -> str:
     """Confirm Claude Code's startup warning for --dangerously-load-development-channels.
 
@@ -340,9 +345,9 @@ def pass_channels_warning(herdr, address: str, timeout: float, sleep, clock, pol
             screen = herdr.read(address)
         except HerdrError:
             screen = ""
-        if TRUST_PROMPT in screen or ADD_DIR_PROMPT in screen:
+        if shows(screen, TRUST_PROMPT) or shows(screen, ADD_DIR_PROMPT):
             return "trust"
-        if CHANNELS_WARNING in screen:
+        if shows(screen, CHANNELS_WARNING):
             herdr.keys(address, "enter")
             return "passed"
         if clock() >= deadline or launcher_ended(herdr, address):

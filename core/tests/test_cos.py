@@ -1717,6 +1717,15 @@ class ImLifecycle(StackBase):
         self.assertEqual(herdr_lib.pass_channels_warning(self.herdr, "t9", 5, self.clock.sleep, self.clock), "trust")
         self.assertEqual(self.herdr.keyed, [])
 
+    def test_a_narrow_pane_that_wraps_the_startup_questions_still_gets_the_right_answer(self) -> None:
+        import herdr as herdr_lib
+        self.herdr.screens["t9"] = "  Adding a new\n  directory:\n  /x\n  > No, start\n  without it"
+        self.assertEqual(herdr_lib.pass_channels_warning(self.herdr, "t9", 5, self.clock.sleep, self.clock), "trust")
+        self.assertEqual(self.herdr.keyed, [])
+        self.herdr.screens["t9"] = "  WARNING: Loading\n  development\n  channels\n\n  > 1. I am using"
+        self.assertEqual(herdr_lib.pass_channels_warning(self.herdr, "t9", 5, self.clock.sleep, self.clock), "passed")
+        self.assertEqual(self.herdr.keyed, [("t9", ("enter",))])
+
     # Case 4. Two spaces answer to the initiative's space.
 
     def test_two_spaces_and_only_the_first_runs_the_manager_go_on_naming_the_extra(self) -> None:
